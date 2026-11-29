@@ -1017,8 +1017,9 @@ export async function closeTerminalSession(
   // so the session stays as it was and nobody finds it sitting on a question later.
   const asked = async (shown: StopTasksQuestion): Promise<Error> => {
     if (!dependencies.keepTasks) return askToStopTasks(pid, shown, dependencies);
-    await withUITransaction(() => sent.press(["Escape"]));
-    return new BackgroundTasksKept(stopTasksKeptMessage(shown, true));
+    // Said as it went: a key Terminal didn't take (it was slow, or another window came forward) leaves the question up.
+    const answered = await withUITransaction(() => sent.press(["Escape"])).then((timedOut) => !timedOut, () => false);
+    return new BackgroundTasksKept(stopTasksKeptMessage(shown, answered ? "stayed" : "unanswered"));
   };
   const watch = exitBlocker && sent.left !== "Enter" ? async () => {
     const shown = exitBlocker(await sent.look() ?? "");
@@ -1057,7 +1058,8 @@ function terminalOsa(dependencies: SessionLifecycleDependencies): OsaRunner {
 interface ExitRoute {
   tty?: string;
   look(): Promise<string | null>;
-  press(keys: readonly ExitKey[]): Promise<boolean>;
+  /** `again`: a press after the exit wait, in a UI transaction of its own: the tab is raised afresh, with its own time. */
+  press(keys: readonly ExitKey[], again?: boolean): Promise<boolean>;
 }
 
 /**
@@ -1090,13 +1092,13 @@ async function sendExitKeys(
   const leave: ExitKey[] = Array.from({ length: adapter.exitKeystrokes }, () => "C-d");
   const blockerOf = adapter.exitBlocker;
   const sent = (pressTimedOut: boolean, left: ExitKeysSent["left"]): ExitKeysSent => ({
-    ...(route.tty ? { tty: route.tty, pressTimedOut } : {}), left, look: () => route.look(), press: (keys) => route.press(keys),
+    ...(route.tty ? { tty: route.tty, pressTimedOut } : {}), left, look: () => route.look(), press: (keys) => route.press(keys, true),
   });
   let shown = blockerOf ? blockerOf(await route.look() ?? "") : null;
   if (shown?.kind === "stop-tasks") {
     // Already on its screen, put there by someone else's close (the person's, in the app): theirs to answer, so an
     // agent's unforced close presses nothing.
-    if (dependencies.keepTasks) throw new BackgroundTasksKept(stopTasksKeptMessage(shown, false));
+    if (dependencies.keepTasks) throw new BackgroundTasksKept(stopTasksKeptMessage(shown, "theirs"));
     if (stopTasksAsked.get(askedKey(pid, dependencies)) !== stopTasksSignature(shown)) throw askToStopTasks(pid, shown, dependencies);
     if (shown.exitHighlighted) return sent(await route.press(["Enter"]), "Enter");
   }
@@ -1147,7 +1149,9 @@ async function exitRoute(pid: number, verify: () => void, dependencies: SessionL
   return {
     tty,
     look: () => read({ tty }),
-    async press(keys) {
+    async press(keys, again = false) {
+      // The wait for the exit let the first raise's time run out, and other windows may have come forward since.
+      if (again) pressesEnd = undefined;
       if (pressesEnd === undefined) {
         const raised = await focusSessionWindow(tty, terminalOsa({ ...dependencies, automationTimeoutMs: timeoutMs }));
         // A timeout says so with an empty stderr; a sealed UI scope names itself there and is reported as it was.

@@ -317,6 +317,17 @@ describe("closing a session in a Terminal tab that asks before it stops its work
     expect(second.scripts.filter(isTabClose)).toHaveLength(1);
   });
 
+  test("an agent's unforced close presses Escape in the tab, and when another window has come forward it still says the tasks were kept", async () => {
+    const stayed = terminalSession(4404, [CONVERSATION, CASE_A]);
+    await expect(closeTerminalSession(4404, { ...stayed.dependencies, keepTasks: true })).rejects.toBeInstanceOf(BackgroundTasksKept);
+    expect(stayed.scripts.some((script) => script.includes("key code 53"))).toBe(true);
+
+    const covered = terminalSession(4405, [CONVERSATION, CASE_A]);
+    const spawn = covered.dependencies.spawn!;
+    covered.dependencies.spawn = (args) => args.join(" ").includes("key code 53") ? settledProcess("front-window-changed\n") : spawn(args);
+    await expect(closeTerminalSession(4405, { ...covered.dependencies, keepTasks: true })).rejects.toBeInstanceOf(BackgroundTasksKept);
+  });
+
   test("still running for another reason: its last line, and the tab to look at", async () => {
     const session = terminalSession(4403, [CONVERSATION, "Still saving the transcript"]);
     await expect(closeTerminalSession(4403, { ...session.dependencies, exitPollAttempts: 3 })).rejects.toThrow(
