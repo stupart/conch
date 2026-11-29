@@ -28,8 +28,11 @@ import { parseWindowKey } from "./window-key.ts";
  * are found again in the chief's own conversation (`ChiefCapture.verify`), a voice item nobody has been given yet is
  * read as unconfirmed, and the chief it names is the chief only once met (`tend`). The accepted residue: an item's
  * deliveries, owner and status are taken as read (they only ever attach to an item whose words verified as his), and
- * so is the ledger of what conch typed. Until the file is signed with a key the Mac app holds, the inbox is only as
- * safe as the files of the user it runs as.
+ * so is the ledger of what conch typed. So a process that edits the file and restarts the daemon can change a verified
+ * item's owner, status or deliveries and delete ledger entries; it cannot add words, clear "unconfirmed", or name a
+ * chief. Until the file is signed with a key the Mac app holds, the inbox is only as safe as the files of the user it
+ * runs as, and a route is always shown to Tyler before it is sent: an instant route would act on an owner or status
+ * nobody checked.
  */
 
 /** Where Tyler's words came in. */
