@@ -576,9 +576,16 @@ export const CODEX_THREAD_CLOSED = "closed: no Codex process has this thread ope
  * is any record of which window shows which thread, and a resume from conch
  * opens one it can tell (`sharedServer` in session-lifecycle.ts).
  */
+const SHARED_SERVER = "It is Codex's shared server";
+
+/** Whether a row's reason says Codex's shared daemon hosts it: the one app-server conch can connect to (codex-thread-close.ts). */
+export function hostedBySharedServer(noTerminal: string | undefined): boolean {
+  return noTerminal?.includes(SHARED_SERVER) === true;
+}
+
 export function appServerNoTerminal(pid: number, shared = false): string {
   return `hosted by codex app-server (pid ${pid}), which has no terminal to type into`
-    + (shared ? `. It is Codex's shared server, and a Codex window attached to it doesn't say which conversation it shows; resume this from conch's Start sheet to get a window conch can type into` : "");
+    + (shared ? `. ${SHARED_SERVER}, and a Codex window attached to it doesn't say which conversation it shows; resume this from conch's Start sheet to get a window conch can type into` : "");
 }
 
 /** Whether a row's reason says the app-server `pid` hosts it (`appServerNoTerminal`, either form). */

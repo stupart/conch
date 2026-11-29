@@ -240,6 +240,7 @@ import {
   isInterAgentEnvelope,
   readCodexTurnSnapshots,
   type CodexTurnMemory,
+  hostedBySharedServer,
 } from "./codex-threads.ts";
 import { appServerHost, closeHostedCodexThread, CodexTurnRunning } from "./codex-thread-close.ts";
 import { watchChangingPaths, watchSessionSources } from "./session-watch.ts";
@@ -3647,7 +3648,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   };
   /**
    * When the person's Close of a hosted Codex thread was refused because it was mid-turn, by session. Their next Close
-   * of it within ten minutes is the yes, as a second close answers Claude Code's stop-tasks question.
+   * of it within two minutes is the yes (short, so it answers for the turn that was asked about), as a second close answers Claude Code's stop-tasks question.
    */
   const hostedCloseAsked = new Map<string, number>();
   const closeLiveSession = async (sessionId: string, restart = false, keepTasks = false, byAgent = false): Promise<void | { notCarriedOver: string[]; note?: string; dismissed?: true }> => {
@@ -3662,8 +3663,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       const asked = hostedCloseAsked.get(sessionId);
       const closed = await closeHostedCodexThread(sessionId, {
         // Only Codex's shared daemon listens where conch can connect; the ChatGPT app's own server is on a private stdio.
-        codexHomes: session.noTerminal?.includes("Codex's shared server") ? readCodexAccounts().map((account) => account.configDir) : [],
-        stopTurn: byAgent ? !keepTasks : asked !== undefined && Date.now() - asked < 10 * 60_000,
+        codexHomes: hostedBySharedServer(session.noTerminal) ? readCodexAccounts().map((account) => account.configDir) : [],
+        stopTurn: byAgent ? !keepTasks : asked !== undefined && Date.now() - asked < 2 * 60_000,
         dismiss: () => dismissSession({ sessionId, label: labelForSessionId(sessionId) }),
       }).catch((error) => {
         if (!(error instanceof CodexTurnRunning) || byAgent) throw error;
@@ -3829,7 +3830,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         }
       } catch (error) {
         // A forced close asked a second time (the highlight was off Exit): in an agent's words, not the Close button's.
-        const said = asks(error) ? "Claude Code asked again before stopping its background tasks, so it is still running; run the close with --force once more"
+        const said = error instanceof CodexTurnRunning ? `${error.message}; let the turn finish, or pass --force to stop it and close`
+          : asks(error) ? "Claude Code asked again before stopping its background tasks, so it is still running; run the close with --force once more"
           : (error as Error).message.split("\n")[0]!;
         notClosed.push({ id: session.sessionId, label: session.label, error: said });
       }
