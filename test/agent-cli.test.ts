@@ -17,6 +17,7 @@ import {
 import { McpCallLog, readMcpCalls, type McpCallRecord } from "../src/mcp-usage.ts";
 import type { BugReportRequest } from "../src/bug-report.ts";
 import type { FocusGroupsRequest } from "../src/sidebar-groups.ts";
+import type { AgentSessionsRequest } from "../src/agent-close.ts";
 import type { RegistrySnapshot, SessionInfo } from "../src/sessions.ts";
 
 /**
@@ -82,6 +83,41 @@ async function agent(argv: string[], options: { caller?: () => Promise<ShellCall
   });
   return { code, out: out.join("\n"), err: err.join("\n"), logged };
 }
+
+// 2026-11-24, Tyler: "the add is tools for agents to close sessions they've started ect".
+describe("conch agent close", () => {
+  test("a session named by its label reaches the daemon as its id, from the verified caller, and the answer says what closed", async () => {
+    const sent: AgentSessionsRequest[] = [];
+    const agentSessions: McpDependencies["agentSessions"] = async (_socket, request) => {
+      sent.push(request);
+      return { ok: true, reply: { kind: "agent-sessions", closed: [{ id: "s-beta", label: "Beta" }], sessions: [] } };
+    };
+    const closed = await agent(["close", "Beta", "--force"], { deps: { agentSessions } });
+    expect(closed.code).toBe(0);
+    expect(sent).toEqual([{ kind: "agent-sessions", action: "close", caller: "s-alpha", sessions: ["s-beta"], force: true }]);
+    expect(closed.out.split("\n")).toEqual(["closed s-beta \"Beta\"", "nothing you started is still running"]);
+  });
+
+  test("a caller conch can't verify closes nothing, and the daemon's refusal is the command's", async () => {
+    const sent: AgentSessionsRequest[] = [];
+    const unverified = await agent(["close", "Beta"], { caller: unverifiedShell, deps: { agentSessions: async (_socket, request) => { sent.push(request); return { ok: true, reply: { kind: "agent-sessions", sessions: [] } }; } } });
+    expect(unverified.code).not.toBe(0);
+    expect(sent).toEqual([]);
+    const refused = await agent(["close", "Beta"], {
+      deps: { agentSessions: async () => ({ ok: true, reply: { kind: "agent-sessions-error", error: "refused, and nothing was closed: \"Beta\" wasn't started by you" } }) },
+    });
+    expect(refused.code).not.toBe(0);
+    expect(refused.err).toContain("\"Beta\" wasn't started by you");
+  });
+
+  test("a start says who is starting, so the new session is theirs to close", async () => {
+    const sent: unknown[] = [];
+    await agent(["start", "--folder", realpathSync(tmpdir())], {
+      deps: { sendControlMessage: async (_socket, message) => { sent.push(message); return { ok: false, reason: "daemon-down" }; } },
+    });
+    expect(sent).toMatchObject([{ kind: "session-start", wait: true, startedBy: "s-alpha" }]);
+  });
+});
 
 // 2026-11-23, Tyler: "in the future the agent can manage these groups and their priorities". His focus groups, which the
 // daemon holds and changes; the command names sessions as rename does.

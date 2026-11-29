@@ -7,6 +7,7 @@ import { decodeResourceRequest } from "./resource-ledger.ts";
 import { decodeTeamRequest } from "./team-desk.ts";
 import { decodeElsewhereRequest } from "./elsewhere.ts";
 import { decodeFocusGroupsRequest, decodeSidebarGroupsRequest } from "./sidebar-groups.ts";
+import { decodeAgentSessionsRequest } from "./agent-close.ts";
 import { connect } from "node:net";
 import { ControlFrameError, ControlFrameReader, decodeControlText, encodeControlFrame, readControlBody } from "./control-framing.ts";
 import { validateHistoryRequest } from "./history.ts";
@@ -229,6 +230,8 @@ export const MAC_APP_ONLY_DECODERS: Readonly<Record<string, (value: unknown) => 
   decodeSidebarGroupsRequest,
   // An agent's focus-group edit (`conch agent groups`) comes from a shell on this Mac; the phone shows the groups only.
   decodeFocusGroupsRequest,
+  // An agent's list of the sessions it started, and its close of one (`conch agent close`): from a shell on this Mac.
+  decodeAgentSessionsRequest,
   // What sessions left running, with their commands and folders, and a Stop: the Mac's (resource-ledger.ts).
   decodeResourceRequest,
 };

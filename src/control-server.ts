@@ -6,6 +6,7 @@ import { decodeResourceRequest, type ResourceReply, type ResourceRequest } from 
 import { decodeTeamRequest, type TeamDesk } from "./team-desk.ts";
 import { decodeElsewhereRequest, type ElsewhereRequest } from "./elsewhere.ts";
 import { decodeFocusGroupsRequest, decodeSidebarGroupsRequest, type FocusGroupsRequest, type SidebarGroups } from "./sidebar-groups.ts";
+import { decodeAgentSessionsRequest, type AgentSessionsRequest } from "./agent-close.ts";
 import type { AccountToolsRequest, AccountToolsReply } from "./account-tools.ts";
 import { PROMPT_DIGEST } from "./delivery-evidence.ts";
 import { validAccountId, type ClaudeAccountRequest, type ClaudeAccountsReply } from "./claude-accounts.ts";
@@ -1391,6 +1392,8 @@ export interface ControlServerOptions {
    * one change (`conch agent groups`), applied to the layout the daemon holds.
    */
   sidebarGroups?: { save(layout: SidebarGroups): Record<string, unknown>; edit?(request: FocusGroupsRequest): Record<string, unknown> };
+  /** An agent's list of the sessions it started, or its close of some (agent-close.ts): the daemon checks whose they are. */
+  agentSessions?(request: AgentSessionsRequest): Promise<Record<string, unknown>>;
   /**
    * A failure this server answered for itself, filed as the daemon files its own (`recordDaemonError`): an inject
    * refused before the voice loop saw it, whose refusal the Mac app's socket client drops unread.
@@ -1696,6 +1699,17 @@ export function createControlServer(options: ControlServerOptions): ControlServe
           try { frame = encodeControlFrame(JSON.stringify(reply)); }
           catch { frame = encodeControlFrame(JSON.stringify({ kind: "focus-groups-error", error: "That was too large to send." })); }
           sock.end(frame);
+          return;
+        }
+        // An agent's `conch agent started` or `conch agent close` (agent-close.ts): from this Mac's shells, never a
+        // phone's (phone-bridge.ts `MAC_APP_ONLY_DECODERS`).
+        const agentSessions = decodeAgentSessionsRequest(body);
+        if (agentSessions) {
+          const failed = (error: unknown) => ({ kind: "agent-sessions-error", error: error instanceof Error ? error.message : String(error) });
+          const reply = "error" in agentSessions ? failed(agentSessions.error)
+            : !options.agentSessions ? failed("This conch doesn't close sessions for agents.")
+            : await options.agentSessions(agentSessions).catch(failed);
+          sock.end(encodeControlFrame(JSON.stringify(reply)));
           return;
         }
         // C9b Cut B: the audio-holder commands are decoded here, after the

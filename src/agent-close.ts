@@ -1,0 +1,206 @@
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
+import { dirname, join } from "node:path";
+import { ControlFrameReader, encodeControlFrame } from "./control-framing.ts";
+import { conchHome } from "./home.ts";
+
+/**
+ * An agent closes the sessions it started: `conch agent started` and `conch agent close`.
+ *
+ * 2026-11-24, Tyler, after an agent that had finished four fix rounds told him "I can't close sessions from here because
+ * conch gives agents no command for it, so that one is yours in the app": "the add is tools for agents to close sessions
+ * they've started ect".
+ *
+ * Whose a session is: the one that started it through conch (`conch agent start`, kept here since the daemon launches it
+ * and no process tree says so), or whose process started it (`SessionInfo.startedBySessionId`), and so on up. An agent
+ * closes only what is under it: never the user's own sessions, another agent's, or itself. A session that is mid-turn or
+ * waiting on the user is refused unless the agent says `--force`, as the Mac app asks before it stops one's tasks.
+ *
+ * This module is the record, the rule and the socket request; the daemon closes (daemon.ts `agentSessions`).
+ */
+
+/** Who started a session through conch. Kept past the starter's end, so what it started stays under whoever is above. */
+export interface StartedRecord { sessionId: string; by: string; at: number }
+export interface StartedSessions { v: 1; started: StartedRecord[] }
+
+export const EMPTY_STARTED_SESSIONS: StartedSessions = { v: 1, started: [] };
+/** The newest starts kept: a start is a line, and one older than this many others is long closed. */
+export const STARTED_SESSIONS_MAX = 500;
+
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+const SESSION_ID_MAX = 200;
+const sessionKey = (value: unknown): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= SESSION_ID_MAX && !CONTROL.test(value);
+const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+
+export function startedSessionsPath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(env.CONCH_CONFIG_DIR ?? join(conchHome(), ".config", "conch"), "started-sessions.json");
+}
+
+/** The file as it is, or nothing started when it is missing or not this shape: a record lost costs only a close. */
+export function readStartedSessions(path = startedSessionsPath()): StartedSessions {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (!object(raw) || raw.v !== 1 || !Array.isArray(raw.started)) return EMPTY_STARTED_SESSIONS;
+    const started = raw.started.filter((one): one is StartedRecord =>
+      object(one) && sessionKey(one.sessionId) && sessionKey(one.by) && typeof one.at === "number" && Number.isFinite(one.at));
+    return { v: 1, started: started.slice(-STARTED_SESSIONS_MAX) };
+  } catch {
+    return EMPTY_STARTED_SESSIONS;
+  }
+}
+
+/** Saved whole, replaced atomically, readable by this user only. */
+export function writeStartedSessions(store: StartedSessions, path = startedSessionsPath()): void {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const temp = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  try {
+    writeFileSync(temp, JSON.stringify(store, null, 2) + "\n", { mode: 0o600 });
+    renameSync(temp, path);
+  } finally {
+    try { unlinkSync(temp); } catch { /* renamed */ }
+  }
+}
+
+/** One more start: a session has one starter (its latest), the newest last, the oldest dropped past the cap. */
+export function recordStarted(store: StartedSessions, record: StartedRecord): StartedSessions {
+  if (record.sessionId === record.by) return store;
+  const started = [...store.started.filter((one) => one.sessionId !== record.sessionId), record];
+  return { v: 1, started: started.slice(-STARTED_SESSIONS_MAX) };
+}
+
+/** A live session as the rule reads it. `startedBy` is the process tree's answer, when it has one. */
+export interface LiveSession {
+  sessionId: string;
+  label: string;
+  status?: "working" | "waiting" | "needs";
+  startedBy?: string;
+}
+
+/** A session under the caller, and the session it was started by. */
+export interface StartedSession extends LiveSession { by: string }
+
+/**
+ * The live sessions under `caller`: the ones it started, and the ones those started, in the order given. conch's own
+ * record of a start wins over the process tree's, and a starter that has since closed still links what it started to
+ * whoever started it.
+ */
+export function startedUnder(caller: string, live: readonly LiveSession[], store: StartedSessions): StartedSession[] {
+  const recorded = new Map(store.started.map((one) => [one.sessionId, one.by]));
+  const fromTree = new Map(live.flatMap((one) => (one.startedBy ? [[one.sessionId, one.startedBy] as const] : [])));
+  const above = (sessionId: string) => recorded.get(sessionId) ?? fromTree.get(sessionId);
+  return live.flatMap((session) => {
+    const by = above(session.sessionId);
+    if (session.sessionId === caller || by === undefined) return [];
+    const seen = new Set([session.sessionId]);
+    // The bound is the cycle guard for a record gone wrong; a real chain is a few sessions deep.
+    for (let up: string | undefined = by; up !== undefined && !seen.has(up); up = above(up)) {
+      if (up === caller) return [{ ...session, by }];
+      seen.add(up);
+    }
+    return [];
+  });
+}
+
+/**
+ * Whether `caller` may close every session it named, now: all of them, or none with why. A session that isn't under the
+ * caller is refused whatever its state; one that is busy is refused unless forced.
+ */
+export function checkAgentClose(
+  caller: string,
+  targets: readonly string[],
+  live: readonly LiveSession[],
+  store: StartedSessions,
+  force = false,
+): { ok: true; close: StartedSession[] } | { ok: false; error: string } {
+  const mine = new Map(startedUnder(caller, live, store).map((one) => [one.sessionId, one]));
+  const close: StartedSession[] = [];
+  const refused: string[] = [];
+  for (const sessionId of new Set(targets)) {
+    const session = live.find((one) => one.sessionId === sessionId);
+    const named = session ? JSON.stringify(session.label) : sessionId;
+    const owned = mine.get(sessionId);
+    if (sessionId === caller) refused.push("that is your own session: an agent closes the sessions it started, not itself");
+    else if (!session) refused.push(`${sessionId} is not a live session`);
+    else if (!owned) refused.push(`${named} wasn't started by you or by a session you started, so it isn't yours to close`);
+    else if (!force && session.status === "working") refused.push(`${named} is mid-turn; close it once it has finished, or pass --force to stop it now`);
+    else if (!force && session.status === "needs") refused.push(`${named} is waiting on the user for an answer; pass --force to close it anyway`);
+    else close.push(owned);
+  }
+  return refused.length ? { ok: false, error: `refused, and nothing was closed: ${refused.join("; ")}` } : { ok: true, close };
+}
+
+/** `conch agent started` and `conch agent close`, as the daemon gets them. `caller` is the session the CLI verified. */
+export type AgentSessionsRequest =
+  | { kind: "agent-sessions"; action: "list"; caller: string }
+  | { kind: "agent-sessions"; action: "close"; caller: string; sessions: string[]; force?: true; restart?: true };
+
+/** The most sessions one close names. */
+export const AGENT_CLOSE_MAX = 32;
+
+/** Not this request at all (null), what was wrong with it, or the request. */
+export function decodeAgentSessionsRequest(body: unknown): AgentSessionsRequest | { error: string } | null {
+  if (!object(body) || body.kind !== "agent-sessions") return null;
+  if (!sessionKey(body.caller)) return { error: "caller is the calling session's id" };
+  if (body.action === "list") return { kind: "agent-sessions", action: "list", caller: body.caller };
+  if (body.action !== "close") return { error: "action is list or close" };
+  if (!Array.isArray(body.sessions) || !body.sessions.length || body.sessions.length > AGENT_CLOSE_MAX || !body.sessions.every(sessionKey)) {
+    return { error: `sessions is a list of 1–${AGENT_CLOSE_MAX} session ids` };
+  }
+  if ((body.force !== undefined && body.force !== true) || (body.restart !== undefined && body.restart !== true)) {
+    return { error: "force and restart are true when present" };
+  }
+  return {
+    kind: "agent-sessions",
+    action: "close",
+    caller: body.caller,
+    sessions: [...new Set(body.sessions as string[])],
+    ...(body.force ? { force: true as const } : {}),
+    ...(body.restart ? { restart: true as const } : {}),
+  };
+}
+
+/** A close waits on each session's own exit (the daemon's `session-close` takes up to 55 s), one after another. */
+export const AGENT_SESSIONS_REPLY_MS = 120_000;
+
+/** An `agent-sessions` request and the daemon's one answer, over the socket. */
+export function requestAgentSessions(
+  socketPath: string,
+  request: AgentSessionsRequest,
+  timeoutMs = AGENT_SESSIONS_REPLY_MS,
+): Promise<{ ok: true; reply: Record<string, unknown> } | { ok: false; reason: "daemon-down" | "no-reply" | "older"; diagnostic?: string }> {
+  return new Promise((resolve) => {
+    const socket = connect({ path: socketPath, allowHalfOpen: true });
+    const reader = new ControlFrameReader();
+    let connected = false;
+    let settled = false;
+    const finish = (result: Awaited<ReturnType<typeof requestAgentSessions>>) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish({ ok: false, reason: connected ? "no-reply" : "daemon-down", diagnostic: "timed out" }), timeoutMs);
+    socket.on("connect", () => {
+      connected = true;
+      socket.write(encodeControlFrame(JSON.stringify(request)));
+    });
+    socket.on("data", (data) => {
+      if (settled) return;
+      try {
+        const line = reader.push(typeof data === "string" ? Buffer.from(data) : data);
+        if (line === undefined) return;
+        const reply = JSON.parse(line) as Record<string, unknown>;
+        // A daemon from before this reads the request as a malformed turn and says so (`session-error`).
+        finish(object(reply) && (reply.kind === "agent-sessions" || reply.kind === "agent-sessions-error")
+          ? { ok: true, reply }
+          : { ok: false, reason: "older", diagnostic: "the daemon's answer wasn't about started sessions" });
+      } catch (error) {
+        finish({ ok: false, reason: "no-reply", diagnostic: error instanceof Error ? error.message : String(error) });
+      }
+    });
+    socket.on("error", (error) => finish({ ok: false, reason: connected ? "no-reply" : "daemon-down", diagnostic: error.message }));
+    socket.on("close", () => finish({ ok: false, reason: connected ? "no-reply" : "daemon-down" }));
+  });
+}
