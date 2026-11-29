@@ -77,7 +77,7 @@ describe("conch_fork: the daemon's fork, answered once it is running", () => {
       notCarriedOver: ["--weird"],
     });
     expect(sent).toEqual([{
-      message: { kind: "session-fork", sessionId: SESSION.sessionId, label: "Marketing pass", wait: true },
+      message: { kind: "session-fork", sessionId: SESSION.sessionId, label: "Marketing pass", wait: true, startedBy: SESSION.sessionId },
       timeoutMs: CONCH_FORK_REPLY_MS,
     }]);
     // Long enough for the daemon's own wait, and under Codex's 60 s tool timeout.
