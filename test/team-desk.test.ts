@@ -76,6 +76,18 @@ async function startBuildReview(w: World, extra: Record<string, unknown> = {}) {
   return reply;
 }
 
+describe("a team's members are their lead's to close", () => {
+  test("a member starts under the member it reports to, and a lead under the agent that asked for the team", async () => {
+    const w = world();
+    w.callers.set(700, { sessionId: "s-chief", label: "Chief" });
+    const custom = structuredClone(STARTER_TEAM_TYPES[0]!);
+    custom.roles[2] = { ...custom.roles[2]!, atStart: true };
+    await w.desk.handle({ kind: "team-type-save", type: custom, previousId: "build-review" });
+    await startBuildReview(w, { callerPid: 700, fromAgent: true });
+    expect(w.starts.map((start) => start.startedBy)).toEqual(["s-chief", "s-1"]);
+  });
+});
+
 describe("team types: Settings › Teams' list, edits, copies and the starters", () => {
   test("a fresh conch lists its starter types, every agent's choices and the sign-ins, labels and ids only", async () => {
     const w = world();
@@ -423,7 +435,7 @@ describe("through the daemon's own start (#601)", () => {
       {
         kind: "session-start", backend: "codex", host: "background", cwd: "/work/app",
         options: { "reasoning-effort": "xhigh", sandbox: "workspace-write", "bypass-permissions": false },
-        label: "Builder · Add a dark mode to Settings", wait: true,
+        label: "Builder · Add a dark mode to Settings", wait: true, startedBy: "s-1",
       },
     ]);
   });

@@ -113,7 +113,10 @@ describe("conch agent close", () => {
     await agent(["start", "--folder", realpathSync(tmpdir())], {
       deps: { sendControlMessage: async (_socket, message) => { sent.push(message); return { ok: false, reason: "daemon-down" }; } },
     });
-    expect(sent).toMatchObject([{ kind: "session-start", wait: true, startedBy: "s-alpha" }]);
+    await agent(["fork", "Beta"], {
+      deps: { sendControlMessage: async (_socket, message) => { sent.push(message); return { ok: false, reason: "daemon-down" }; } },
+    });
+    expect(sent).toMatchObject([{ kind: "session-start", wait: true, startedBy: "s-alpha" }, { kind: "session-fork", sessionId: "s-beta", startedBy: "s-alpha" }]);
   });
 });
 

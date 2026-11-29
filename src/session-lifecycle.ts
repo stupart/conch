@@ -31,7 +31,7 @@ import type { SessionInfo } from "./sessions.ts";
 import { acceptBackgroundTrust, managedBackgroundSession, startBackgroundProcess, type BackgroundTrustOutcome } from "./background-sessions.ts";
 import { probeCommand } from "./probe.ts";
 import { sessionBrowserAssignments } from "./browser-open.ts";
-import { stillRunningReason, stopTasksMessage, stopTasksSignature, type StopTasksQuestion } from "./exit-screen.ts";
+import { stillRunningReason, stopTasksKeptMessage, stopTasksMessage, stopTasksSignature, type StopTasksQuestion } from "./exit-screen.ts";
 
 export type { SessionBackend };
 
@@ -173,6 +173,8 @@ export interface SessionLifecycleDependencies {
    * (`spawn`) reads nothing it didn't say is there.
    */
   readScreen?(at: { pane: string } | { tty: string }): Promise<string | null>;
+  /** An agent's close without --force: a session with background tasks is left running, its question answered "stay". */
+  keepTasks?: boolean;
   /** The person pressed Restart rather than Close: the words that ask them to press it again say which. */
   restart?: boolean;
 }
@@ -947,6 +949,16 @@ interface ExitKeysSent {
    * the Escape before any of them, when Terminal didn't say it went. */
   left: ExitKey;
   look(): Promise<string | null>;
+  /** More keys into the same place: the answer to a question the exit raised. */
+  press(keys: readonly ExitKey[]): Promise<boolean>;
+}
+
+/** A close that found background tasks and left them running, as its caller asked (`keepTasks`). */
+export class BackgroundTasksKept extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BackgroundTasksKept";
+  }
 }
 
 /**
@@ -1001,14 +1013,22 @@ export async function closeTerminalSession(
   const sent = await withUITransaction(() => sendExitKeys(pid, dependencies));
   const { exitBlocker, inputBoxText } = adapterFor(dependencies.backend);
   // Not once it has been answered: the question can stay drawn for a moment after Return, while the tasks stop.
+  // An agent's unforced close (`keepTasks`): the question its Ctrl-D raised is answered with Escape, its own "cancel",
+  // so the session stays as it was and nobody finds it sitting on a question later.
+  const asked = async (shown: StopTasksQuestion): Promise<Error> => {
+    if (!dependencies.keepTasks) return askToStopTasks(pid, shown, dependencies);
+    // Said as it went: a key Terminal didn't take (it was slow, or another window came forward) leaves the question up.
+    const answered = await withUITransaction(() => sent.press(["Escape"])).then((timedOut) => !timedOut, () => false);
+    return new BackgroundTasksKept(stopTasksKeptMessage(shown, answered ? "stayed" : "unanswered"));
+  };
   const watch = exitBlocker && sent.left !== "Enter" ? async () => {
     const shown = exitBlocker(await sent.look() ?? "");
-    if (shown?.kind === "stop-tasks") throw askToStopTasks(pid, shown, dependencies);
+    if (shown?.kind === "stop-tasks") throw await asked(shown);
   } : undefined;
   if (!(await waitForExit(pid, dependencies, watch))) {
     const screen = await sent.look();
     const shown = screen === null ? null : exitBlocker?.(screen) ?? null;
-    if (shown?.kind === "stop-tasks") throw askToStopTasks(pid, shown, dependencies);
+    if (shown?.kind === "stop-tasks") throw await asked(shown);
     // The tab stays open on purpose: whatever the process is still doing is on it, for you to look at.
     const key = EXIT_KEY_NAMES[sent.left];
     if (sent.pressTimedOut) throw new Error(`Terminal was slow to take ${key}, and the session is still running. Check its Terminal tab.`);
@@ -1038,7 +1058,8 @@ function terminalOsa(dependencies: SessionLifecycleDependencies): OsaRunner {
 interface ExitRoute {
   tty?: string;
   look(): Promise<string | null>;
-  press(keys: readonly ExitKey[]): Promise<boolean>;
+  /** `again`: a press after the exit wait, in a UI transaction of its own: the tab is raised afresh, with its own time. */
+  press(keys: readonly ExitKey[], again?: boolean): Promise<boolean>;
 }
 
 /**
@@ -1071,10 +1092,13 @@ async function sendExitKeys(
   const leave: ExitKey[] = Array.from({ length: adapter.exitKeystrokes }, () => "C-d");
   const blockerOf = adapter.exitBlocker;
   const sent = (pressTimedOut: boolean, left: ExitKeysSent["left"]): ExitKeysSent => ({
-    ...(route.tty ? { tty: route.tty, pressTimedOut } : {}), left, look: () => route.look(),
+    ...(route.tty ? { tty: route.tty, pressTimedOut } : {}), left, look: () => route.look(), press: (keys) => route.press(keys, true),
   });
   let shown = blockerOf ? blockerOf(await route.look() ?? "") : null;
   if (shown?.kind === "stop-tasks") {
+    // Already on its screen, put there by someone else's close (the person's, in the app): theirs to answer, so an
+    // agent's unforced close presses nothing.
+    if (dependencies.keepTasks) throw new BackgroundTasksKept(stopTasksKeptMessage(shown, "theirs"));
     if (stopTasksAsked.get(askedKey(pid, dependencies)) !== stopTasksSignature(shown)) throw askToStopTasks(pid, shown, dependencies);
     if (shown.exitHighlighted) return sent(await route.press(["Enter"]), "Enter");
   }
@@ -1125,7 +1149,9 @@ async function exitRoute(pid: number, verify: () => void, dependencies: SessionL
   return {
     tty,
     look: () => read({ tty }),
-    async press(keys) {
+    async press(keys, again = false) {
+      // The wait for the exit let the first raise's time run out, and other windows may have come forward since.
+      if (again) pressesEnd = undefined;
       if (pressesEnd === undefined) {
         const raised = await focusSessionWindow(tty, terminalOsa({ ...dependencies, automationTimeoutMs: timeoutMs }));
         // A timeout says so with an empty stderr; a sealed UI scope names itself there and is reported as it was.

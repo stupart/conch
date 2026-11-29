@@ -78,7 +78,7 @@ export function dropStarted(store: StartedSessions, sessionId: string): StartedS
 
 /** A start that says who started it: an agent's CLI on this Mac says so, never a phone (phone-bridge.ts). */
 export function claimsStarter(body: unknown): boolean {
-  return object(body) && body.kind === "session-start" && body.startedBy !== undefined;
+  return object(body) && (body.kind === "session-start" || body.kind === "session-fork") && body.startedBy !== undefined;
 }
 
 /** A live session as the rule reads it. `startedBy` is the process tree's answer, when it has one. */
