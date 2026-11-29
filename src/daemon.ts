@@ -3824,10 +3824,13 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
           if (by) saveStartedSessions(recordStarted(startedSessions, { sessionId: session.sessionId, by, at: Date.now() + 60_000 }), "the restart");
         } else {
           gone.add(session.sessionId);
-          saveStartedSessions(dropStarted(startedSessions, session.sessionId), "the close");
+          // Only dismissed, it is still open in Codex and still its starter's, should it come back.
+          if (!(done && done.dismissed)) saveStartedSessions(dropStarted(startedSessions, session.sessionId), "the close");
         }
       } catch (error) {
-        const said = (error as Error).message.split("\n")[0]!;
+        // A forced close asked a second time (the highlight was off Exit): in an agent's words, not the Close button's.
+        const said = asks(error) ? "Claude Code asked again before stopping its background tasks, so it is still running; run the close with --force once more"
+          : (error as Error).message.split("\n")[0]!;
         notClosed.push({ id: session.sessionId, label: session.label, error: said });
       }
     }
