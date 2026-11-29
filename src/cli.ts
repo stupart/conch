@@ -274,13 +274,15 @@ switch (command) {
     break;
   case "wake": {
     const { findSessionByName, findTranscript, listSessions, sessionLabel } = await import("./sessions.ts");
-    // Typed at a terminal by a person, so it opens the mic even in manual mode.
+    // Typed at a terminal by a person, so it opens the mic even in manual mode. Run from inside an agent's session
+    // (its Bash tool), it is the agent's wake, as `conch agent wake` is: held in manual mode, and never the chief's mic.
+    const { runsInsideAgent } = await import("./team-cli.ts");
     let event = {
       type: "wake" as const,
       sessionId: "",
       label: "",
       announce: "",
-      origin: "user" as const,
+      origin: runsInsideAgent(process.env) ? "agent" as const : "user" as const,
     };
     const query = rest.join(" ").trim();
     if (query) {
