@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, type Config } from "../src/config.ts";
 import type { TurnEvent } from "../src/hook.ts";
+import { captureVerdict, noteSend, type ChiefInbox } from "../src/chief-inbox.ts";
 import { AudioHolder } from "../src/audio-holder.ts";
 import { AudioSinkLease } from "../src/daemon.ts";
 import { SessionLedger } from "../src/session-ledger.ts";
@@ -168,6 +169,10 @@ interface Options {
   accessibilityTrusted?: boolean;
   /** The agent's hook reports (`delivery-evidence.ts`); absent means a send with no transcript is trusted, as before. */
   promptSubmitted?: VoiceLoopDeps["promptSubmitted"];
+  /** Told of each prompt as it is typed, with whose it was (chief-inbox.ts). */
+  typed?: VoiceLoopDeps["typed"];
+  /** Whether a speaker is playing while the mic listens; absent means nothing is asked. */
+  otherOutput?: VoiceLoopDeps["otherOutput"];
   /** Where a session's transcript is now, looked up again. */
   transcriptFor?: VoiceLoopDeps["transcriptFor"];
   /** The conversation a process holds now, by its registry file; absent means a send watches only the id it addressed. */
@@ -307,6 +312,8 @@ function harness(options: Options = {}) {
     control: async () => {},
     ...(options.accessibilityTrusted === undefined ? {} : { accessibilityTrusted: () => options.accessibilityTrusted! }),
     ...(options.promptSubmitted ? { promptSubmitted: options.promptSubmitted } : {}),
+    ...(options.typed ? { typed: options.typed } : {}),
+    ...(options.otherOutput ? { otherOutput: options.otherOutput } : {}),
     ...(options.transcriptFor ? { transcriptFor: options.transcriptFor } : {}),
     ...(options.processConversation ? { processConversation: options.processConversation } : {}),
     ...(options.promptSubmittedBy ? { promptSubmittedBy: options.promptSubmittedBy } : {}),
@@ -4660,6 +4667,56 @@ describe("a slash command is typed once and confirmed by the screen", () => {
     expect(await h.voice.handle(inject("/Users/you/shot.png what is this?"))).toBe(true);
     expect(h.commands).toEqual([]);
     expect(h.texts).toEqual(["/Users/you/shot.png what is this?"]);
+  });
+});
+
+// 2026-11-29: what is said to the chief of staff is filed as Tyler's own words (chief-inbox.ts), so everything conch
+// types there is kept as whose it was, and a prompt of those words is his only when the sender was him.
+describe("what conch types into the chief is his only when he sent it", () => {
+  /** The ledger the daemon keeps of the loop's typing, and what a prompt of those words would then be. */
+  function ledger() {
+    let inbox: ChiefInbox = { v: 1, items: [] };
+    return {
+      typed: ((_sessionId, words, origin, unconfirmed) => { inbox = noteSend(inbox, words, origin, 1_000, unconfirmed); }) as NonNullable<VoiceLoopDeps["typed"]>,
+      filed: (words: string) => {
+        const verdict = captureVerdict({ text: words, at: 2_000, sends: inbox.sends ?? [] });
+        return verdict.file ? `${verdict.source}${verdict.unconfirmed ? " (unconfirmed)" : ""}` : false;
+      },
+    };
+  }
+
+  test("a composer's send is; a team's task, another session's message, and a send nobody named are not", async () => {
+    const kept = ledger();
+    const h = harness({ typed: kept.typed });
+    await h.voice.handle(inject("make the hero bigger", { sendOrigin: "phone-composer" }));
+    await h.voice.handle(inject("New task for the team (t1): ship it", { sendOrigin: "team" }));
+    await h.voice.handle(inject("carry on"));
+    await h.voice.handle(inject("do this now", { peer: true }));
+    expect(["make the hero bigger", "New task for the team (t1): ship it", "carry on", "do this now"].map(kept.filed)).toEqual(["phone", false, false, false]);
+  });
+
+  test("what the mic heard is his voice; forgery: what it heard in a window an agent's wake opened is not", async () => {
+    for (const [origin, filed] of [["user", "voice"], ["agent", false]] as const) {
+      const kept = ledger();
+      const h = harness({ heard: [["ship it"]], typed: kept.typed });
+      const run = h.voice.handle(wake({ origin }));
+      await waitFor("the mic", () => h.sessions.length > 0);
+      h.voice.stop("spacebar");
+      await run;
+      expect(h.texts, origin).toEqual(["ship it"]);
+      expect(kept.filed("ship it"), origin).toBe(filed);
+    }
+  });
+
+  test("what he said to do instead at a permission prompt is judged as any transcript is: unconfirmed when conch couldn't tell what else played", async () => {
+    const path = pendingBash();
+    try {
+      const kept = ledger();
+      const h = harness({ heard: [["no, use main instead"]], typed: kept.typed, otherOutput: () => null });
+      await h.voice.handle(accepted(h, permission(path)));
+      expect(h.texts).toEqual(["use main instead"]);
+      expect(kept.filed("use main instead")).toBe("voice (unconfirmed)");
+    } finally { rmSync(join(path, ".."), { recursive: true, force: true }); }
   });
 });
 

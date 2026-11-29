@@ -361,6 +361,16 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
       return defined({ sessions: parsed.words, force: parsed.bools.has("force") || undefined, restart: parsed.bools.has("restart") || undefined });
     },
   },
+  inbox: {
+    flags: { all: "bool" },
+    build(parsed, _context, command) {
+      const [action, id, ...more] = parsed.words;
+      if (action === undefined) return defined({ all: parsed.bools.has("all") || undefined });
+      if (action !== "show" || !id || more.length) fail(command, "that is inbox [--all], or inbox show <id>");
+      if (parsed.bools.has("all")) fail(command, "--all goes with the list, not with show");
+      return { id };
+    },
+  },
   groups: {
     flags: { priority: "value" },
     build(parsed, _context, command) {
@@ -797,6 +807,31 @@ function renderStarted(value: Record<string, unknown>): string[] {
   return lines;
 }
 
+/** `inbox`: an item a line, or one in full with whether it is the caller's to act on; then what wasn't filed, and why. */
+function renderInbox(value: Record<string, unknown>, now: number): string[] {
+  const yes = (flag: unknown) => (flag === true ? "yes" : "no");
+  const owner = (item: Record<string, unknown>) => (typeof item.ownerLabel === "string" ? `  with "${item.ownerLabel}"` : "");
+  const source = (item: Record<string, unknown>) => `${String(item.source)}${item.unconfirmed === true ? " (unconfirmed)" : ""}`;
+  if (isRecord(value.item)) {
+    const item = value.item;
+    return [`${String(item.id)}  ${String(item.status)}  ${source(item)}${owner(item)}`, `routed to you: ${yes(item.routedToYou)}`, `yours to act on: ${yes(item.yoursToActOn)}`, "", String(item.text ?? "")];
+  }
+  const items = Array.isArray(value.items) ? value.items.filter(isRecord) : [];
+  const lines = items.map((item) => {
+    const text = String(item.text ?? "").replace(/\s+/g, " ").trim();
+    return `${String(item.id)}  ${String(item.status)}  ${source(item)}${owner(item)}  ${text.length > 80 ? `${text.slice(0, 80)}…` : text}`;
+  });
+  if (!items.length) lines.push("no items");
+  for (const one of Array.isArray(value.unfiled) ? value.unfiled.filter(isRecord) : []) {
+    const minutes = Math.max(0, Math.round((now - Number(one.at)) / 60_000));
+    lines.push(`not filed, ${minutes} min ago (${String(one.chars)} chars): ${String(one.why ?? "")}`);
+  }
+  for (const one of Array.isArray(value.unproven) ? value.unproven.filter(isRecord) : []) {
+    lines.push(`${String(one.count)} report${one.count === 1 ? "" : "s"} of a prompt came to nothing: ${String(one.why ?? "")}`);
+  }
+  return lines;
+}
+
 /** An answer as `conch agent` prints it: JSON with --json, else short lines, both in the CLI's words. */
 export function renderAgentAnswer(command: AgentCommandText, value: unknown, json: boolean, now = Date.now()): string {
   const worded = cliWorded(value);
@@ -813,5 +848,6 @@ export function renderAgentAnswer(command: AgentCommandText, value: unknown, jso
   if (isRecord(worded) && command.name === "browser read") return renderPage(worded).join("\n");
   if (isRecord(worded) && command.name === "groups" && Array.isArray(worded.groups)) return renderFocusGroups(worded).join("\n");
   if (isRecord(worded) && (command.name === "started" || command.name === "close") && Array.isArray(worded.sessions)) return renderStarted(worded).join("\n");
+  if (isRecord(worded) && command.name === "inbox" && (Array.isArray(worded.items) || isRecord(worded.item))) return renderInbox(worded, now).join("\n");
   return renderLines(worded).join("\n");
 }

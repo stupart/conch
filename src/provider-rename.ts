@@ -25,6 +25,11 @@ export type ProviderRenameInjector = (
   options: Pick<InjectTextOptions, "clipboardFallback">,
 ) => Promise<InjectTextResult>;
 
+/** The line `renameProviderSession` types, or null for an agent with no rename command: for whoever notes what conch types. */
+export function providerRenameCommand(target: Readonly<ProviderRenameTarget>, label: string): string | null {
+  return adapterFor(target.backend).renameCommand(label);
+}
+
 /** Claude Code owns a second copy of its label; Codex has no equivalent command. */
 export async function renameProviderSession(
   cfg: Config,

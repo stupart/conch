@@ -42,6 +42,9 @@ import { AgentUsageError, cliWorded, cliWording, parseAgentCommand, renderAgentA
 import { checkBugReport, requestBugReport, bugRecord, BUG_REPORT_KIND, BUG_REPORT_REPLY_MS, type BugReportRequest } from "./bug-report.ts";
 import { decodeFocusGroupsRequest, requestFocusGroups, type FocusGroupsRequest } from "./sidebar-groups.ts";
 import { decodeAgentSessionsRequest, requestAgentSessions, type AgentSessionsRequest } from "./agent-close.ts";
+import { decodeChiefInboxRequest, requestChiefInbox, type ChiefInboxRequest } from "./chief-inbox.ts";
+import { readChiefHint } from "./chief-session.ts";
+import { parseWindowKey } from "./window-key.ts";
 import { appendConchError } from "./app-errors.ts";
 import { publishForVerdict, REVIEW_VERDICT_TIMEOUT_MS, type PublishReply } from "./review-verdict.ts";
 import { NOTICE_BODY_MAX, NOTICE_TITLE_MAX, noticeLinkError, noticeText, requestNotice, type NoticeRequest } from "./notice-wire.ts";
@@ -1027,7 +1030,7 @@ export type McpToolHandlers = Record<McpToolName, McpToolHandler>;
  * tool for them to submit bugs if possible"), reached from a shell or `conch_run`, `whoami`, and `groups` (2026-11-23,
  * his focus groups: "in the future the agent can manage these groups and their priorities").
  */
-export const AGENT_ONLY_HANDLERS = ["conch_bug", "conch_whoami", "conch_focus_groups", "conch_started", "conch_close"] as const;
+export const AGENT_ONLY_HANDLERS = ["conch_bug", "conch_whoami", "conch_focus_groups", "conch_started", "conch_close", "conch_inbox"] as const;
 export type AgentHandlerName = McpToolName | (typeof AGENT_ONLY_HANDLERS)[number];
 export type AgentHandlers = Record<AgentHandlerName, McpToolHandler>;
 
@@ -1108,6 +1111,10 @@ export interface McpDependencies {
   focusGroups?(socketPath: string, request: FocusGroupsRequest, timeoutMs?: number): ReturnType<typeof requestFocusGroups>;
   /** `conch agent started` and `close`, sent to the daemon, which knows who started what (`requestAgentSessions`). */
   agentSessions?(socketPath: string, request: AgentSessionsRequest, timeoutMs?: number): ReturnType<typeof requestAgentSessions>;
+  /** Which session is the chief of staff, as its hook knows it (chief-session.ts `readChiefHint`); null when there is none. */
+  chiefSessionId?(): string | null;
+  /** `conch agent inbox`, sent to the daemon, which holds the chief of staff's inbox (`requestChiefInbox`). */
+  chiefInbox?(socketPath: string, request: ChiefInboxRequest, timeoutMs?: number): ReturnType<typeof requestChiefInbox>;
   /** A report written straight to the records, when the daemon isn't running to file it (`appendConchError`). */
   recordBugOffline?(record: ReturnType<typeof bugRecord>): void;
   /** Which agent this server serves, as its `initialize` said: the backend a bug report names. */
@@ -2013,6 +2020,28 @@ export function createMcpToolHandlers(
       return askAgentSessions(checked);
     },
 
+    // The chief of staff's inbox (chief-inbox.ts), read as the verified caller may read it. The request carries the
+    // caller and an id and nothing else: an item is made by the daemon from the user's own input, never from here.
+    async conch_inbox(argumentsValue, meta) {
+      const args = toolArguments(argumentsValue);
+      allowOnly(args, ["id", "all"]);
+      if (args.all !== undefined && typeof args.all !== "boolean") throw new ToolInputError("all must be true or false");
+      const id = optionalString(args, "id")?.trim();
+      const caller = await verifiedCaller("show you what the user said to the chief of staff", config, dependencies, meta);
+      const checked = decodeChiefInboxRequest({
+        kind: "chief-inbox", caller: caller.sessionId,
+        ...(id !== undefined ? { action: "show", id } : { action: "list", ...(args.all === true ? { all: true } : {}) }),
+      });
+      if (!checked || "error" in checked) throw new ToolInputError(checked?.error ?? "not an inbox request");
+      const sent = await (dependencies.chiefInbox ?? requestChiefInbox)(config.socketPath, checked);
+      if (!sent.ok && sent.reason === "daemon-down") throw new Error("failed: conch daemon is not running, and it holds the inbox");
+      if (!sent.ok && sent.reason === "older") throw new Error("failed: conch's daemon is older than this command; once conch is updated and restarted, try again");
+      if (!sent.ok) throw new Error(`failed: conch's daemon didn't answer${sent.diagnostic ? ` (${sent.diagnostic})` : ""}`);
+      const { kind, ...reply } = sent.reply;
+      if (kind === "chief-inbox-error") throw refusal(String(reply.error ?? "refused: the daemon refused it"));
+      return reply;
+    },
+
     async conch_history(argumentsValue, meta) {
       const parsed = parseHistoryPageRequest(argumentsValue);
       if (!parsed.ok) throw new ToolInputError(parsed.err);
@@ -2252,6 +2281,10 @@ export function createMcpToolHandlers(
       const session = query
         ? await resolveSession(query, config, dependencies)
         : await ownSession("conch_wake", config, dependencies, meta);
+      // What the chief of staff's mic hears is filed as the user's own words (chief-inbox.ts), so only the user opens it.
+      if (parseWindowKey(session.sessionId).sessionId === (dependencies.chiefSessionId ?? readChiefHint)()) {
+        throw refusal("refused: only the user opens the chief of staff's mic. What it hears is filed as their own words, so no agent starts it listening");
+      }
       const audio = await audioWhere(sessionsPath, dependencies);
       const sent = await sendTurn(config, dependencies, {
         type: "wake",

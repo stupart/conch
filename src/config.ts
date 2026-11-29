@@ -148,6 +148,8 @@ export interface Config {
   /** Put Default's sessions stopped at a usage limit back to work while rotation is on (settings `limit-auto-resume`,
    * limit-recovery.ts). Read live. */
   limitAutoResume: boolean;
+  /** The model the chief of staff starts on (settings `chief-model`, chief-session.ts). Read at its start. */
+  chiefModel: string;
   socketPath: string;
   claudeDir: string;
   /** TTS engine: owned stdin/stdout worker (default) | legacy HTTP server | say */
@@ -259,6 +261,7 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     agentBudgetMemory: settings["agent-budget-memory"].value as string,
     agentAutoBackground: settings["agent-auto-background"].value as boolean,
     limitAutoResume: settings["limit-auto-resume"].value as boolean,
+    chiefModel: settings["chief-model"].value as string,
     socketPath: env.CONCH_SOCKET ?? "/tmp/conch.sock",
     claudeDir: env.CLAUDE_CONFIG_DIR ?? join(HOME, ".claude"),
     ttsEngine: parseTtsEngine(env.CONCH_TTS),

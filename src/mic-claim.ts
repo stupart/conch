@@ -170,6 +170,47 @@ export function anyInputDeviceRunning(reads: InputDeviceReads): boolean | null {
   return known ? false : null;
 }
 
+/** A device's output streams: 'stm#', output scope — present means it can play. */
+const OUTPUT_STREAMS_ADDRESS = new Uint32Array([
+  fourCC("stm#"),
+  fourCC("outp"),
+  AUDIO_OBJECT_PROPERTY_ELEMENT_MAIN,
+]);
+
+/** What `anyOutputOnlyDeviceRunning` asks of CoreAudio. */
+export interface OutputDeviceReads extends InputDeviceReads {
+  hasOutput(device: number): boolean;
+}
+
+/**
+ * Is anything playing through speakers? A device with output streams and no input ones, running in some process.
+ * For the chief of staff's inbox (chief-inbox.ts `voiceUnconfirmed`): words the mic heard while a speaker was playing
+ * may be the speaker's.
+ *
+ * A device that is both mic and speakers (a headset) is left out: 'gone' is per device (the note above), so it reads
+ * as running whenever conch itself records from it, and what a headset plays doesn't reach its own mic. Unknown
+ * (null) when no speaker-only device could be read. The caller leaves out the moments conch itself was playing.
+ */
+export function anyOutputOnlyDeviceRunning(reads: OutputDeviceReads): boolean | null {
+  const devices = reads.devices();
+  if (!devices) return null;
+  let known = false;
+  for (const device of devices) {
+    if (!reads.hasOutput(device) || reads.hasInput(device)) continue;
+    const running = reads.running(device);
+    if (running === null) continue;
+    known = true;
+    if (running) return true;
+  }
+  return known ? false : null;
+}
+
+export function readOtherOutputRunning(): boolean | null {
+  const reader = coreAudioPropertyReader();
+  if (!reader) return null;
+  return anyOutputOnlyDeviceRunning({ ...coreAudioReads(reader), hasOutput: (device) => (readSize(reader, device, OUTPUT_STREAMS_ADDRESS) ?? 0) > 0 });
+}
+
 /** Enumerate on every read: devices come and go with a headset. */
 export function readMicInUse(): boolean | null {
   const reader = coreAudioPropertyReader();

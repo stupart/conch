@@ -24,6 +24,7 @@ import {
 } from "./approval.ts";
 import { adapterFor, adapterForTranscript, inputBoxHoldsWords, transcriptFormatFor } from "./agent-adapter.ts";
 import { claudeTranscriptSince, codexTurnStartedSince } from "./delivery-evidence.ts";
+import { voiceUnconfirmed, type SendOrigin } from "./chief-inbox.ts";
 import { injectProviderCommand as providerCommand, isProviderCommandLine } from "./provider-rename.ts";
 import { classifyReadingGap, parseNameAddress, wordOverlapRatio } from "./commands.ts";
 import { checkReviewLink, linkRefusalNote, markImagesRefusal, resolveReviewFocus, lastAssistantText, splitSentences, stripMarkdown, countCoveredSentences, userRespondedSince, transcriptMark, promptSince, type ReviewScene } from "./snippet.ts";
@@ -53,6 +54,7 @@ import { askClaude, type AskClaude } from "./model.ts";
 import { routeVoicePrompt } from "./voice-qa.ts";
 import {
   clearReadingProgress,
+  getLiveState,
   publishDictation,
   setMicLevel,
   setReadingProgress,
@@ -470,6 +472,22 @@ export interface VoiceLoopDeps {
    */
   promptSubmitted?(sessionId: string, since: number, words: string, pid?: number): boolean;
   /**
+   * Told of every prompt just before its words are typed into a session, with whose they are (chief-inbox.ts
+   * `SendOrigin`): what lets the daemon tell its own typing into the chief of staff from the user's keyboard.
+   */
+  typed?(sessionId: string, words: string, origin: SendOrigin, unconfirmed?: boolean): void;
+  /**
+   * A session whose prompts are kept as the user's exact words (the chief of staff's, chief-inbox.ts): what he said is
+   * typed as he said it, and "the first one" is not swapped for the label of an option an agent wrote.
+   */
+  verbatim?(sessionId: string): boolean;
+  /**
+   * Whether a speaker is playing now, or null when that can't be read (mic-claim.ts `readOtherOutputRunning`). Asked
+   * while the mic listens, never while conch itself speaks: what was heard over other sound is marked unconfirmed
+   * (chief-inbox.ts `voiceUnconfirmed`). Absent, nothing is asked and nothing is marked.
+   */
+  otherOutput?(): boolean | null;
+  /**
    * Every session whose hook reported these words at or after `since`, the latest first
    * (`PromptSubmissions.reportedBy`). Optional, with `liveSessionIds`: without both, only the session
    * addressed and its own process confirm a send.
@@ -637,6 +655,29 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
   };
   let stopKey = false; // spacebar pressed while reciting — the guaranteed interrupt
   let micOpen = false; // true while a dictation/permission listen is in flight — spacebar closes it
+  // Whether a speaker played while the mic was open for this event, asked from the moment it opens. A speaker heard
+  // while conch's own cue was still in it counts like any other: the cue may have hidden another sound, and conch
+  // can't say it didn't. Not knowing is only when the speaker couldn't be read at all.
+  const heard = { other: false, quiet: false, unread: false };
+  const otherHeard = (): boolean | null => (heard.other ? true : heard.unread || !heard.quiet ? null : false);
+  if (deps.otherOutput) {
+    const timer = setInterval(() => {
+      if (!micOpen) return;
+      let playing: boolean | null = null;
+      try { playing = deps.otherOutput!(); } catch {}
+      if (playing === true) heard.other = true;
+      else if (playing === false) heard.quiet = true;
+      else heard.unread = true;
+    }, 200);
+    (timer as { unref?: () => void }).unref?.();
+  }
+  /** Whose a mic transcript is, and whether it is left unconfirmed: an agent's wake is not the user speaking to it. */
+  const heardBy = (event: TurnEvent): { origin: SendOrigin; unconfirmed?: true } => {
+    if (event.origin === "agent") return { origin: "agent-wake" };
+    const unconfirmed = deps.otherOutput !== undefined
+      && voiceUnconfirmed({ openedBy: event.type === "wake" && event.origin === "user" ? "user" : "auto", otherOutput: otherHeard() });
+    return { origin: "mic", ...(unconfirmed ? { unconfirmed: true as const } : {}) };
+  };
   let micRequestedAt: number | null = null; // set when a wake is accepted, cleared when the mic opens
   let activeDictation: {
     session: RuntimeDictationSession;
@@ -1563,6 +1604,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     if (dead) return refuse(dead.reason, dead.detail);
 
     let delivery: Awaited<ReturnType<typeof injectProviderCommand>>;
+    deps.typed?.(event.sessionId, line, event.sendOrigin ?? "unknown");
     try { delivery = await injectProviderCommand(cfg, { pid: event.pid }, line); }
     catch (error) { receipt.emit("unknown", "delivery-outcome-unknown"); throw error; }
     if (delivery.kind !== "delivered") {
@@ -1716,6 +1758,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     }
     stopKey = false; // a stale press from a past exchange must not skip this one
     micOpen = false; // no listen in flight yet for this event
+    heard.other = heard.quiet = heard.unread = false;
     // Pause, resume and an explicit speak stay in the daemon: they need its
     // resume transitions, the modal check and the pause origins.
     if (event.type === "pause" || event.type === "resume" || event.type === "speak") return control(event);
@@ -2263,8 +2306,14 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       allowNameAddressing?: boolean;
       /** Filled with the cause when delivery fails, for whoever is waiting on the send. */
       failure?: inject.SendFailure;
+      /** Whose words these are, when the event doesn't say: the mic's, for a transcript. */
+      origin?: SendOrigin;
+      /** Heard by the mic over other sound (`heardBy`). */
+      unconfirmed?: true;
     } = {},
   ): Promise<boolean | "staged"> {
+    // Held here, since what follows may hand on another event: a parked session's, or the one a name addressed.
+    const origin: SendOrigin = options.origin ?? event.sendOrigin ?? "unknown";
     // What was said or typed, before choice matching rewrites it: the draft a refusal hands back.
     const written = text;
     // A reply spoken to a parked agent after a wake: brought back first, like a typed one (`handle`), which has
@@ -2275,6 +2324,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       return false;
     }
     event = reached.event;
+    // What choice matching made of his words, for a session whose prompts are kept as he said them (`deps.verbatim`).
+    let matched: { said: string; label: string } | undefined;
     if (event.transcriptPath && !deps.window(event.sessionId)?.messageRoute) {
       try {
         const conversation = await readConversationTail(
@@ -2284,7 +2335,10 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
           { window: deps.window(event.sessionId) },
         );
         const reply = choiceReplyForConversation(text, conversation);
-        if (reply !== text) log(`matched spoken choice -> ${spokenPreview(reply)}`);
+        if (reply !== text) {
+          log(`matched spoken choice -> ${spokenPreview(reply)}`);
+          matched = { said: text, label: reply };
+        }
         text = reply;
       } catch {}
     }
@@ -2302,8 +2356,10 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       speak: (answer) => speak(cfg, answer, event.label),
       inject: async (prompt) => (deps.window(event.sessionId)?.messageRoute ? undefined : await answerWithWords(event, prompt, beforeInject, options.failure, written))
         ?? deliverToSession(
-          event,
-          prompt,
+          { ...event, sendOrigin: origin, ...(options.unconfirmed ? { heardOverSound: true as const } : {}) },
+          // The label is for the picker's keys (`answerWithWords`). Typed as a prompt, it would be an option an agent
+          // wrote, kept as his words: "the first one" goes in as he said it.
+          matched && prompt === matched.label && deps.verbatim?.(event.sessionId) ? matched.said : prompt,
           diagnosticIds,
           beforeInject,
           options.failure,
@@ -2428,6 +2484,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     // Another session's message (`deliverPeerMessage`): what it would have done with Tyler's words when they don't
     // land (his draft, a spoken line, his clipboard, a failure filed as his send's) is not done.
     const quiet = event.peer === true;
+    // Whose the words are, said as they are typed (`deps.typed`). One nobody named is nobody's.
+    const typing = (): void => deps.typed?.(event.sessionId, text, quiet ? "peer" : event.sendOrigin ?? "unknown", event.heardOverSound === true);
     const draft = (words: string, sessionId: string): void => {
       if (!quiet) publishDictation(words, sessionId);
     };
@@ -2674,6 +2732,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
         // Tests supplying a fake terminal must never reach the real desktop.
         const send = deps.hostedSend ?? (deps.terminal ? undefined : sendCodexAppMessage);
         if (!send) return failedDelivery("hosted-app-unavailable");
+        typing();
         const delivered = await send({
           codexHome: target.codexHome, threadId: target.agentSessionId ?? target.sessionId,
           text, cwd: target.cwd, messageId: event.opId, beforeSend: beforeInject,
@@ -2701,6 +2760,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       }
       const injectStartedAt = Date.now();
       let result: inject.InjectTextResult;
+      typing();
       try {
         // Another session's message never falls back to Tyler's clipboard, and raises a window only when he isn't using the Mac.
         result = quiet
@@ -3050,7 +3110,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
           log(`dictated → composer (${text.length} chars)`);
           return "handled";
         }
-        await deliver(event, text, diagnosticIds ?? diagnosticId, beforeInject);
+        await deliver(event, text, diagnosticIds ?? diagnosticId, beforeInject, heardBy(event));
         return "handled";
       default:
         emitRecorderTraces(traceIds, { intent, bufferCountAfterReduction: 0 });
@@ -3623,6 +3683,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
                 if (manualReplyGuard && !(await manualReplyGuard.closeBeforeSubmit())) return false;
                 return !interruptedByPause();
               },
+              heardBy(event),
             );
             if (!delivered) return interruptedByPause() ? "done" : "manual-reply";
             if (delivered === true) await micCue(cfg, "sent");
@@ -4339,6 +4400,9 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       const receipt = createRecordOperation(deps.observeRecords, recordScope(event.sessionId, event.transcriptPath), "delivery", answer.text.length);
       receipt.emit("accepted", "alternative-prompt-accepted");
       let delivery: inject.InjectTextResult;
+      // What he said to do instead, heard by the mic: his as any transcript is (`heardBy`), or not.
+      const said = heardBy(event);
+      deps.typed?.(event.sessionId, answer.text, said.origin, said.unconfirmed === true);
       try { delivery = await injectText(cfg, event.pid, answer.text, mayTypeAlternative); }
       catch (error) { receipt.emit("unknown", "delivery-outcome-unknown"); throw error; }
       const { via, interrupted } = delivery;

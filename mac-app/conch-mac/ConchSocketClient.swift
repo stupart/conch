@@ -50,6 +50,10 @@ struct ConchDaemonEvent: Encodable, Sendable {
     /// The question row `answers` were chosen for; the daemon refuses them if another is up.
     let questionId: String?
     let approve: ConchApproval?
+    /// These are words the person typed or dictated in a session's composer, and nothing else. The daemon files what
+    /// is said to the chief of staff as the user's own only from a send that says so (chief-inbox.ts): a prompt the app
+    /// words itself (a deliverable's "start the server", an annotation, a skill's Try) never does.
+    let composer: Bool?
 
     init(
         type: Kind,
@@ -62,7 +66,8 @@ struct ConchDaemonEvent: Encodable, Sendable {
         opId: String? = nil,
         answers: [ConchQuestionAnswer]? = nil,
         questionId: String? = nil,
-        approve: ConchApproval? = nil
+        approve: ConchApproval? = nil,
+        composer: Bool? = nil
     ) {
         self.type = type
         self.sessionId = sessionId
@@ -76,6 +81,7 @@ struct ConchDaemonEvent: Encodable, Sendable {
         self.answers = answers
         self.questionId = questionId
         self.approve = approve
+        self.composer = composer
     }
 
     /// Type into a session. The daemon puts `announce` into the session's
@@ -90,9 +96,10 @@ struct ConchDaemonEvent: Encodable, Sendable {
         text: String,
         answers: [ConchQuestionAnswer]? = nil,
         questionId: String? = nil,
-        approve: ConchApproval? = nil
+        approve: ConchApproval? = nil,
+        composer: Bool = false
     ) -> Self {
-        Self(type: .inject, sessionId: sessionId, label: label, announce: text, awaitDelivery: true, answers: answers, questionId: questionId, approve: approve)
+        Self(type: .inject, sessionId: sessionId, label: label, announce: text, awaitDelivery: true, answers: answers, questionId: questionId, approve: approve, composer: composer ? true : nil)
     }
 
     /// Stop a session mid-turn. The daemon presses Escape in its pane, which

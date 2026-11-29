@@ -27,6 +27,7 @@ import {
   type SessionBackend,
 } from "./agent-adapter.ts";
 import { ensureHelpSession, helpSessionDir } from "./help-session.ts";
+import { chiefSessionDir, ensureChiefSession } from "./chief-session.ts";
 import type { SessionInfo } from "./sessions.ts";
 import { acceptBackgroundTrust, managedBackgroundSession, startBackgroundProcess, type BackgroundTrustOutcome } from "./background-sessions.ts";
 import { probeCommand } from "./probe.ts";
@@ -677,6 +678,7 @@ export async function startBackgroundSession(request: StartSessionRequest): Prom
   if (!Bun.which(adapterFor(request.backend).executable)) throw new Error(`${request.backend} is not installed or is not on PATH`);
   const cwd = sessionFolder(request);
   if (cwd === helpSessionDir()) ensureHelpSession();
+  if (cwd === chiefSessionDir()) ensureChiefSession();
   try { if (!statSync(cwd).isDirectory()) throw new Error(); }
   catch { throw new Error(`session directory does not exist: ${cwd}`); }
   const { name, pane } = await startBackgroundProcess(command, cwd);
@@ -820,6 +822,7 @@ async function runInTerminal(
   // The help session's folder is conch's to create, and this is the one door
   // every launch goes through (CLI, the app's sheet via the daemon, the TUI).
   if (cwd === helpSessionDir()) ensureHelpSession();
+  if (cwd === chiefSessionDir()) ensureChiefSession();
   const isDirectory = dependencies.isDirectory ?? ((path: string) => statSync(path).isDirectory());
   try {
     if (!isDirectory(cwd)) throw new Error();

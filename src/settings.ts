@@ -32,6 +32,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { conchHome } from "./home.ts";
 import { helpSessionDir } from "./help-session.ts";
+import { chiefSessionDir } from "./chief-session.ts";
 import type { Config } from "./config.ts";
 import {
   isAgentCapabilitiesRead,
@@ -93,6 +94,7 @@ export const SETTING_KEYS = [
   "agent-budget-memory",
   "agent-auto-background",
   "limit-auto-resume",
+  "chief-model",
 ] as const;
 
 export type SettingKey = typeof SETTING_KEYS[number];
@@ -139,7 +141,8 @@ export type SettingField =
   | "agentBudgetCpu"
   | "agentBudgetMemory"
   | "agentAutoBackground"
-  | "limitAutoResume";
+  | "limitAutoResume"
+  | "chiefModel";
 export type HandoffOrder = "newest" | "oldest" | "urgency";
 export type PhoneLanMode = "auto" | "on" | "off";
 export type SettingValue = number | boolean | string;
@@ -228,6 +231,13 @@ function parseVocabulary(raw: unknown): ParseResult<string> {
   if (typeof raw !== "string") return { ok: false, err: "expected comma-separated words" };
   const value = raw.split(/[,\n]/).map((term) => term.replace(/\s+/g, " ").trim()).filter(Boolean).join(", ");
   if (value.length > 500) return { ok: false, err: "expected at most 500 characters of comma-separated words" };
+  return { ok: true, value };
+}
+
+/** A model as an agent's `--model` takes it: an alias or a full name, never a flag or a path. */
+function parseModelName(raw: unknown): ParseResult<string> {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$/.test(value)) return { ok: false, err: "expected a model alias or name, like sonnet or opus" };
   return { ok: true, value };
 }
 
@@ -820,6 +830,18 @@ export const SETTING_DESCRIPTORS = [
     apply: "live",
     help: "while claude-rotation is on: when Default's sessions stop at a usage limit, switch to an account with room, choose \"Stop and wait\" on the limit menu and tell each session to carry on",
   },
+  {
+    // The chief of staff's model (chief-session.ts). It reads and routes, all day, so it starts on the cheaper one.
+    key: "chief-model",
+    field: "chiefModel",
+    env: "CONCH_CHIEF_MODEL",
+    kind: "string",
+    default: "sonnet",
+    parse: parseModelName,
+    bounds: null,
+    apply: "live",
+    help: "the model conch's chief of staff starts on (conch chief); a running one keeps its own",
+  },
 ] as const satisfies readonly SettingDescriptor[];
 
 export const SETTING_REGISTRY: ReadonlyMap<string, SettingDescriptor> = new Map(
@@ -1173,6 +1195,8 @@ export type RuntimeControlMessage =
     label?: string;
     /** The session whose `conch agent start` this is, when conch could tell: what it may later close (agent-close.ts). */
     startedBy?: string;
+    /** conch's chief of staff (chief-session.ts): the daemon waits to see it running, and keeps its id as the chief's. */
+    chief?: true;
   }
   /** `restart`: close it, then resume the same conversation with the same start flags. */
   | { kind: "session-close"; sessionId: string; restart?: true }
@@ -1779,6 +1803,17 @@ export function validateRuntimeControlMessage(value: unknown): ParseResult<Runti
       }
       cwd = helpSessionDir();
     }
+    // The chief of staff, asked for by name, as help is. Nothing about it is the request's to choose: its folder is
+    // conch's, its model the `chief-model` setting, and it starts with no first message, since what is typed into the
+    // chief is filed as the user's own words (chief-inbox.ts).
+    if (value.chief !== undefined) {
+      if (value.chief !== true) return { ok: false, err: "chief must be true when present" };
+      if (value.backend !== "claude" || resumeSessionId || teleportSessionId || cwd !== undefined || value.help !== undefined
+        || value.options !== undefined || value.prompt !== undefined || value.startedBy !== undefined || value.claudeSourceAccountId !== undefined) {
+        return { ok: false, err: "The chief of staff is a new Claude session in conch's own folder, with nothing else chosen for it" };
+      }
+      cwd = chiefSessionDir();
+    }
     const handoffError = claudeHandoffError({ backend: value.backend, resumeSessionId, teleportSessionId, cwd,
       claudeAccountId: value.claudeAccountId as string | undefined, claudeSourceAccountId: value.claudeSourceAccountId as string | undefined });
     if (handoffError) return { ok: false, err: handoffError };
@@ -1831,6 +1866,7 @@ export function validateRuntimeControlMessage(value: unknown): ParseResult<Runti
         ...(value.wait === true ? { wait: true as const } : {}),
         ...(label ? { label } : {}),
         ...(startedBy ? { startedBy } : {}),
+        ...(value.chief === true ? { chief: true as const } : {}),
       },
     };
   }

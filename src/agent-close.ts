@@ -207,18 +207,20 @@ export function decodeAgentSessionsRequest(body: unknown): AgentSessionsRequest 
 export const agentSessionsReplyMs = (request: AgentSessionsRequest): number =>
   request.action === "list" ? 10_000 : 15_000 + 115_000 * request.sessions.length;
 
-/** An `agent-sessions` request and the daemon's one answer, over the socket. */
-export function requestAgentSessions(
+/** One request and the daemon's one answer, over the socket: `answers` says whether a reply is this request's, and `older` what one that isn't means. */
+export function requestOfDaemon(
   socketPath: string,
-  request: AgentSessionsRequest,
-  timeoutMs = agentSessionsReplyMs(request),
+  request: Record<string, unknown>,
+  answers: (reply: Record<string, unknown>) => boolean,
+  older: string,
+  timeoutMs: number,
 ): Promise<{ ok: true; reply: Record<string, unknown> } | { ok: false; reason: "daemon-down" | "no-reply" | "older"; diagnostic?: string }> {
   return new Promise((resolve) => {
     const socket = connect({ path: socketPath, allowHalfOpen: true });
     const reader = new ControlFrameReader();
     let connected = false;
     let settled = false;
-    const finish = (result: Awaited<ReturnType<typeof requestAgentSessions>>) => {
+    const finish = (result: Awaited<ReturnType<typeof requestOfDaemon>>) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -237,9 +239,7 @@ export function requestAgentSessions(
         if (line === undefined) return;
         const reply = JSON.parse(line) as Record<string, unknown>;
         // A daemon from before this reads the request as a malformed turn and says so (`session-error`).
-        finish(object(reply) && (reply.kind === "agent-sessions" || reply.kind === "agent-sessions-error")
-          ? { ok: true, reply }
-          : { ok: false, reason: "older", diagnostic: "the daemon's answer wasn't about started sessions" });
+        finish(object(reply) && answers(reply) ? { ok: true, reply } : { ok: false, reason: "older", diagnostic: older });
       } catch (error) {
         finish({ ok: false, reason: "no-reply", diagnostic: error instanceof Error ? error.message : String(error) });
       }
@@ -247,4 +247,14 @@ export function requestAgentSessions(
     socket.on("error", (error) => finish({ ok: false, reason: connected ? "no-reply" : "daemon-down", diagnostic: error.message }));
     socket.on("close", () => finish({ ok: false, reason: connected ? "no-reply" : "daemon-down" }));
   });
+}
+
+/** An `agent-sessions` request and the daemon's one answer, over the socket. */
+export function requestAgentSessions(
+  socketPath: string,
+  request: AgentSessionsRequest,
+  timeoutMs = agentSessionsReplyMs(request),
+): ReturnType<typeof requestOfDaemon> {
+  return requestOfDaemon(socketPath, request, (reply) => reply.kind === "agent-sessions" || reply.kind === "agent-sessions-error",
+    "the daemon's answer wasn't about started sessions", timeoutMs);
 }

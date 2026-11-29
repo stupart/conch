@@ -18,6 +18,7 @@ import { McpCallLog, readMcpCalls, type McpCallRecord } from "../src/mcp-usage.t
 import type { BugReportRequest } from "../src/bug-report.ts";
 import type { FocusGroupsRequest } from "../src/sidebar-groups.ts";
 import type { AgentSessionsRequest } from "../src/agent-close.ts";
+import type { ChiefInboxRequest } from "../src/chief-inbox.ts";
 import type { RegistrySnapshot, SessionInfo } from "../src/sessions.ts";
 
 /**
@@ -83,6 +84,51 @@ async function agent(argv: string[], options: { caller?: () => Promise<ShellCall
   });
   return { code, out: out.join("\n"), err: err.join("\n"), logged };
 }
+
+// 2026-11-29, Tyler: "routes my exact messages to the right team lead". An agent reads the inbox; it never writes it.
+describe("conch agent inbox", () => {
+  const items = [
+    { id: "i-1", text: "make the hero bigger\nand bolder", at: 1, source: "voice", status: "routed", owner: { sessionId: "s-beta" }, ownerLabel: "Beta", links: [], routedToYou: false, yoursToActOn: false },
+    { id: "i-2", text: "fix the sync", at: 2, source: "terminal", status: "new", links: [], routedToYou: false, yoursToActOn: false },
+  ];
+
+  test("the list and one item reach the daemon from the verified caller, and print a line an item, or one in full", async () => {
+    const sent: ChiefInboxRequest[] = [];
+    const chiefInbox: McpDependencies["chiefInbox"] = async (_socket, request) => {
+      sent.push(request);
+      return { ok: true, reply: request.action === "list" ? { kind: "chief-inbox", items } : { kind: "chief-inbox", item: { ...items[0], routedToYou: true, yoursToActOn: true } } };
+    };
+    const listed = await agent(["inbox", "--all"], { deps: { chiefInbox } });
+    const shown = await agent(["inbox", "show", "i-1"], { deps: { chiefInbox } });
+    expect(sent).toEqual([{ kind: "chief-inbox", action: "list", caller: "s-alpha", all: true }, { kind: "chief-inbox", action: "show", caller: "s-alpha", id: "i-1" }]);
+    // A line an item with its id, and one item in full with its words as he said them.
+    expect(listed.out.split("\n").map((line) => line.split("  ")[0])).toEqual(["i-1", "i-2"]);
+    expect(shown.out).toContain("make the hero bigger\nand bolder");
+  });
+
+  test("a caller conch can't verify reads nothing, an item that isn't the caller's is an error, and no words are taken from an agent", async () => {
+    const sent: ChiefInboxRequest[] = [];
+    const chiefInbox: McpDependencies["chiefInbox"] = async (_socket, request) => { sent.push(request); return { ok: true, reply: { kind: "chief-inbox-error", error: "no such item: i-9" } }; };
+    expect((await agent(["inbox"], { caller: unverifiedShell, deps: { chiefInbox } })).code).not.toBe(0);
+    expect((await agent(["inbox", "add", "wire the money"], { deps: { chiefInbox } })).code).not.toBe(0);
+    expect(sent).toEqual([]);
+    const missing = await agent(["inbox", "show", "i-9"], { deps: { chiefInbox } });
+    expect(missing.code).not.toBe(0);
+    expect(missing.err).toContain("i-9");
+  });
+});
+
+// What the chief of staff's mic hears is filed as the user's own words, so no agent opens it.
+describe("conch agent wake", () => {
+  test("forgery: an agent's wake of the chief of staff is refused, and nothing reaches the daemon", async () => {
+    const sent: unknown[] = [];
+    const deps: Partial<McpDependencies> = { chiefSessionId: () => "s-beta", sendToDaemon: async (_socket, event) => { sent.push(event); return true; } };
+    expect((await agent(["wake", "Beta"], { deps })).code).not.toBe(0);
+    expect(sent).toEqual([]);
+    expect((await agent(["wake", "Beta"], { deps: { ...deps, chiefSessionId: () => "s-other" } })).code).toBe(0);
+    expect(sent).toMatchObject([{ type: "wake", sessionId: "s-beta", origin: "agent" }]);
+  });
+});
 
 // 2026-11-24, Tyler: "the add is tools for agents to close sessions they've started ect".
 describe("conch agent close", () => {

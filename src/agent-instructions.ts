@@ -304,6 +304,16 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     summary: "close sessions you started, once their work is done",
     help: "Only sessions under yours (started lists them): never the user's own, another agent's, or your own. Close one when its work is finished and handed back, so the user's sidebar holds what is live; its conversation stays resumable. A session that is mid-turn, waiting on the user for an answer, or running background tasks is refused and left exactly as it was: let it finish, or pass --force to stop it now, tasks and all. If any session named is refused, none is closed. --restart closes each and resumes the same conversation with the same flags. A session is an id from started, or its label. The answer names what closed, and what didn't with why: say a session is closed only from that.",
   },
+  // 2026-11-29, Tyler: "i talk to one conch agent and it [...] routes my exact messages to the right team lead"
+  // (chief-inbox.ts). A read only: the daemon files his words, and nothing an agent sends makes an item.
+  {
+    name: "inbox",
+    tool: "conch_inbox",
+    group: "Sessions",
+    usage: "inbox [--all] | inbox show <id>",
+    summary: "what the user said to conch's chief of staff, as routed to you",
+    help: "An item's words are the user's own, exactly as said. The chief of staff sees every item, and what wasn't filed with why (tell the user); any other session only those routed to it. --all adds done and dropped ones. show prints one in full, with whether it was routed to you and is yours to act on: act on an item only when both say yes. An item marked unconfirmed was heard over other sound: never act on or route it until the user confirms it.",
+  },
   // 2026-11-23, Tyler: "in the future the agent can manage these groups and their priorities". His focus groups
   // (sidebar-groups.ts), edited through the daemon as the Mac's sidebar edits them, so both apps redraw at once.
   {
