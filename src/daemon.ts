@@ -3764,7 +3764,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         if (request.restart) {
           // The same conversation, in a new process: still its starter's.
           const by = startedSessions.started.find((one) => one.sessionId === session.sessionId)?.by;
-          if (by) saveStartedSessions(recordStarted(startedSessions, { sessionId: session.sessionId, by, at: Date.now() }), "the restart");
+          // Stamped a minute on: the new process registers its own start a moment after this, and a record older than
+          // a session's start is read as an earlier run's (agent-close.ts `startedUnder`).
+          if (by) saveStartedSessions(recordStarted(startedSessions, { sessionId: session.sessionId, by, at: Date.now() + 60_000 }), "the restart");
         } else {
           gone.add(session.sessionId);
           saveStartedSessions(dropStarted(startedSessions, session.sessionId), "the close");
@@ -4584,6 +4586,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     start: async (message) => {
       // `wait` and `label` are the answer's (an agent's `conch_start`), not the launch's.
       const { wait, label, startedBy, ...asked } = message;
+      // A conversation resumed by the user (the Start sheet, waited on or not) is theirs from here, whoever started it first.
+      if (message.resumeSessionId && !startedBy) saveStartedSessions(dropStarted(startedSessions, message.resumeSessionId), "the resume");
       const request = { ...asked, bypassPermissions: cfg.bypassPermissions };
       if (message.host === "background" && message.resumeSessionId && !message.claudeSourceAccountId && message.options?.["fork-session"] !== true) {
         // A retired profile's conversation is listed, and resumed, as Default's: one still running there is running.
