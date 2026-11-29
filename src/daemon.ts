@@ -241,6 +241,7 @@ import {
   readCodexTurnSnapshots,
   type CodexTurnMemory,
 } from "./codex-threads.ts";
+import { appServerHost, closeHostedCodexThread } from "./codex-thread-close.ts";
 import { watchChangingPaths, watchSessionSources } from "./session-watch.ts";
 import { settleKeptFiles } from "./kept-file.ts";
 import { readState, writeState } from "./daemon-state.ts";
@@ -3626,9 +3627,39 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     log(`terminal prompt → "${labelForSessionId(session.sessionId)}"`);
     return true;
   };
-  const closeLiveSession = async (sessionId: string, restart = false, keepTasks = false): Promise<void | { notCarriedOver: string[] }> => {
+  /** Stop listing and announcing a session that keeps running: the panel's dismiss, and a close of a thread conch can't end. */
+  const dismissSession = (target: Readonly<{ sessionId: string; label: string }>): void => {
+    dismissedSessionIds.add(target.sessionId);
+    saveDismissed(dismissedSessionIds);
+    if (ledger.lastTurn?.sessionId === target.sessionId) ledger.lastTurn = null;
+    panelOrder = panelOrder.filter((sessionId) => sessionId !== target.sessionId);
+    panelLabels.delete(target.sessionId);
+    pause.interrupt({
+      sessionId: target.sessionId,
+      hold: dismissedHeldTurns,
+      preserveHeld: true,
+    });
+    eventQueue.removePending((event) => event.type === "speak" && event.sessionId === target.sessionId);
+    cancelQueuedWakes(target.sessionId);
+    theaterNavigation.release();
+    log(`dismissed "${target.label}" — announcements stopped; session keeps running`);
+    void renderSessionPanel();
+  };
+  const closeLiveSession = async (sessionId: string, restart = false, keepTasks = false): Promise<void | { notCarriedOver: string[]; note?: string }> => {
     const session = await refreshSessionForClose(sessionId, panelSessions.get(sessionId), async () =>
       (await registrySnapshot(cfg.claudeDir))?.infos ?? null);
+    // A thread a Codex app-server hosts has no process of its own to end: the server is asked to unload it, and where
+    // conch can't ask, the row is dismissed and the answer says Codex still holds it (codex-thread-close.ts).
+    if (!session.pid && !session.jobId && session.backend === "codex" && appServerHost(session.noTerminal)) {
+      if (restart) throw new Error("a conversation a Codex app-server hosts can't be restarted from conch; close it, then resume it from Start");
+      const closed = await closeHostedCodexThread(sessionId, {
+        codexHomes: readCodexAccounts().map((account) => account.configDir),
+        dismiss: () => dismissSession({ sessionId, label: labelForSessionId(sessionId) }),
+      });
+      log(`closed "${labelForSessionId(sessionId)}" (${closed.via === "server" ? "unloaded by Codex's app-server" : "dismissed"})${closed.note ? `: ${closed.note}` : ""}`);
+      void renderSessionPanel();
+      return closed.note ? { notCarriedOver: [], note: closed.note } : undefined;
+    }
     if (!session.pid && !session.jobId) {
       if (isMissingCodexPid(session)) {
         reportedMissingCodexPid.add(session.sessionId);
@@ -3748,7 +3779,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     // Whose each session is, and whether it is busy, is read here and now: the request names sessions, and proves nothing.
     const checked = checkAgentClose(request.caller, request.sessions, liveForAgents(), startedSessions, request.force === true);
     if (!checked.ok) return { kind: "agent-sessions-error", error: checked.error };
-    const closed: Array<{ id: string; label: string; forced?: string; notCarriedOver?: string[] }> = [];
+    const closed: Array<{ id: string; label: string; forced?: string; notCarriedOver?: string[]; note?: string }> = [];
     const notClosed: Array<{ id: string; label: string; error: string }> = [];
     for (const session of checked.close) {
       // Unforced, a session that turns out to have background tasks is left running, and nothing is left on its screen.
@@ -3763,7 +3794,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         const busy = request.force && (session.status !== "waiting" || session.backgroundWork)
           ? session.backgroundWork ? "it had background work" : session.status === "needs" ? "it was asking the user" : session.status === "working" ? "it was mid-turn" : "its state was unknown"
           : undefined;
-        closed.push({ id: session.sessionId, label: session.label, ...(busy ? { forced: busy } : {}), ...(done && done.notCarriedOver.length ? { notCarriedOver: done.notCarriedOver } : {}) });
+        closed.push({ id: session.sessionId, label: session.label, ...(busy ? { forced: busy } : {}), ...(done && done.notCarriedOver.length ? { notCarriedOver: done.notCarriedOver } : {}), ...(done && done.note ? { note: done.note } : {}) });
         log(`${request.restart ? "restarted" : "closed"} "${session.label}" (${session.sessionId}) for "${labelForSessionId(request.caller)}" (${request.caller}), which started it${busy ? `: FORCED while ${busy}` : ""}`);
         if (request.restart) {
           // The same conversation, in a new process: still its starter's.
@@ -4148,23 +4179,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     // `Approved: …` for its agent for the undo window (`reviewApprovals`, above). Undo inside it cancels that message.
     approveReview: (target, review) => reviewApprovals.approve(target, review),
     unapproveReview: (target, review) => reviewApprovals.unapprove(target, review),
-    dismiss: (target) => {
-      dismissedSessionIds.add(target.sessionId);
-      saveDismissed(dismissedSessionIds);
-      if (ledger.lastTurn?.sessionId === target.sessionId) ledger.lastTurn = null;
-      panelOrder = panelOrder.filter((sessionId) => sessionId !== target.sessionId);
-      panelLabels.delete(target.sessionId);
-      pause.interrupt({
-        sessionId: target.sessionId,
-        hold: dismissedHeldTurns,
-        preserveHeld: true,
-      });
-      eventQueue.removePending((event) => event.type === "speak" && event.sessionId === target.sessionId);
-      cancelQueuedWakes(target.sessionId);
-      theaterNavigation.release();
-      log(`dismissed "${target.label}" — announcements stopped; session keeps running`);
-      void renderSessionPanel();
-    },
+    dismiss: (target) => dismissSession(target),
     close: async (target) => {
       await closeLiveSession(target.sessionId);
       log(`closed "${target.label}" cleanly`);

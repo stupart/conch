@@ -788,7 +788,7 @@ function renderStarted(value: Record<string, unknown>): string[] {
   const records = (key: string) => (Array.isArray(value[key]) ? (value[key] as unknown[]).filter(isRecord) : []);
   const lines: string[] = [];
   for (const [key, word] of [["closed", "closed"], ["restarted", "restarted"]] as const) {
-    for (const one of records(key)) lines.push(`${word} ${String(one.id)} "${String(one.label ?? "")}"${one.forced ? ` (forced: ${String(one.forced)})` : ""}${Array.isArray(one.notCarriedOver) && one.notCarriedOver.length ? `; not carried over: ${one.notCarriedOver.join(", ")}` : ""}`);
+    for (const one of records(key)) lines.push(`${word} ${String(one.id)} "${String(one.label ?? "")}"${one.forced ? ` (forced: ${String(one.forced)})` : ""}${Array.isArray(one.notCarriedOver) && one.notCarriedOver.length ? `; not carried over: ${one.notCarriedOver.join(", ")}` : ""}${typeof one.note === "string" && one.note ? `; ${one.note}` : ""}`);
   }
   for (const one of records("notClosed")) lines.push(`not closed ${String(one.id)} "${String(one.label ?? "")}": ${String(one.error ?? "")}`);
   const sessions = records("sessions");

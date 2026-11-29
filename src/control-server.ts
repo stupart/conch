@@ -394,7 +394,7 @@ export interface RuntimeControlDispatchOptions {
   /** The daemon's log: one line for each start asked for (`sessionStartLine`). */
   log?(line: string): void;
   /** Resolves to the flags a restart did not carry over; nothing for a plain close. */
-  close(sessionId: string, restart?: boolean): void | Promise<void | { notCarriedOver: string[] }>;
+  close(sessionId: string, restart?: boolean): void | Promise<void | { notCarriedOver: string[]; note?: string }>;
   /** The same conversation again as a new session beside this one, holding its deliverables (daemon `forkLiveSession`). */
   fork?(sessionId: string, options?: { label?: string; wait?: boolean; startedBy?: string }): Promise<{ notCarriedOver: string[]; forkId?: string; label?: string; running?: string }>;
   report(message: Extract<RuntimeControlMessage, { kind: "app-error" }>): void | Promise<void>;
@@ -572,6 +572,7 @@ export async function applyRuntimeControlMessage(
         sessionId: message.sessionId,
         ...(message.restart ? { restarted: true as const } : {}),
         ...(restarted?.notCarriedOver.length ? { notCarriedOver: restarted.notCarriedOver } : {}),
+        ...(restarted?.note ? { note: restarted.note.slice(0, 600) } : {}),
       };
     }
     if (message.kind === "config-toggle") {

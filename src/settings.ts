@@ -1338,7 +1338,8 @@ export type RuntimeControlResponse =
     cwd: string;
   }
   /** `notCarriedOver`: flags on the old command line a restart could not validate, so did not replay. */
-  | { kind: "session-closed"; sessionId: string; restarted?: true; notCarriedOver?: string[] }
+  /** `note`: what a close that wasn't an ordinary exit left to say (a thread a Codex app-server hosts, codex-thread-close.ts). */
+  | { kind: "session-closed"; sessionId: string; restarted?: true; notCarriedOver?: string[]; note?: string }
   /**
    * With `wait`: `forkId` once conch has adopted the fork as a session of its own, else `running`, where it is running
    * though Claude Code hasn't given it an id conch can see yet (a Terminal tty, or conch's background host).
@@ -2214,6 +2215,7 @@ export function validateControlResponse(value: unknown): ParseResult<ControlResp
         sessionId: sessionId.value,
         ...(value.restarted === true ? { restarted: true as const } : {}),
         ...(dropped?.length ? { notCarriedOver: dropped } : {}),
+        ...(typeof value.note === "string" && value.note && value.note.length <= 600 ? { note: value.note } : {}),
       },
     };
   }
