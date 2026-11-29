@@ -41,6 +41,7 @@ import { AGENT_COMMANDS, AGENT_INSTRUCTIONS, MAX_SPEAK_CHARS, movedToolDescripti
 import { AgentUsageError, cliWorded, cliWording, parseAgentCommand, renderAgentAnswer, splitCommandLine, usageErrorText } from "./agent-commands.ts";
 import { checkBugReport, requestBugReport, bugRecord, BUG_REPORT_KIND, BUG_REPORT_REPLY_MS, type BugReportRequest } from "./bug-report.ts";
 import { decodeFocusGroupsRequest, requestFocusGroups, type FocusGroupsRequest } from "./sidebar-groups.ts";
+import { decodeAgentSessionsRequest, requestAgentSessions, type AgentSessionsRequest } from "./agent-close.ts";
 import { appendConchError } from "./app-errors.ts";
 import { publishForVerdict, REVIEW_VERDICT_TIMEOUT_MS, type PublishReply } from "./review-verdict.ts";
 import { NOTICE_BODY_MAX, NOTICE_TITLE_MAX, noticeLinkError, noticeText, requestNotice, type NoticeRequest } from "./notice-wire.ts";
@@ -1026,7 +1027,7 @@ export type McpToolHandlers = Record<McpToolName, McpToolHandler>;
  * tool for them to submit bugs if possible"), reached from a shell or `conch_run`, `whoami`, and `groups` (2026-11-23,
  * his focus groups: "in the future the agent can manage these groups and their priorities").
  */
-export const AGENT_ONLY_HANDLERS = ["conch_bug", "conch_whoami", "conch_focus_groups"] as const;
+export const AGENT_ONLY_HANDLERS = ["conch_bug", "conch_whoami", "conch_focus_groups", "conch_started", "conch_close"] as const;
 export type AgentHandlerName = McpToolName | (typeof AGENT_ONLY_HANDLERS)[number];
 export type AgentHandlers = Record<AgentHandlerName, McpToolHandler>;
 
@@ -1105,6 +1106,8 @@ export interface McpDependencies {
   fileBug?(socketPath: string, request: BugReportRequest, timeoutMs?: number): ReturnType<typeof requestBugReport>;
   /** `conch agent groups`' list or change, sent to the daemon, which holds the focus groups (`requestFocusGroups`). */
   focusGroups?(socketPath: string, request: FocusGroupsRequest, timeoutMs?: number): ReturnType<typeof requestFocusGroups>;
+  /** `conch agent started` and `close`, sent to the daemon, which knows who started what (`requestAgentSessions`). */
+  agentSessions?(socketPath: string, request: AgentSessionsRequest, timeoutMs?: number): ReturnType<typeof requestAgentSessions>;
   /** A report written straight to the records, when the daemon isn't running to file it (`appendConchError`). */
   recordBugOffline?(record: ReturnType<typeof bugRecord>): void;
   /** Which agent this server serves, as its `initialize` said: the backend a bug report names. */
@@ -1837,6 +1840,17 @@ export function createMcpToolHandlers(
     return parsed.value;
   }
 
+  /** One `agent-sessions` request's answer, or why there is none; what the daemon refuses is the agent's to correct. */
+  async function askAgentSessions(request: AgentSessionsRequest): Promise<Record<string, unknown>> {
+    const sent = await (dependencies.agentSessions ?? requestAgentSessions)(config.socketPath, request);
+    if (!sent.ok && sent.reason === "daemon-down") throw new Error("failed: conch daemon is not running, and it knows which sessions you started");
+    if (!sent.ok && sent.reason === "older") throw new Error("failed: conch's daemon is older than this command; once conch is updated and restarted, try again");
+    if (!sent.ok) throw new Error(`failed: conch's daemon didn't answer${sent.diagnostic ? ` (${sent.diagnostic})` : ""}; conch agent started says what is still running`);
+    const { kind, ...reply } = sent.reply;
+    if (kind === "agent-sessions-error") throw refusal(String(reply.error ?? "refused: the daemon refused it"));
+    return reply;
+  }
+
   /** Who is calling and how conch knows, for `whoami` and a bug report's `via`. */
   async function whoCalls(meta: unknown): Promise<ShellCaller> {
     if (dependencies.shellCaller) return dependencies.shellCaller();
@@ -1971,6 +1985,34 @@ export function createMcpToolHandlers(
       return reply;
     },
 
+    // 2026-11-24, Tyler: "the add is tools for agents to close sessions they've started ect" (agent-close.ts). The
+    // caller is verified here, from its process; whose each session is, and whether it is busy, is the daemon's to say.
+    async conch_started(argumentsValue, meta) {
+      allowOnly(toolArguments(argumentsValue), []);
+      const caller = await verifiedCaller("say which sessions you started", config, dependencies, meta);
+      return askAgentSessions({ kind: "agent-sessions", action: "list", caller: caller.sessionId });
+    },
+
+    async conch_close(argumentsValue, meta) {
+      const args = toolArguments(argumentsValue);
+      allowOnly(args, ["sessions", "force", "restart"], { session: "sessions (a list)" });
+      if (!Array.isArray(args.sessions) || !args.sessions.length || !args.sessions.every((one) => typeof one === "string" && one.trim())) {
+        throw new ToolInputError("sessions must be a list of session ids or labels: the ones to close");
+      }
+      for (const flag of ["force", "restart"] as const) {
+        if (args[flag] !== undefined && typeof args[flag] !== "boolean") throw new ToolInputError(`${flag} must be true or false`);
+      }
+      const caller = await verifiedCaller("close a session for you (an agent closes only the sessions it started)", config, dependencies, meta);
+      const sessions: string[] = [];
+      for (const query of args.sessions as string[]) sessions.push((await resolveSession(query, config, dependencies)).sessionId);
+      const checked = decodeAgentSessionsRequest({
+        kind: "agent-sessions", action: "close", caller: caller.sessionId, sessions,
+        ...(args.force === true ? { force: true } : {}), ...(args.restart === true ? { restart: true } : {}),
+      });
+      if (!checked || "error" in checked) throw new ToolInputError(checked?.error ?? "not a close");
+      return askAgentSessions(checked);
+    },
+
     async conch_history(argumentsValue, meta) {
       const parsed = parseHistoryPageRequest(argumentsValue);
       if (!parsed.ok) throw new ToolInputError(parsed.err);
@@ -2086,7 +2128,7 @@ export function createMcpToolHandlers(
     // 2026-11-10, Tyler, on choosing which account a session runs on: "one session [uses] another account to create a
     // fable agent using conch for me since [this one is] out of credits". The daemon's own start (`startLiveSession`),
     // answered once conch sees the session running, as conch_fork is; its reply is then conch_transcript_tail's to wait on.
-    async conch_start(argumentsValue) {
+    async conch_start(argumentsValue, meta) {
       const argumentsObject = toolArguments(argumentsValue);
       allowOnly(argumentsObject, ["backend", "folder", "signIn", "model", "effort", "prompt", "host", "label"], {
         account: "signIn, one of conch's Claude sign-ins by label or id", cwd: "folder", message: "prompt",
@@ -2135,6 +2177,7 @@ export function createMcpToolHandlers(
       const prompt = optionalString(argumentsObject, "prompt")?.trim();
       const invalid = startOptionsError({ backend, options }) ?? startPromptError({ prompt });
       if (invalid) throw new ToolInputError(`refused: ${invalid}`);
+      const starter = await callerBinding(config, dependencies, meta).catch(() => unverified("conch couldn't look"));
       const result = await dependencies.sendControlMessage(
         config.socketPath,
         {
@@ -2147,6 +2190,8 @@ export function createMcpToolHandlers(
           ...(prompt ? { prompt } : {}),
           ...(label ? { label } : {}),
           wait: true,
+          // Whose session this will be, when conch can tell: the one that may close it later (agent-close.ts).
+          ...(starter.status === "verified" ? { startedBy: starter.session.sessionId } : {}),
         },
         CONCH_START_REPLY_MS,
       );

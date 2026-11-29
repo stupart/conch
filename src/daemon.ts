@@ -306,6 +306,11 @@ import {
   writeSidebarGroups, type FocusGroupsRequest, type SidebarGroups,
 } from "./sidebar-groups.ts";
 import { transcriptFolder } from "./review-roots.ts";
+import { helpSessionDir } from "./help-session.ts";
+import {
+  acceptStarter, checkAgentClose, dropStarted, readStartedSessions, recordStarted, startedUnder, writeStartedSessions,
+  type AgentSessionsRequest, type LiveSession, type StartedSessions,
+} from "./agent-close.ts";
 import { defaultCodexDir, readCodexAccounts, addCodexAccount, removeCodexAccount, requireCodexAccount, cachedCodexAccount, invalidateCodexAccount, codexAccountForLaunch } from "./codex-accounts.ts";
 import { installProfileSignal } from "./daemon-profile.ts";
 import { claudeAccountForLaunch, offeredClaudeAccounts, readClaudeAccounts, addClaudeAccount, removeClaudeAccount, requireClaudeAccount, cachedClaudeAccountStatus, readClaudeAccountStatus, invalidateClaudeAccountStatus, type ClaudeAccountRequest } from "./claude-accounts.ts";
@@ -1048,6 +1053,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    * agent's `conch agent groups` makes one. Read here, before the queue, since a group's priority orders its hand-off.
    */
   let sidebarLayout: SidebarGroups = readSidebarGroups();
+  /** Who started which session through conch (agent-close.ts): what an agent may close. */
+  let startedSessions: StartedSessions = readStartedSessions();
   /** The live session above this one (a subagent's, or the one that started it), whose focus group it is drawn in. */
   const sessionAbove = (sessionId: string): string | undefined => {
     const session = panelSessions.get(sessionId);
@@ -3698,6 +3705,81 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    * same folder, account and flags, on the same host), and the original keeps running. The fork's id is Claude Code's to
    * choose, so it is adopted when it appears (`adoptForks`).
    */
+  /**
+   * `conch agent started` and `conch agent close` (agent-close.ts): the sessions under the caller, and a close of some
+   * of them, each closed as the Mac's Close closes one. All are checked before any is closed; a close that then fails
+   * (the session's own exit, a question it put) is said beside the ones that worked.
+   */
+  /** Sessions Claude Code asked about their tasks when an agent's unforced close reached them: the next one needs --force. */
+  const agentCloseAsked = new Set<string>();
+  /** The sessions as an agent's close reads them, with the status the apps show (the published rows'), not the registry's. */
+  const liveForAgents = (): LiveSession[] => {
+    const rows = new Map((lastPublishedPanelState?.rows ?? []).map((row) => [row.id, row]));
+    return [...panelSessions.values()].filter((session) => !session.parentSessionId).map((session) => {
+      const row = rows.get(session.sessionId);
+      return {
+        sessionId: session.sessionId,
+        label: labelForSessionId(session.sessionId),
+        ...(row?.status === "working" || row?.status === "waiting" || row?.status === "needs" ? { status: row.status } : {}),
+        ...(session.startedBySessionId ? { startedBy: session.startedBySessionId } : {}),
+        ...(session.startedAt ? { startedAt: session.startedAt } : {}),
+        ...(row?.waitingOnAgents || agentCloseAsked.has(session.sessionId) ? { backgroundWork: true as const } : {}),
+        ...(session.cwd === helpSessionDir() ? { kept: true as const } : {}),
+      };
+    });
+  };
+  const saveStartedSessions = (next: StartedSessions, what: string): void => {
+    if (next === startedSessions) return;
+    startedSessions = next;
+    try { writeStartedSessions(startedSessions); }
+    catch (error) { log(`couldn't save ${what}: ${(error as Error).message}`); }
+  };
+  const agentSessions = async (request: AgentSessionsRequest): Promise<Record<string, unknown>> => {
+    const gone = new Set<string>();
+    const listed = () => startedUnder(request.caller, liveForAgents(), startedSessions).filter((one) => !gone.has(one.sessionId))
+      .map(({ sessionId, label, status, by, backgroundWork }) => ({
+        id: sessionId, label, ...(status ? { status } : {}), ...(backgroundWork ? { backgroundWork: true } : {}), startedBy: by,
+      }));
+    if (request.action === "list") return { kind: "agent-sessions", sessions: listed() };
+    // Whose each session is, and whether it is busy, is read here and now: the request names sessions, and proves nothing.
+    const checked = checkAgentClose(request.caller, request.sessions, liveForAgents(), startedSessions, request.force === true);
+    if (!checked.ok) return { kind: "agent-sessions-error", error: checked.error };
+    const closed: Array<{ id: string; label: string; forced?: string; notCarriedOver?: string[] }> = [];
+    const notClosed: Array<{ id: string; label: string; error: string }> = [];
+    for (const session of checked.close) {
+      const close = () => closeLiveSession(session.sessionId, request.restart === true);
+      const asks = (error: unknown) => error instanceof Error && error.message.startsWith("Claude Code is asking before it stops");
+      try {
+        // Claude Code asks before it stops a session's tasks, and a second close is the yes: an agent's is `--force`.
+        const done = await close().catch((error) => {
+          if (request.force && asks(error)) return close();
+          throw error;
+        });
+        agentCloseAsked.delete(session.sessionId);
+        const busy = request.force && (session.status !== "waiting" || session.backgroundWork)
+          ? session.backgroundWork ? "it had background work" : session.status === "needs" ? "it was asking the user" : session.status === "working" ? "it was mid-turn" : "its state was unknown"
+          : undefined;
+        closed.push({ id: session.sessionId, label: session.label, ...(busy ? { forced: busy } : {}), ...(done && done.notCarriedOver.length ? { notCarriedOver: done.notCarriedOver } : {}) });
+        log(`${request.restart ? "restarted" : "closed"} "${session.label}" (${session.sessionId}) for "${labelForSessionId(request.caller)}" (${request.caller}), which started it${busy ? `: FORCED while ${busy}` : ""}`);
+        if (request.restart) {
+          // The same conversation, in a new process: still its starter's.
+          const by = startedSessions.started.find((one) => one.sessionId === session.sessionId)?.by;
+          // Stamped a minute on: the new process registers its own start a moment after this, and a record older than
+          // a session's start is read as an earlier run's (agent-close.ts `startedUnder`).
+          if (by) saveStartedSessions(recordStarted(startedSessions, { sessionId: session.sessionId, by, at: Date.now() + 60_000 }), "the restart");
+        } else {
+          gone.add(session.sessionId);
+          saveStartedSessions(dropStarted(startedSessions, session.sessionId), "the close");
+        }
+      } catch (error) {
+        // Left on Claude Code's question: an unforced close after this would be its yes, so the next one needs the flag.
+        if (asks(error)) agentCloseAsked.add(session.sessionId);
+        const said = asks(error) ? "it has tasks running in the background, and Claude Code is asking before it stops them; pass --force to stop them and close it" : (error as Error).message.split("\n")[0]!;
+        notClosed.push({ id: session.sessionId, label: session.label, error: said });
+      }
+    }
+    return { kind: "agent-sessions", ...(request.restart ? { restarted: closed } : { closed }), ...(notClosed.length ? { notClosed } : {}), sessions: listed() };
+  };
   const forkLiveSession = async (
     sessionId: string,
     options: { label?: string; wait?: boolean } = {},
@@ -4503,7 +4585,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     },
     start: async (message) => {
       // `wait` and `label` are the answer's (an agent's `conch_start`), not the launch's.
-      const { wait, label, ...asked } = message;
+      const { wait, label, startedBy, ...asked } = message;
+      // A conversation resumed by the user (the Start sheet, waited on or not) is theirs from here, whoever started it first.
+      if (message.resumeSessionId && !startedBy) saveStartedSessions(dropStarted(startedSessions, message.resumeSessionId), "the resume");
       const request = { ...asked, bypassPermissions: cfg.bypassPermissions };
       if (message.host === "background" && message.resumeSessionId && !message.claudeSourceAccountId && message.options?.["fork-session"] !== true) {
         // A retired profile's conversation is listed, and resumed, as Default's: one still running there is running.
@@ -4517,7 +4601,20 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
           && (session.pid || session.agentPid || session.messageRoute));
         if (alreadyRunning) throw new Error("This conversation is already running. Close it before resuming in Background, or continue in its current session.");
       }
-      if (message.claudeSourceAccountId === undefined) return wait ? startLiveSession(request, label) : launchSession(request);
+      if (message.claudeSourceAccountId === undefined) {
+        if (!wait) return launchSession(request);
+        const started = await startLiveSession(request, label);
+        // Whose it is, for `conch agent close` (agent-close.ts): only a session conch saw running has an id to keep.
+        if (startedBy && started.sessionId) {
+          const accepted = acceptStarter(started.sessionId, startedBy, liveForAgents());
+          if (!accepted.ok) log(`not keeping ${startedBy} as the starter of "${started.label ?? started.sessionId}": ${accepted.why}`);
+          else saveStartedSessions(recordStarted(startedSessions, { sessionId: started.sessionId, by: startedBy, at: Date.now() }), "who started it");
+        } else if (started.sessionId) {
+          // Started again by the user, or by an agent conch couldn't verify: no longer its first starter's.
+          saveStartedSessions(dropStarted(startedSessions, started.sessionId), "the new start");
+        }
+        return started;
+      }
       await requireClaudeHandoffSupport();
       const target = requireClaudeAccount(message.claudeAccountId!);
       const status = await readClaudeAccountStatus(target, true);
@@ -4889,6 +4986,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       },
       edit: (request) => editFocusGroups(request),
     },
+    agentSessions,
     // A send the socket refused before it reached the voice loop: the Mac app drops that reply, so it is filed here.
     onFailure: recordDaemonError,
     pageCapture,

@@ -353,6 +353,14 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
       return { session: parsed.words[0], label: parsed.words.slice(1).join(" ") };
     },
   },
+  started: noArguments,
+  close: {
+    flags: { force: "bool", restart: "bool" },
+    build(parsed, _context, command) {
+      if (!parsed.words.length) fail(command, "the sessions to close are missing");
+      return defined({ sessions: parsed.words, force: parsed.bools.has("force") || undefined, restart: parsed.bools.has("restart") || undefined });
+    },
+  },
   groups: {
     flags: { priority: "value" },
     build(parsed, _context, command) {
@@ -775,6 +783,20 @@ function renderFocusGroups(value: Record<string, unknown>): string[] {
   return lines;
 }
 
+/** `started` and `close`: what closed, what didn't with why, then the sessions still under the caller, a line each. */
+function renderStarted(value: Record<string, unknown>): string[] {
+  const records = (key: string) => (Array.isArray(value[key]) ? (value[key] as unknown[]).filter(isRecord) : []);
+  const lines: string[] = [];
+  for (const [key, word] of [["closed", "closed"], ["restarted", "restarted"]] as const) {
+    for (const one of records(key)) lines.push(`${word} ${String(one.id)} "${String(one.label ?? "")}"${one.forced ? ` (forced: ${String(one.forced)})` : ""}${Array.isArray(one.notCarriedOver) && one.notCarriedOver.length ? `; not carried over: ${one.notCarriedOver.join(", ")}` : ""}`);
+  }
+  for (const one of records("notClosed")) lines.push(`not closed ${String(one.id)} "${String(one.label ?? "")}": ${String(one.error ?? "")}`);
+  const sessions = records("sessions");
+  for (const one of sessions) lines.push(`${String(one.id)}  ${String(one.status ?? "unknown")}${one.backgroundWork ? " (background work)" : ""}  "${String(one.label ?? "")}"  started by ${String(one.startedBy)}`);
+  if (!sessions.length) lines.push(lines.length ? "nothing you started is still running" : "no running session was started by you");
+  return lines;
+}
+
 /** An answer as `conch agent` prints it: JSON with --json, else short lines, both in the CLI's words. */
 export function renderAgentAnswer(command: AgentCommandText, value: unknown, json: boolean, now = Date.now()): string {
   const worded = cliWorded(value);
@@ -790,5 +812,6 @@ export function renderAgentAnswer(command: AgentCommandText, value: unknown, jso
   if (isRecord(worded) && command.name === "sessions" && Array.isArray(worded.sessions)) return renderSessions(worded, now).join("\n");
   if (isRecord(worded) && command.name === "browser read") return renderPage(worded).join("\n");
   if (isRecord(worded) && command.name === "groups" && Array.isArray(worded.groups)) return renderFocusGroups(worded).join("\n");
+  if (isRecord(worded) && (command.name === "started" || command.name === "close") && Array.isArray(worded.sessions)) return renderStarted(worded).join("\n");
   return renderLines(worded).join("\n");
 }

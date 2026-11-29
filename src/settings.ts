@@ -1171,6 +1171,8 @@ export type RuntimeControlMessage =
      */
     wait?: true;
     label?: string;
+    /** The session whose `conch agent start` this is, when conch could tell: what it may later close (agent-close.ts). */
+    startedBy?: string;
   }
   /** `restart`: close it, then resume the same conversation with the same start flags. */
   | { kind: "session-close"; sessionId: string; restart?: true }
@@ -1791,6 +1793,13 @@ export function validateRuntimeControlMessage(value: unknown): ParseResult<Runti
       if (!validated.ok) return validated;
       label = validated.value;
     }
+    let startedBy: string | undefined;
+    if (value.startedBy !== undefined) {
+      if (value.wait !== true) return { ok: false, err: "startedBy names the starter of a session conch waits to see start: send it with wait" };
+      const validated = validateSessionId(value.startedBy);
+      if (!validated.ok) return validated;
+      startedBy = validated.value;
+    }
     // A handoff answers with the id it prepared, and is never an agent's.
     if (value.wait === true && value.claudeSourceAccountId !== undefined) return { ok: false, err: "an account handoff isn't waited on" };
     return {
@@ -1813,6 +1822,7 @@ export function validateRuntimeControlMessage(value: unknown): ParseResult<Runti
         ...(typeof value.prompt === "string" ? { prompt: value.prompt.trim() } : {}),
         ...(value.wait === true ? { wait: true as const } : {}),
         ...(label ? { label } : {}),
+        ...(startedBy ? { startedBy } : {}),
       },
     };
   }
