@@ -22,6 +22,8 @@ describe("only Tyler's own input to the chief is filed", () => {
     for (const origin of ["peer", "team", "route", "conch"] as const) {
       expect(captureVerdict(prompt("New task for the team: ship it", [{ digest: "aaaaaaaaaaaaaaaa", origin, at: 9_000 }])).file, origin).toBe(false);
     }
+    // Typed while the chief was mid-turn and submitted an hour later, from Claude Code's queue: still conch's.
+    expect(captureVerdict({ ...prompt("New task for the team: ship it", [{ digest: "aaaaaaaaaaaaaaaa", origin: "team", at: 9_000 }]), at: 9_000 + 60 * 60_000 }).file).toBe(false);
     // His own send of the same opening doesn't launder an agent's.
     expect(captureVerdict(prompt("ship it", [{ digest: "aaaaaaaaaaaaaaaa", origin: "team", at: 8_000 }, { digest: "aaaaaaaaaaaaaaaa", origin: "mic", at: 9_000 }])).file).toBe(false);
   });

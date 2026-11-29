@@ -183,6 +183,8 @@ const MACHINE_FRAMES = /^\s*<(cross-session-message|task-notification|system-rem
 
 /** How long before a prompt's submission a send of the daemon's can have been typed and still be that prompt. */
 export const SEND_MATCH_MS = 10 * 60_000;
+/** How long a send that wasn't Tyler's is held against a late submission of the same words: a queued prompt's longest wait. */
+export const SEND_HELD_MS = 24 * 60 * 60_000;
 
 /**
  * Whether a prompt the chief session took is Tyler's own, to file. `digest` is the hook's fingerprint of what was
@@ -202,8 +204,12 @@ export function captureVerdict(prompt: {
   if (prompt.text.length > INBOX_LIMITS.text) return { file: false, why: "it is longer than an item holds" };
   if (prompt.text.trimStart().startsWith("/")) return { file: false, why: "it is a command" };
   if (MACHINE_FRAMES.test(prompt.text)) return { file: false, why: "it is a message a machine framed" };
+  // His own send is this prompt only while it is fresh. One that wasn't his counts for as long as it is held
+  // (`SEND_HELD_MS`): typed while the chief was mid-turn, it waits in Claude Code's queue and is submitted when the turn
+  // ends, however long that takes, and must not read as his keyboard's then.
   const sent = prompt.sends
-    .filter((send) => send.digest === prompt.digest && send.at <= prompt.at && prompt.at - send.at <= SEND_MATCH_MS)
+    .filter((send) => send.digest === prompt.digest && send.at <= prompt.at
+      && prompt.at - send.at <= (TYLERS[send.origin] ? SEND_MATCH_MS : SEND_HELD_MS))
     .sort((a, b) => b.at - a.at);
   if (!sent.length) return { file: true, source: "terminal" };
   // Any send of these words that wasn't Tyler's makes them not provably his.
@@ -269,7 +275,8 @@ export function listFor(inbox: ChiefInbox, caller: string, all = false): ShownIt
 }
 
 /**
- * What the daemon typed into the chief session, for as long as a prompt can still be one of them (`SEND_MATCH_MS`).
+ * What the daemon typed into the chief session, for as long as a prompt can still be one of them (`SEND_MATCH_MS`, or
+ * `SEND_HELD_MS` for one that wasn't Tyler's).
  * Memory only: a daemon that restarts mid-send has no record of it, and that prompt then reads as typed by hand.
  */
 export class DaemonSends {
@@ -277,7 +284,8 @@ export class DaemonSends {
 
   /** Noted before the keys go in, so the hook's report of them can never arrive first. */
   note(text: string, origin: SendOrigin, at: number): void {
-    this.#sends = [...this.#sends.filter((send) => at - send.at <= SEND_MATCH_MS), { digest: promptDigest(text), origin, at }].slice(-512);
+    const held = (send: DaemonSend) => at - send.at <= (TYLERS[send.origin] ? SEND_MATCH_MS : SEND_HELD_MS);
+    this.#sends = [...this.#sends.filter(held), { digest: promptDigest(text), origin, at }].slice(-512);
   }
 
   get recent(): readonly DaemonSend[] { return this.#sends; }
