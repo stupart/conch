@@ -655,29 +655,30 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
   };
   let stopKey = false; // spacebar pressed while reciting — the guaranteed interrupt
   let micOpen = false; // true while a dictation/permission listen is in flight — spacebar closes it
-  // Whether a speaker played while the mic was open for this event: true once it did, false once it was read and
-  // didn't, null while nothing could be read. Not asked in a window's first moments, when conch's own cue is still in
-  // the speaker, nor in any state but listening.
-  let heardOther: boolean | null = null;
-  let micOpenedAt = 0;
+  // Whether a speaker played while the mic was open for this event, asked from the moment it opens. conch's own sound
+  // (a cue, a reading, and the moment after while the speaker winds down) is known as it plays: a speaker heard then
+  // may be conch's or may hide another's, so it counts as not knowing, never as quiet.
+  const heard = { other: false, quiet: false, unknown: false };
+  let ownSound = 0;
+  let ownSoundUntil = 0;
+  const otherHeard = (): boolean | null => (heard.other ? true : heard.unknown || !heard.quiet ? null : false);
   if (deps.otherOutput) {
     const timer = setInterval(() => {
-      if (!micOpen) { micOpenedAt = 0; return; }
-      if (!micOpenedAt) micOpenedAt = Date.now();
-      const state = getLiveState().state;
-      if (Date.now() - micOpenedAt < 1_500 || (state !== "listening" && state !== "recording")) return;
+      if (getLiveState().state === "speaking") ownSoundUntil = Date.now() + 750;
+      if (!micOpen) return;
       let playing: boolean | null = null;
       try { playing = deps.otherOutput!(); } catch {}
-      if (playing) heardOther = true;
-      else if (playing === false && heardOther === null) heardOther = false;
-    }, 400);
+      if (playing === false) heard.quiet = true;
+      else if (playing === null || ownSound > 0 || Date.now() < ownSoundUntil) heard.unknown = true;
+      else heard.other = true;
+    }, 200);
     (timer as { unref?: () => void }).unref?.();
   }
   /** Whose a mic transcript is, and whether it is left unconfirmed: an agent's wake is not the user speaking to it. */
   const heardBy = (event: TurnEvent): { origin: SendOrigin; unconfirmed?: true } => {
     if (event.origin === "agent") return { origin: "agent-wake" };
     const unconfirmed = deps.otherOutput !== undefined
-      && voiceUnconfirmed({ openedBy: event.type === "wake" && event.origin === "user" ? "user" : "auto", otherOutput: heardOther });
+      && voiceUnconfirmed({ openedBy: event.type === "wake" && event.origin === "user" ? "user" : "auto", otherOutput: otherHeard() });
     return { origin: "mic", ...(unconfirmed ? { unconfirmed: true as const } : {}) };
   };
   let micRequestedAt: number | null = null; // set when a wake is accepted, cleared when the mic opens
@@ -894,7 +895,10 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
   const micCue = async (cueCfg: Config, kind: "open" | "close" | "sent"): Promise<void> => {
     if (!cueCfg.micCues) return;
     const started = Date.now();
-    await speech.playCue(CUE_SOUND[kind], `${kind} mic cue`);
+    // conch's own sound, for whoever asks what else the speaker played (`otherHeard`).
+    ownSound += 1;
+    try { await speech.playCue(CUE_SOUND[kind], `${kind} mic cue`); }
+    finally { ownSound -= 1; ownSoundUntil = Date.now() + 750; }
     // Reported only when it is slow enough to be felt. The cue is a sound plus
     // a deliberate settle, so it is never free — but if it grows into seconds
     // it is indistinguishable from the mic being broken, which is exactly how
@@ -1760,7 +1764,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     }
     stopKey = false; // a stale press from a past exchange must not skip this one
     micOpen = false; // no listen in flight yet for this event
-    heardOther = null;
+    heard.other = heard.quiet = heard.unknown = false;
     // Pause, resume and an explicit speak stay in the daemon: they need its
     // resume transitions, the modal check and the pause origins.
     if (event.type === "pause" || event.type === "resume" || event.type === "speak") return control(event);
@@ -4402,8 +4406,9 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       const receipt = createRecordOperation(deps.observeRecords, recordScope(event.sessionId, event.transcriptPath), "delivery", answer.text.length);
       receipt.emit("accepted", "alternative-prompt-accepted");
       let delivery: inject.InjectTextResult;
-      // What he said to do instead, heard by the mic.
-      deps.typed?.(event.sessionId, answer.text, "mic");
+      // What he said to do instead, heard by the mic: his as any transcript is (`heardBy`), or not.
+      const said = heardBy(event);
+      deps.typed?.(event.sessionId, answer.text, said.origin, said.unconfirmed === true);
       try { delivery = await injectText(cfg, event.pid, answer.text, mayTypeAlternative); }
       catch (error) { receipt.emit("unknown", "delivery-outcome-unknown"); throw error; }
       const { via, interrupted } = delivery;

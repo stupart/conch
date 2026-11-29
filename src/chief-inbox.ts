@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { requestOfDaemon } from "./agent-close.ts";
 import { unwrapPastedContent } from "./conversation.ts";
-import { claudePromptWritten, promptDigest, sentWords } from "./delivery-evidence.ts";
+import { claudePromptWritten, claudeTypedPrompts, promptDigest, sentWords } from "./delivery-evidence.ts";
 import { conchHome } from "./home.ts";
 import { parseWindowKey } from "./window-key.ts";
 
@@ -47,14 +47,22 @@ export interface InboxItem {
   deliveries: ItemDelivery[];
   /** Heard by the mic while something else was playing (`voiceUnconfirmed`): never acted on or routed until he confirms it. */
   unconfirmed?: true;
+  /**
+   * The prompt this was filed from: the conversation in the chief's folder, and its record there. An item read from
+   * the file is nobody's words until that record is found again, holding the same words (`ChiefCapture.verify`).
+   */
+  evidence?: { session: string; record: string };
 }
 
 /** A prompt the chief took that was not filed: when, how long, and why. Never its words. */
 export interface Unfiled { at: number; chars: number; why: string }
+/** Reports of a prompt that nothing in the chief's conversation backed, by reason: how many, and the latest. Anyone can send one. */
+export interface Unproven { why: string; count: number; last: number }
 
 /**
  * `chief`: the one session that is the chief, by id (a second session in its folder is not it), and the process conch
- * last saw holding it. `sends`: what conch typed into it (`DaemonSend`). `unfiled`: its prompts that were not filed.
+ * last saw holding it. `sends`: what conch typed into it (`DaemonSend`). `unfiled`: its prompts that were not filed;
+ * `unproven`: reports of one that its conversation never backed, kept apart so they can't push those out.
  * `evidence`: the transcript records that have each answered for an item, so one prompt is never two items.
  */
 export interface ChiefInbox {
@@ -63,11 +71,12 @@ export interface ChiefInbox {
   items: InboxItem[];
   sends?: DaemonSend[];
   unfiled?: Unfiled[];
+  unproven?: Unproven[];
   evidence?: string[];
 }
 
 export const EMPTY_INBOX: ChiefInbox = { v: 1, items: [] };
-export const INBOX_LIMITS = { items: 2_000, text: 32_000, id: 200, why: 600, links: 16, deliveries: 16, sends: 512, unfiled: 50, evidence: 400 } as const;
+export const INBOX_LIMITS = { items: 2_000, text: 32_000, id: 200, why: 600, links: 16, deliveries: 16, sends: 512, unfiled: 50, unproven: 8, evidence: 400 } as const;
 
 const SOURCES: ReadonlySet<string> = new Set(["voice", "composer", "phone", "terminal"]);
 const STATUSES: ReadonlySet<string> = new Set(["new", "routed", "working", "needs-you", "done", "dropped"]);
@@ -100,6 +109,7 @@ function checkItem(raw: unknown): InboxItem | null {
     id: raw.id, text: raw.text, at: raw.at, source: raw.source as ItemSource, status: raw.status as ItemStatus,
     ...(owner ? { owner } : {}), ...(route ? { route } : {}), links, deliveries,
     ...(raw.unconfirmed === true ? { unconfirmed: true as const } : {}),
+    ...(object(raw.evidence) && key(raw.evidence.session) && key(raw.evidence.record) ? { evidence: { session: raw.evidence.session, record: raw.evidence.record } } : {}),
   };
 }
 
@@ -107,11 +117,10 @@ function checkSend(raw: unknown): DaemonSend | null {
   if (!object(raw) || !ORIGINS.has(raw.origin as string) || !time(raw.at) || typeof raw.sha !== "string" || !/^[0-9a-f]{64}$/.test(raw.sha)) return null;
   const origin = raw.origin as SendOrigin;
   // A send that wasn't his is held with its words, to be found inside a prompt; one read without them is nobody's.
-  if (!TYLERS[origin] && (typeof raw.text !== "string" || !raw.text || raw.text.length > INBOX_LIMITS.text)) return null;
-  return {
-    origin, at: raw.at, sha: raw.sha,
-    ...(!TYLERS[origin] ? { text: raw.text as string } : {}), ...(raw.unconfirmed === true ? { unconfirmed: true as const } : {}),
-  };
+  const text = typeof raw.text === "string" && raw.text && raw.text.length <= INBOX_LIMITS.text ? raw.text : undefined;
+  const unconfirmed = raw.unconfirmed === true && TYLERS[origin] !== undefined;
+  if ((!TYLERS[origin] || unconfirmed) && !text) return null;
+  return { origin, at: raw.at, sha: raw.sha, ...(!TYLERS[origin] || unconfirmed ? { text } : {}), ...(unconfirmed ? { unconfirmed: true as const } : {}) };
 }
 
 /** A file's contents as an inbox: every item checked, one that isn't an item left out; not this shape at all is null. */
@@ -127,9 +136,12 @@ export function decodeInbox(raw: unknown): ChiefInbox | null {
     object(one) && time(one.at) && typeof one.chars === "number" && typeof one.why === "string" && one.why.length <= INBOX_LIMITS.why)
     .map((one) => ({ at: one.at, chars: one.chars, why: one.why })).slice(-INBOX_LIMITS.unfiled);
   const evidence = (Array.isArray(raw.evidence) ? raw.evidence : []).filter(key).slice(-INBOX_LIMITS.evidence);
+  const unproven = (Array.isArray(raw.unproven) ? raw.unproven : []).filter((one): one is Unproven =>
+    object(one) && typeof one.why === "string" && one.why.length <= INBOX_LIMITS.why && typeof one.count === "number" && time(one.last))
+    .map((one) => ({ why: one.why, count: one.count, last: one.last })).slice(-INBOX_LIMITS.unproven);
   return {
     v: 1, ...(chief ? { chief: { ...chief, ...pid } } : {}), items: items.slice(-INBOX_LIMITS.items),
-    ...(sends.length ? { sends } : {}), ...(unfiled.length ? { unfiled } : {}), ...(evidence.length ? { evidence } : {}),
+    ...(sends.length ? { sends } : {}), ...(unfiled.length ? { unfiled } : {}), ...(unproven.length ? { unproven } : {}), ...(evidence.length ? { evidence } : {}),
   };
 }
 
@@ -222,28 +234,35 @@ export class InboxFile {
  * Who typed a prompt into a session, as the daemon knows it when it types one. Tyler's own surfaces are the mic, the
  * Mac's composer, the phone's, and the composer of conch's own terminal dashboard (`dashboard`: keys read from the
  * terminal the daemon runs in); everything else is conch or an agent, whatever the words look like. `agent-wake` is
- * what the mic heard in a window an agent opened. `unknown` is a send nothing named the sender of, and so never his:
- * a path nobody classified files nothing.
+ * what the mic heard in a window an agent opened. `mac-app` is a send of the Mac app's that didn't say it was the
+ * composer's: a prompt the app worded, or the composer of an app from before it said so. `unknown` is a send nothing
+ * named the sender of, and so never his: a path nobody classified files nothing.
  */
-export type SendOrigin = "mic" | "mac-composer" | "phone-composer" | "dashboard" | "peer" | "team" | "route" | "conch" | "agent-wake" | "unknown";
+export type SendOrigin = "mic" | "mac-composer" | "phone-composer" | "dashboard" | "peer" | "team" | "route" | "conch" | "mac-app" | "agent-wake" | "unknown";
 
 const TYLERS: Readonly<Partial<Record<SendOrigin, ItemSource>>> = { mic: "voice", "mac-composer": "composer", "phone-composer": "phone", dashboard: "terminal" };
-const ORIGINS: ReadonlySet<string> = new Set(["mic", "mac-composer", "phone-composer", "dashboard", "peer", "team", "route", "conch", "agent-wake", "unknown"]);
+const ORIGINS: ReadonlySet<string> = new Set(["mic", "mac-composer", "phone-composer", "dashboard", "peer", "team", "route", "conch", "mac-app", "agent-wake", "unknown"]);
 
 /**
  * A prompt the daemon typed into the chief session, and whose it was. `sha` is of its whole words as a prompt is
  * compared (`sentWords`). One that wasn't Tyler's keeps those words too (`text`), so it is found inside a longer
- * prompt; his own keeps none. Each answers for one submission, and is gone once it has (`captureVerdict`).
+ * prompt, and so does one of his the mic heard over other sound (`unconfirmed`); his others keep none. Each answers
+ * for one submission, and is gone once it has (`captureVerdict`).
  */
 export interface DaemonSend { origin: SendOrigin; at: number; sha: string; text?: string; unconfirmed?: true }
 
 /** A frame some machine wrote, not a person, anywhere in the words: another session's message, a notice, a routed message. */
-const MACHINE_FRAMES = /<\/?(cross-session-message|task-notification|system-reminder|from-user|local-command-|command-name|command-message)\b/i;
+const MACHINE_FRAMES = /<\/?(cross-session-message|teammate-message|task-notification|system-reminder|from-user|local-command-|command-name|command-message|command-args|bash-input|bash-stdout|bash-stderr)\b/i;
 
 /** How long before a prompt's submission a send of Tyler's can have been typed and still be that prompt. */
 export const SEND_MATCH_MS = 10 * 60_000;
 /** How long a send that wasn't Tyler's is held against a late submission of the same words: a queued prompt's longest wait. */
 export const SEND_HELD_MS = 24 * 60 * 60_000;
+/**
+ * A send shorter than this is looked for as the whole prompt, never inside one: conch's "yes" is in "yesterday was
+ * fine", which has nothing of conch's in it.
+ */
+export const SEND_INSIDE_MIN = 24;
 
 const heldFor = (send: DaemonSend): number => (TYLERS[send.origin] ? SEND_MATCH_MS : SEND_HELD_MS);
 
@@ -261,42 +280,51 @@ export function noteSend(inbox: ChiefInbox, words: string, origin: SendOrigin, a
   const text = sentWords(words);
   if (!text) return inbox;
   const kept = (inbox.sends ?? []).filter((send) => at - send.at <= heldFor(send));
-  const send: DaemonSend = { origin, at, sha: sha(text), ...(TYLERS[origin] ? {} : { text }), ...(unconfirmed && TYLERS[origin] ? { unconfirmed: true as const } : {}) };
+  const unsure = unconfirmed && TYLERS[origin] !== undefined;
+  const send: DaemonSend = { origin, at, sha: sha(text), ...(!TYLERS[origin] || unsure ? { text } : {}), ...(unsure ? { unconfirmed: true as const } : {}) };
   return { ...inbox, sends: [...kept, send].slice(-INBOX_LIMITS.sends) };
 }
 
 /**
  * Whether a prompt the chief session took is Tyler's own, to file, and the sends left once it has answered for its
- * own. A send that wasn't his found anywhere in the words makes none of them his (his draft with an agent's message
- * typed after it, his send joined to a queued task), and is used up by that submission, so the same words from him
- * later are his. A send of his is this prompt only when the whole words are the same. Words the daemon typed no part
- * of came from the keyboard.
+ * own. A send that wasn't his found in the words makes none of them his (his draft with an agent's message typed
+ * after it, his send joined to a queued task), and is used up by that submission, so the same words from him later
+ * are his. A short one is found only as the whole prompt (`SEND_INSIDE_MIN`). A send of his is this prompt only when
+ * the whole words are the same; words the mic heard over other sound leave any prompt they are in unconfirmed. Words
+ * the daemon typed no part of came from the keyboard.
  */
 export function captureVerdict(prompt: { text: string; at: number; sends: readonly DaemonSend[] }):
   ({ file: true; source: ItemSource; unconfirmed?: true } | { file: false; why: string; conchs?: true }) & { sends: DaemonSend[] } {
   const plain = unwrapPastedContent(prompt.text);
   const words = sentWords(prompt.text);
-  const live = (send: DaemonSend) => send.at <= prompt.at && prompt.at - send.at <= heldFor(send);
-  const others = prompt.sends.filter((send) => live(send) && send.text && words.includes(send.text));
   const whole = sha(words);
+  const live = (send: DaemonSend) => send.at <= prompt.at && prompt.at - send.at <= heldFor(send);
+  const inside = (send: DaemonSend) => send.sha === whole || (send.text !== undefined && send.text.length >= SEND_INSIDE_MIN && words.includes(send.text));
+  const others = prompt.sends.filter((send) => live(send) && !TYLERS[send.origin] && inside(send));
   // The earliest: what the daemon types is submitted in the order it was typed.
   const mine = others.length ? undefined : prompt.sends.find((send) => live(send) && TYLERS[send.origin] && send.sha === whole);
-  const sends = prompt.sends.filter((send) => send !== mine && !others.includes(send));
+  const unsure = prompt.sends.filter((send) => live(send) && send.unconfirmed && send !== mine && inside(send));
+  const sends = prompt.sends.filter((send) => send !== mine && !others.includes(send) && !unsure.includes(send));
   const no = (why: string) => ({ file: false as const, why, sends });
   if (!words) return no("it is empty");
-  // `conchs`: nothing of his was in it (conch's own send, whole, or a command), so there is nothing to tell him of.
   if (others.length) {
-    return { ...no(`it holds words conch typed (${[...new Set(others.map((send) => send.origin))].join(", ")})`), ...(others.some((send) => send.sha === whole) ? { conchs: true as const } : {}) };
+    const origins = [...new Set(others.map((send) => send.origin))];
+    // The Mac app's send that didn't say it was the composer's may be his, from an app that doesn't say so yet.
+    const why = origins.every((origin) => origin === "mac-app")
+      ? "conch's Mac app sent it without saying it came from the composer; if you typed it there, the Mac app needs updating"
+      : `it holds words conch typed (${origins.join(", ")})`;
+    // `conchs`: nothing of his was in it (conch's own send, whole), so there is nothing to tell him of.
+    return { ...no(why), ...(others.some((send) => send.sha === whole && send.origin !== "mac-app") ? { conchs: true as const } : {}) };
   }
   if (prompt.text.length > INBOX_LIMITS.text) return no("it is longer than an item holds");
   if (words.startsWith("/")) return { ...no("it is a command"), conchs: true as const };
   if (MACHINE_FRAMES.test(plain)) return no("it holds a message a machine framed");
-  if (!mine) return { file: true, source: "terminal", sends };
-  return { file: true, source: TYLERS[mine.origin]!, ...(mine.unconfirmed ? { unconfirmed: true as const } : {}), sends };
+  const unconfirmed = mine?.unconfirmed || unsure.length ? { unconfirmed: true as const } : {};
+  return { file: true, source: mine ? TYLERS[mine.origin]! : "terminal", ...unconfirmed, sends };
 }
 
 /** One more item, newest last; past the cap the oldest finished ones go first, and an open one is never dropped. */
-export function fileItem(inbox: ChiefInbox, item: { id: string; text: string; at: number; source: ItemSource; unconfirmed?: true }): ChiefInbox {
+export function fileItem(inbox: ChiefInbox, item: { id: string; text: string; at: number; source: ItemSource; unconfirmed?: true; evidence?: InboxItem["evidence"] }): ChiefInbox {
   let items: InboxItem[] = [...inbox.items, { ...item, status: "new", links: [], deliveries: [] }];
   for (let over = items.length - INBOX_LIMITS.items; over > 0; over -= 1) {
     const done = items.findIndex((one) => one.status === "done" || one.status === "dropped");
@@ -371,21 +399,55 @@ export function chiefHolder(chief: ChiefInbox["chief"], live: readonly LiveRow[]
   return { row: holding[0]! };
 }
 
+/** A folder as the disk names it, so a symlinked config folder and the path a session reports are one folder. */
+function canonicalPath(path: string): string {
+  try { return realpathSync(path); } catch { return path; }
+}
+
+/**
+ * Why an agent's start or fork is refused, when it would put a session where the chief is: in the chief's folder, or
+ * on the chief's conversation. The chief is the one session conch itself started there, and no other session's tools
+ * make or copy one. Undefined: nothing to refuse.
+ */
+export function chiefStartRefusal(
+  asked: { cwd?: string; resumeSessionId?: string; forkOf?: string },
+  chief: ChiefInbox["chief"],
+  chiefDir: string,
+  canonical: (path: string) => string = canonicalPath,
+): string | undefined {
+  if (asked.cwd !== undefined && canonical(asked.cwd) === canonical(chiefDir)) return "that folder is conch's chief of staff's own: no other session is started in it";
+  const names = [asked.resumeSessionId, asked.forkOf].filter((id): id is string => id !== undefined).map((id) => parseWindowKey(id).sessionId);
+  if (chief && names.includes(chief.sessionId)) return "that is conch's chief of staff, which only the user resumes or forks";
+  return undefined;
+}
+
 export interface ChiefCaptureDeps {
   file: InboxFile;
   /** Every live top-level session, or null before the first complete read of them. */
   live(): readonly LiveRow[] | null;
   /** The chief's own folder (chief-session.ts `chiefSessionDir`). */
   chiefDir: string;
-  /** Where the daemon itself finds a session's transcript: never a path a hook named. */
-  transcriptOf(sessionId: string): string | undefined;
+  /**
+   * The transcript of a conversation in the chief's folder, by its id, where the daemon itself finds it: never a path
+   * a hook or the file named. Undefined when there is no such file there.
+   */
+  chiefTranscript(sessionId: string): string | undefined;
+  /**
+   * How many live processes Claude Code's registry has on a conversation, of every kind: a headless `claude -p
+   * --resume` is one, and is no row. Null when the registry can't be read.
+   */
+  holders?(sessionId: string): number | null;
+  /** Whether another session started this one, by the process tree or conch's own record (agent-close.ts). */
+  startedByAnother?(sessionId: string): boolean;
   /** Tells the chief's hook which session it is (chief-session.ts `writeChiefHint`), or that there is none. */
   hint(sessionId: string | null): void;
   log(line: string): void;
   now?(): number;
   sleep?(ms: number): Promise<void>;
   newId?(): string;
+  canonical?(path: string): string;
   written?: typeof claudePromptWritten;
+  typedPrompts?: typeof claudeTypedPrompts;
 }
 
 /** How long a claim waits for the transcript to hold its words: the hook runs before Claude Code writes the prompt down. */
@@ -393,20 +455,28 @@ const EVIDENCE_WAIT_MS = 12_000;
 /** A prompt's record is stamped when it was submitted, a little before its hook ran and the daemon heard. */
 const EVIDENCE_SLACK_MS = 10_000;
 
+type Claim = { sessionId: string; pid?: number; prompt?: string; promptDigest?: string };
+
 /**
  * The daemon's side of the inbox: who the chief is, what conch typed into it, and what becomes an item.
  *
  * A hook's `working` with words is a claim, and anyone can run a hook (`conch hook` reads its payload from stdin). So a
  * claim is filed only on evidence the claimant doesn't supply: the session is the chief the daemon recorded; one live
- * process holds its conversation, in the chief's folder when conch first meets that process; the hook's fingerprint is
- * of these words; and the chief's own transcript, found by the daemon, wrote these whole words down as a prompt. Then
- * the words themselves are judged (`captureVerdict`). Anything else is noted as unfiled, without the words.
+ * process of any kind holds its conversation, in the chief's folder when conch first meets it, started by no other
+ * session; the hook's fingerprint is of these words; and the conversation's own transcript, in the chief's folder,
+ * wrote these whole words down as a prompt typed into it (delivery-evidence.ts `isTypedPromptRecord`). Then the words
+ * themselves are judged (`captureVerdict`). Anything else is noted, without the words.
+ *
+ * The file is believed no further than that either. A chief it names is the chief only once met (`tend`), and an item
+ * it holds is shown to nobody until the prompt it was filed from is found again (`verify`, `readable`).
  */
 export class ChiefCapture {
   readonly #deps: ChiefCaptureDeps;
   /** The chief's process as this daemon has checked it: a recorded chief is taken on trust from no file. */
   #met: { sessionId: string; pid?: number } | undefined;
-  #claims: Promise<void> = Promise.resolve();
+  /** The items this daemon filed, or found again in the chief's transcripts. */
+  readonly #verified = new Set<string>();
+  #verifying: Promise<void> | undefined;
 
   constructor(deps: ChiefCaptureDeps) {
     this.#deps = deps;
@@ -414,8 +484,14 @@ export class ChiefCapture {
   }
 
   get inbox(): ChiefInbox { return this.#deps.file.inbox; }
+  /** The inbox as anyone may be shown it, or act on it: an item not yet found in the chief's transcript is left out. */
+  readable(): ChiefInbox { return { ...this.inbox, items: this.inbox.items.filter((item) => this.#verified.has(item.id)) }; }
   #now(): number { return (this.#deps.now ?? Date.now)(); }
   #save(next: ChiefInbox): void { this.#deps.file.save(next); }
+  #same(a: string | undefined, b: string): boolean {
+    const canonical = this.#deps.canonical ?? canonicalPath;
+    return a !== undefined && canonical(a) === canonical(b);
+  }
 
   isChief(sessionId: string): boolean {
     const chief = this.inbox.chief?.sessionId;
@@ -436,20 +512,56 @@ export class ChiefCapture {
   }
 
   /**
+   * Finds again the prompt each item read from the file was filed from. One whose record is in a transcript in the
+   * chief's folder, typed there, with the same words, is his; one whose record isn't there, or names none, or shares
+   * one, was written into the file by something else, and is dropped. One whose transcript isn't there to read yet
+   * stays unshown until it is.
+   */
+  verify(): Promise<void> {
+    this.#verifying ??= this.#verify().catch((error) => this.#deps.log(`inbox: couldn't check the filed items: ${error instanceof Error ? error.message : String(error)}`))
+      .finally(() => { this.#verifying = undefined; });
+    return this.#verifying;
+  }
+
+  async #verify(): Promise<void> {
+    const pending = this.inbox.items.filter((item) => !this.#verified.has(item.id));
+    if (!pending.length) return;
+    const drop = new Set<string>();
+    const records = new Set(this.inbox.items.filter((item) => this.#verified.has(item.id)).map((item) => item.evidence?.record));
+    for (const session of new Set(pending.map((item) => item.evidence?.session))) {
+      const items = pending.filter((item) => item.evidence?.session === session);
+      const path = session === undefined ? undefined : this.#deps.chiefTranscript(session);
+      if (session !== undefined && !path) continue;
+      const found = path ? await (this.#deps.typedPrompts ?? claudeTypedPrompts)(path, new Set(items.map((item) => item.evidence!.record))) : new Map<string, string>();
+      if (!found) continue;
+      for (const item of items) {
+        const record = item.evidence?.record;
+        const his = record !== undefined && !records.has(record) && found.get(record) === sentWords(item.text) && !MACHINE_FRAMES.test(unwrapPastedContent(item.text));
+        if (his) { this.#verified.add(item.id); records.add(record); } else drop.add(item.id);
+      }
+    }
+    if (!drop.size) return;
+    this.#save({ ...this.inbox, items: this.inbox.items.filter((item) => !drop.has(item.id)) });
+    this.#deps.log(`inbox: ${drop.size} item${drop.size === 1 ? "" : "s"} in the inbox file ${drop.size === 1 ? "was" : "were"} not filed from any prompt in the chief of staff's conversation, and ${drop.size === 1 ? "is" : "are"} dropped`);
+  }
+
+  /**
    * Keeps the record true to what is running, on each complete read of the sessions and before each claim.
    *
    * A chief this daemon hasn't met (read from the file at start, or resumed in a new process) is the chief only once
-   * its process is seen in the chief's folder; one running anywhere else was never started by conch as the chief, and
-   * the record is dropped. A chief whose process now holds another conversation (`/clear`) is followed to it.
+   * its process is seen in the chief's folder, started by no other session; one running anywhere else, or that some
+   * session started, was never started by conch as the chief, and the record is dropped. A chief whose process now
+   * holds another conversation (`/clear`) is followed to it.
    */
   tend(): { row: LiveRow } | { why: string } {
+    if (this.inbox.items.some((item) => !this.#verified.has(item.id))) void this.verify();
     const chief = this.inbox.chief;
     const live = this.#deps.live();
     if (!chief) { this.#deps.hint(null); return { why: "there is no chief of staff" }; }
     const held = chiefHolder(chief, live);
     if (!("row" in held)) {
       // The same process, still in the chief's folder, under a new id: Claude Code started it a new conversation.
-      const moved = live && this.#met?.pid ? live.filter((row) => row.pid === this.#met!.pid && row.cwd === this.#deps.chiefDir) : [];
+      const moved = live && this.#met?.pid ? live.filter((row) => row.pid === this.#met!.pid && this.#same(row.cwd, this.#deps.chiefDir)) : [];
       const gone = live ? !live.some((row) => parseWindowKey(row.sessionId).sessionId === chief.sessionId) : false;
       if (gone && moved.length === 1) {
         const next = parseWindowKey(moved[0]!.sessionId).sessionId;
@@ -464,13 +576,15 @@ export class ChiefCapture {
       this.#deps.hint(chief.sessionId);
       return held;
     }
-    if (row.cwd !== this.#deps.chiefDir) {
-      this.#deps.log(`the session recorded as the chief of staff (${chief.sessionId}) is running in ${row.cwd ?? "a folder conch can't see"}, not the chief's own folder: it is not the chief, and the record is dropped`);
+    const not = !this.#same(row.cwd, this.#deps.chiefDir) ? `is running in ${row.cwd ?? "a folder conch can't see"}, not the chief's own folder`
+      : this.#deps.startedByAnother?.(row.sessionId) ? "was started by another session, and conch starts the chief itself" : undefined;
+    if (not) {
+      this.#deps.log(`the session recorded as the chief of staff (${chief.sessionId}) ${not}: it is not the chief, and the record is dropped`);
       const { chief: _dropped, ...rest } = this.inbox;
       this.#save(rest);
       this.#met = undefined;
       this.#deps.hint(null);
-      return { why: "the recorded chief of staff wasn't running in the chief's folder" };
+      return { why: "the session recorded as the chief of staff wasn't one conch started as the chief" };
     }
     this.#met = { sessionId: chief.sessionId, ...(row.pid ? { pid: row.pid } : {}) };
     if (row.pid && row.pid !== chief.pid) this.#save({ ...this.inbox, chief: { ...chief, pid: row.pid } });
@@ -478,49 +592,66 @@ export class ChiefCapture {
     return held;
   }
 
+  /** A prompt the chief's conversation did take, not filed: his to hear of. */
   #unfiled(chars: number, why: string): void {
     this.#save({ ...this.inbox, unfiled: [...(this.inbox.unfiled ?? []), { at: this.#now(), chars, why }].slice(-INBOX_LIMITS.unfiled) });
     this.#deps.log(`inbox: a prompt to the chief of staff (${chars} chars) wasn't filed: ${why}`);
   }
 
   /**
-   * A session's hook says it took a prompt (`working`, from UserPromptSubmit). One claim at a time, in the order they
-   * came, since each may use up a send. Resolves once this one is filed or noted as not.
+   * A report nothing in the chief's conversation backed. Counted by reason, apart from `unfiled`: a report costs its
+   * sender nothing, and a hundred of them must not push out the one line about a prompt of his.
    */
-  claim(event: { sessionId: string; pid?: number; prompt?: string; promptDigest?: string }): Promise<void> {
-    const next = this.#claims.then(() => this.#judge(event)).catch((error) => this.#deps.log(`inbox: a claim failed: ${error instanceof Error ? error.message : String(error)}`));
-    this.#claims = next;
-    return next;
+  #unproven(why: string): void {
+    const kept = (this.inbox.unproven ?? []).filter((one) => one.why !== why);
+    const count = (this.inbox.unproven ?? []).find((one) => one.why === why)?.count ?? 0;
+    this.#save({ ...this.inbox, unproven: [...kept, { why, count: count + 1, last: this.#now() }].slice(-INBOX_LIMITS.unproven) });
+    this.#deps.log(`inbox: a report of a prompt to the chief of staff came to nothing: ${why}`);
   }
 
-  async #judge(event: { sessionId: string; pid?: number; prompt?: string; promptDigest?: string }): Promise<void> {
+  /**
+   * A session's hook says it took a prompt (`working`, from UserPromptSubmit). Each is judged by itself, from the
+   * moment it came: one that waits for its evidence holds up no other. Resolves once this one is filed or noted as not.
+   */
+  claim(event: Claim): Promise<void> {
+    return this.#judge(event, this.#now()).catch((error) => this.#deps.log(`inbox: a claim failed: ${error instanceof Error ? error.message : String(error)}`));
+  }
+
+  async #judge(event: Claim, came: number): Promise<void> {
     if (event.prompt === undefined && !event.promptDigest) return;
     if (!this.isChief(event.sessionId)) {
       // The chief's own process under an id conch hasn't followed yet (`/clear`, a moment ago): said, not lost in silence.
       if (this.#met?.pid && event.pid === this.#met.pid && "row" in this.tend() && this.isChief(event.sessionId)) {
-        this.#unfiled(event.prompt?.length ?? 0, "the chief of staff had just started a new conversation; say it again");
+        this.#unproven("the chief of staff had just started a new conversation when a prompt came; say it again");
       } else if (event.prompt !== undefined) {
         this.#deps.log(`inbox: words came from a session that isn't the chief of staff (${event.prompt.length} chars); dropped`);
       }
       return;
     }
+    // Everything a report can be turned away for is asked before any waiting.
     const text = event.prompt;
-    if (text === undefined) return this.#unfiled(0, "its words didn't come with it: it was too long to send, or its hook didn't know it was the chief's");
+    if (text === undefined) return this.#unproven("a prompt's words didn't come with it: it was too long to send, or its hook didn't know it was the chief's");
+    if (sentWords(text).startsWith("/")) return;
     const held = this.tend();
-    if (!("row" in held)) return this.#unfiled(text.length, held.why);
-    if (event.pid && held.row.pid && event.pid !== held.row.pid) return this.#unfiled(text.length, "it was reported from a process that isn't the chief of staff's");
-    if (!event.promptDigest || promptDigest(text) !== event.promptDigest) return this.#unfiled(text.length, "the words in hand aren't the ones submitted");
-    // The conversation itself, where the daemon finds it, has to have taken these words. Until it has, the claim has
-    // touched nothing: no send is used up by a report nobody typed.
-    const since = this.#now() - EVIDENCE_SLACK_MS;
+    if (!("row" in held)) return this.#unproven(held.why);
+    if (event.pid && held.row.pid && event.pid !== held.row.pid) return this.#unproven("a prompt was reported from a process that isn't the chief of staff's");
+    const session = parseWindowKey(held.row.sessionId).sessionId;
+    const holders = this.#deps.holders?.(session) ?? null;
+    if (holders !== null && holders > 1) return this.#unproven(`${holders} processes hold the chief of staff's conversation, and conch can't say which one a prompt was given to; stop all but the chief's own`);
+    if (!event.promptDigest || promptDigest(text) !== event.promptDigest) return this.#unproven("a prompt's words weren't the ones its hook fingerprinted");
+    // The conversation itself, where the daemon finds it, has to have taken these words from its input box. Until it
+    // has, the claim has touched nothing: no send is used up by a report nobody typed.
     const sleep = this.#deps.sleep ?? ((ms: number) => Bun.sleep(ms));
     let written: Awaited<ReturnType<typeof claudePromptWritten>> = null;
     for (let waited = 0; ; waited += 400) {
-      written = await (this.#deps.written ?? claudePromptWritten)(this.#deps.transcriptOf(held.row.sessionId), since, text, new Set(this.inbox.evidence ?? []));
+      written = await (this.#deps.written ?? claudePromptWritten)(this.#deps.chiefTranscript(session), came - EVIDENCE_SLACK_MS, text, new Set(this.inbox.evidence ?? []));
+      // Another claim, judged meanwhile, may have stood on the same record: then this one looks for the next.
+      if (written && (this.inbox.evidence ?? []).includes(written.id)) { written = null; continue; }
       if (written || waited >= EVIDENCE_WAIT_MS) break;
       await sleep(400);
     }
-    if (!written) return this.#unfiled(text.length, "the chief of staff's conversation never recorded those words as a prompt");
+    if (!written) return this.#unproven("the chief of staff's conversation never recorded a reported prompt as one typed into it");
+    // From here to the save nothing waits: the sends are read and used up in one step.
     const at = this.#now();
     const verdict = captureVerdict({ text, at, sends: this.inbox.sends ?? [] });
     const used: ChiefInbox = { ...this.inbox, sends: verdict.sends, evidence: [...(this.inbox.evidence ?? []), written.id].slice(-INBOX_LIMITS.evidence) };
@@ -530,7 +661,8 @@ export class ChiefCapture {
       return this.#unfiled(text.length, verdict.why);
     }
     const id = this.#deps.newId?.() ?? `i-${crypto.randomUUID().slice(0, 8)}`;
-    this.#save(fileItem(used, { id, text, at, source: verdict.source, ...(verdict.unconfirmed ? { unconfirmed: true as const } : {}) }));
+    this.#verified.add(id);
+    this.#save(fileItem(used, { id, text, at, source: verdict.source, ...(verdict.unconfirmed ? { unconfirmed: true as const } : {}), evidence: { session, record: written.id } }));
     this.#deps.log(`inbox: filed ${id} (${verdict.source}${verdict.unconfirmed ? ", unconfirmed" : ""}, ${text.length} chars)`);
   }
 }
@@ -565,8 +697,13 @@ export function answerChiefInbox(inbox: ChiefInbox, request: ChiefInboxRequest, 
   };
   if (request.action === "list") {
     // What wasn't filed is the chief's to tell him about: the last day's, without the words.
-    const unfiled = inbox.chief?.sessionId === caller ? (inbox.unfiled ?? []) : [];
-    return { kind: "chief-inbox", items: listFor(inbox, caller, request.all === true).map(labelled), ...(unfiled.length ? { unfiled } : {}) };
+    const mine = inbox.chief?.sessionId === caller;
+    const unfiled = mine ? (inbox.unfiled ?? []) : [];
+    const unproven = mine ? (inbox.unproven ?? []) : [];
+    return {
+      kind: "chief-inbox", items: listFor(inbox, caller, request.all === true).map(labelled),
+      ...(unfiled.length ? { unfiled } : {}), ...(unproven.length ? { unproven } : {}),
+    };
   }
   const item = itemFor(inbox, request.id, caller);
   return item ? { kind: "chief-inbox", item: labelled(item) } : { kind: "chief-inbox-error", error: `no such item: ${request.id}` };

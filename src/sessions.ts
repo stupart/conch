@@ -877,6 +877,29 @@ export interface RegistrySnapshot {
 }
 
 /**
+ * How many live processes Claude Code's registry has on one conversation, of every kind: a window, a background job,
+ * and a headless `claude -p --resume`, which is no row (`isEngageable`) and still writes to the conversation. For the
+ * chief of staff's inbox (chief-inbox.ts): a prompt is filed only while one process holds its conversation. A file a
+ * dead process left behind is not counted. Null when the registry can't be read.
+ */
+export function claudeProcessesOn(claudeDir: string, sessionId: string, alive: (pid: number) => boolean = processAlive): number | null {
+  let files: string[];
+  try { files = readdirSync(join(claudeDir, "sessions")).filter((file) => file.endsWith(".json")); } catch { return null; }
+  let count = 0;
+  for (const file of files) {
+    let entry: any;
+    try { entry = JSON.parse(readFileSync(join(claudeDir, "sessions", file), "utf8")); } catch { continue; }
+    const pid = typeof entry?.pid === "number" ? entry.pid : Number(file.slice(0, -5));
+    if (entry?.sessionId === sessionId && Number.isSafeInteger(pid) && pid > 0 && alive(pid)) count += 1;
+  }
+  return count;
+}
+
+function processAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+}
+
+/**
  * True only when a complete registry read positively lacks this session.
  * A missing/incomplete snapshot or empty id is uncertain, so it must fail open.
  */

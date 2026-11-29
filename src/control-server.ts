@@ -966,7 +966,8 @@ export function phoneStamped(line: string, proof: string): string {
  * carries the outbox's id for a message (`opId`) and answers no question or permission: the phone's other sends (a
  * deliverable's "start the server", an answer's summary of options an agent wrote) carry none. The Mac app's composer
  * says so itself (`composer`), on a send that waits to hear it delivered (`awaitDelivery`); the app's other sends
- * (prompts it words around a page, an annotation, a skill's Try) are conch's. The app can't prove itself on this
+ * (prompts it words around a page, an annotation, a skill's Try, and the composer of an app from before it said so)
+ * are `mac-app`: never his, and said to him when one is taken (chief-inbox.ts `captureVerdict`). The app can't prove itself on this
  * socket, so its mark is a mark: no `conch` command, agent command or MCP tool sends an inject at all, and one made
  * up by a process that writes the socket by hand is outside what this guards. Any other inject is nobody's.
  */
@@ -976,7 +977,7 @@ export function socketSendOrigin(event: TurnEvent, proof: string): TurnEvent {
   const plain = !rest.answers && !rest.approve;
   const origin: SendOrigin = phoneProof !== undefined
     ? (phoneProof !== proof ? "unknown" : plain && rest.opId ? "phone-composer" : "conch")
-    : rest.awaitDelivery ? (plain && rest.composer ? "mac-composer" : "conch") : "unknown";
+    : rest.awaitDelivery ? (plain && rest.composer ? "mac-composer" : plain ? "mac-app" : "conch") : "unknown";
   return { ...rest, sendOrigin: origin };
 }
 

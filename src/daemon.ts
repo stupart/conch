@@ -82,7 +82,7 @@ export {
   startsConversationByListening,
 } from "./voice-loop.ts";
 import { currentTurnText } from "./transcript-turn.ts";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { hostname, tmpdir, totalmem } from "node:os";
 import { deviceExecutionCatalog } from "./execution-model.ts";
@@ -312,7 +312,7 @@ import {
 import { transcriptFolder } from "./review-roots.ts";
 import { helpSessionDir } from "./help-session.ts";
 import { CHIEF_SESSION_LABEL, chiefSessionDir, clearChiefHint, readChiefHint, writeChiefHint } from "./chief-session.ts";
-import { answerChiefInbox, ChiefCapture, chiefInboxPath, InboxFile } from "./chief-inbox.ts";
+import { answerChiefInbox, ChiefCapture, chiefInboxPath, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
 import {
   acceptStarter, checkAgentClose, dropStarted, readStartedSessions, recordStarted, startedUnder, writeStartedSessions,
   type AgentSessionsRequest, type LiveSession, type StartedSessions,
@@ -332,7 +332,9 @@ import {
   subagentSessions,
   type RegistrySnapshot,
   type SessionInfo,
+  claudeProcessesOn,
 } from "./sessions.ts";
+import { claudeTranscriptGuess } from "./claude-title.ts";
 import {
   SessionLedger,
 } from "./session-ledger.ts";
@@ -1250,6 +1252,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   // what becomes an item: a hook's report is a claim, checked against the chief's own transcript and against what conch
   // itself typed there.
   let sessionsRead = false;
+  const canonicalFolder = (path: string): string => { try { return realpathSync(path); } catch { return path; } };
   const chief = new ChiefCapture({
     file: new InboxFile(chiefInboxPath(), log),
     // Top-level sessions as the registry last read them, once it has read them all (`reconcileSessionSnapshot`).
@@ -1258,7 +1261,13 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         .map((session) => ({ sessionId: session.sessionId, ...(session.pid ? { pid: session.pid } : {}), ...(session.cwd ? { cwd: session.cwd } : {}) }))
       : null,
     chiefDir: chiefSessionDir(),
-    transcriptOf: (sessionId) => panelSessions.get(sessionId)?.transcriptPath ?? findTranscript(cfg.claudeDir, parseWindowKey(sessionId).sessionId),
+    // Only ever a file in the chief's folder's own transcripts, by the folder's name as given and as the disk has it.
+    chiefTranscript: (sessionId) => [chiefSessionDir(), canonicalFolder(chiefSessionDir())]
+      .map((dir) => claudeTranscriptGuess(cfg.claudeDir, dir, sessionId)).find((path) => path !== undefined && existsSync(path)),
+    holders: (sessionId) => claudeProcessesOn(cfg.claudeDir, sessionId),
+    // By the process tree, or by conch's own record of who started what (agent-close.ts).
+    startedByAnother: (sessionId) => Boolean(panelSessions.get(sessionId)?.startedBySessionId)
+      || startedSessions.started.some((one) => one.sessionId === parseWindowKey(sessionId).sessionId),
     // The hook's hint (chief-session.ts), kept to what the record says: written only when it differs.
     hint: (sessionId) => {
       try {
@@ -4720,6 +4729,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       }
       // `wait` and `label` are the answer's (an agent's `conch_start`), not the launch's.
       const { wait, label, startedBy, ...asked } = message;
+      // An agent's start (the one conch waits on) puts no session where the chief of staff is (chief-inbox.ts).
+      const refused = wait || startedBy ? chiefStartRefusal({ ...(message.cwd ? { cwd: message.cwd } : {}), ...(message.resumeSessionId ? { resumeSessionId: message.resumeSessionId } : {}) }, chief.inbox.chief, chiefSessionDir()) : undefined;
+      if (refused) throw new Error(`refused: ${refused}`);
       // A conversation resumed by the user (the Start sheet, waited on or not) is theirs from here, whoever started it first.
       if (message.resumeSessionId && !startedBy) saveStartedSessions(dropStarted(startedSessions, message.resumeSessionId), "the resume");
       const request = { ...asked, bypassPermissions: cfg.bypassPermissions };
@@ -4775,6 +4787,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     close: closeLiveSession,
     fork: async (sessionId, options = {}) => {
       const { startedBy, ...asked } = options;
+      // An agent's fork (the one conch waits on) makes no copy of the chief of staff, nor a second session in its folder.
+      const refused = options.wait || startedBy ? chiefStartRefusal({ forkOf: sessionId, ...(panelSessions.get(sessionId)?.cwd ? { cwd: panelSessions.get(sessionId)!.cwd } : {}) }, chief.inbox.chief, chiefSessionDir()) : undefined;
+      if (refused) throw new Error(`refused: ${refused}`);
       const forked = await forkLiveSession(sessionId, asked);
       if (startedBy && forked.forkId) keepStarter(forked.forkId, startedBy);
       return forked;
@@ -5141,7 +5156,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       edit: (request) => editFocusGroups(request),
     },
     agentSessions,
-    chiefInbox: (request) => answerChiefInbox(chief.inbox, request, (sessionId) => panelSessions.has(sessionId) ? labelForSessionId(sessionId) : undefined),
+    chiefInbox: (request) => answerChiefInbox(chief.readable(), request, (sessionId) => panelSessions.has(sessionId) ? labelForSessionId(sessionId) : undefined),
     // A send the socket refused before it reached the voice loop: the Mac app drops that reply, so it is filed here.
     onFailure: recordDaemonError,
     pageCapture,

@@ -162,10 +162,40 @@ export async function claudeTranscriptSince(path: string | undefined, since: num
 }
 
 /**
- * The real user prompt a Claude transcript wrote at or after `since` whose WHOLE words are these (`sentWords` on both
- * sides), as its record's id and time; null when there is none. For the chief of staff's inbox (chief-inbox.ts): a
- * hook's report of a prompt is only a claim, and this is the conversation itself saying the prompt was taken. A record
- * in `taken` has already answered for an earlier claim and answers for no other.
+ * Whether a transcript record is a prompt that came in through the session's own input box: typed there, or typed
+ * while a turn ran and taken from the queue. By the marks Claude Code (2.1.x) puts on such a record and on no other,
+ * as 250 of this Mac's transcripts showed them on 2026-11-29:
+ *
+ *   typed in the terminal    promptSource "typed"   origin.kind "human"   entrypoint "cli"       no isMeta
+ *   typed mid-turn, queued   promptSource "queued"  origin.kind "human"   entrypoint "cli"       no isMeta
+ *   headless `claude -p`     promptSource "sdk"     (no origin)           entrypoint "sdk-cli"
+ *   the desktop app          promptSource "sdk"     origin.kind "human"   entrypoint "claude-desktop"
+ *   another session's message promptSource "system" origin.kind "peer"                            isMeta
+ *   a background task's notice promptSource "system" origin.kind "task-notification"
+ *   an auto-continuation     promptSource "system"  origin.kind "auto-continuation"              isMeta
+ *   a hook's or command's own text, a compaction summary: no promptSource, isMeta or isCompactSummary
+ *   a tool's result          no promptSource, `toolUseResult` and `sourceToolAssistantUUID`
+ *
+ * So: all of "typed" or "queued", "human", "cli", `userType` "external", in the main chain, with words and nothing
+ * but words and pictures. A record from before these marks existed, or shaped any other way, is not one.
+ */
+export function isTypedPromptRecord(entry: any): boolean {
+  if (entry?.type !== "user" || entry.isSidechain === true || entry.isMeta === true || entry.isCompactSummary === true) return false;
+  if (entry.promptSource !== "typed" && entry.promptSource !== "queued") return false;
+  if (entry.origin?.kind !== "human" || entry.entrypoint !== "cli" || entry.userType !== "external") return false;
+  if (entry.toolUseResult !== undefined || entry.sourceToolAssistantUUID !== undefined || entry.sourceToolUseID !== undefined) return false;
+  const content = entry.message?.content;
+  if (typeof content === "string") return content.trim().length > 0;
+  return Array.isArray(content) && content.length > 0
+    && content.every((block: any) => block?.type === "text" || block?.type === "image")
+    && content.some((block: any) => block?.type === "text" && typeof block.text === "string" && block.text.trim());
+}
+
+/**
+ * The typed prompt (`isTypedPromptRecord`) a Claude transcript wrote at or after `since` whose WHOLE words are these
+ * (`sentWords` on both sides), as its record's id and time; null when there is none. For the chief of staff's inbox
+ * (chief-inbox.ts): a hook's report of a prompt is only a claim, and this is the conversation itself saying the prompt
+ * was taken from its input box. A record in `taken` has already answered for an earlier claim and answers for no other.
  */
 export async function claudePromptWritten(
   path: string | undefined,
@@ -189,11 +219,39 @@ export async function claudePromptWritten(
     try { entry = JSON.parse(line); } catch { continue; }
     const at = Date.parse(entry?.timestamp ?? "");
     if (!Number.isFinite(at) || at < since) continue;
-    if (entry.type !== "user" || entry.isSidechain === true || !isRealUserPrompt(entry)) continue;
+    if (!isTypedPromptRecord(entry)) continue;
     if (typeof entry.uuid !== "string" || !entry.uuid || taken.has(entry.uuid)) continue;
     if (sentWords(promptText(entry)) === wanted) return { id: entry.uuid, at };
   }
   return null;
+}
+
+/**
+ * The words of the typed prompts a transcript holds under these record ids, read from the whole file a piece at a
+ * time: an item filed last month is not in the tail. Null when the file can't be read at all.
+ */
+export async function claudeTypedPrompts(path: string, ids: ReadonlySet<string>): Promise<Map<string, string> | null> {
+  const found = new Map<string, string>();
+  if (!ids.size) return found;
+  try {
+    let rest = "";
+    const decoder = new TextDecoder();
+    const take = (line: string): void => {
+      if (!line.includes("\"uuid\"") || ![...ids].some((id) => line.includes(id))) return;
+      let entry: any;
+      try { entry = JSON.parse(line); } catch { return; }
+      if (typeof entry?.uuid === "string" && ids.has(entry.uuid) && isTypedPromptRecord(entry)) found.set(entry.uuid, sentWords(promptText(entry)));
+    };
+    for await (const chunk of Bun.file(path).stream()) {
+      const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+      rest = lines.pop() ?? "";
+      for (const line of lines) take(line);
+    }
+    take(rest);
+  } catch {
+    return null;
+  }
+  return found;
 }
 
 /** How much of a Codex rollout's end a turn's start is looked for in: a send is seconds old, and its turn is near the end. */

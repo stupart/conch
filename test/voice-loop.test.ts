@@ -171,6 +171,8 @@ interface Options {
   promptSubmitted?: VoiceLoopDeps["promptSubmitted"];
   /** Told of each prompt as it is typed, with whose it was (chief-inbox.ts). */
   typed?: VoiceLoopDeps["typed"];
+  /** Whether a speaker is playing while the mic listens; absent means nothing is asked. */
+  otherOutput?: VoiceLoopDeps["otherOutput"];
   /** Where a session's transcript is now, looked up again. */
   transcriptFor?: VoiceLoopDeps["transcriptFor"];
   /** The conversation a process holds now, by its registry file; absent means a send watches only the id it addressed. */
@@ -311,6 +313,7 @@ function harness(options: Options = {}) {
     ...(options.accessibilityTrusted === undefined ? {} : { accessibilityTrusted: () => options.accessibilityTrusted! }),
     ...(options.promptSubmitted ? { promptSubmitted: options.promptSubmitted } : {}),
     ...(options.typed ? { typed: options.typed } : {}),
+    ...(options.otherOutput ? { otherOutput: options.otherOutput } : {}),
     ...(options.transcriptFor ? { transcriptFor: options.transcriptFor } : {}),
     ...(options.processConversation ? { processConversation: options.processConversation } : {}),
     ...(options.promptSubmittedBy ? { promptSubmittedBy: options.promptSubmittedBy } : {}),
@@ -4677,7 +4680,7 @@ describe("what conch types into the chief is his only when he sent it", () => {
       typed: ((_sessionId, words, origin, unconfirmed) => { inbox = noteSend(inbox, words, origin, 1_000, unconfirmed); }) as NonNullable<VoiceLoopDeps["typed"]>,
       filed: (words: string) => {
         const verdict = captureVerdict({ text: words, at: 2_000, sends: inbox.sends ?? [] });
-        return verdict.file ? verdict.source : false;
+        return verdict.file ? `${verdict.source}${verdict.unconfirmed ? " (unconfirmed)" : ""}` : false;
       },
     };
   }
@@ -4703,6 +4706,17 @@ describe("what conch types into the chief is his only when he sent it", () => {
       expect(h.texts, origin).toEqual(["ship it"]);
       expect(kept.filed("ship it"), origin).toBe(filed);
     }
+  });
+
+  test("what he said to do instead at a permission prompt is judged as any transcript is: unconfirmed when conch couldn't tell what else played", async () => {
+    const path = pendingBash();
+    try {
+      const kept = ledger();
+      const h = harness({ heard: [["no, use main instead"]], typed: kept.typed, otherOutput: () => null });
+      await h.voice.handle(accepted(h, permission(path)));
+      expect(h.texts).toEqual(["use main instead"]);
+      expect(kept.filed("use main instead")).toBe("voice (unconfirmed)");
+    } finally { rmSync(join(path, ".."), { recursive: true, force: true }); }
   });
 });
 

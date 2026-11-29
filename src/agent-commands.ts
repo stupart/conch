@@ -826,6 +826,9 @@ function renderInbox(value: Record<string, unknown>, now: number): string[] {
     const minutes = Math.max(0, Math.round((now - Number(one.at)) / 60_000));
     lines.push(`not filed, ${minutes} min ago (${String(one.chars)} chars): ${String(one.why ?? "")}`);
   }
+  for (const one of Array.isArray(value.unproven) ? value.unproven.filter(isRecord) : []) {
+    lines.push(`${String(one.count)} report${one.count === 1 ? "" : "s"} of a prompt came to nothing: ${String(one.why ?? "")}`);
+  }
   return lines;
 }
 
