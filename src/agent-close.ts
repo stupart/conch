@@ -69,26 +69,66 @@ export function recordStarted(store: StartedSessions, record: StartedRecord): St
   return { v: 1, started: started.slice(-STARTED_SESSIONS_MAX) };
 }
 
+/** The record without a session: it closed, or was started again by someone else. */
+export function dropStarted(store: StartedSessions, sessionId: string): StartedSessions {
+  return store.started.some((one) => one.sessionId === sessionId)
+    ? { v: 1, started: store.started.filter((one) => one.sessionId !== sessionId) }
+    : store;
+}
+
+/** A start that says who started it: an agent's CLI on this Mac says so, never a phone (phone-bridge.ts). */
+export function claimsStarter(body: unknown): boolean {
+  return object(body) && body.kind === "session-start" && body.startedBy !== undefined;
+}
+
 /** A live session as the rule reads it. `startedBy` is the process tree's answer, when it has one. */
 export interface LiveSession {
   sessionId: string;
   label: string;
   status?: "working" | "waiting" | "needs";
   startedBy?: string;
+  /** When its process started. A record of a start older than this was of an earlier run of the conversation. */
+  startedAt?: number;
+  /** It has agents or tasks running in the background, or Claude Code is already asking whether to stop them. */
+  backgroundWork?: true;
+  /** conch's own session (its help session): no agent closes it, forced or not. */
+  kept?: true;
+}
+
+/**
+ * Whether a start's claim of who started it is kept. The claim is the CLI's word for its verified caller, so it must
+ * name a session running now, and the process tree, where it names a starter, is the stronger evidence: a claim that
+ * disagrees with it is dropped, and the tree's answer stands.
+ */
+export function acceptStarter(
+  sessionId: string,
+  claimedBy: string,
+  live: readonly LiveSession[],
+): { ok: true } | { ok: false; why: string } {
+  if (claimedBy === sessionId) return { ok: false, why: "a session doesn't start itself" };
+  if (!live.some((one) => one.sessionId === claimedBy)) return { ok: false, why: `${claimedBy} is not a session running now` };
+  const fromTree = live.find((one) => one.sessionId === sessionId)?.startedBy;
+  if (fromTree !== undefined && fromTree !== claimedBy) return { ok: false, why: `its process was started by ${fromTree}, not ${claimedBy}` };
+  return { ok: true };
 }
 
 /** A session under the caller, and the session it was started by. */
 export interface StartedSession extends LiveSession { by: string }
 
 /**
- * The live sessions under `caller`: the ones it started, and the ones those started, in the order given. conch's own
- * record of a start wins over the process tree's, and a starter that has since closed still links what it started to
- * whoever started it.
+ * The live sessions under `caller`: the ones it started, and the ones those started, in the order given. The process
+ * tree's answer wins over conch's record of a start, and a starter that has since closed still links what it started
+ * to whoever started it.
  */
 export function startedUnder(caller: string, live: readonly LiveSession[], store: StartedSessions): StartedSession[] {
-  const recorded = new Map(store.started.map((one) => [one.sessionId, one.by]));
+  // A record is of one run: a session closed and resumed since (by the user, say) started after it, and is no longer
+  // its first starter's.
+  const startedAt = new Map(live.map((one) => [one.sessionId, one.startedAt]));
+  const recorded = new Map(store.started
+    .filter((one) => (startedAt.get(one.sessionId) ?? 0) <= one.at)
+    .map((one) => [one.sessionId, one.by]));
   const fromTree = new Map(live.flatMap((one) => (one.startedBy ? [[one.sessionId, one.startedBy] as const] : [])));
-  const above = (sessionId: string) => recorded.get(sessionId) ?? fromTree.get(sessionId);
+  const above = (sessionId: string) => fromTree.get(sessionId) ?? recorded.get(sessionId);
   return live.flatMap((session) => {
     const by = above(session.sessionId);
     if (session.sessionId === caller || by === undefined) return [];
@@ -122,7 +162,10 @@ export function checkAgentClose(
     const owned = mine.get(sessionId);
     if (sessionId === caller) refused.push("that is your own session: an agent closes the sessions it started, not itself");
     else if (!session) refused.push(`${sessionId} is not a live session`);
+    else if (session.kept) refused.push(`${named} is conch's own session, which no agent closes`);
     else if (!owned) refused.push(`${named} wasn't started by you or by a session you started, so it isn't yours to close`);
+    else if (!force && session.backgroundWork) refused.push(`${named} has agents or tasks running in the background; pass --force to stop them and close it`);
+    else if (!force && session.status === undefined) refused.push(`conch can't tell whether ${named} is mid-turn; pass --force to close it anyway`);
     else if (!force && session.status === "working") refused.push(`${named} is mid-turn; close it once it has finished, or pass --force to stop it now`);
     else if (!force && session.status === "needs") refused.push(`${named} is waiting on the user for an answer; pass --force to close it anyway`);
     else close.push(owned);
@@ -136,7 +179,7 @@ export type AgentSessionsRequest =
   | { kind: "agent-sessions"; action: "close"; caller: string; sessions: string[]; force?: true; restart?: true };
 
 /** The most sessions one close names. */
-export const AGENT_CLOSE_MAX = 32;
+export const AGENT_CLOSE_MAX = 8;
 
 /** Not this request at all (null), what was wrong with it, or the request. */
 export function decodeAgentSessionsRequest(body: unknown): AgentSessionsRequest | { error: string } | null {
@@ -160,14 +203,15 @@ export function decodeAgentSessionsRequest(body: unknown): AgentSessionsRequest 
   };
 }
 
-/** A close waits on each session's own exit (the daemon's `session-close` takes up to 55 s), one after another. */
-export const AGENT_SESSIONS_REPLY_MS = 120_000;
+/** A close waits on each session's own exit (up to 55 s, and once more when a forced one is asked about its tasks), one after another. */
+export const agentSessionsReplyMs = (request: AgentSessionsRequest): number =>
+  request.action === "list" ? 10_000 : 15_000 + 115_000 * request.sessions.length;
 
 /** An `agent-sessions` request and the daemon's one answer, over the socket. */
 export function requestAgentSessions(
   socketPath: string,
   request: AgentSessionsRequest,
-  timeoutMs = AGENT_SESSIONS_REPLY_MS,
+  timeoutMs = agentSessionsReplyMs(request),
 ): Promise<{ ok: true; reply: Record<string, unknown> } | { ok: false; reason: "daemon-down" | "no-reply" | "older"; diagnostic?: string }> {
   return new Promise((resolve) => {
     const socket = connect({ path: socketPath, allowHalfOpen: true });

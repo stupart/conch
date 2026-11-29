@@ -306,8 +306,9 @@ import {
   writeSidebarGroups, type FocusGroupsRequest, type SidebarGroups,
 } from "./sidebar-groups.ts";
 import { transcriptFolder } from "./review-roots.ts";
+import { helpSessionDir } from "./help-session.ts";
 import {
-  checkAgentClose, readStartedSessions, recordStarted, startedUnder, writeStartedSessions,
+  acceptStarter, checkAgentClose, dropStarted, readStartedSessions, recordStarted, startedUnder, writeStartedSessions,
   type AgentSessionsRequest, type LiveSession, type StartedSessions,
 } from "./agent-close.ts";
 import { defaultCodexDir, readCodexAccounts, addCodexAccount, removeCodexAccount, requireCodexAccount, cachedCodexAccount, invalidateCodexAccount, codexAccountForLaunch } from "./codex-accounts.ts";
@@ -3709,33 +3710,70 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    * of them, each closed as the Mac's Close closes one. All are checked before any is closed; a close that then fails
    * (the session's own exit, a question it put) is said beside the ones that worked.
    */
+  /** Sessions Claude Code asked about their tasks when an agent's unforced close reached them: the next one needs --force. */
+  const agentCloseAsked = new Set<string>();
+  /** The sessions as an agent's close reads them, with the status the apps show (the published rows'), not the registry's. */
+  const liveForAgents = (): LiveSession[] => {
+    const rows = new Map((lastPublishedPanelState?.rows ?? []).map((row) => [row.id, row]));
+    return [...panelSessions.values()].filter((session) => !session.parentSessionId).map((session) => {
+      const row = rows.get(session.sessionId);
+      return {
+        sessionId: session.sessionId,
+        label: labelForSessionId(session.sessionId),
+        ...(row?.status === "working" || row?.status === "waiting" || row?.status === "needs" ? { status: row.status } : {}),
+        ...(session.startedBySessionId ? { startedBy: session.startedBySessionId } : {}),
+        ...(session.startedAt ? { startedAt: session.startedAt } : {}),
+        ...(row?.waitingOnAgents || agentCloseAsked.has(session.sessionId) ? { backgroundWork: true as const } : {}),
+        ...(session.cwd === helpSessionDir() ? { kept: true as const } : {}),
+      };
+    });
+  };
+  const saveStartedSessions = (next: StartedSessions, what: string): void => {
+    if (next === startedSessions) return;
+    startedSessions = next;
+    try { writeStartedSessions(startedSessions); }
+    catch (error) { log(`couldn't save ${what}: ${(error as Error).message}`); }
+  };
   const agentSessions = async (request: AgentSessionsRequest): Promise<Record<string, unknown>> => {
-    const live = (): LiveSession[] => [...panelSessions.values()].filter((session) => !session.parentSessionId).map((session) => ({
-      sessionId: session.sessionId,
-      label: labelForSessionId(session.sessionId),
-      ...(session.status === "working" || session.status === "waiting" || session.status === "needs" ? { status: session.status } : {}),
-      ...(session.startedBySessionId ? { startedBy: session.startedBySessionId } : {}),
-    }));
-    const listed = () => startedUnder(request.caller, live(), startedSessions).map(({ sessionId, label, status, by }) => ({
-      id: sessionId, label, ...(status ? { status } : {}), startedBy: by,
-    }));
+    const gone = new Set<string>();
+    const listed = () => startedUnder(request.caller, liveForAgents(), startedSessions).filter((one) => !gone.has(one.sessionId))
+      .map(({ sessionId, label, status, by, backgroundWork }) => ({
+        id: sessionId, label, ...(status ? { status } : {}), ...(backgroundWork ? { backgroundWork: true } : {}), startedBy: by,
+      }));
     if (request.action === "list") return { kind: "agent-sessions", sessions: listed() };
-    const checked = checkAgentClose(request.caller, request.sessions, live(), startedSessions, request.force === true);
+    // Whose each session is, and whether it is busy, is read here and now: the request names sessions, and proves nothing.
+    const checked = checkAgentClose(request.caller, request.sessions, liveForAgents(), startedSessions, request.force === true);
     if (!checked.ok) return { kind: "agent-sessions-error", error: checked.error };
-    const closed: Array<{ id: string; label: string }> = [];
+    const closed: Array<{ id: string; label: string; forced?: string; notCarriedOver?: string[] }> = [];
     const notClosed: Array<{ id: string; label: string; error: string }> = [];
     for (const session of checked.close) {
       const close = () => closeLiveSession(session.sessionId, request.restart === true);
+      const asks = (error: unknown) => error instanceof Error && error.message.startsWith("Claude Code is asking before it stops");
       try {
         // Claude Code asks before it stops a session's tasks, and a second close is the yes: an agent's is `--force`.
-        await close().catch((error) => {
-          if (request.force && error instanceof Error && error.message.startsWith("Claude Code is asking before it stops")) return close();
+        const done = await close().catch((error) => {
+          if (request.force && asks(error)) return close();
           throw error;
         });
-        closed.push({ id: session.sessionId, label: session.label });
-        log(`${request.restart ? "restarted" : "closed"} "${session.label}" for "${labelForSessionId(request.caller)}", which started it`);
+        agentCloseAsked.delete(session.sessionId);
+        const busy = request.force && (session.status !== "waiting" || session.backgroundWork)
+          ? session.backgroundWork ? "it had background work" : session.status === "needs" ? "it was asking the user" : session.status === "working" ? "it was mid-turn" : "its state was unknown"
+          : undefined;
+        closed.push({ id: session.sessionId, label: session.label, ...(busy ? { forced: busy } : {}), ...(done && done.notCarriedOver.length ? { notCarriedOver: done.notCarriedOver } : {}) });
+        log(`${request.restart ? "restarted" : "closed"} "${session.label}" (${session.sessionId}) for "${labelForSessionId(request.caller)}" (${request.caller}), which started it${busy ? `: FORCED while ${busy}` : ""}`);
+        if (request.restart) {
+          // The same conversation, in a new process: still its starter's.
+          const by = startedSessions.started.find((one) => one.sessionId === session.sessionId)?.by;
+          if (by) saveStartedSessions(recordStarted(startedSessions, { sessionId: session.sessionId, by, at: Date.now() }), "the restart");
+        } else {
+          gone.add(session.sessionId);
+          saveStartedSessions(dropStarted(startedSessions, session.sessionId), "the close");
+        }
       } catch (error) {
-        notClosed.push({ id: session.sessionId, label: session.label, error: (error as Error).message.split("\n")[0]! });
+        // Left on Claude Code's question: an unforced close after this would be its yes, so the next one needs the flag.
+        if (asks(error)) agentCloseAsked.add(session.sessionId);
+        const said = asks(error) ? "it has tasks running in the background, and Claude Code is asking before it stops them; pass --force to stop them and close it" : (error as Error).message.split("\n")[0]!;
+        notClosed.push({ id: session.sessionId, label: session.label, error: said });
       }
     }
     return { kind: "agent-sessions", ...(request.restart ? { restarted: closed } : { closed }), ...(notClosed.length ? { notClosed } : {}), sessions: listed() };
@@ -4564,9 +4602,12 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         const started = await startLiveSession(request, label);
         // Whose it is, for `conch agent close` (agent-close.ts): only a session conch saw running has an id to keep.
         if (startedBy && started.sessionId) {
-          startedSessions = recordStarted(startedSessions, { sessionId: started.sessionId, by: startedBy, at: Date.now() });
-          try { writeStartedSessions(startedSessions); }
-          catch (error) { log(`couldn't save who started "${started.label ?? started.sessionId}": ${(error as Error).message}`); }
+          const accepted = acceptStarter(started.sessionId, startedBy, liveForAgents());
+          if (!accepted.ok) log(`not keeping ${startedBy} as the starter of "${started.label ?? started.sessionId}": ${accepted.why}`);
+          else saveStartedSessions(recordStarted(startedSessions, { sessionId: started.sessionId, by: startedBy, at: Date.now() }), "who started it");
+        } else if (started.sessionId) {
+          // Started again by the user, or by an agent conch couldn't verify: no longer its first starter's.
+          saveStartedSessions(dropStarted(startedSessions, started.sessionId), "the new start");
         }
         return started;
       }

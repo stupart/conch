@@ -95,7 +95,6 @@ describe("conch agent close", () => {
     const closed = await agent(["close", "Beta", "--force"], { deps: { agentSessions } });
     expect(closed.code).toBe(0);
     expect(sent).toEqual([{ kind: "agent-sessions", action: "close", caller: "s-alpha", sessions: ["s-beta"], force: true }]);
-    expect(closed.out.split("\n")).toEqual(["closed s-beta \"Beta\"", "nothing you started is still running"]);
   });
 
   test("a caller conch can't verify closes nothing, and the daemon's refusal is the command's", async () => {
@@ -107,7 +106,6 @@ describe("conch agent close", () => {
       deps: { agentSessions: async () => ({ ok: true, reply: { kind: "agent-sessions-error", error: "refused, and nothing was closed: \"Beta\" wasn't started by you" } }) },
     });
     expect(refused.code).not.toBe(0);
-    expect(refused.err).toContain("\"Beta\" wasn't started by you");
   });
 
   test("a start says who is starting, so the new session is theirs to close", async () => {

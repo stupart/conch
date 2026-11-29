@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checkAgentClose, recordStarted, startedUnder, type LiveSession, type StartedSessions } from "../src/agent-close.ts";
+import { acceptStarter, checkAgentClose, recordStarted, startedUnder, type LiveSession, type StartedSessions } from "../src/agent-close.ts";
 import { isMacAppOnlyRequest } from "../src/phone-bridge.ts";
 
 // 2026-11-24, Tyler: "the add is tools for agents to close sessions they've started ect". A lead started two workers
@@ -47,7 +47,40 @@ describe("an agent closes the sessions it started", () => {
     expect(forced.ok && forced.close.map((one) => one.sessionId)).toEqual(["worker-busy", "asking"]);
   });
 
-  test("a phone can neither list nor close", () => {
+  test("conch's own help session is never an agent's to close, even one it started and forces", () => {
+    const withHelp: LiveSession[] = [...live, { sessionId: "help", label: "conch help", status: "waiting", startedBy: "lead", kept: true }];
+    expect(checkAgentClose("lead", ["help"], withHelp, store, true).ok).toBe(false);
+  });
+
+  test("a start's claimed starter is kept only when it is a running session the process tree doesn't contradict", () => {
+    expect(acceptStarter("new", "lead", [...live, { sessionId: "new", label: "New" }])).toEqual({ ok: true });
+    expect(acceptStarter("new", "nobody-running", live).ok).toBe(false);
+    expect(acceptStarter("helper", "lead", live).ok).toBe(false); // its process was started by worker-busy
+    expect(acceptStarter("lead", "lead", live).ok).toBe(false);
+  });
+
+  test("the process tree's starter wins over a record that names another", () => {
+    const forged = recordStarted(store, { sessionId: "helper", by: "tylers", at: 9 });
+    expect(startedUnder("tylers", live, forged)).toEqual([]);
+    expect(startedUnder("worker-busy", live, forged).map((one) => one.sessionId)).toEqual(["helper"]);
+  });
+
+  test("a session with background work, or one conch can't read the state of, needs the flag too", () => {
+    const more: LiveSession[] = [...live, { sessionId: "bg", label: "Bg", status: "waiting", startedBy: "lead", backgroundWork: true }, { sessionId: "dark", label: "Dark", startedBy: "lead" }];
+    expect(checkAgentClose("lead", ["bg"], more, store).ok).toBe(false);
+    expect(checkAgentClose("lead", ["dark"], more, store).ok).toBe(false);
+    expect(checkAgentClose("lead", ["bg", "dark"], more, store, true).ok).toBe(true);
+  });
+
+  test("a session the user resumed after its starter's record is no longer the starter's", () => {
+    const resumed = live.map((one) => (one.sessionId === "worker-done" ? { ...one, startedAt: 50 } : one));
+    expect(startedUnder("lead", resumed, store).map((one) => one.sessionId)).toEqual(["worker-busy", "helper", "asking"]);
+    expect(checkAgentClose("lead", ["worker-done"], resumed, store, true).ok).toBe(false);
+  });
+
+  test("a phone can neither list nor close, nor say who started a session", () => {
+    expect(isMacAppOnlyRequest({ kind: "session-start", backend: "claude", wait: true, startedBy: "lead" })).toBe(true);
+    expect(isMacAppOnlyRequest({ kind: "session-start", backend: "claude" })).toBe(false);
     expect(isMacAppOnlyRequest({ kind: "agent-sessions", action: "close", caller: "lead", sessions: ["worker-done"] })).toBe(true);
     expect(isMacAppOnlyRequest({ kind: "control-envelope", body: { kind: "agent-sessions", action: "list", caller: "lead" } })).toBe(true);
   });

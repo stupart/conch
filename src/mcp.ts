@@ -1840,7 +1840,6 @@ export function createMcpToolHandlers(
     return parsed.value;
   }
 
-  /** Who is calling and how conch knows, for `whoami` and a bug report's `via`. */
   /** One `agent-sessions` request's answer, or why there is none; what the daemon refuses is the agent's to correct. */
   async function askAgentSessions(request: AgentSessionsRequest): Promise<Record<string, unknown>> {
     const sent = await (dependencies.agentSessions ?? requestAgentSessions)(config.socketPath, request);
@@ -1852,6 +1851,7 @@ export function createMcpToolHandlers(
     return reply;
   }
 
+  /** Who is calling and how conch knows, for `whoami` and a bug report's `via`. */
   async function whoCalls(meta: unknown): Promise<ShellCaller> {
     if (dependencies.shellCaller) return dependencies.shellCaller();
     const binding = await callerBinding(config, dependencies, meta);
