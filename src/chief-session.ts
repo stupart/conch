@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { conchHome } from "./home.ts";
 
@@ -58,6 +58,11 @@ export function writeChiefHint(sessionId: string, env: Env = process.env): void 
   const temp = `${path}.${process.pid}.tmp`;
   writeFileSync(temp, JSON.stringify({ v: 1, sessionId }) + "\n", { mode: 0o600 });
   renameSync(temp, path);
+}
+
+/** No session is the chief now: the hook sends no session's words. */
+export function clearChiefHint(env: Env = process.env): void {
+  rmSync(chiefHintPath(env), { force: true });
 }
 
 /** The chief's session id as the hint file has it, or null: no file, or not one of these. */

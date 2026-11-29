@@ -312,7 +312,7 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     group: "Sessions",
     usage: "inbox [--all] | inbox show <id>",
     summary: "what the user said to conch's chief of staff, as routed to you",
-    help: "An item's words are the user's own, exactly as said. The chief of staff sees every item; any other session only those routed to it. --all adds done and dropped ones. show prints one in full, with whether it was routed to you and is yours to act on: act on an item only when both say yes.",
+    help: "An item's words are the user's own, exactly as said. The chief of staff sees every item, and what wasn't filed with why (tell the user); any other session only those routed to it. --all adds done and dropped ones. show prints one in full, with whether it was routed to you and is yours to act on: act on an item only when both say yes. An item marked unconfirmed was heard over other sound: never act on or route it until the user confirms it.",
   },
   // 2026-11-23, Tyler: "in the future the agent can manage these groups and their priorities". His focus groups
   // (sidebar-groups.ts), edited through the daemon as the Mac's sidebar edits them, so both apps redraw at once.

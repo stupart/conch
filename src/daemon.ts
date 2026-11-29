@@ -135,7 +135,7 @@ import { findTmuxPane, injectKeys, INJECT_DEBUG_LOG, INJECT_DEBUG_LOG_MAX_BYTES,
 import { createTerminalMirror } from "./terminal-mirror.ts";
 import { openSessionApp } from "./session-app-open.ts";
 import { adapterFor, transcriptFormatFor } from "./agent-adapter.ts";
-import { renameProviderSession } from "./provider-rename.ts";
+import { providerRenameCommand, renameProviderSession } from "./provider-rename.ts";
 import {
   describeNotice,
   fetchLatestVersion,
@@ -311,8 +311,8 @@ import {
 } from "./sidebar-groups.ts";
 import { transcriptFolder } from "./review-roots.ts";
 import { helpSessionDir } from "./help-session.ts";
-import { CHIEF_SESSION_LABEL, writeChiefHint } from "./chief-session.ts";
-import { answerChiefInbox, capturePrompt, chiefInboxPath, DaemonSends, InboxFile } from "./chief-inbox.ts";
+import { CHIEF_SESSION_LABEL, chiefSessionDir, clearChiefHint, readChiefHint, writeChiefHint } from "./chief-session.ts";
+import { answerChiefInbox, ChiefCapture, chiefInboxPath, InboxFile } from "./chief-inbox.ts";
 import {
   acceptStarter, checkAgentClose, dropStarted, readStartedSessions, recordStarted, startedUnder, writeStartedSessions,
   type AgentSessionsRequest, type LiveSession, type StartedSessions,
@@ -387,6 +387,7 @@ import {
   MicClaimPoller,
   MicClaimWatcher,
   readMicInUse,
+  readOtherOutputRunning,
 } from "./mic-claim.ts";
 import {
   SETTING_DESCRIPTORS,
@@ -1245,20 +1246,28 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   let sessionStartOverlay: SessionStartOverlay | null = null;
   /** Prompts the agents' UserPromptSubmit hooks reported, by fingerprint: a typed send's confirmation. */
   const promptSubmissions = new PromptSubmissions();
-  // The chief of staff's inbox (chief-inbox.ts): the daemon's memory is the inbox, the file its copy. `chiefSends` is
-  // what the daemon itself typed into the chief, so a prompt its hook reports is filed only when it was the user's.
-  const chiefInbox = new InboxFile(chiefInboxPath(), log);
-  const chiefSends = new DaemonSends();
-  const isChief = (sessionId: string): boolean => {
-    const chief = chiefInbox.inbox.chief?.sessionId;
-    return chief !== undefined && parseWindowKey(sessionId).sessionId === chief;
-  };
-  /** The hook's hint (chief-session.ts): written whenever the chief is recorded, and again at each start of the daemon. */
-  const hintChief = (sessionId: string): void => {
-    try { writeChiefHint(sessionId); }
-    catch (error) { log(`couldn't write which session the chief of staff is, so its prompts won't be filed: ${(error as Error).message}`); }
-  };
-  if (chiefInbox.inbox.chief) hintChief(chiefInbox.inbox.chief.sessionId);
+  // The chief of staff's inbox (chief-inbox.ts): the daemon's memory is the inbox, the file its copy. `chief` decides
+  // what becomes an item: a hook's report is a claim, checked against the chief's own transcript and against what conch
+  // itself typed there.
+  let sessionsRead = false;
+  const chief = new ChiefCapture({
+    file: new InboxFile(chiefInboxPath(), log),
+    // Top-level sessions as the registry last read them, once it has read them all (`reconcileSessionSnapshot`).
+    live: () => sessionsRead
+      ? [...panelSessions.values()].filter((session) => !session.parentSessionId)
+        .map((session) => ({ sessionId: session.sessionId, ...(session.pid ? { pid: session.pid } : {}), ...(session.cwd ? { cwd: session.cwd } : {}) }))
+      : null,
+    chiefDir: chiefSessionDir(),
+    transcriptOf: (sessionId) => panelSessions.get(sessionId)?.transcriptPath ?? findTranscript(cfg.claudeDir, parseWindowKey(sessionId).sessionId),
+    // The hook's hint (chief-session.ts), kept to what the record says: written only when it differs.
+    hint: (sessionId) => {
+      try {
+        if (readChiefHint() === sessionId) return;
+        if (sessionId) writeChiefHint(sessionId); else clearChiefHint();
+      } catch (error) { log(`couldn't write which session the chief of staff is, so its prompts won't be filed: ${(error as Error).message}`); }
+    },
+    log,
+  });
   // Known to this process alone: what marks an inject as one the phone bridge forwarded (control-server.ts `phoneStamped`).
   const phoneProof = crypto.randomUUID();
   /** Each Codex session's last turn said, from its hook or the rollout watch, so the other doesn't say it again. */
@@ -1714,19 +1723,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       return incoming.type === "review-published" ? Promise.resolve(refusedVerdict("conch's daemon is shutting down; publish again in a moment")) : undefined;
     }
     // The chief of staff's own words go to its inbox and no further: nothing below logs, queues or publishes them.
-    // Any other event goes on as the object it came as: what files a publication knows it by that.
-    const said = incoming.prompt;
-    const event: TurnEvent = said === undefined ? incoming : (({ prompt: _words, ...rest }) => rest)(incoming);
-    if (event.type === "working" && said !== undefined) {
-      const captured = capturePrompt(chiefInbox.inbox, { sessionId: event.sessionId, prompt: said, promptDigest: event.promptDigest },
-        chiefSends.recent, Date.now(), `i-${crypto.randomUUID().slice(0, 8)}`);
-      if (captured && "inbox" in captured) {
-        chiefInbox.save(captured.inbox);
-        log(`inbox: filed ${captured.filed.id} (${captured.filed.source}, ${said.length} chars)`);
-      } else if (captured) {
-        log(`inbox: a prompt from "${event.label}" (${said.length} chars) wasn't filed: ${captured.why}`);
-      }
-    }
+    const event = incoming;
     // The agent's own word that it took a prompt, before anything can turn the event away: a delivery
     // watching for its words reads it (`delivery-evidence.ts`).
     // With the process it came from: a send typed at that process counts it whatever id it names (`PromptSubmissions`).
@@ -2387,10 +2384,11 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     bringBackParked: (event) => parkedJobs.forDelivery(event),
     // A window key names its session's hook reports: the hook knows the session, not the window.
     promptSubmitted: (sessionId, since, words, pid) => promptSubmissions.submitted(parseWindowKey(sessionId).sessionId, since, words, pid),
-    // What conch types into the chief of staff, and whose it was: its fingerprint, never the words (chief-inbox.ts).
-    typed: (sessionId, words, origin) => {
-      if (isChief(sessionId)) chiefSends.note(words, origin, Date.now());
-    },
+    // What conch types into the chief of staff, and whose it was (chief-inbox.ts).
+    typed: (sessionId, words, origin, unconfirmed) => chief.typed(sessionId, words, origin, unconfirmed),
+    // What is said to the chief is filed as the user's exact words, so none of them is swapped for an option's label.
+    verbatim: (sessionId) => chief.isChief(sessionId),
+    otherOutput: readOtherOutputRunning,
     promptSubmittedBy: (since, words) => promptSubmissions.reportedBy(since, words),
     // Every row the panel shows, by the agent's own id too: a send to a viewer counts a report only from a
     // session that was none of these when it began (`newSessionTook`).
@@ -2821,7 +2819,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       read: () => readSessionScreen(pid),
       press: async (keys) => delivered(await ui.keys(cfg, pid, keys)),
       // Typed and NOT submitted: the prompt must hold exactly this before Enter.
-      type: async (text) => delivered(await ui.text({ ...cfg, autoSubmit: false }, pid, text, { clipboardFallback: false })),
+      type: async (text) => {
+        chief.typed(sessionId, text, "conch");
+        return delivered(await ui.text({ ...cfg, autoSubmit: false }, pid, text, { clipboardFallback: false }));
+      },
       sleep: (ms) => Bun.sleep(ms),
     })).catch((error) => ({ ok: false as const, reason: error instanceof Error ? error.message : String(error), typed: true }));
     if (!typed.ok && !typed.typed) return;
@@ -3302,6 +3303,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       // of discarding labels that only a later complete snapshot may prune.
       if (snap?.complete) {
         panelSessions = new Map(registryLive.map((session) => [session.sessionId, session]));
+        // Who the chief of staff is follows what is running, from the first complete read on (chief-inbox.ts `tend`).
+        sessionsRead = true;
+        chief.tend();
         sessionSignIns.prune(snap.liveIds);
       } else {
         for (const session of registryLive) panelSessions.set(session.sessionId, session);
@@ -4110,12 +4114,15 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
 
   /**
    * The chief of staff (chief-session.ts): started here and nowhere else, waited on until conch sees it running, and
-   * known from then on by that id. One at a time: while the recorded one is live, a second start is refused. A
-   * session that started where conch couldn't tell which it is, is not the chief.
+   * known from then on by that id and process. One at a time: while the recorded one is live, a second start is
+   * refused, and so is any start before conch has read which sessions are running (a daemon just restarted would
+   * otherwise see no chief and replace a running one). A session that started where conch couldn't tell which it is,
+   * is not the chief.
    */
   let chiefStarting = false;
   const startChief = async (request: StartSessionRequest): ReturnType<typeof startLiveSession> => {
-    const recorded = chiefInbox.inbox.chief?.sessionId;
+    if (!sessionsRead) throw new Error("conch has only just started and hasn't yet read which sessions are running. Try again in a moment.");
+    const recorded = chief.inbox.chief?.sessionId;
     const live = recorded !== undefined && [...panelSessions.values()].some((session) =>
       parseWindowKey(session.sessionId).sessionId === recorded || session.agentSessionId === recorded);
     if (live || chiefStarting) throw new Error(live ? "conch's chief of staff is already running." : "conch's chief of staff is already starting.");
@@ -4125,10 +4132,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       if (!started.sessionId) {
         throw new Error(`It opened in ${started.running ?? "a new window"}, but conch couldn't tell which session it is, so it isn't the chief of staff. Close it and start the chief again.`);
       }
-      const sessionId = parseWindowKey(started.sessionId).sessionId;
-      chiefInbox.save({ ...chiefInbox.inbox, chief: { sessionId, since: Date.now() } });
-      hintChief(sessionId);
-      log(`the chief of staff is "${started.label ?? CHIEF_SESSION_LABEL}" (${sessionId})`);
+      chief.record(started.sessionId, panelSessions.get(started.sessionId)?.pid);
+      log(`the chief of staff is "${started.label ?? CHIEF_SESSION_LABEL}" (${chief.inbox.chief?.sessionId})`);
       return started;
     } finally {
       chiefStarting = false;
@@ -4227,6 +4232,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       const agent = adapterFor(target.backend).displayName;
       const receipt = createRecordOperation(observeRecords, { sessionId: target.sessionId }, "delivery");
       receipt.emit("accepted", "provider-command-accepted");
+      // The agent's own rename command, typed by conch: never the user's words, whatever is in the box beside it.
+      const command = providerRenameCommand(target, renamed.label);
+      if (command) chief.typed(target.sessionId, command, "conch");
       const synced = renameProviderSession(cfg, target, renamed.label).then((provider) => {
         receipt.emit(provider.kind === "delivered" ? "delivered" : "failed",
           provider.kind === "delivered" ? "transport-submitted" : provider.kind === "unsupported" ? "provider-command-unsupported" : provider.reason);
@@ -4346,7 +4354,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         read: () => readSessionScreen(target.pid),
         press: async (keys) => delivered(await ui.keys(cfg, target.pid, keys)),
         // Typed and NOT submitted: the driver checks the prompt holds exactly this before Enter.
-        type: async (words) => delivered(await ui.text({ ...cfg, autoSubmit: false }, target.pid, words, { clipboardFallback: false })),
+        type: async (words) => {
+          chief.typed(target.sessionId, words, "conch");
+          return delivered(await ui.text({ ...cfg, autoSubmit: false }, target.pid, words, { clipboardFallback: false }));
+        },
         sleep: (ms) => Bun.sleep(ms),
       })).catch((error): { ok: false; reason: string } => ({
         ok: false,
@@ -5083,7 +5094,21 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       }),
       session: (message, delivered) => applySessionCommand(message, sessionCommandDispatchOptions, delivered),
       runtime: (message) => applyRuntimeControlMessage(message, runtimeControlDispatchOptions),
-      turn: (event) => dispatchSocketTurnEvent(socketSendOrigin(event, phoneProof), socketTurnCallbacks),
+      turn: (incoming) => {
+        // The chief of staff's own words go to its inbox and no further: nothing past here logs, queues or publishes
+        // them. Before the dispatch, which turns a dismissed session's events away: what he says to a chief he
+        // dismissed from conch's sidebar is still said to it.
+        const { prompt: said, ...event } = socketSendOrigin(incoming, phoneProof);
+        if (event.type === "working" && (said !== undefined || event.promptDigest)) {
+          void chief.claim({ sessionId: event.sessionId, ...(event.pid ? { pid: event.pid } : {}), ...(said !== undefined ? { prompt: said } : {}), ...(event.promptDigest ? { promptDigest: event.promptDigest } : {}) });
+        }
+        // Only the user opens the chief's mic (chief-inbox.ts): what it hears is filed as his. The agent's command
+        // refuses this itself (mcp.ts `conch_wake`); one that reaches here anyway opens nothing.
+        if (event.type === "wake" && event.origin === "agent" && chief.isChief(event.sessionId)) {
+          return log(`refused an agent's wake of the chief of staff: only the user opens its mic`);
+        }
+        return dispatchSocketTurnEvent(event, socketTurnCallbacks);
+      },
       device: deviceCommand,
     },
     // `conch message`: the messenger is made below the server, and delivers through the same turn dispatch as `turn`
@@ -5116,7 +5141,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       edit: (request) => editFocusGroups(request),
     },
     agentSessions,
-    chiefInbox: (request) => answerChiefInbox(chiefInbox.inbox, request, (sessionId) => panelSessions.has(sessionId) ? labelForSessionId(sessionId) : undefined),
+    chiefInbox: (request) => answerChiefInbox(chief.inbox, request, (sessionId) => panelSessions.has(sessionId) ? labelForSessionId(sessionId) : undefined),
     // A send the socket refused before it reached the voice loop: the Mac app drops that reply, so it is filed here.
     onFailure: recordDaemonError,
     pageCapture,

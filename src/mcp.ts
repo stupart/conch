@@ -43,6 +43,8 @@ import { checkBugReport, requestBugReport, bugRecord, BUG_REPORT_KIND, BUG_REPOR
 import { decodeFocusGroupsRequest, requestFocusGroups, type FocusGroupsRequest } from "./sidebar-groups.ts";
 import { decodeAgentSessionsRequest, requestAgentSessions, type AgentSessionsRequest } from "./agent-close.ts";
 import { decodeChiefInboxRequest, requestChiefInbox, type ChiefInboxRequest } from "./chief-inbox.ts";
+import { readChiefHint } from "./chief-session.ts";
+import { parseWindowKey } from "./window-key.ts";
 import { appendConchError } from "./app-errors.ts";
 import { publishForVerdict, REVIEW_VERDICT_TIMEOUT_MS, type PublishReply } from "./review-verdict.ts";
 import { NOTICE_BODY_MAX, NOTICE_TITLE_MAX, noticeLinkError, noticeText, requestNotice, type NoticeRequest } from "./notice-wire.ts";
@@ -1109,6 +1111,8 @@ export interface McpDependencies {
   focusGroups?(socketPath: string, request: FocusGroupsRequest, timeoutMs?: number): ReturnType<typeof requestFocusGroups>;
   /** `conch agent started` and `close`, sent to the daemon, which knows who started what (`requestAgentSessions`). */
   agentSessions?(socketPath: string, request: AgentSessionsRequest, timeoutMs?: number): ReturnType<typeof requestAgentSessions>;
+  /** Which session is the chief of staff, as its hook knows it (chief-session.ts `readChiefHint`); null when there is none. */
+  chiefSessionId?(): string | null;
   /** `conch agent inbox`, sent to the daemon, which holds the chief of staff's inbox (`requestChiefInbox`). */
   chiefInbox?(socketPath: string, request: ChiefInboxRequest, timeoutMs?: number): ReturnType<typeof requestChiefInbox>;
   /** A report written straight to the records, when the daemon isn't running to file it (`appendConchError`). */
@@ -2277,6 +2281,10 @@ export function createMcpToolHandlers(
       const session = query
         ? await resolveSession(query, config, dependencies)
         : await ownSession("conch_wake", config, dependencies, meta);
+      // What the chief of staff's mic hears is filed as the user's own words (chief-inbox.ts), so only the user opens it.
+      if (parseWindowKey(session.sessionId).sessionId === (dependencies.chiefSessionId ?? readChiefHint)()) {
+        throw refusal("refused: only the user opens the chief of staff's mic. What it hears is filed as their own words, so no agent starts it listening");
+      }
       const audio = await audioWhere(sessionsPath, dependencies);
       const sent = await sendTurn(config, dependencies, {
         type: "wake",

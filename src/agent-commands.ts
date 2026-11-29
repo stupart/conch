@@ -807,20 +807,26 @@ function renderStarted(value: Record<string, unknown>): string[] {
   return lines;
 }
 
-/** `inbox`: an item a line, or one in full with whether it is the caller's to act on. */
-function renderInbox(value: Record<string, unknown>): string[] {
+/** `inbox`: an item a line, or one in full with whether it is the caller's to act on; then what wasn't filed, and why. */
+function renderInbox(value: Record<string, unknown>, now: number): string[] {
   const yes = (flag: unknown) => (flag === true ? "yes" : "no");
   const owner = (item: Record<string, unknown>) => (typeof item.ownerLabel === "string" ? `  with "${item.ownerLabel}"` : "");
+  const source = (item: Record<string, unknown>) => `${String(item.source)}${item.unconfirmed === true ? " (unconfirmed)" : ""}`;
   if (isRecord(value.item)) {
     const item = value.item;
-    return [`${String(item.id)}  ${String(item.status)}  ${String(item.source)}${owner(item)}`, `routed to you: ${yes(item.routedToYou)}`, `yours to act on: ${yes(item.yoursToActOn)}`, "", String(item.text ?? "")];
+    return [`${String(item.id)}  ${String(item.status)}  ${source(item)}${owner(item)}`, `routed to you: ${yes(item.routedToYou)}`, `yours to act on: ${yes(item.yoursToActOn)}`, "", String(item.text ?? "")];
   }
   const items = Array.isArray(value.items) ? value.items.filter(isRecord) : [];
-  if (!items.length) return ["no items"];
-  return items.map((item) => {
+  const lines = items.map((item) => {
     const text = String(item.text ?? "").replace(/\s+/g, " ").trim();
-    return `${String(item.id)}  ${String(item.status)}  ${String(item.source)}${owner(item)}  ${text.length > 80 ? `${text.slice(0, 80)}…` : text}`;
+    return `${String(item.id)}  ${String(item.status)}  ${source(item)}${owner(item)}  ${text.length > 80 ? `${text.slice(0, 80)}…` : text}`;
   });
+  if (!items.length) lines.push("no items");
+  for (const one of Array.isArray(value.unfiled) ? value.unfiled.filter(isRecord) : []) {
+    const minutes = Math.max(0, Math.round((now - Number(one.at)) / 60_000));
+    lines.push(`not filed, ${minutes} min ago (${String(one.chars)} chars): ${String(one.why ?? "")}`);
+  }
+  return lines;
 }
 
 /** An answer as `conch agent` prints it: JSON with --json, else short lines, both in the CLI's words. */
@@ -839,6 +845,6 @@ export function renderAgentAnswer(command: AgentCommandText, value: unknown, jso
   if (isRecord(worded) && command.name === "browser read") return renderPage(worded).join("\n");
   if (isRecord(worded) && command.name === "groups" && Array.isArray(worded.groups)) return renderFocusGroups(worded).join("\n");
   if (isRecord(worded) && (command.name === "started" || command.name === "close") && Array.isArray(worded.sessions)) return renderStarted(worded).join("\n");
-  if (isRecord(worded) && command.name === "inbox" && (Array.isArray(worded.items) || isRecord(worded.item))) return renderInbox(worded).join("\n");
+  if (isRecord(worded) && command.name === "inbox" && (Array.isArray(worded.items) || isRecord(worded.item))) return renderInbox(worded, now).join("\n");
   return renderLines(worded).join("\n");
 }

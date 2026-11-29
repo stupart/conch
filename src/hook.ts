@@ -82,6 +82,13 @@ export interface TurnEvent {
    */
   sendOrigin?: SendOrigin;
   /**
+   * On an inject from the Mac app: these are words the person typed or dictated in a session's composer, and nothing
+   * the app worded itself (control-server.ts `socketSendOrigin`).
+   */
+  composer?: true;
+  /** On a mic transcript's delivery, set by the voice loop: heard while a speaker was playing (chief-inbox.ts `voiceUnconfirmed`). */
+  heardOverSound?: true;
+  /**
    * On an inject the phone bridge forwards: the daemon's own secret for this run, added inside the daemon after the
    * phone was authenticated (control-server.ts `phoneStamped`), which is how a send is known to be the phone's.
    */

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, type Config } from "../src/config.ts";
 import type { TurnEvent } from "../src/hook.ts";
+import { captureVerdict, noteSend, type ChiefInbox } from "../src/chief-inbox.ts";
 import { AudioHolder } from "../src/audio-holder.ts";
 import { AudioSinkLease } from "../src/daemon.ts";
 import { SessionLedger } from "../src/session-ledger.ts";
@@ -4667,33 +4668,41 @@ describe("a slash command is typed once and confirmed by the screen", () => {
 });
 
 // 2026-11-29: what is said to the chief of staff is filed as Tyler's own words (chief-inbox.ts), so everything conch
-// types says whose it was, and what nothing vouched for is nobody's.
-describe("every prompt conch types is named as whose it was", () => {
-  test("a send carries its sender's name to the keys, another session's is a peer's, and one nobody named is unknown", async () => {
-    const typed: Array<[string, string, string]> = [];
-    const h = harness({ typed: (sessionId, words, origin) => void typed.push([sessionId, words, origin]) });
-    await h.voice.handle(inject("New task for the team (t1): ship it", { sendOrigin: "team" }));
+// types there is kept as whose it was, and a prompt of those words is his only when the sender was him.
+describe("what conch types into the chief is his only when he sent it", () => {
+  /** The ledger the daemon keeps of the loop's typing, and what a prompt of those words would then be. */
+  function ledger() {
+    let inbox: ChiefInbox = { v: 1, items: [] };
+    return {
+      typed: ((_sessionId, words, origin, unconfirmed) => { inbox = noteSend(inbox, words, origin, 1_000, unconfirmed); }) as NonNullable<VoiceLoopDeps["typed"]>,
+      filed: (words: string) => {
+        const verdict = captureVerdict({ text: words, at: 2_000, sends: inbox.sends ?? [] });
+        return verdict.file ? verdict.source : false;
+      },
+    };
+  }
+
+  test("a composer's send is; a team's task, another session's message, and a send nobody named are not", async () => {
+    const kept = ledger();
+    const h = harness({ typed: kept.typed });
     await h.voice.handle(inject("make the hero bigger", { sendOrigin: "phone-composer" }));
+    await h.voice.handle(inject("New task for the team (t1): ship it", { sendOrigin: "team" }));
     await h.voice.handle(inject("carry on"));
     await h.voice.handle(inject("do this now", { peer: true }));
-    await h.voice.handle(inject("/compact", { sendOrigin: "mac-composer" }));
-    expect(typed).toEqual([
-      ["s1", "New task for the team (t1): ship it", "team"],
-      ["s1", "make the hero bigger", "phone-composer"],
-      ["s1", "carry on", "unknown"],
-      ["s1", "do this now", "peer"],
-      ["s1", "/compact", "mac-composer"],
-    ]);
+    expect(["make the hero bigger", "New task for the team (t1): ship it", "carry on", "do this now"].map(kept.filed)).toEqual(["phone", false, false, false]);
   });
 
-  test("what the mic heard is the mic's", async () => {
-    const typed: Array<[string, string, string]> = [];
-    const h = harness({ heard: [["ship it"]], typed: (sessionId, words, origin) => void typed.push([sessionId, words, origin]) });
-    const run = h.voice.handle(wake());
-    await waitFor("the mic", () => h.sessions.length > 0);
-    h.voice.stop("spacebar");
-    await run;
-    expect(typed).toEqual([["s1", "ship it", "mic"]]);
+  test("what the mic heard is his voice; forgery: what it heard in a window an agent's wake opened is not", async () => {
+    for (const [origin, filed] of [["user", "voice"], ["agent", false]] as const) {
+      const kept = ledger();
+      const h = harness({ heard: [["ship it"]], typed: kept.typed });
+      const run = h.voice.handle(wake({ origin }));
+      await waitFor("the mic", () => h.sessions.length > 0);
+      h.voice.stop("spacebar");
+      await run;
+      expect(h.texts, origin).toEqual(["ship it"]);
+      expect(kept.filed("ship it"), origin).toBe(filed);
+    }
   });
 });
 

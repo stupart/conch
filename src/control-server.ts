@@ -902,6 +902,8 @@ export function validateSocketTurnEvent(value: unknown): SocketTurnEventValidati
   }
   // Whose an inject's words are is the daemon's finding (`socketSendOrigin`), never a client's claim.
   if (value.sendOrigin !== undefined) return { ok: false, err: "sendOrigin is set by the daemon, never by a client" };
+  if (value.heardOverSound !== undefined) return { ok: false, err: "heardOverSound is set by the daemon, never by a client" };
+  if (value.composer !== undefined && (type !== "inject" || value.composer !== true)) return { ok: false, err: "composer is true when present, on inject" };
   if (value.phoneProof !== undefined && (type !== "inject" || typeof value.phoneProof !== "string")) {
     return { ok: false, err: "phoneProof is the phone bridge's, on inject" };
   }
@@ -958,15 +960,23 @@ export function phoneStamped(line: string, proof: string): string {
 }
 
 /**
- * Whose a socket's inject is (chief-inbox.ts `SendOrigin`). The phone's carries this daemon's secret, which only the
- * daemon's own forwarder holds. The Mac app's is the one that waits to hear it delivered (`awaitDelivery`): the app
- * can't prove itself on this socket yet, so that is its mark and not a proof. Any other is nobody's.
+ * Whose a socket's inject is (chief-inbox.ts `SendOrigin`): the user's only when it is the words of a composer.
+ *
+ * The phone's carries this daemon's secret, which only the daemon's own forwarder holds, and is its composer's when it
+ * carries the outbox's id for a message (`opId`) and answers no question or permission: the phone's other sends (a
+ * deliverable's "start the server", an answer's summary of options an agent wrote) carry none. The Mac app's composer
+ * says so itself (`composer`), on a send that waits to hear it delivered (`awaitDelivery`); the app's other sends
+ * (prompts it words around a page, an annotation, a skill's Try) are conch's. The app can't prove itself on this
+ * socket, so its mark is a mark: no `conch` command, agent command or MCP tool sends an inject at all, and one made
+ * up by a process that writes the socket by hand is outside what this guards. Any other inject is nobody's.
  */
 export function socketSendOrigin(event: TurnEvent, proof: string): TurnEvent {
   if (event.type !== "inject") return event;
-  const { phoneProof, sendOrigin: _claimed, ...rest } = event;
-  const origin: SendOrigin = phoneProof !== undefined ? (phoneProof === proof ? "phone-composer" : "unknown")
-    : rest.awaitDelivery ? "mac-composer" : "unknown";
+  const { phoneProof, sendOrigin: _claimed, heardOverSound: _heard, ...rest } = event;
+  const plain = !rest.answers && !rest.approve;
+  const origin: SendOrigin = phoneProof !== undefined
+    ? (phoneProof !== proof ? "unknown" : plain && rest.opId ? "phone-composer" : "conch")
+    : rest.awaitDelivery ? (plain && rest.composer ? "mac-composer" : "conch") : "unknown";
   return { ...rest, sendOrigin: origin };
 }
 

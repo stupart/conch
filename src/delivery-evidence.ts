@@ -33,7 +33,7 @@ export function normalizePrompt(text: string): string {
  * a paste wrapped in `<pasted_content id="…">` tags (`unwrapPastedContent`), and conch pastes every long
  * send (`TMUX_PASTE_OVER_CHARS`), so the tags come off before anything is compared.
  */
-function sentWords(text: string): string {
+export function sentWords(text: string): string {
   return normalizePrompt(unwrapPastedContent(text));
 }
 
@@ -159,6 +159,41 @@ export async function claudeTranscriptSince(path: string | undefined, since: num
       && opensWithWords(entry.content)) result.queued = true;
   }
   return result;
+}
+
+/**
+ * The real user prompt a Claude transcript wrote at or after `since` whose WHOLE words are these (`sentWords` on both
+ * sides), as its record's id and time; null when there is none. For the chief of staff's inbox (chief-inbox.ts): a
+ * hook's report of a prompt is only a claim, and this is the conversation itself saying the prompt was taken. A record
+ * in `taken` has already answered for an earlier claim and answers for no other.
+ */
+export async function claudePromptWritten(
+  path: string | undefined,
+  since: number,
+  words: string,
+  taken: ReadonlySet<string> = new Set(),
+): Promise<{ id: string; at: number } | null> {
+  if (!path || isCodexTranscriptPath(path) || !existsSync(path)) return null;
+  const wanted = sentWords(words);
+  if (!wanted) return null;
+  let text: string;
+  try {
+    const file = Bun.file(path);
+    text = await file.slice(Math.max(0, file.size - 4 * 1024 * 1024)).text();
+  } catch {
+    return null;
+  }
+  for (const line of text.split("\n")) {
+    if (!line.includes("\"timestamp\"")) continue;
+    let entry: any;
+    try { entry = JSON.parse(line); } catch { continue; }
+    const at = Date.parse(entry?.timestamp ?? "");
+    if (!Number.isFinite(at) || at < since) continue;
+    if (entry.type !== "user" || entry.isSidechain === true || !isRealUserPrompt(entry)) continue;
+    if (typeof entry.uuid !== "string" || !entry.uuid || taken.has(entry.uuid)) continue;
+    if (sentWords(promptText(entry)) === wanted) return { id: entry.uuid, at };
+  }
+  return null;
 }
 
 /** How much of a Codex rollout's end a turn's start is looked for in: a send is seconds old, and its turn is near the end. */

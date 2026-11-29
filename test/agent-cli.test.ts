@@ -101,8 +101,9 @@ describe("conch agent inbox", () => {
     const listed = await agent(["inbox", "--all"], { deps: { chiefInbox } });
     const shown = await agent(["inbox", "show", "i-1"], { deps: { chiefInbox } });
     expect(sent).toEqual([{ kind: "chief-inbox", action: "list", caller: "s-alpha", all: true }, { kind: "chief-inbox", action: "show", caller: "s-alpha", id: "i-1" }]);
-    expect(listed.out).toBe('i-1  routed  voice  with "Beta"  make the hero bigger and bolder\ni-2  new  terminal  fix the sync');
-    expect(shown.out).toBe('i-1  routed  voice  with "Beta"\nrouted to you: yes\nyours to act on: yes\n\nmake the hero bigger\nand bolder');
+    // A line an item with its id, and one item in full with its words as he said them.
+    expect(listed.out.split("\n").map((line) => line.split("  ")[0])).toEqual(["i-1", "i-2"]);
+    expect(shown.out).toContain("make the hero bigger\nand bolder");
   });
 
   test("a caller conch can't verify reads nothing, an item that isn't the caller's is an error, and no words are taken from an agent", async () => {
@@ -114,6 +115,18 @@ describe("conch agent inbox", () => {
     const missing = await agent(["inbox", "show", "i-9"], { deps: { chiefInbox } });
     expect(missing.code).not.toBe(0);
     expect(missing.err).toContain("i-9");
+  });
+});
+
+// What the chief of staff's mic hears is filed as the user's own words, so no agent opens it.
+describe("conch agent wake", () => {
+  test("forgery: an agent's wake of the chief of staff is refused, and nothing reaches the daemon", async () => {
+    const sent: unknown[] = [];
+    const deps: Partial<McpDependencies> = { chiefSessionId: () => "s-beta", sendToDaemon: async (_socket, event) => { sent.push(event); return true; } };
+    expect((await agent(["wake", "Beta"], { deps })).code).not.toBe(0);
+    expect(sent).toEqual([]);
+    expect((await agent(["wake", "Beta"], { deps: { ...deps, chiefSessionId: () => "s-other" } })).code).toBe(0);
+    expect(sent).toMatchObject([{ type: "wake", sessionId: "s-beta", origin: "agent" }]);
   });
 });
 

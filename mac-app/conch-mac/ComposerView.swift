@@ -1009,7 +1009,7 @@ struct SessionComposer: View {
                 ? { await store.capabilities(backend: row.backend ?? "claude", cwd: "", sessionId: row.id).capabilities }
                 : nil,
             onSend: { text in
-                store.send(.inject(sessionId: row.id, label: row.label, text: text))
+                store.send(.inject(sessionId: row.id, label: row.label, text: text, composer: true))
             },
             onInterrupt: {
                 store.send(.interrupt(sessionId: row.id, label: row.label))
