@@ -126,6 +126,18 @@ export function stopTasksMessage(question: StopTasksQuestion, restart = false): 
   return `Claude Code is asking before it stops ${noun}: ${named}. ${again}`;
 }
 
+/**
+ * What an agent's close says when the session has background tasks and the close left them running: the question was
+ * answered "stay", so nothing is left open on its screen.
+ */
+export function stopTasksKeptMessage(question: StopTasksQuestion, answered: boolean): string {
+  const count = question.tasks.length + question.more;
+  const shown = question.tasks.slice(0, 3).map((task) => quoted(task, 80));
+  const named = shown.length ? `: ${shown.join(", ")}${count > shown.length ? ` and ${count - shown.length} more` : ""}` : "";
+  const what = count ? `${question.complete ? "" : "at least "}${count} background task${count === 1 ? "" : "s"}${named}` : "background work";
+  return `it has ${what}. ${answered ? "Nothing was stopped and it is still running" : "Claude Code was already asking about them, and that question was left as it is"}; pass --force to stop ${count === 1 ? "it" : "them"} and close the session`;
+}
+
 /** The last line of a screen that says something: not blank, not a rule or a frame, not a bare prompt. */
 export function lastScreenLine(screen: string): string | undefined {
   return screen.split("\n").map(unframed).reverse()

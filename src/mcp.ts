@@ -2088,9 +2088,14 @@ export function createMcpToolHandlers(
         ? await resolveSession(query, config, dependencies)
         : await ownSession("conch_fork", config, dependencies, meta);
       const from = { sessionId: session.sessionId, label: dependencies.sessionLabel(session, session.cwd) };
+      const forker = await callerBinding(config, dependencies, meta).catch(() => unverified("conch couldn't look"));
       const result = await dependencies.sendControlMessage(
         config.socketPath,
-        { kind: "session-fork", sessionId: session.sessionId, ...(label ? { label } : {}), wait: true },
+        {
+          kind: "session-fork", sessionId: session.sessionId, ...(label ? { label } : {}), wait: true,
+          // The fork is the asking session's to close (agent-close.ts), when conch can tell which that is.
+          ...(forker.status === "verified" ? { startedBy: forker.session.sessionId } : {}),
+        },
         CONCH_FORK_REPLY_MS,
       );
       if (!result.ok) {

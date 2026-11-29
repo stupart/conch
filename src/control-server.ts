@@ -396,7 +396,7 @@ export interface RuntimeControlDispatchOptions {
   /** Resolves to the flags a restart did not carry over; nothing for a plain close. */
   close(sessionId: string, restart?: boolean): void | Promise<void | { notCarriedOver: string[] }>;
   /** The same conversation again as a new session beside this one, holding its deliverables (daemon `forkLiveSession`). */
-  fork?(sessionId: string, options?: { label?: string; wait?: boolean }): Promise<{ notCarriedOver: string[]; forkId?: string; label?: string; running?: string }>;
+  fork?(sessionId: string, options?: { label?: string; wait?: boolean; startedBy?: string }): Promise<{ notCarriedOver: string[]; forkId?: string; label?: string; running?: string }>;
   report(message: Extract<RuntimeControlMessage, { kind: "app-error" }>): void | Promise<void>;
   /** Where the agents' config files live and how they are written; absent means the real homes (B3). */
   configWrite?: { homes?: ConfigWriteHomes; io?: ConfigWriteIo };
@@ -554,6 +554,7 @@ export async function applyRuntimeControlMessage(
       const forked = await options.fork(message.sessionId, {
         ...(message.label ? { label: message.label } : {}),
         ...(message.wait ? { wait: true } : {}),
+        ...(message.startedBy ? { startedBy: message.startedBy } : {}),
       });
       return {
         kind: "session-forked",

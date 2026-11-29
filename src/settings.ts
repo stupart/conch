@@ -1180,7 +1180,7 @@ export type RuntimeControlMessage =
    * `label`: the fork's own label (else "<label> · fork"). `wait`: answer once conch has seen the fork running
    * (`conch_fork`), or with why it didn't start, rather than as soon as its Terminal window opened (the Mac app's).
    */
-  | { kind: "session-fork"; sessionId: string; label?: string; wait?: true }
+  | { kind: "session-fork"; sessionId: string; label?: string; wait?: true; startedBy?: string }
   | {
     kind: "app-error";
     source: "ios" | "mac";
@@ -1725,7 +1725,14 @@ export function validateRuntimeControlMessage(value: unknown): ParseResult<Runti
       label = validated.value;
     }
     if (value.wait !== undefined && value.wait !== true) return { ok: false, err: "wait must be true when present" };
-    return { ok: true, value: { kind: "session-fork", sessionId: sessionId.value, ...(label ? { label } : {}), ...(value.wait ? { wait: true as const } : {}) } };
+    let forkedBy: string | undefined;
+    if (value.startedBy !== undefined) {
+      if (value.wait !== true) return { ok: false, err: "startedBy names the starter of a fork conch waits to see start: send it with wait" };
+      const validated = validateSessionId(value.startedBy);
+      if (!validated.ok) return validated;
+      forkedBy = validated.value;
+    }
+    return { ok: true, value: { kind: "session-fork", sessionId: sessionId.value, ...(label ? { label } : {}), ...(value.wait ? { wait: true as const } : {}), ...(forkedBy ? { startedBy: forkedBy } : {}) } };
   }
   if (value.kind === "session-start") {
     if (value.host !== undefined && value.host !== "terminal" && value.host !== "background") return { ok: false, err: "Session host must be terminal or background" };

@@ -211,6 +211,8 @@ export interface TeamStartRequest {
   options?: Record<string, string | boolean>;
   host?: TeamHost;
   trustFolder?: true;
+  /** The session this member is under: the member it reports to, else the agent that asked for the team (agent-close.ts). */
+  startedBy?: string;
 }
 
 /** What a member's start came to: the session conch saw, where it runs unseen, or the folder its agent won't trust yet. */
@@ -559,7 +561,7 @@ export class TeamDesk {
     this.deps.changed();
     // One at a time, the lead first: a member's brief names whom it reports to by session once that one runs.
     const run = (async () => {
-      for (const member of team.members) await this.startMember(team, member);
+      for (const member of team.members) await this.startMember(team, member, origin.kind === "session" ? origin.caller.sessionId : undefined);
     })();
     this.track(run);
     return { kind: "team-started", team: this.summary(team) };
@@ -605,7 +607,7 @@ export class TeamDesk {
   }
 
   /** Write a member's brief and start its session; the member says how that went. */
-  private async startMember(team: TeamInstance, member: TeamMember): Promise<void> {
+  private async startMember(team: TeamInstance, member: TeamMember, asker?: string): Promise<void> {
     const role = team.type.roles.find((one) => one.id === member.roleId)!;
     const briefPath = teamBriefPath(this.deps.configDir, team.id, member.key);
     const context = { team, member, messaging: this.messaging(), briefPath };
@@ -615,6 +617,8 @@ export class TeamDesk {
       let claudeSignInId: string | undefined;
       if (role.signIn) claudeSignInId = resolveSessionSignIn(role.signIn, this.deps.signIns()).id;
       const options = roleStartOptions(role);
+      // Whose it is to close when its work is done: the member above it, or for a lead the agent that asked for the team.
+      const startedBy = team.members.find((one) => one.key === member.reportsTo)?.sessionId ?? asker;
       const outcome = await this.deps.start({
         backend: role.backend,
         cwd: team.cwd,
@@ -624,6 +628,7 @@ export class TeamDesk {
         ...(Object.keys(options).length ? { options } : {}),
         ...(role.host === "background" ? { host: "background" as const } : {}),
         ...(team.trustFolder ? { trustFolder: true as const } : {}),
+        ...(startedBy ? { startedBy } : {}),
       });
       if ("needsTrust" in outcome) {
         member.state = "failed";

@@ -294,7 +294,7 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     group: "Sessions",
     usage: "started",
     summary: "the sessions you started, and the ones they started, with their status",
-    help: "The live sessions under yours: each one you started with conch agent start (or from your own shell), and any those started in turn. These are the sessions close will close for you.",
+    help: "The live sessions under yours: each one you started with conch agent start or fork (or from your own shell), a team's members under their lead, and any those started in turn. These are the sessions close will close for you.",
   },
   {
     name: "close",
@@ -302,7 +302,7 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     group: "Sessions",
     usage: "close <session>... [--force] [--restart]",
     summary: "close sessions you started, once their work is done",
-    help: "Only sessions under yours (started lists them): never the user's own, another agent's, or your own. Close one when its work is finished and handed back, so the user's sidebar holds what is live; its conversation stays resumable. A session that is mid-turn, or waiting on the user for an answer, is refused: let it finish, or pass --force to stop it now, tasks and all. If any session named is refused, none is closed. --restart closes each and resumes the same conversation with the same flags. A session is an id from started, or its label. The answer names what closed, and what didn't with why: say a session is closed only from that.",
+    help: "Only sessions under yours (started lists them): never the user's own, another agent's, or your own. Close one when its work is finished and handed back, so the user's sidebar holds what is live; its conversation stays resumable. A session that is mid-turn, waiting on the user for an answer, or running background tasks is refused and left exactly as it was: let it finish, or pass --force to stop it now, tasks and all. If any session named is refused, none is closed. --restart closes each and resumes the same conversation with the same flags. A session is an id from started, or its label. The answer names what closed, and what didn't with why: say a session is closed only from that.",
   },
   // 2026-11-23, Tyler: "in the future the agent can manage these groups and their priorities". His focus groups
   // (sidebar-groups.ts), edited through the daemon as the Mac's sidebar edits them, so both apps redraw at once.

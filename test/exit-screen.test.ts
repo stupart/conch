@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { withUITransaction } from "../src/inject.ts";
 import { claudeExitBlocker, lastScreenLine, stillRunningReason, stopTasksMessage } from "../src/exit-screen.ts";
 import { claudeInputBoxText } from "../src/agent-adapter.ts";
-import { closeTerminalSession, type SessionLifecycleDependencies, type SessionLifecycleProcess } from "../src/session-lifecycle.ts";
+import { closeTerminalSession, type SessionLifecycleDependencies, type SessionLifecycleProcess, BackgroundTasksKept } from "../src/session-lifecycle.ts";
 
 /**
  * The two screens a close's Ctrl-D landed on without leaving, 2026-10-23, Claude Code 2.1.280, as `tmux capture-pane -p`
@@ -162,6 +162,23 @@ describe("closing a background session that asks before it stops its work (case 
     const second = backgroundSession(4102, [CASE_A], (keys) => keys.includes("Enter"));
     await closeTerminalSession(4102, second.dependencies);
     expect(second.keys).toEqual(["Enter"]);
+  });
+
+  // 2026-11-29, Tyler: "def fix the gaps". An agent's unforced close must leave nothing hanging on the session's screen.
+  test("an agent's unforced close answers the question with Escape, so the session stays running with nothing open", async () => {
+    const session = backgroundSession(4110, [CONVERSATION, CASE_A]);
+    await expect(closeTerminalSession(4110, { ...session.dependencies, keepTasks: true })).rejects.toBeInstanceOf(BackgroundTasksKept);
+    expect(session.keys).toEqual(["C-d", "C-d", "Escape"]);
+    // And it was never put to the person: their next Close asks them, it doesn't answer for them.
+    const persons = backgroundSession(4110, [CASE_A]);
+    await expect(closeTerminalSession(4110, persons.dependencies)).rejects.toThrow("Close again to stop it and exit.");
+    expect(persons.keys).toEqual([]);
+  });
+
+  test("a question someone else's close left on the screen is theirs: an agent's unforced close presses nothing", async () => {
+    const session = backgroundSession(4111, [CASE_A]);
+    await expect(closeTerminalSession(4111, { ...session.dependencies, keepTasks: true })).rejects.toBeInstanceOf(BackgroundTasksKept);
+    expect(session.keys).toEqual([]);
   });
 
   test("a restart asks in a restart's words, and its second press answers the same way", async () => {
