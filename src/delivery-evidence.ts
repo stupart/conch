@@ -192,38 +192,30 @@ export function isTypedPromptRecord(entry: any): boolean {
 }
 
 /**
- * The typed prompt (`isTypedPromptRecord`) a Claude transcript wrote at or after `since` whose WHOLE words are these
- * (`sentWords` on both sides), as its record's id and time; null when there is none. For the chief of staff's inbox
- * (chief-inbox.ts): a hook's report of a prompt is only a claim, and this is the conversation itself saying the prompt
- * was taken from its input box. A record in `taken` has already answered for an earlier claim and answers for no other.
+ * The typed prompts (`isTypedPromptRecord`) a Claude transcript wrote at or after `since`, oldest first, each with its
+ * record's id and its whole words as a prompt is compared (`sentWords`). For the chief of staff's inbox
+ * (chief-inbox.ts): a hook's report of a prompt is only a claim, and this is the conversation itself saying which
+ * prompts were taken from its input box. One read answers for every claim waiting.
  */
-export async function claudePromptWritten(
-  path: string | undefined,
-  since: number,
-  words: string,
-  taken: ReadonlySet<string> = new Set(),
-): Promise<{ id: string; at: number } | null> {
-  if (!path || isCodexTranscriptPath(path) || !existsSync(path)) return null;
-  const wanted = sentWords(words);
-  if (!wanted) return null;
+export async function claudeTypedPromptsSince(path: string | undefined, since: number): Promise<Array<{ id: string; at: number; words: string }>> {
+  if (!path || isCodexTranscriptPath(path) || !existsSync(path)) return [];
   let text: string;
   try {
     const file = Bun.file(path);
     text = await file.slice(Math.max(0, file.size - 4 * 1024 * 1024)).text();
   } catch {
-    return null;
+    return [];
   }
+  const found: Array<{ id: string; at: number; words: string }> = [];
   for (const line of text.split("\n")) {
     if (!line.includes("\"timestamp\"")) continue;
     let entry: any;
     try { entry = JSON.parse(line); } catch { continue; }
     const at = Date.parse(entry?.timestamp ?? "");
-    if (!Number.isFinite(at) || at < since) continue;
-    if (!isTypedPromptRecord(entry)) continue;
-    if (typeof entry.uuid !== "string" || !entry.uuid || taken.has(entry.uuid)) continue;
-    if (sentWords(promptText(entry)) === wanted) return { id: entry.uuid, at };
+    if (!Number.isFinite(at) || at < since || !isTypedPromptRecord(entry)) continue;
+    if (typeof entry.uuid === "string" && entry.uuid) found.push({ id: entry.uuid, at, words: sentWords(promptText(entry)) });
   }
-  return null;
+  return found;
 }
 
 /**

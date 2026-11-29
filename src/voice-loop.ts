@@ -655,22 +655,19 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
   };
   let stopKey = false; // spacebar pressed while reciting — the guaranteed interrupt
   let micOpen = false; // true while a dictation/permission listen is in flight — spacebar closes it
-  // Whether a speaker played while the mic was open for this event, asked from the moment it opens. conch's own sound
-  // (a cue, a reading, and the moment after while the speaker winds down) is known as it plays: a speaker heard then
-  // may be conch's or may hide another's, so it counts as not knowing, never as quiet.
-  const heard = { other: false, quiet: false, unknown: false };
-  let ownSound = 0;
-  let ownSoundUntil = 0;
-  const otherHeard = (): boolean | null => (heard.other ? true : heard.unknown || !heard.quiet ? null : false);
+  // Whether a speaker played while the mic was open for this event, asked from the moment it opens. A speaker heard
+  // while conch's own cue was still in it counts like any other: the cue may have hidden another sound, and conch
+  // can't say it didn't. Not knowing is only when the speaker couldn't be read at all.
+  const heard = { other: false, quiet: false, unread: false };
+  const otherHeard = (): boolean | null => (heard.other ? true : heard.unread || !heard.quiet ? null : false);
   if (deps.otherOutput) {
     const timer = setInterval(() => {
-      if (getLiveState().state === "speaking") ownSoundUntil = Date.now() + 750;
       if (!micOpen) return;
       let playing: boolean | null = null;
       try { playing = deps.otherOutput!(); } catch {}
-      if (playing === false) heard.quiet = true;
-      else if (playing === null || ownSound > 0 || Date.now() < ownSoundUntil) heard.unknown = true;
-      else heard.other = true;
+      if (playing === true) heard.other = true;
+      else if (playing === false) heard.quiet = true;
+      else heard.unread = true;
     }, 200);
     (timer as { unref?: () => void }).unref?.();
   }
@@ -895,10 +892,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
   const micCue = async (cueCfg: Config, kind: "open" | "close" | "sent"): Promise<void> => {
     if (!cueCfg.micCues) return;
     const started = Date.now();
-    // conch's own sound, for whoever asks what else the speaker played (`otherHeard`).
-    ownSound += 1;
-    try { await speech.playCue(CUE_SOUND[kind], `${kind} mic cue`); }
-    finally { ownSound -= 1; ownSoundUntil = Date.now() + 750; }
+    await speech.playCue(CUE_SOUND[kind], `${kind} mic cue`);
     // Reported only when it is slow enough to be felt. The cue is a sound plus
     // a deliberate settle, so it is never free — but if it grows into seconds
     // it is indistinguishable from the mic being broken, which is exactly how
@@ -1764,7 +1758,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     }
     stopKey = false; // a stale press from a past exchange must not skip this one
     micOpen = false; // no listen in flight yet for this event
-    heard.other = heard.quiet = heard.unknown = false;
+    heard.other = heard.quiet = heard.unread = false;
     // Pause, resume and an explicit speak stay in the daemon: they need its
     // resume transitions, the modal check and the pause origins.
     if (event.type === "pause" || event.type === "resume" || event.type === "speak") return control(event);

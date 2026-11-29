@@ -907,7 +907,7 @@ switch (command) {
   case "start": {
     // Launched directly, like help-session: the person is at this Terminal,
     // so an agent's own trust prompt is theirs to answer.
-    const { placeHeldResume, startRequestFromArgv, startTerminalSession, startBackgroundSession, startUsage } = await import("./session-lifecycle.ts");
+    const { placeHeldResume, sessionFolder, startRequestFromArgv, startTerminalSession, startBackgroundSession, startUsage } = await import("./session-lifecycle.ts");
     await routeDirectStartBrowsers();
     const { adapterFor, agentAdapters } = await import("./agent-adapter.ts");
     if (rest.includes("--help") || rest.includes("-h")) {
@@ -920,6 +920,19 @@ switch (command) {
     } catch (error) {
       console.error(error instanceof Error ? error.message : String(error));
       process.exit(1);
+    }
+    // The chief of staff's folder and conversation are its own (chief-inbox.ts): what is typed there is filed as the
+    // user's words, so nothing else is started there, from here or from an agent's start. `conch chief` starts it.
+    {
+      const { chiefStartRefusal } = await import("./chief-inbox.ts");
+      const { chiefSessionDir, readChiefHint } = await import("./chief-session.ts");
+      const chiefId = readChiefHint();
+      const refused = chiefStartRefusal({ cwd: sessionFolder(request), ...(request.resumeSessionId ? { resumeSessionId: request.resumeSessionId } : {}) },
+        chiefId ? { sessionId: chiefId, since: 0 } : undefined, chiefSessionDir());
+      if (refused) {
+        console.error(`[conch] not started: ${refused}. conch chief starts the chief of staff.`);
+        process.exit(1);
+      }
     }
     const adapter = adapterFor(request.backend);
     if (request.backend === "claude") {

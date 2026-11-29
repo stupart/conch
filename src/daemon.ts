@@ -334,7 +334,7 @@ import {
   type SessionInfo,
   claudeProcessesOn,
 } from "./sessions.ts";
-import { claudeTranscriptGuess } from "./claude-title.ts";
+import { claudeTranscriptGuess, readContinuedIn } from "./claude-title.ts";
 import {
   SessionLedger,
 } from "./session-ledger.ts";
@@ -1265,6 +1265,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     chiefTranscript: (sessionId) => [chiefSessionDir(), canonicalFolder(chiefSessionDir())]
       .map((dir) => claudeTranscriptGuess(cfg.claudeDir, dir, sessionId)).find((path) => path !== undefined && existsSync(path)),
     holders: (sessionId) => claudeProcessesOn(cfg.claudeDir, sessionId),
+    continuedIn: (path) => readContinuedIn(path),
     // By the process tree, or by conch's own record of who started what (agent-close.ts).
     startedByAnother: (sessionId) => Boolean(panelSessions.get(sessionId)?.startedBySessionId)
       || startedSessions.started.some((one) => one.sessionId === parseWindowKey(sessionId).sessionId),
