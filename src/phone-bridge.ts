@@ -8,6 +8,8 @@ import { decodeTeamRequest } from "./team-desk.ts";
 import { decodeElsewhereRequest } from "./elsewhere.ts";
 import { decodeFocusGroupsRequest, decodeSidebarGroupsRequest } from "./sidebar-groups.ts";
 import { claimsStarter, decodeAgentSessionsRequest } from "./agent-close.ts";
+import { claimsChief } from "./chief-session.ts";
+import { decodeChiefInboxRequest } from "./chief-inbox.ts";
 import { connect } from "node:net";
 import { ControlFrameError, ControlFrameReader, decodeControlText, encodeControlFrame, readControlBody } from "./control-framing.ts";
 import { validateHistoryRequest } from "./history.ts";
@@ -232,6 +234,8 @@ export const MAC_APP_ONLY_DECODERS: Readonly<Record<string, (value: unknown) => 
   decodeFocusGroupsRequest,
   // An agent's list of the sessions it started, and its close of one (`conch agent close`): from a shell on this Mac.
   decodeAgentSessionsRequest,
+  // An agent's read of the chief's inbox (`conch agent inbox`): the user's words, read from a shell on this Mac.
+  decodeChiefInboxRequest,
   // What sessions left running, with their commands and folders, and a Stop: the Mac's (resource-ledger.ts).
   decodeResourceRequest,
 };
@@ -244,6 +248,8 @@ export function isMacAppOnlyRequest(value: unknown): boolean {
   if (Object.values(MAC_APP_ONLY_DECODERS).some((decode) => decode(value) !== null)) return true;
   // Whose a new session is, is said by an agent's CLI on this Mac: a phone's start names no starter.
   if (claimsStarter(value)) return true;
+  // The chief of staff is started at the Mac (chief-session.ts): what is said to it is filed as the user's own words.
+  if (claimsChief(value)) return true;
   const kind = typeof value === "object" && value !== null ? (value as { kind?: unknown }).kind : undefined;
   return typeof kind === "string" && MAC_APP_ONLY_KINDS.has(kind);
 }

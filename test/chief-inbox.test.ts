@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { captureVerdict, fileItem, InboxFile, itemFor, listFor, type ChiefInbox, type DaemonSend, type InboxFileIo } from "../src/chief-inbox.ts";
+import { answerChiefInbox, capturePrompt, captureVerdict, DaemonSends, fileItem, InboxFile, itemFor, listFor, type ChiefInbox, type DaemonSend, type InboxFileIo } from "../src/chief-inbox.ts";
+import { socketSendOrigin, phoneStamped, validateSocketTurnEvent } from "../src/control-server.ts";
+import { promptDigest } from "../src/delivery-evidence.ts";
+import { isMacAppOnlyRequest } from "../src/phone-bridge.ts";
+import { validateRuntimeControlMessage } from "../src/settings.ts";
 
 // 2026-11-29, Tyler: "routes my exact messages to the right team lead". What makes a routed message his is that the
 // daemon filed it from his own input: these are the rules for what is filed, who holds the inbox and who may read it.
@@ -80,5 +84,77 @@ describe("who an item is shown to", () => {
     expect(listFor(inbox, "chief").map((item) => item.id)).toEqual(["i-1", "i-3"]);
     expect(listFor(inbox, "lead-a").map((item) => item.id)).toEqual(["i-1"]);
     expect(listFor(inbox, "stranger")).toEqual([]);
+  });
+
+  test("asked for an item that isn't its to read, a session is answered exactly as for one that was never filed", () => {
+    const show = (held: ChiefInbox, caller: string) => answerChiefInbox(held, { kind: "chief-inbox", action: "show", caller, id: "i-3" }, () => undefined);
+    expect(show(inbox, "stranger").kind).toBe("chief-inbox-error");
+    expect(show(inbox, "stranger")).toEqual(show({ v: 1, items: [] }, "stranger"));
+    expect(show(inbox, "lead-b")).toMatchObject({ kind: "chief-inbox", item: { id: "i-3", text: "new idea", yoursToActOn: true } });
+  });
+});
+
+describe("a prompt the chief's hook reports, with its words", () => {
+  const held: ChiefInbox = { v: 1, chief: { sessionId: "chief", since: 1 }, items: [] };
+  const said = (text: string, sessionId = "chief") => ({ sessionId, prompt: text, promptDigest: promptDigest(text) });
+
+  test("typed at his keyboard, it is filed as it arrived; in a second window on the same conversation too", () => {
+    const filed = capturePrompt(held, said("make the hero  bigger\nand bolder"), [], 5_000, "i-1");
+    expect(filed).toEqual({
+      inbox: { ...held, items: [{ id: "i-1", text: "make the hero  bigger\nand bolder", at: 5_000, source: "terminal", status: "new", links: [], deliveries: [] }] },
+      filed: { id: "i-1", source: "terminal" },
+    });
+    expect(capturePrompt(held, said("fix the sync", "chief#4242"), [], 5_000, "i-2")).toMatchObject({ filed: { id: "i-2", source: "terminal" } });
+  });
+
+  test("what conch typed there is not: a team's task, conch's own carry-on, another session's message, a send nobody named", () => {
+    for (const origin of ["team", "conch", "peer", "unknown"] as const) {
+      const sends = new DaemonSends();
+      sends.note("New task for the team (t1): ship it", origin, 4_000);
+      const result = capturePrompt(held, said("New task for the team (t1): ship it"), sends.recent, 5_000, "i-1");
+      expect(result && "inbox" in result, origin).toBe(false);
+    }
+  });
+
+  test("words from any session but the recorded chief are dropped: a second session in its folder, or before there is a chief", () => {
+    expect(capturePrompt(held, said("make the hero bigger", "another-session"), [], 5_000, "i-1")).not.toHaveProperty("inbox");
+    expect(capturePrompt({ v: 1, items: [] }, said("make the hero bigger"), [], 5_000, "i-1")).not.toHaveProperty("inbox");
+  });
+});
+
+describe("whose a send on the socket is", () => {
+  const send = { type: "inject" as const, sessionId: "chief", label: "chief", announce: "make the hero bigger" };
+
+  test("the phone's is the one the daemon's own forwarder stamped; the Mac app's waits for delivery; any other is nobody's", () => {
+    const forwarded = JSON.parse(phoneStamped(JSON.stringify(send), "secret-of-this-run"));
+    expect(socketSendOrigin(forwarded, "secret-of-this-run")).toEqual({ ...send, sendOrigin: "phone-composer" });
+    expect(socketSendOrigin({ ...send, awaitDelivery: true }, "secret-of-this-run")).toEqual({ ...send, awaitDelivery: true, sendOrigin: "mac-composer" });
+    expect(socketSendOrigin(send, "secret-of-this-run")).toEqual({ ...send, sendOrigin: "unknown" });
+    // A client that makes up the phone's mark is not the phone, nor the Mac app.
+    expect(socketSendOrigin({ ...send, awaitDelivery: true, phoneProof: "a guess" }, "secret-of-this-run")).toEqual({ ...send, awaitDelivery: true, sendOrigin: "unknown" });
+  });
+
+  test("no client says whose its own send is, and words come only with their fingerprint", () => {
+    expect(validateSocketTurnEvent({ ...send, sendOrigin: "mic" }).ok).toBe(false);
+    const working = { type: "working", sessionId: "chief", label: "chief", announce: "" };
+    expect(validateSocketTurnEvent({ ...working, prompt: "make the hero bigger" }).ok).toBe(false);
+    expect(validateSocketTurnEvent({ ...working, prompt: "make the hero bigger", promptDigest: "aaaaaaaaaaaaaaaa" }).ok).toBe(true);
+  });
+});
+
+describe("starting the chief", () => {
+  test("it is a new Claude session in conch's own folder, with nothing else chosen for it, and never a phone's to start", () => {
+    const before = process.env.CONCH_CONFIG_DIR;
+    process.env.CONCH_CONFIG_DIR = "/virtual/conch";
+    try {
+      expect(validateRuntimeControlMessage({ kind: "session-start", backend: "claude", chief: true }))
+        .toEqual({ ok: true, value: { kind: "session-start", backend: "claude", cwd: "/virtual/conch/chief", chief: true } });
+      for (const chosen of [{ backend: "codex" }, { resumeSessionId: "5e5e5e08-0000-4000-8000-000000000001" }, { cwd: "/work" }, { prompt: "route this" }, { options: { model: "opus" } }]) {
+        expect(validateRuntimeControlMessage({ kind: "session-start", backend: "claude", chief: true, ...chosen }).ok, JSON.stringify(chosen)).toBe(false);
+      }
+    } finally {
+      if (before === undefined) delete process.env.CONCH_CONFIG_DIR; else process.env.CONCH_CONFIG_DIR = before;
+    }
+    expect(isMacAppOnlyRequest({ kind: "session-start", backend: "claude", chief: true })).toBe(true);
   });
 });

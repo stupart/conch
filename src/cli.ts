@@ -51,7 +51,7 @@ Optional / manual setup:
   conch service [install|off] | uninstall [--models]  manage or remove the install
   conch install-plugin | uninstall-plugin | config-toggle <agent> <plugin|mcp-server> <id> <on|off> [--scope user|project] [--project <dir>] [--preview] | config-rollback <file>  the conch plugin · a next-session switch in the agent's own file · undo it
   conch install [--codex] | pair | browser | logins [--refresh] [--json] | skills [discover [words]] [--json]   wire hooks · connect the iPhone app · conch's in-app browser (its profiles, a page as a tab) · which CLIs, agents, MCP servers and plugins are signed in, as whom · every skill in every account, or a search of the public indexes
-  conch doctor | help-session | version | parity <session> | mcp-usage [--since 7d] | evals [--only tokens] [--compare] | failures [--all] [--json] [--from-logs]   live checks | a Claude session that knows conch | version | debug: conch beside the session's terminal in one picture, PASS/FAIL on the last message sent (parity --help) | how agents use conch's MCP tools: calls, errors, p50/p90 ms (mcp-usage --help) | what conch costs: agent context, CPU and memory, latency, against the baseline (evals --help) | failure tickets: each kind of failure, how often, its status and fix PR (Settings › Failures)
+  conch doctor | help-session | chief | version | parity <session> | mcp-usage [--since 7d] | evals [--only tokens] [--compare] | failures [--all] [--json] [--from-logs]   live checks | a Claude session that knows conch | start conch's chief of staff, or say it is already running | version | debug: conch beside the session's terminal in one picture, PASS/FAIL on the last message sent (parity --help) | how agents use conch's MCP tools: calls, errors, p50/p90 ms (mcp-usage --help) | what conch costs: agent context, CPU and memory, latency, against the baseline (evals --help) | failure tickets: each kind of failure, how often, its status and fix PR (Settings › Failures)
 
 Internal entrypoints: conch hook | codex-hook | daemon | mcp | browse <url> [--profile <name>] (open, in sessions conch starts)
 `;
@@ -1005,6 +1005,27 @@ switch (command) {
     const { HELP_SESSION_LABEL } = await import("./help-session.ts");
     const cwd = await startHelpSession({ bypassPermissions: cfg.bypassPermissions });
     console.log(`[conch] opened "${HELP_SESSION_LABEL}" in Terminal, in ${cwd}`);
+    break;
+  }
+  case "chief": {
+    if (rest.length > 0) {
+      console.error("usage: conch chief");
+      process.exit(1);
+    }
+    // Through the daemon, unlike help-session: the chief of staff is the session the daemon saw start (chief-session.ts).
+    // Its folder is conch's own, so the trust question is answered here.
+    const result = await sendControlMessage(cfg.socketPath, { kind: "session-start", backend: "claude", chief: true, trustFolder: true }, 45_000);
+    if (!result.ok) {
+      console.error(result.reason === "daemon-down"
+        ? "[conch] conch's daemon isn't running, and it is what starts the chief of staff"
+        : `[conch] the daemon didn't answer in time${result.diagnostic ? ` (${result.diagnostic})` : ""}; conch sessions shows whether it started`);
+      process.exit(1);
+    }
+    if (result.response.kind !== "session-started" || !result.response.sessionId) {
+      console.error(`[conch] ${"error" in result.response && result.response.error ? result.response.error : "the chief of staff didn't start"}`);
+      process.exit(1);
+    }
+    console.log(`[conch] the chief of staff is running: ${result.response.sessionId}`);
     break;
   }
   case "doctor":

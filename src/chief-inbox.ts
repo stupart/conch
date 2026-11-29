@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { requestOfDaemon } from "./agent-close.ts";
+import { promptDigest } from "./delivery-evidence.ts";
 import { conchHome } from "./home.ts";
+import { parseWindowKey } from "./window-key.ts";
 
 /**
  * The chief of staff's inbox: what Tyler said to the one session he talks to, each thing filed with who has it now.
@@ -164,11 +167,13 @@ export class InboxFile {
 
 /**
  * Who typed a prompt into a session, as the daemon knows it when it types one. Tyler's own surfaces are the mic, the
- * Mac's composer and the phone's; everything else is conch or an agent, whatever the words look like.
+ * Mac's composer, the phone's, and the composer of conch's own terminal dashboard (`dashboard`: keys read from the
+ * terminal the daemon runs in); everything else is conch or an agent, whatever the words look like. `unknown` is a
+ * send nothing named the sender of, and so never his: a path nobody classified files nothing.
  */
-export type SendOrigin = "mic" | "mac-composer" | "phone-composer" | "peer" | "team" | "route" | "conch";
+export type SendOrigin = "mic" | "mac-composer" | "phone-composer" | "dashboard" | "peer" | "team" | "route" | "conch" | "unknown";
 
-const TYLERS: Readonly<Partial<Record<SendOrigin, ItemSource>>> = { mic: "voice", "mac-composer": "composer", "phone-composer": "phone" };
+const TYLERS: Readonly<Partial<Record<SendOrigin, ItemSource>>> = { mic: "voice", "mac-composer": "composer", "phone-composer": "phone", dashboard: "terminal" };
 
 /** A prompt the daemon typed into the chief session: its fingerprint (delivery-evidence.ts `promptDigest`) and whose it was. */
 export interface DaemonSend { digest: string; origin: SendOrigin; at: number }
@@ -261,4 +266,81 @@ export function listFor(inbox: ChiefInbox, caller: string, all = false): ShownIt
   const shown = inbox.items.map((item) => showItem(item, caller))
     .filter((item) => inbox.chief?.sessionId === caller || item.routedToYou);
   return all ? shown : shown.filter((item) => item.status !== "done" && item.status !== "dropped");
+}
+
+/**
+ * What the daemon typed into the chief session, for as long as a prompt can still be one of them (`SEND_MATCH_MS`).
+ * Memory only: a daemon that restarts mid-send has no record of it, and that prompt then reads as typed by hand.
+ */
+export class DaemonSends {
+  #sends: DaemonSend[] = [];
+
+  /** Noted before the keys go in, so the hook's report of them can never arrive first. */
+  note(text: string, origin: SendOrigin, at: number): void {
+    this.#sends = [...this.#sends.filter((send) => at - send.at <= SEND_MATCH_MS), { digest: promptDigest(text), origin, at }].slice(-512);
+  }
+
+  get recent(): readonly DaemonSend[] { return this.#sends; }
+}
+
+/** Two ids for one conversation: a window's key (`windowKey`) names the session it shows. */
+const sameSession = (a: string, b: string): boolean => parseWindowKey(a).sessionId === parseWindowKey(b).sessionId;
+
+/**
+ * A prompt a session's hook reported with its words (`working`, from UserPromptSubmit), filed or not. Words from any
+ * session but the chief the daemon itself recorded are dropped whatever the hook thought: the hook only reads a hint
+ * (chief-session.ts `readChiefHint`). `why` never holds the words. Null: the event carried none.
+ */
+export function capturePrompt(
+  inbox: ChiefInbox,
+  event: { sessionId: string; prompt?: string; promptDigest?: string },
+  sends: readonly DaemonSend[],
+  at: number,
+  id: string,
+): { inbox: ChiefInbox; filed: { id: string; source: ItemSource } } | { why: string } | null {
+  if (event.prompt === undefined) return null;
+  if (!inbox.chief || !sameSession(inbox.chief.sessionId, event.sessionId)) return { why: "its session isn't the chief" };
+  if (!event.promptDigest) return { why: "it came without the fingerprint of what was submitted" };
+  const verdict = captureVerdict({ text: event.prompt, digest: event.promptDigest, textDigest: promptDigest(event.prompt), at, sends });
+  if (!verdict.file) return { why: verdict.why };
+  return { inbox: fileItem(inbox, { id, text: event.prompt, at, source: verdict.source }), filed: { id, source: verdict.source } };
+}
+
+/** `conch agent inbox`, as the daemon gets it. `caller` is the session the CLI verified. It carries no words: nothing an agent sends makes or changes an item. */
+export type ChiefInboxRequest =
+  | { kind: "chief-inbox"; action: "list"; caller: string; all?: true }
+  | { kind: "chief-inbox"; action: "show"; caller: string; id: string };
+
+/** Not this request at all (null), what was wrong with it, or the request. */
+export function decodeChiefInboxRequest(body: unknown): ChiefInboxRequest | { error: string } | null {
+  if (!object(body) || body.kind !== "chief-inbox") return null;
+  if (!key(body.caller)) return { error: "caller is the calling session's id" };
+  if (body.action === "list") {
+    if (body.all !== undefined && body.all !== true) return { error: "all is true when present" };
+    return { kind: "chief-inbox", action: "list", caller: body.caller, ...(body.all ? { all: true as const } : {}) };
+  }
+  if (body.action !== "show") return { error: "action is list or show" };
+  if (!key(body.id)) return { error: "id is the item's id" };
+  return { kind: "chief-inbox", action: "show", caller: body.caller, id: body.id };
+}
+
+/**
+ * The daemon's answer, from its memory. An item the caller may not read is answered in the words an id nobody filed
+ * gets, so asking tells a session nothing about what Tyler said to someone else.
+ */
+export function answerChiefInbox(inbox: ChiefInbox, request: ChiefInboxRequest, labelOf: (sessionId: string) => string | undefined): Record<string, unknown> {
+  const caller = parseWindowKey(request.caller).sessionId;
+  const labelled = (item: ShownItem) => {
+    const ownerLabel = item.owner ? labelOf(item.owner.sessionId) : undefined;
+    return { ...item, ...(ownerLabel ? { ownerLabel } : {}) };
+  };
+  if (request.action === "list") return { kind: "chief-inbox", items: listFor(inbox, caller, request.all === true).map(labelled) };
+  const item = itemFor(inbox, request.id, caller);
+  return item ? { kind: "chief-inbox", item: labelled(item) } : { kind: "chief-inbox-error", error: `no such item: ${request.id}` };
+}
+
+/** A `chief-inbox` request and the daemon's one answer, over the socket. */
+export function requestChiefInbox(socketPath: string, request: ChiefInboxRequest, timeoutMs = 10_000): ReturnType<typeof requestOfDaemon> {
+  return requestOfDaemon(socketPath, request, (reply) => reply.kind === "chief-inbox" || reply.kind === "chief-inbox-error",
+    "the daemon's answer wasn't about the inbox", timeoutMs);
 }

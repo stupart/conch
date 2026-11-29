@@ -27,6 +27,8 @@ import { findHookWindow, sessionLabel, isEngageable, workingFolderOverrides, typ
 import { sessionHasLiveBackgroundWork } from "./agent-activity.ts";
 import { askClaude } from "./model.ts";
 import { signInMarker } from "./claude-session-sign-ins.ts";
+import { readChiefHint } from "./chief-session.ts";
+import { INBOX_LIMITS, type SendOrigin } from "./chief-inbox.ts";
 
 interface HookPayload {
   hook_event_name?: string;
@@ -69,6 +71,21 @@ export interface TurnEvent {
    * A send conch typed is confirmed by its own words coming back this way (`delivery-evidence.ts`).
    */
   promptDigest?: string;
+  /**
+   * With `promptDigest`, from the chief of staff's own hook alone (chief-session.ts `readChiefHint`): the words, for
+   * the daemon to file as the user's (chief-inbox.ts `capturePrompt`). No other session's words cross the socket.
+   */
+  prompt?: string;
+  /**
+   * On an inject: whose words these are, set by the daemon where it knows (chief-inbox.ts `SendOrigin`) and never by a
+   * client: the socket refuses it. One without it is typed as nobody's (`unknown`).
+   */
+  sendOrigin?: SendOrigin;
+  /**
+   * On an inject the phone bridge forwards: the daemon's own secret for this run, added inside the daemon after the
+   * phone was authenticated (control-server.ts `phoneStamped`), which is how a send is known to be the phone's.
+   */
+  phoneProof?: string;
   /** notification_type for needs-you events (permission_prompt, idle_prompt, ...) */
   ntype?: string;
   /** transcript line count when this fired — used to detect you already responded since */
@@ -395,6 +412,10 @@ export async function runHook(cfg: Config): Promise<void> {
     const note = takeAgentNote(payload.session_id ?? "");
     if (note) process.stdout.write(userPromptContext(note));
     const signIn = signInMarker();
+    const said = typeof payload.prompt === "string" && payload.prompt.trim() ? payload.prompt : undefined;
+    // Words an item can hold, and that fit a control frame with the rest of the event: a longer prompt goes as its
+    // fingerprint alone, as every other session's does, and is not filed.
+    const fileable = said !== undefined && said.length <= INBOX_LIMITS.text && Buffer.byteLength(JSON.stringify(said)) <= 48_000;
     await handOff(cfg.socketPath, {
       type: "working",
       sessionId: session?.sessionId ?? payload.session_id ?? "",
@@ -403,7 +424,9 @@ export async function runHook(cfg: Config): Promise<void> {
       pid: session?.pid,
       announce: "",
       eventAt,
-      ...(typeof payload.prompt === "string" && payload.prompt.trim() ? { promptDigest: promptDigest(payload.prompt) } : {}),
+      ...(said ? { promptDigest: promptDigest(said) } : {}),
+      // The chief of staff's prompts go with their words, to be filed (chief-inbox.ts): no other session's do.
+      ...(fileable && payload.session_id && payload.session_id === readChiefHint() ? { prompt: said } : {}),
       // Again on every prompt, so a daemon that missed the session's start still learns which sign-in it runs on.
       ...(signIn ? { claudeSignIn: signIn } : {}),
     });

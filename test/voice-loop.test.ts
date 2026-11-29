@@ -168,6 +168,8 @@ interface Options {
   accessibilityTrusted?: boolean;
   /** The agent's hook reports (`delivery-evidence.ts`); absent means a send with no transcript is trusted, as before. */
   promptSubmitted?: VoiceLoopDeps["promptSubmitted"];
+  /** Told of each prompt as it is typed, with whose it was (chief-inbox.ts). */
+  typed?: VoiceLoopDeps["typed"];
   /** Where a session's transcript is now, looked up again. */
   transcriptFor?: VoiceLoopDeps["transcriptFor"];
   /** The conversation a process holds now, by its registry file; absent means a send watches only the id it addressed. */
@@ -307,6 +309,7 @@ function harness(options: Options = {}) {
     control: async () => {},
     ...(options.accessibilityTrusted === undefined ? {} : { accessibilityTrusted: () => options.accessibilityTrusted! }),
     ...(options.promptSubmitted ? { promptSubmitted: options.promptSubmitted } : {}),
+    ...(options.typed ? { typed: options.typed } : {}),
     ...(options.transcriptFor ? { transcriptFor: options.transcriptFor } : {}),
     ...(options.processConversation ? { processConversation: options.processConversation } : {}),
     ...(options.promptSubmittedBy ? { promptSubmittedBy: options.promptSubmittedBy } : {}),
@@ -4660,6 +4663,37 @@ describe("a slash command is typed once and confirmed by the screen", () => {
     expect(await h.voice.handle(inject("/Users/you/shot.png what is this?"))).toBe(true);
     expect(h.commands).toEqual([]);
     expect(h.texts).toEqual(["/Users/you/shot.png what is this?"]);
+  });
+});
+
+// 2026-11-29: what is said to the chief of staff is filed as Tyler's own words (chief-inbox.ts), so everything conch
+// types says whose it was, and what nothing vouched for is nobody's.
+describe("every prompt conch types is named as whose it was", () => {
+  test("a send carries its sender's name to the keys, another session's is a peer's, and one nobody named is unknown", async () => {
+    const typed: Array<[string, string, string]> = [];
+    const h = harness({ typed: (sessionId, words, origin) => void typed.push([sessionId, words, origin]) });
+    await h.voice.handle(inject("New task for the team (t1): ship it", { sendOrigin: "team" }));
+    await h.voice.handle(inject("make the hero bigger", { sendOrigin: "phone-composer" }));
+    await h.voice.handle(inject("carry on"));
+    await h.voice.handle(inject("do this now", { peer: true }));
+    await h.voice.handle(inject("/compact", { sendOrigin: "mac-composer" }));
+    expect(typed).toEqual([
+      ["s1", "New task for the team (t1): ship it", "team"],
+      ["s1", "make the hero bigger", "phone-composer"],
+      ["s1", "carry on", "unknown"],
+      ["s1", "do this now", "peer"],
+      ["s1", "/compact", "mac-composer"],
+    ]);
+  });
+
+  test("what the mic heard is the mic's", async () => {
+    const typed: Array<[string, string, string]> = [];
+    const h = harness({ heard: [["ship it"]], typed: (sessionId, words, origin) => void typed.push([sessionId, words, origin]) });
+    const run = h.voice.handle(wake());
+    await waitFor("the mic", () => h.sessions.length > 0);
+    h.voice.stop("spacebar");
+    await run;
+    expect(typed).toEqual([["s1", "ship it", "mic"]]);
   });
 });
 

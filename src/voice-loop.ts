@@ -24,6 +24,7 @@ import {
 } from "./approval.ts";
 import { adapterFor, adapterForTranscript, inputBoxHoldsWords, transcriptFormatFor } from "./agent-adapter.ts";
 import { claudeTranscriptSince, codexTurnStartedSince } from "./delivery-evidence.ts";
+import type { SendOrigin } from "./chief-inbox.ts";
 import { injectProviderCommand as providerCommand, isProviderCommandLine } from "./provider-rename.ts";
 import { classifyReadingGap, parseNameAddress, wordOverlapRatio } from "./commands.ts";
 import { checkReviewLink, linkRefusalNote, markImagesRefusal, resolveReviewFocus, lastAssistantText, splitSentences, stripMarkdown, countCoveredSentences, userRespondedSince, transcriptMark, promptSince, type ReviewScene } from "./snippet.ts";
@@ -469,6 +470,11 @@ export interface VoiceLoopDeps {
    * it was written to: a send with no transcript to watch is trusted on its keystrokes.
    */
   promptSubmitted?(sessionId: string, since: number, words: string, pid?: number): boolean;
+  /**
+   * Told of every prompt just before its words are typed into a session, with whose they are (chief-inbox.ts
+   * `SendOrigin`): what lets the daemon tell its own typing into the chief of staff from the user's keyboard.
+   */
+  typed?(sessionId: string, words: string, origin: SendOrigin): void;
   /**
    * Every session whose hook reported these words at or after `since`, the latest first
    * (`PromptSubmissions.reportedBy`). Optional, with `liveSessionIds`: without both, only the session
@@ -1563,6 +1569,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     if (dead) return refuse(dead.reason, dead.detail);
 
     let delivery: Awaited<ReturnType<typeof injectProviderCommand>>;
+    deps.typed?.(event.sessionId, line, event.sendOrigin ?? "unknown");
     try { delivery = await injectProviderCommand(cfg, { pid: event.pid }, line); }
     catch (error) { receipt.emit("unknown", "delivery-outcome-unknown"); throw error; }
     if (delivery.kind !== "delivered") {
@@ -2263,8 +2270,12 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       allowNameAddressing?: boolean;
       /** Filled with the cause when delivery fails, for whoever is waiting on the send. */
       failure?: inject.SendFailure;
+      /** Whose words these are, when the event doesn't say: the mic's, for a transcript. */
+      origin?: SendOrigin;
     } = {},
   ): Promise<boolean | "staged"> {
+    // Held here, since what follows may hand on another event: a parked session's, or the one a name addressed.
+    const origin: SendOrigin = options.origin ?? event.sendOrigin ?? "unknown";
     // What was said or typed, before choice matching rewrites it: the draft a refusal hands back.
     const written = text;
     // A reply spoken to a parked agent after a wake: brought back first, like a typed one (`handle`), which has
@@ -2302,7 +2313,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       speak: (answer) => speak(cfg, answer, event.label),
       inject: async (prompt) => (deps.window(event.sessionId)?.messageRoute ? undefined : await answerWithWords(event, prompt, beforeInject, options.failure, written))
         ?? deliverToSession(
-          event,
+          { ...event, sendOrigin: origin },
           prompt,
           diagnosticIds,
           beforeInject,
@@ -2428,6 +2439,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     // Another session's message (`deliverPeerMessage`): what it would have done with Tyler's words when they don't
     // land (his draft, a spoken line, his clipboard, a failure filed as his send's) is not done.
     const quiet = event.peer === true;
+    // Whose the words are, said as they are typed (`deps.typed`). One nobody named is nobody's.
+    const typing = (): void => deps.typed?.(event.sessionId, text, quiet ? "peer" : event.sendOrigin ?? "unknown");
     const draft = (words: string, sessionId: string): void => {
       if (!quiet) publishDictation(words, sessionId);
     };
@@ -2674,6 +2687,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
         // Tests supplying a fake terminal must never reach the real desktop.
         const send = deps.hostedSend ?? (deps.terminal ? undefined : sendCodexAppMessage);
         if (!send) return failedDelivery("hosted-app-unavailable");
+        typing();
         const delivered = await send({
           codexHome: target.codexHome, threadId: target.agentSessionId ?? target.sessionId,
           text, cwd: target.cwd, messageId: event.opId, beforeSend: beforeInject,
@@ -2701,6 +2715,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       }
       const injectStartedAt = Date.now();
       let result: inject.InjectTextResult;
+      typing();
       try {
         // Another session's message never falls back to Tyler's clipboard, and raises a window only when he isn't using the Mac.
         result = quiet
@@ -3050,7 +3065,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
           log(`dictated → composer (${text.length} chars)`);
           return "handled";
         }
-        await deliver(event, text, diagnosticIds ?? diagnosticId, beforeInject);
+        await deliver(event, text, diagnosticIds ?? diagnosticId, beforeInject, { origin: "mic" });
         return "handled";
       default:
         emitRecorderTraces(traceIds, { intent, bufferCountAfterReduction: 0 });
@@ -3623,6 +3638,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
                 if (manualReplyGuard && !(await manualReplyGuard.closeBeforeSubmit())) return false;
                 return !interruptedByPause();
               },
+              { origin: "mic" },
             );
             if (!delivered) return interruptedByPause() ? "done" : "manual-reply";
             if (delivered === true) await micCue(cfg, "sent");
@@ -4339,6 +4355,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       const receipt = createRecordOperation(deps.observeRecords, recordScope(event.sessionId, event.transcriptPath), "delivery", answer.text.length);
       receipt.emit("accepted", "alternative-prompt-accepted");
       let delivery: inject.InjectTextResult;
+      // What he said to do instead, heard by the mic.
+      deps.typed?.(event.sessionId, answer.text, "mic");
       try { delivery = await injectText(cfg, event.pid, answer.text, mayTypeAlternative); }
       catch (error) { receipt.emit("unknown", "delivery-outcome-unknown"); throw error; }
       const { via, interrupted } = delivery;
