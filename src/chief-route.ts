@@ -75,6 +75,12 @@ export type RouteDelivery = { delivered: true } | { delivered: false; why: strin
  * be brought forward (`would-take-focus`); a permission prompt or a dialog is open in it; the Codex app was away a
  * moment. Any other (the session gone, its terminal left, a permission conch lacks, auto-submit off) holds at once.
  */
+/** The reasons a try gives that are reached before any key: every other failure may have left the words typed. */
+const NOTHING_TYPED: ReadonlySet<string> = new Set([
+  "would-take-focus", "session-awaiting-permission", "session-awaiting-answer", "hosted-app-unavailable",
+  "session-not-routable", "window-not-focusable", "auto-submit-off", "target-gone",
+]);
+
 export const TRANSIENT_ROUTE_REASONS: Readonly<Record<string, (label: string) => string>> = {
   "would-take-focus": (label) => `"${label}" runs in a Terminal window, which conch doesn't bring forward while the user is at the Mac`,
   "session-awaiting-permission": (label) => `"${label}" has a permission prompt open`,
@@ -301,6 +307,9 @@ export class ChiefRouter {
       });
       return this.#deps.log(`inbox: routed ${id} to "${pending.to.label}"${tries > 1 ? ` on try ${tries}` : ""}`);
     }
+    // Only a reason that says no key was typed proves the words didn't go in. A paste tmux refused, a Return that didn't
+    // land, a reason conch has no name for: the frame may be sitting in the session's box, and a second one would join it.
+    if (!outcome.uncertain && (outcome.reason === undefined || !NOTHING_TYPED.has(outcome.reason))) outcome = { ...outcome, uncertain: true };
     const since = pending.waiting?.since ?? at;
     const passing = !outcome.uncertain && outcome.reason !== undefined ? TRANSIENT_ROUTE_REASONS[outcome.reason] : undefined;
     const passes = passing !== undefined;

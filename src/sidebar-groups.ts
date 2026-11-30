@@ -203,7 +203,8 @@ export function focusPriority(layout: SidebarGroups, sessionId: string, parentOf
 export type FocusGroupsRequest = { kind: "focus-groups" } & (
   | { action: "list" }
   | { action: "new"; name: string; priority?: FocusPriority }
-  | { action: "rename"; group: string; name: string }
+  /** `caller`: the session the CLI verified, when it could. A group with a lead is renamed by the chief of staff only. */
+  | { action: "rename"; group: string; name: string; caller?: string }
   | { action: "priority"; group: string; priority: FocusPriority }
   | { action: "add"; group: string; sessions: string[] }
   | { action: "remove"; sessions: string[] }
@@ -228,7 +229,7 @@ export function decodeFocusGroupsRequest(body: unknown): FocusGroupsRequest | { 
     if (body.priority !== undefined && !isFocusPriority(body.priority)) return { error: "priority is top, working or shelf" };
     return { kind: "focus-groups", action, name: body.name as string, ...(body.priority ? { priority: body.priority as FocusPriority } : {}) };
   }
-  if (action === "rename") return { kind: "focus-groups", action, group: body.group as string, name: body.name as string };
+  if (action === "rename") return { kind: "focus-groups", action, group: body.group as string, name: body.name as string, ...(sessionKey(body.caller) ? { caller: body.caller } : {}) };
   if (action === "lead") {
     if (body.session !== null && !sessionKey(body.session)) return { error: "session is the lead's session id, or null for none" };
     if (!sessionKey(body.caller)) return { error: "caller is the calling session's id: only the chief of staff sets a lead" };
@@ -294,6 +295,10 @@ export function editSidebarGroups(
     case "rename": {
       const group = findGroup(next, request.group);
       if (!group) return noSuchGroup(layout, request.group);
+      // The chief routes by a group's name and its lead together: a lead must not rename its way to another's work.
+      if (group.lead && !(request.caller && options.isChief?.(request.caller))) {
+        return { ok: false, error: `${group.name} has a lead, so only conch's chief of staff renames it: ask the user to tell it` };
+      }
       const name = request.name.trim();
       const problem = nameProblem(name, group.id);
       if (problem) return { ok: false, error: problem };

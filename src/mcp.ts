@@ -1998,7 +1998,9 @@ export function createMcpToolHandlers(
         for (const query of args.sessions as string[]) sessions.push((await resolveSession(query, config, dependencies)).sessionId);
       }
       // A lead is the chief of staff's to set (sidebar-groups.ts): the daemon checks who is asking.
-      const caller = args.action === "lead" ? (await verifiedCaller("set a focus group's lead", config, dependencies, meta)).sessionId : undefined;
+      const caller = args.action === "lead" ? (await verifiedCaller("set a focus group's lead", config, dependencies, meta)).sessionId
+        : args.action === "rename" ? await callerBinding(config, dependencies, meta).then((binding) => binding.status === "verified" ? binding.session.sessionId : undefined, () => undefined)
+        : undefined;
       const { lead: _lead, ...rest } = args;
       const checked = decodeFocusGroupsRequest({ ...rest, kind: "focus-groups", action: args.action ?? "list", ...(sessions ? { sessions } : {}), ...(lead !== undefined ? { session: lead } : {}), ...(caller ? { caller } : {}) });
       if (!checked || "error" in checked) throw new ToolInputError(checked?.error ?? "not a focus group request");

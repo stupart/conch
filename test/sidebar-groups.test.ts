@@ -176,6 +176,11 @@ test("only the chief sets a lead; a group has one, a session leads one group, a 
   expect(edit(focus, "Harbor", "helper").ok).toBe(false);
   expect(edit(ledLayout, "Ship", null)).toMatchObject({ ok: true, value: { groups: [{ id: "group:top", name: "Ship", priority: "top" }, focus.groups[1], focus.groups[2]] } });
   expect(validateSidebarGroups({ ...ledLayout, groups: [...ledLayout.groups.slice(0, 2), { ...ledLayout.groups[2], lead: "lead" }] }).ok).toBe(false);
+  // A lead can't rename its group into another's work: once a group has a lead, the chief renames it.
+  const rename = (caller?: string) => editSidebarGroups(ledLayout, { kind: "focus-groups", action: "rename", group: "Ship", name: "Billing", ...(caller ? { caller } : {}) }, { newId: () => "group:new", headOf: (id) => id, isChief: (id) => id === "chief" });
+  expect(rename("lead").ok).toBe(false);
+  expect(rename().ok).toBe(false);
+  expect(rename("chief").ok).toBe(true);
   // The lead is said while it runs; stopped, the group keeps it and lists none.
   expect(listFocusGroups(ledLayout, [{ id: "lead", label: "Ship it" }]).groups.find((group) => group.id === "group:top")?.lead).toEqual({ id: "lead", label: "Ship it" });
   expect(listFocusGroups(ledLayout, []).groups.find((group) => group.id === "group:top")).not.toHaveProperty("lead");
