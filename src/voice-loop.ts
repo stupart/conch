@@ -1672,6 +1672,9 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
         recordDaemonError(`${asking}-answer`, `Could not answer the ${asking}: ${reason}`, event.sessionId, { label: event.label, error: String(error) });
         return { delivered: false, reason };
       }
+      // Another session's message, or a route of the chief's (`deliverPeerMessage`), is neither his draft nor a send
+      // of his to file: the one waiting on it is told, as it is of any other refusal.
+      if (event.peer || event.sendOrigin === "route") return { delivered: false, reason: "delivery-threw", uncertain: true };
       // It may have gone in before the throw: the words are kept, and the sentence claims no more than that.
       publishDictation(event.announce, event.sessionId);
       recordDaemonError("inject", "Could not deliver the prompt. Review the recovered draft before retrying.", event.sessionId, {
@@ -1689,8 +1692,10 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     if (event.type === "session-start") return sessionStarted(event);
     if (event.type === "interrupt") return void (await interruptSession(event));
     if (event.type === "inject") {
-      // Another session's message is not Tyler answering: none of what follows is his (`deliverPeerMessage`).
-      if (event.peer) return deliverPeerMessage(event);
+      // Another session's message is not Tyler answering: none of what follows is his (`deliverPeerMessage`). Nor is
+      // the chief of staff's route of an item (chief-route.ts): his words, framed by the daemon, typed exactly as they
+      // are, never matched to a choice on screen or answered for him, and never raising a window while he is at the Mac.
+      if (event.peer || event.sendOrigin === "route") return deliverPeerMessage(event);
       // Answering STOPS the reading.
       //
       // Typing into Claude Code directly interrupts a read, because conch
@@ -2292,7 +2297,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
   async function deliverPeerMessage(event: TurnEvent): Promise<boolean | "staged" | inject.SendFailure> {
     const failure: inject.SendFailure = { delivered: false };
     const delivered = await deliverToSession({ ...event, type: "turn-end" }, event.announce, undefined, undefined, failure);
-    log(`message from another session into "${event.label}" ${delivered === "staged" ? "staged" : delivered ? "delivered" : "not delivered"}${delivered === false && failure.reason ? ` (${failure.reason})` : ""}`);
+    log(`${event.peer ? "message from another session" : "routed item"} into "${event.label}" ${delivered === "staged" ? "staged" : delivered ? "delivered" : "not delivered"}${delivered === false && failure.reason ? ` (${failure.reason})` : ""}`);
     return delivered === false ? failure : delivered;
   }
 
@@ -2483,9 +2488,10 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     receipt.emit("accepted", "delivery-accepted");
     // Another session's message (`deliverPeerMessage`): what it would have done with Tyler's words when they don't
     // land (his draft, a spoken line, his clipboard, a failure filed as his send's) is not done.
-    const quiet = event.peer === true;
+    // A route (`sendOrigin: route`) is delivered the same quiet way.
+    const quiet = event.peer === true || event.sendOrigin === "route";
     // Whose the words are, said as they are typed (`deps.typed`). One nobody named is nobody's.
-    const typing = (): void => deps.typed?.(event.sessionId, text, quiet ? "peer" : event.sendOrigin ?? "unknown", event.heardOverSound === true);
+    const typing = (): void => deps.typed?.(event.sessionId, text, event.peer ? "peer" : event.sendOrigin ?? "unknown", event.heardOverSound === true);
     const draft = (words: string, sessionId: string): void => {
       if (!quiet) publishDictation(words, sessionId);
     };
@@ -3053,6 +3059,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       if (failure && outcome === false) {
         failure.reason = receiptCode;
         if (onClipboard) failure.onClipboard = true;
+        // Said only to a route's sender (chief-route.ts), which never tries again what may have gone in.
+        if (uncertain && event.sendOrigin === "route") failure.uncertain = true;
       }
       return outcome;
     } catch (error) {

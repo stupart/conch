@@ -234,7 +234,8 @@ export const MAC_APP_ONLY_DECODERS: Readonly<Record<string, (value: unknown) => 
   decodeFocusGroupsRequest,
   // An agent's list of the sessions it started, and its close of one (`conch agent close`): from a shell on this Mac.
   decodeAgentSessionsRequest,
-  // An agent's read of the chief's inbox (`conch agent inbox`): the user's words, read from a shell on this Mac.
+  // An agent's read of the chief's inbox (`conch agent inbox`), the chief's routes and the roster: the user's words and
+  // where they go, from a shell on this Mac.
   decodeChiefInboxRequest,
   // What sessions left running, with their commands and folders, and a Stop: the Mac's (resource-ledger.ts).
   decodeResourceRequest,

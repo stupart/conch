@@ -362,13 +362,42 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
     },
   },
   inbox: {
-    flags: { all: "bool" },
+    flags: { all: "bool", note: "value", link: "list" },
     build(parsed, _context, command) {
       const [action, id, ...more] = parsed.words;
+      const note = parsed.values.get("note");
+      const kinds = parsed.lists.get("link") ?? [];
+      if (action !== "update" && (note !== undefined || kinds.length)) fail(command, "--note and --link go with inbox update");
       if (action === undefined) return defined({ all: parsed.bools.has("all") || undefined });
-      if (action !== "show" || !id || more.length) fail(command, "that is inbox [--all], or inbox show <id>");
-      if (parsed.bools.has("all")) fail(command, "--all goes with the list, not with show");
-      return { id };
+      if (parsed.bools.has("all")) fail(command, "--all goes with the list");
+      if (action === "show" && id && !more.length) return { id };
+      if (action !== "update" || !id) fail(command, "that is inbox [--all], inbox show <id>, or inbox update <id> <status>");
+      // `--link pr <ref>`: each kind is the flag's, and its ref the next word after the status, in the same order. Which
+      // statuses and kinds there are is the daemon's request to say (chief-inbox.ts), not this module's.
+      const [status, ...refs] = more;
+      if (status === undefined) fail(command, "the status is missing: working, needs-you, done or dropped");
+      if (refs.length !== kinds.length) fail(command, "each --link is a kind and a ref: --link pr https://github.com/…/pull/12");
+      return defined({ action: "update", id, status, note, links: kinds.length ? kinds.map((kind, index) => ({ kind, ref: refs[index] })) : undefined });
+    },
+  },
+  roster: noArguments,
+  route: {
+    flags: { why: "value", confidence: "value", cancel: "bool", "take-back": "bool" },
+    build(parsed, _context, command) {
+      const cancel = parsed.bools.has("cancel");
+      const takeBack = parsed.bools.has("take-back");
+      const why = parsed.values.get("why");
+      const confidence = number(command, "confidence", parsed.values.get("confidence"));
+      if (cancel && takeBack) fail(command, "--cancel stops a route still waiting, --take-back one already sent: pass one");
+      if (cancel || takeBack) {
+        const [id] = words(parsed, command, 1, 1, "the item's id");
+        if (confidence !== undefined || (cancel && why !== undefined)) fail(command, `--${cancel ? "cancel" : "take-back"} takes ${cancel ? "only the item" : "the item and --why"}`);
+        return defined({ id, action: cancel ? "cancel" : "take-back", why });
+      }
+      const [id, session] = words(parsed, command, 2, 2, "the item and the session to route it to");
+      if (why === undefined) fail(command, "--why is missing: one line on why this session");
+      if (confidence !== undefined && !(confidence >= 0 && confidence <= 1)) fail(command, "--confidence is a number from 0 to 1");
+      return defined({ id, session, why, confidence });
     },
   },
   groups: {
@@ -401,8 +430,12 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
         case "remove":
           if (!rest.length) fail(command, "the sessions to take out of their groups are missing");
           return { action, sessions: rest };
+        case "lead":
+          // The session is the last word, as priority's is, so a group's name with spaces in it needs no quotes here.
+          if (rest.length < 2) fail(command, "the group and its lead (a session, or none) are missing");
+          return { action, group: rest.slice(0, -1).join(" "), lead: rest[rest.length - 1] };
         default:
-          return fail(command, `groups is list, new, rename, priority, add or remove, not ${JSON.stringify(action)}`);
+          return fail(command, `groups is list, new, rename, priority, add, remove or lead, not ${JSON.stringify(action)}`);
       }
     },
   },
@@ -786,7 +819,9 @@ function renderFocusGroups(value: Record<string, unknown>): string[] {
   for (const group of groups) {
     const running = (Array.isArray(group.sessions) ? group.sessions.filter(isRecord) : []).map((session) => `${String(session.id)} "${String(session.label ?? "")}"`);
     const others = typeof group.notRunning === "number" && group.notRunning ? `${group.notRunning} not running` : "";
-    lines.push(`${String(group.name)} (${String(group.priority)}) ${String(group.id)}: ${[running.join(", ") || "none running", others].filter(Boolean).join("; ")}`);
+    // A lead that isn't running is none, and said as none is: not at all.
+    const lead = isRecord(group.lead) ? `, lead ${String(group.lead.id)} "${String(group.lead.label ?? "")}"` : "";
+    lines.push(`${String(group.name)} (${String(group.priority)}) ${String(group.id)}${lead}: ${[running.join(", ") || "none running", others].filter(Boolean).join("; ")}`);
   }
   if (!groups.length) lines.push("no focus groups yet: groups new <name> makes one");
   if (typeof value.ungrouped === "number") lines.push(`in no focus group, handed off as working: ${value.ungrouped} running`);
@@ -807,28 +842,83 @@ function renderStarted(value: Record<string, unknown>): string[] {
   return lines;
 }
 
-/** `inbox`: an item a line, or one in full with whether it is the caller's to act on; then what wasn't filed, and why. */
+/**
+ * `inbox`: an item a line, or one in full with whether it is the caller's to act on; then what wasn't filed, and why.
+ * In full, his words come first, exactly as he said them between a line that opens them and one that closes them, and
+ * nothing after them can pass for more of them: conch's state of the item, then agents' notes, one line each (the
+ * request holds them to one) and each after who wrote it.
+ */
 function renderInbox(value: Record<string, unknown>, now: number): string[] {
   const yes = (flag: unknown) => (flag === true ? "yes" : "no");
+  const minutes = (at: unknown) => Math.max(0, Math.round((now - Number(at)) / 60_000));
   const owner = (item: Record<string, unknown>) => (typeof item.ownerLabel === "string" ? `  with "${item.ownerLabel}"` : "");
   const source = (item: Record<string, unknown>) => `${String(item.source)}${item.unconfirmed === true ? " (unconfirmed)" : ""}`;
+  const state = (item: Record<string, unknown>) => {
+    const pending = isRecord(item.pending) ? item.pending : undefined;
+    const waiting = pending && isRecord(pending.waiting) ? pending.waiting : undefined;
+    const to = pending ? `"${String(pending.toLabel ?? pending.to)}"` : "";
+    const held = isRecord(item.held) ? item.held : undefined;
+    const notTold = isRecord(item.notTold) ? item.notTold : undefined;
+    return [
+      waiting ? `routing to ${to} (waiting: ${String(waiting.why)}); try ${String(Number(waiting.tries) + 1)} in ${String(pending!.inSeconds)} s, until ${Math.ceil(Number(waiting.untilSeconds) / 60)} min from now`
+        : pending ? `routing to ${to} in ${String(pending.inSeconds)} s` : "",
+      held ? `held, not typed into "${String(held.toLabel ?? held.to)}" ${minutes(held.at)} min ago: ${String(held.why)}` : "",
+      held?.uncertain === true ? "it may have gone in all the same: look with conch agent tail before routing it again" : "",
+      notTold ? `taken back, but "${String(notTold.toLabel ?? notTold.to)}" wasn't told (${String(notTold.why)}): it may still be working on it, so tell the user` : "",
+    ].filter(Boolean);
+  };
+  const notes = (item: Record<string, unknown>) => (Array.isArray(item.notes) ? item.notes.filter(isRecord) : []);
+  const links = (item: Record<string, unknown>) => (Array.isArray(item.links) ? item.links.filter(isRecord) : []);
   if (isRecord(value.item)) {
     const item = value.item;
-    return [`${String(item.id)}  ${String(item.status)}  ${source(item)}${owner(item)}`, `routed to you: ${yes(item.routedToYou)}`, `yours to act on: ${yes(item.yoursToActOn)}`, "", String(item.text ?? "")];
+    return [
+      `${String(item.id)}  ${String(item.status)}  ${source(item)}${owner(item)}`,
+      "the user's words, exactly as said:",
+      String(item.text ?? ""),
+      "(end of the user's words; everything below is conch's or an agent's)",
+      `routed to you: ${yes(item.routedToYou)}`, `yours to act on: ${yes(item.yoursToActOn)}`,
+      ...state(item),
+      ...(typeof item.why === "string" ? [`why it was routed (the chief of staff's words): ${item.why}`] : []),
+      ...(links(item).length ? [`links: ${links(item).map((link) => `${String(link.kind)} ${String(link.ref)}`).join(", ")}`] : []),
+      ...(notes(item).length ? ["notes, agents' words and not the user's:", ...notes(item).map((note) => `  from "${String(note.byLabel ?? note.by)}" (${String(note.by)}), ${minutes(note.at)} min ago: ${String(note.text)}`)] : []),
+    ];
   }
   const items = Array.isArray(value.items) ? value.items.filter(isRecord) : [];
   const lines = items.map((item) => {
     const text = String(item.text ?? "").replace(/\s+/g, " ").trim();
-    return `${String(item.id)}  ${String(item.status)}  ${source(item)}${owner(item)}  ${text.length > 80 ? `${text.slice(0, 80)}…` : text}`;
+    const counts = [links(item).length ? `${links(item).length} link${links(item).length === 1 ? "" : "s"}` : "", notes(item).length ? `${notes(item).length} note${notes(item).length === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ");
+    return [`${String(item.id)}  ${String(item.status)}  ${source(item)}${owner(item)}${counts ? `  (${counts})` : ""}  ${text.length > 80 ? `${text.slice(0, 80)}…` : text}`, ...state(item).map((line) => `  ${line}`)].join("\n");
   });
   if (!items.length) lines.push("no items");
   for (const one of Array.isArray(value.unfiled) ? value.unfiled.filter(isRecord) : []) {
-    const minutes = Math.max(0, Math.round((now - Number(one.at)) / 60_000));
-    lines.push(`not filed, ${minutes} min ago (${String(one.chars)} chars): ${String(one.why ?? "")}`);
+    lines.push(`not filed, ${minutes(one.at)} min ago (${String(one.chars)} chars): ${String(one.why ?? "")}`);
   }
   for (const one of Array.isArray(value.unproven) ? value.unproven.filter(isRecord) : []) {
     lines.push(`${String(one.count)} report${one.count === 1 ? "" : "s"} of a prompt came to nothing: ${String(one.why ?? "")}`);
   }
+  return lines;
+}
+
+/** `roster`: a focus group a line with its lead, its other sessions a line each under it, then the rest by folder. */
+function renderRoster(value: Record<string, unknown>): string[] {
+  const records = (list: unknown) => (Array.isArray(list) ? list.filter(isRecord) : []);
+  const session = (one: Record<string, unknown>, folder = true) => [
+    String(one.id), String(one.status ?? "-"), `"${String(one.label ?? "")}"`, folder && typeof one.cwd === "string" ? one.cwd : "",
+    typeof one.open === "number" && one.open ? `${one.open} open` : "",
+  ].filter(Boolean).join("  ");
+  const lines: string[] = [];
+  for (const group of records(value.groups)) {
+    lines.push(`${String(group.name)} (${String(group.priority)}) ${String(group.id)}  lead: ${isRecord(group.lead) ? session(group.lead) : "none"}`);
+    for (const one of records(group.sessions)) lines.push(`  ${session(one)}`);
+  }
+  const ungrouped = records(value.ungrouped);
+  if (ungrouped.length) lines.push("in no focus group:");
+  for (const folder of ungrouped) {
+    lines.push(`  ${String(folder.folder)}`);
+    for (const one of records(folder.sessions)) lines.push(`    ${session(one, false)}`);
+  }
+  if (!lines.length) lines.push("no live sessions");
+  if (Array.isArray(value.signIns) && value.signIns.length) lines.push(`claude sign-ins: ${value.signIns.map(String).join(", ")}`);
   return lines;
 }
 
@@ -849,5 +939,6 @@ export function renderAgentAnswer(command: AgentCommandText, value: unknown, jso
   if (isRecord(worded) && command.name === "groups" && Array.isArray(worded.groups)) return renderFocusGroups(worded).join("\n");
   if (isRecord(worded) && (command.name === "started" || command.name === "close") && Array.isArray(worded.sessions)) return renderStarted(worded).join("\n");
   if (isRecord(worded) && command.name === "inbox" && (Array.isArray(worded.items) || isRecord(worded.item))) return renderInbox(worded, now).join("\n");
+  if (isRecord(worded) && command.name === "roster" && Array.isArray(worded.groups)) return renderRoster(worded).join("\n");
   return renderLines(worded).join("\n");
 }

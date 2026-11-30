@@ -49,6 +49,8 @@ export interface SendFailure {
   reason?: string;
   /** The text is on the Mac's clipboard, so it is a paste away rather than lost. */
   onClipboard?: true;
+  /** On a route's send only: it may have gone in, since conch couldn't see it land or fail (a submit that errored, an interrupted paste, a throw). */
+  uncertain?: true;
 }
 
 /** Run an AppleScript (`-e` lines, then `--` argv) and read its stdout, bounded. */
@@ -452,6 +454,10 @@ async function injectTextInTransaction(
       }
       return { via: "tmux" };
     }
+    // tmux was handed the words and said no: a paste that timed out may still be in the session's box, unsubmitted. A
+    // send that may not raise the window says that (the reason a Return that didn't land gives), and is not one to try
+    // again blind.
+    if (options.raiseWindow === false) return failed("submit-failed");
   }
 
   if (options.raiseWindow === false) {

@@ -42,6 +42,9 @@ export type ItemStatus = "new" | "routed" | "working" | "needs-you" | "done" | "
 /** One delivery of an item to a session: the journal the apps draw "from Tyler" from. Never the words. */
 export interface ItemDelivery { to: string; at: number; digest: string; takenBack?: number }
 
+/** What an agent wrote on an item (`conch agent inbox update --note`): an agent's words, never his, and never in `text`. */
+export interface ItemNote { at: number; by: string; text: string }
+
 export interface InboxItem {
   id: string;
   /** His words, as they arrived. */
@@ -51,10 +54,19 @@ export interface InboxItem {
   status: ItemStatus;
   /** The session that has it now, and the focus group it was routed through. */
   owner?: { sessionId: string; group?: string };
-  /** The chief's reason, and how sure it was. */
-  route?: { why: string; confidence?: number; correctedFrom?: string };
-  links: Array<{ kind: "session" | "pr" | "atlas" | "deliverable" | "url"; ref: string }>;
+  /** The chief's reason, how sure it was, whom it was taken back from, and how many tries it took to type. */
+  route?: { why: string; confidence?: number; correctedFrom?: string; tries?: number };
+  links: Array<{ kind: LinkKind; ref: string }>;
   deliveries: ItemDelivery[];
+  /** Agents' notes on how it is going, oldest first (`INBOX_LIMITS.notes`). */
+  notes?: ItemNote[];
+  /**
+   * The last route that couldn't be typed into its session, and why: the chief's to tell him, and to route again.
+   * `uncertain`: it may have gone in (conch couldn't see it land or fail), so the session is checked before it goes again.
+   */
+  held?: { to: string; why: string; at: number; tries?: number; uncertain?: true };
+  /** Taken back, and the session that had it wasn't told so (or not yet): it may still be working on it. */
+  notTold?: { to: string; why: string; at: number };
   /** Heard by the mic while something else was playing (`voiceUnconfirmed`): never acted on or routed until he confirms it. */
   unconfirmed?: true;
   /**
@@ -88,15 +100,18 @@ export interface ChiefInbox {
 }
 
 export const EMPTY_INBOX: ChiefInbox = { v: 1, items: [] };
-export const INBOX_LIMITS = { items: 2_000, text: 32_000, id: 200, why: 600, links: 16, deliveries: 16, sends: 512, unfiled: 50, unproven: 8, evidence: 400 } as const;
+export const INBOX_LIMITS = { items: 2_000, text: 32_000, id: 200, why: 600, links: 16, link: 2_000, deliveries: 16, notes: 20, note: 600, sends: 512, unfiled: 50, unproven: 8, evidence: 400 } as const;
 
+export const LINK_KINDS = ["pr", "atlas", "deliverable", "session", "url"] as const;
+export type LinkKind = (typeof LINK_KINDS)[number];
 const SOURCES: ReadonlySet<string> = new Set(["voice", "composer", "phone", "terminal"]);
 const STATUSES: ReadonlySet<string> = new Set(["new", "routed", "working", "needs-you", "done", "dropped"]);
-const LINK_KINDS: ReadonlySet<string> = new Set(["session", "pr", "atlas", "deliverable", "url"]);
+const KINDS: ReadonlySet<string> = new Set(LINK_KINDS);
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const key = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= INBOX_LIMITS.id && !CONTROL.test(value);
 const time = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
+const count = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 
 /** Outside the chief's own folder (`~/.config/conch/chief`), where the chief works with its permissions bypassed. */
 export function chiefInboxPath(env: NodeJS.ProcessEnv = process.env): string {
@@ -112,9 +127,17 @@ function checkItem(raw: unknown): InboxItem | null {
     why: raw.route.why.slice(0, INBOX_LIMITS.why),
     ...(typeof raw.route.confidence === "number" && raw.route.confidence >= 0 && raw.route.confidence <= 1 ? { confidence: raw.route.confidence } : {}),
     ...(key(raw.route.correctedFrom) ? { correctedFrom: raw.route.correctedFrom } : {}),
+    ...(count(raw.route.tries) ? { tries: raw.route.tries } : {}),
   } : undefined;
   const links = (Array.isArray(raw.links) ? raw.links : []).filter((one): one is InboxItem["links"][number] =>
-    object(one) && LINK_KINDS.has(one.kind as string) && typeof one.ref === "string" && one.ref.length > 0 && one.ref.length <= 2_000).slice(0, INBOX_LIMITS.links);
+    object(one) && KINDS.has(one.kind as string) && typeof one.ref === "string" && one.ref.length > 0 && one.ref.length <= INBOX_LIMITS.link).slice(0, INBOX_LIMITS.links);
+  const notes = (Array.isArray(raw.notes) ? raw.notes : []).filter((one): one is ItemNote =>
+    object(one) && time(one.at) && key(one.by) && typeof one.text === "string" && one.text.length > 0 && one.text.length <= INBOX_LIMITS.note)
+    .map((one) => ({ at: one.at, by: one.by, text: one.text })).slice(-INBOX_LIMITS.notes);
+  const held = object(raw.held) && key(raw.held.to) && typeof raw.held.why === "string" && raw.held.why.length <= INBOX_LIMITS.why && time(raw.held.at)
+    ? { to: raw.held.to, why: raw.held.why, at: raw.held.at, ...(count(raw.held.tries) ? { tries: raw.held.tries } : {}), ...(raw.held.uncertain === true ? { uncertain: true as const } : {}) } : undefined;
+  const notTold = object(raw.notTold) && key(raw.notTold.to) && typeof raw.notTold.why === "string" && raw.notTold.why.length <= INBOX_LIMITS.why && time(raw.notTold.at)
+    ? { to: raw.notTold.to, why: raw.notTold.why, at: raw.notTold.at } : undefined;
   const deliveries = (Array.isArray(raw.deliveries) ? raw.deliveries : []).filter((one): one is ItemDelivery =>
     object(one) && key(one.to) && time(one.at) && typeof one.digest === "string" && (one.takenBack === undefined || time(one.takenBack))).slice(-INBOX_LIMITS.deliveries);
   // What the mic heard and nobody has been given yet is read as unconfirmed, whatever the file says: the flag is one
@@ -123,6 +146,7 @@ function checkItem(raw: unknown): InboxItem | null {
   return {
     id: raw.id, text: raw.text, at: raw.at, source: raw.source as ItemSource, status: raw.status as ItemStatus,
     ...(owner ? { owner } : {}), ...(route ? { route } : {}), links, deliveries,
+    ...(notes.length ? { notes } : {}), ...(held ? { held } : {}), ...(notTold ? { notTold } : {}),
     ...(unconfirmed ? { unconfirmed: true as const } : {}),
     ...(object(raw.evidence) && key(raw.evidence.session) && key(raw.evidence.record) ? { evidence: { session: raw.evidence.session, record: raw.evidence.record } } : {}),
   };
@@ -364,6 +388,10 @@ export interface ShownItem {
   owner?: InboxItem["owner"];
   why?: string;
   links: InboxItem["links"];
+  /** Agents' words about it, kept apart from his (`ItemNote`). */
+  notes?: ItemNote[];
+  held?: InboxItem["held"];
+  notTold?: InboxItem["notTold"];
   unconfirmed?: true;
   /** The latest delivery of this item is to the caller, and hasn't been taken back. */
   routedToYou: boolean;
@@ -377,6 +405,7 @@ export function showItem(item: InboxItem, caller: string): ShownItem {
   return {
     id: item.id, text: item.text, at: item.at, source: item.source, status: item.status,
     ...(item.owner ? { owner: item.owner } : {}), ...(item.route ? { why: item.route.why } : {}), links: item.links,
+    ...(item.notes?.length ? { notes: item.notes } : {}), ...(item.held ? { held: item.held } : {}), ...(item.notTold ? { notTold: item.notTold } : {}),
     ...(item.unconfirmed ? { unconfirmed: true as const } : {}),
     routedToYou,
     // An unconfirmed one is nobody's to act on until he says it was him.
@@ -780,37 +809,105 @@ export class ChiefCapture {
   }
 }
 
-/** `conch agent inbox`, as the daemon gets it. `caller` is the session the CLI verified. It carries no words: nothing an agent sends makes or changes an item. */
+/** What an item's owner, or the chief, may say it now is. */
+export const UPDATE_STATUSES = ["working", "needs-you", "done", "dropped"] as const;
+export type UpdateStatus = (typeof UPDATE_STATUSES)[number];
+
+/**
+ * `conch agent inbox`, `route` and `roster`, as the daemon gets them. `caller` is the session the CLI verified. No field
+ * carries his words, and none is ever typed as them: a route names an item and a session, and the daemon copies the
+ * item's own text (chief-route.ts). A why, a note or a link is an agent's, kept and shown as an agent's.
+ */
 export type ChiefInboxRequest =
   | { kind: "chief-inbox"; action: "list"; caller: string; all?: true }
-  | { kind: "chief-inbox"; action: "show"; caller: string; id: string };
+  | { kind: "chief-inbox"; action: "show"; caller: string; id: string }
+  | { kind: "chief-inbox"; action: "update"; caller: string; id: string; status: UpdateStatus; note?: string; links?: InboxItem["links"] }
+  | { kind: "chief-inbox"; action: "route"; caller: string; id: string; to: string; why: string; confidence?: number }
+  | { kind: "chief-inbox"; action: "cancel"; caller: string; id: string }
+  | { kind: "chief-inbox"; action: "take-back"; caller: string; id: string; why?: string }
+  | { kind: "chief-inbox"; action: "roster" };
+
+const ACTIONS = "list, show, update, route, cancel, take-back or roster";
+const oneLine = (value: unknown, max: number): value is string =>
+  typeof value === "string" && value.trim().length > 0 && value.length <= max && !CONTROL.test(value);
 
 /** Not this request at all (null), what was wrong with it, or the request. */
 export function decodeChiefInboxRequest(body: unknown): ChiefInboxRequest | { error: string } | null {
   if (!object(body) || body.kind !== "chief-inbox") return null;
+  // Anyone may read who is on what.
+  if (body.action === "roster") return { kind: "chief-inbox", action: "roster" };
   if (!key(body.caller)) return { error: "caller is the calling session's id" };
+  const caller = body.caller;
   if (body.action === "list") {
     if (body.all !== undefined && body.all !== true) return { error: "all is true when present" };
-    return { kind: "chief-inbox", action: "list", caller: body.caller, ...(body.all ? { all: true as const } : {}) };
+    return { kind: "chief-inbox", action: "list", caller, ...(body.all ? { all: true as const } : {}) };
   }
-  if (body.action !== "show") return { error: "action is list or show" };
+  if (typeof body.action !== "string" || !["show", "update", "route", "cancel", "take-back"].includes(body.action)) return { error: `action is ${ACTIONS}` };
   if (!key(body.id)) return { error: "id is the item's id" };
-  return { kind: "chief-inbox", action: "show", caller: body.caller, id: body.id };
+  const id = body.id;
+  switch (body.action) {
+    case "show": return { kind: "chief-inbox", action: "show", caller, id };
+    case "cancel": return { kind: "chief-inbox", action: "cancel", caller, id };
+    case "take-back":
+      if (body.why !== undefined && !oneLine(body.why, INBOX_LIMITS.why)) return { error: `why is one line of at most ${INBOX_LIMITS.why} characters` };
+      return { kind: "chief-inbox", action: "take-back", caller, id, ...(body.why !== undefined ? { why: body.why as string } : {}) };
+    case "route":
+      if (!key(body.to)) return { error: "to is the session to route it to" };
+      if (!oneLine(body.why, INBOX_LIMITS.why)) return { error: `why is one line of at most ${INBOX_LIMITS.why} characters: why this session` };
+      if (body.confidence !== undefined && (typeof body.confidence !== "number" || !(body.confidence >= 0 && body.confidence <= 1))) return { error: "confidence is a number from 0 to 1" };
+      return { kind: "chief-inbox", action: "route", caller, id, to: body.to, why: body.why, ...(body.confidence !== undefined ? { confidence: body.confidence as number } : {}) };
+  }
+  if (!(UPDATE_STATUSES as readonly unknown[]).includes(body.status)) return { error: `status is ${UPDATE_STATUSES.join(", ")}` };
+  // One line, as a why is: a note is shown under his words, and lines of its own could pass for more of them.
+  if (body.note !== undefined && !oneLine(body.note, INBOX_LIMITS.note)) return { error: `a note is one line of at most ${INBOX_LIMITS.note} characters` };
+  const links = body.links;
+  if (links !== undefined && (!Array.isArray(links) || links.length > INBOX_LIMITS.links
+    || !links.every((one) => object(one) && KINDS.has(one.kind as string) && oneLine(one.ref, INBOX_LIMITS.link)))) {
+    return { error: `links are at most ${INBOX_LIMITS.links} of { kind: ${LINK_KINDS.join(" | ")}, ref }` };
+  }
+  return {
+    kind: "chief-inbox", action: "update", caller, id, status: body.status as UpdateStatus,
+    ...(body.note !== undefined ? { note: body.note as string } : {}),
+    ...(links?.length ? { links: (links as Array<{ kind: LinkKind; ref: string }>).map((one) => ({ kind: one.kind, ref: one.ref.trim() })) } : {}),
+  };
 }
 
 /**
- * The daemon's answer, from its memory. An item the caller may not read is answered in the words an id nobody filed
- * gets, so asking tells a session nothing about what Tyler said to someone else.
+ * A route the chief made that hasn't gone yet (chief-route.ts): where it goes and how long until it is tried, and, once
+ * a try was held for a reason that passes (the Mac in use, a dialog open), why it is waiting and until when it is tried.
  */
-export function answerChiefInbox(inbox: ChiefInbox, request: ChiefInboxRequest, labelOf: (sessionId: string) => string | undefined): Record<string, unknown> {
+export interface PendingShown { to: string; toLabel?: string; inSeconds: number; waiting?: { why: string; tries: number; untilSeconds: number } }
+
+/**
+ * The daemon's answer to a list or a show, from its memory. An item the caller may not read is answered in the words an
+ * id nobody filed gets, so asking tells a session nothing about what Tyler said to someone else.
+ */
+export function answerChiefInbox(
+  inbox: ChiefInbox,
+  request: Extract<ChiefInboxRequest, { action: "list" | "show" }>,
+  labelOf: (sessionId: string) => string | undefined,
+  pendingOf: (id: string) => PendingShown | undefined = () => undefined,
+): Record<string, unknown> {
   const caller = parseWindowKey(request.caller).sessionId;
+  const mine = inbox.chief?.sessionId === caller;
   const labelled = (item: ShownItem) => {
     const ownerLabel = item.owner ? labelOf(item.owner.sessionId) : undefined;
-    return { ...item, ...(ownerLabel ? { ownerLabel } : {}) };
+    const heldLabel = item.held ? labelOf(item.held.to) : undefined;
+    const untoldLabel = item.notTold ? labelOf(item.notTold.to) : undefined;
+    // A route waiting out its delay is the chief's to see, and stop.
+    const pending = mine ? pendingOf(item.id) : undefined;
+    const notes = item.notes?.map((note) => ({ ...note, ...(labelOf(note.by) ? { byLabel: labelOf(note.by) } : {}) }));
+    // On its way, it is routing, not new: a hold from an earlier try is the route's waiting now.
+    const { held: _held, ...rest } = item;
+    return {
+      ...(pending ? { ...rest, status: "routing", pending } : item),
+      ...(ownerLabel ? { ownerLabel } : {}), ...(item.held && heldLabel && !pending ? { held: { ...item.held, toLabel: heldLabel } } : {}),
+      ...(item.notTold && untoldLabel ? { notTold: { ...item.notTold, toLabel: untoldLabel } } : {}),
+      ...(notes ? { notes } : {}),
+    };
   };
   if (request.action === "list") {
     // What wasn't filed is the chief's to tell him about: the latest of them (`INBOX_LIMITS.unfiled`), without the words.
-    const mine = inbox.chief?.sessionId === caller;
     const unfiled = mine ? (inbox.unfiled ?? []) : [];
     const unproven = mine ? (inbox.unproven ?? []) : [];
     return {

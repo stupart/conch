@@ -4797,3 +4797,34 @@ describe("another session's message (`conch message`), delivered without touchin
     expect(h.texts).toEqual([]);
   });
 });
+
+describe("the chief of staff's route of an item (chief-route.ts), delivered as framed", () => {
+  const frame = '<from-user-1a2b3c4d item="i-1" via="conch chief of staff">\nA1\n</from-user-1a2b3c4d>\n\nconch\'s note on the item';
+
+  test("typed exactly as framed, said to be the route's, and never matched to the option on screen it names", async () => {
+    const path = transcript(
+      user({ type: "text", text: "ask me" }),
+      assistant({ type: "tool_use", id: "tu_ask", name: "AskUserQuestion", input: { questions: [{ header: "Alpha", question: "Pick?", options: [{ label: "A1" }, { label: "A2" }] }] } }),
+    );
+    try {
+      const origins: string[] = [];
+      const h = harness({
+        typed: (_sessionId, words, origin) => void origins.push(`${origin}:${words}`),
+        key: () => { appendFileSync(path, JSON.stringify(user({ type: "text", text: frame })) + "\n"); return { via: "tmux" }; },
+      });
+      expect(await h.voice.handle(inject(frame, { sendOrigin: "route", transcriptPath: path }))).toBe(true);
+      expect(h.answered).toEqual([]);
+      expect(h.texts).toEqual([frame]);
+      expect(origins).toEqual([`route:${frame}`]);
+      expect(h.said).toEqual([]);
+    } finally { rmSync(join(path, ".."), { recursive: true, force: true }); }
+  });
+
+  test("a throw on its way is the chief's to hear of, and puts nothing in a draft or on record", async () => {
+    const h = harness({ window: () => { throw new Error("the registry went away"); } });
+    expect(await h.voice.handle(inject(frame, { sendOrigin: "route" }))).toEqual({ delivered: false, reason: "delivery-threw", uncertain: true });
+    expect(getLiveState().dictated?.text).not.toBe(frame);
+    expect(h.errors).toEqual([]);
+    expect(h.said).toEqual([]);
+  });
+});

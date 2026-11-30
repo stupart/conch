@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
 import { conchHome } from "./home.ts";
 
 /**
@@ -10,6 +11,13 @@ import { conchHome } from "./home.ts";
  * A leaf module, as help-session.ts is: settings.ts, session-lifecycle.ts and the hook all need it.
  */
 export const CHIEF_SESSION_LABEL = "chief of staff";
+
+/**
+ * How long a route waits before it is sent (settings `chief-route-delay`), so the user sees where it is going and can
+ * say no. Never less than this: sending at once would act on an item's owner and status, which until the Mac app holds
+ * the inbox's key are only as safe as the user's own files (chief-inbox.ts).
+ */
+export const CHIEF_ROUTE_DELAY = { min: 3, default: 8, max: 120 } as const;
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -22,19 +30,14 @@ export function chiefSessionDir(env: Env = process.env): string {
   return join(configDir(env), "chief");
 }
 
-const CLAUDE_MD = `# conch's chief of staff
-
-This session is conch's chief of staff: the one session the user talks to about everything their other sessions are doing. Its instructions arrive in a later version of conch; until then, answer what you are asked.
-`;
-
-/** Create the folder and write its CLAUDE.md, rewritten only when it differs (as `ensureHelpSession`). */
+/** Create the folder and write its CLAUDE.md (agent-instructions.ts `CHIEF_OF_STAFF`), rewritten only when it differs (as `ensureHelpSession`). */
 export function ensureChiefSession(env: Env = process.env): string {
   const dir = chiefSessionDir(env);
   mkdirSync(dir, { recursive: true });
   const path = join(dir, "CLAUDE.md");
   let current: string | undefined;
   try { current = readFileSync(path, "utf8"); } catch {}
-  if (current !== CLAUDE_MD) writeFileSync(path, CLAUDE_MD);
+  if (current !== CHIEF_OF_STAFF.claudeMd) writeFileSync(path, CHIEF_OF_STAFF.claudeMd);
   return dir;
 }
 
