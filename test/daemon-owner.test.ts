@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { renderServicePlist, serviceOff } from "../src/install.ts";
+import type { DaemonIdentity } from "../src/daemon-identity.ts";
+import { renderServicePlist, serviceInstallRefusal, serviceOff } from "../src/install.ts";
 
 /** The launchd service names itself as the daemon's owner, and `conch service off` unloads it by label. */
 
@@ -25,4 +26,17 @@ test("service off unloads the agent by label and drops the plist — never a kil
   expect(unlinked).toEqual(["/tmp/agent.plist"]);
   // A plist already gone is the same outcome, not an error.
   expect(() => serviceOff(502, "/gone.plist", () => {}, () => { throw new Error("ENOENT"); })).not.toThrow();
+});
+
+test("service install refuses while the Mac app hosts the daemon on this socket, and only then", () => {
+  const app: DaemonIdentity = { pid: 4242, version: "1.0.0", startedBy: "app", startedAt: 1, socketPath: "/tmp/conch.sock" };
+  const { socketPath: _socket, ...unnamed } = app;
+  expect(serviceInstallRefusal("/tmp/conch.sock", app)).toEqual(expect.any(String));
+  // An app from before the identity named its socket.
+  expect(serviceInstallRefusal("/tmp/conch.sock", unnamed)).toEqual(expect.any(String));
+  expect(serviceInstallRefusal("/tmp/conch.sock", { ...app, startedBy: "launchd" })).toBeNull();
+  expect(serviceInstallRefusal("/tmp/conch.sock", { ...app, startedBy: "terminal" })).toBeNull();
+  expect(serviceInstallRefusal("/tmp/conch.sock", { ...app, socketPath: "/tmp/conch-e2e.sock" })).toBeNull();
+  // No live daemon: readIdentity answers null for a record whose process is gone.
+  expect(serviceInstallRefusal("/tmp/conch.sock", null)).toBeNull();
 });

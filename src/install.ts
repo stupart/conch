@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, unlinkSync, rmSync, renameSync } from "node:fs";
 import { conchHome } from "./home.ts";
 import type { Config } from "./config.ts";
 import { CONCH_DATA } from "./config.ts";
+import { readIdentity, type DaemonIdentity } from "./daemon-identity.ts";
 import { readState } from "./daemon-state.ts";
 import { runInstallPlugin } from "./plugin-install.ts";
 import { checkAgentBinaries, checkConchBinaries, checkKokoro, checkMicrophone, checkNaturalVoices, checkSpeechEngine, checkTmux, checkTts, checkWhisperServer, formatDoctorProbe } from "./doctor-checks.ts";
@@ -583,6 +584,22 @@ export function renderServicePlist(
 `;
 }
 
+/**
+ * Why `conch service install` won't run, or null when it may: conch's Mac app hosts the live daemon on this socket
+ * (its identity file says the app started it, and readIdentity has checked that pid is alive). Installing would
+ * kickstart a launchd daemon beside the app's, and at the next login launchd's would start first and hold the
+ * socket the app hosts its own on. No flag overrides it, since an agent could pass one: a person who means it quits
+ * the app first. `service off` only unloads launchd's job, never the app's daemon, so it is left alone (the app
+ * runs it itself for "Let the app own it").
+ */
+export function serviceInstallRefusal(socketPath: string, identity: DaemonIdentity | null = readIdentity()): string | null {
+  if (identity?.startedBy !== "app") return null;
+  // The identity file is one per home; a daemon on another socket (a test's, an e2e's) is not this one.
+  if (identity.socketPath && identity.socketPath !== socketPath) return null;
+  return `conch's Mac app hosts the daemon here (pid ${identity.pid}), so \`conch service install\` won't restart or replace it: `
+    + "quit or restart conch.app instead, or quit the app first if launchd should run the daemon";
+}
+
 export async function runService(cfg: Config, action: "install" | "off"): Promise<void> {
   const uid = process.getuid?.() ?? 501;
   const plistPath = join(conchHome(), "Library/LaunchAgents", `${SERVICE_LABEL}.plist`);
@@ -591,6 +608,12 @@ export async function runService(cfg: Config, action: "install" | "off"): Promis
     serviceOff(uid, plistPath);
     console.log("[conch] service removed — the daemon it was running has stopped");
     return;
+  }
+
+  const refusal = serviceInstallRefusal(cfg.socketPath);
+  if (refusal) {
+    console.error(`[conch] ${refusal}`);
+    process.exit(1);
   }
 
   const conchRoot = dirname(import.meta.dir); // src/.. (real only when run via bun)
