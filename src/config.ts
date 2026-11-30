@@ -17,6 +17,8 @@ const HOME = conchHome();
 // carries, then a seashell install, then Homebrew — and, for the models,
 // conch's own downloads in ~/.cache/conch/models, fetched on first run.
 export const CONCH_DATA = join(HOME, ".cache", "conch"); // `conch setup` and the daemon write models here
+/** The daemon's socket when `CONCH_SOCKET` doesn't name another: always the launchd service's, whose plist carries none. */
+export const DEFAULT_SOCKET_PATH = "/tmp/conch.sock";
 export const CONCH_CONFIG_DIR = process.env.CONCH_CONFIG_DIR ?? DEFAULT_CONCH_CONFIG_DIR;
 
 export interface Config {
@@ -265,7 +267,7 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     limitAutoResume: settings["limit-auto-resume"].value as boolean,
     chiefModel: settings["chief-model"].value as string,
     chiefRouteDelaySecs: settings["chief-route-delay"].value as number,
-    socketPath: env.CONCH_SOCKET ?? "/tmp/conch.sock",
+    socketPath: env.CONCH_SOCKET ?? DEFAULT_SOCKET_PATH,
     claudeDir: env.CLAUDE_CONFIG_DIR ?? join(HOME, ".claude"),
     ttsEngine: parseTtsEngine(env.CONCH_TTS),
     ttsPort: zeroable(env.CONCH_TTS_PORT, 8880),

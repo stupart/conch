@@ -28,15 +28,20 @@ test("service off unloads the agent by label and drops the plist — never a kil
   expect(() => serviceOff(502, "/gone.plist", () => {}, () => { throw new Error("ENOENT"); })).not.toThrow();
 });
 
-test("service install refuses while the Mac app hosts the daemon on this socket, and only then", () => {
-  const app: DaemonIdentity = { pid: 4242, version: "1.0.0", startedBy: "app", startedAt: 1, socketPath: "/tmp/conch.sock" };
+test("service install refuses while the Mac app's daemon runs on the service's socket, and only then", () => {
+  // Written at 100 s by a process that began at 99 s.
+  const app: DaemonIdentity = { pid: 4242, version: "1.0.0", startedBy: "app", startedAt: 100_000, socketPath: "/tmp/conch.sock" };
+  const began = () => 99_000;
   const { socketPath: _socket, ...unnamed } = app;
-  expect(serviceInstallRefusal("/tmp/conch.sock", app)).toEqual(expect.any(String));
+  expect(serviceInstallRefusal(app, began)).toEqual(expect.any(String));
   // An app from before the identity named its socket.
-  expect(serviceInstallRefusal("/tmp/conch.sock", unnamed)).toEqual(expect.any(String));
-  expect(serviceInstallRefusal("/tmp/conch.sock", { ...app, startedBy: "launchd" })).toBeNull();
-  expect(serviceInstallRefusal("/tmp/conch.sock", { ...app, startedBy: "terminal" })).toBeNull();
-  expect(serviceInstallRefusal("/tmp/conch.sock", { ...app, socketPath: "/tmp/conch-e2e.sock" })).toBeNull();
-  // No live daemon: readIdentity answers null for a record whose process is gone.
-  expect(serviceInstallRefusal("/tmp/conch.sock", null)).toBeNull();
+  expect(serviceInstallRefusal(unnamed, began)).toEqual(expect.any(String));
+  expect(serviceInstallRefusal({ ...app, startedBy: "launchd" }, began)).toBeNull();
+  expect(serviceInstallRefusal({ ...app, startedBy: "terminal" }, began)).toBeNull();
+  // A test's daemon on its own socket isn't the one launchd's would meet, whatever socket the installing shell names.
+  expect(serviceInstallRefusal({ ...app, socketPath: "/tmp/conch-e2e.sock" }, began)).toBeNull();
+  // After a crash: the pid taken since by a process that began after the file was written, or by none.
+  expect(serviceInstallRefusal(app, () => 160_000)).toBeNull();
+  expect(serviceInstallRefusal(app, () => null)).toBeNull();
+  expect(serviceInstallRefusal(null, began)).toBeNull();
 });

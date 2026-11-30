@@ -137,13 +137,13 @@ function holdSubmitTimingAdvisory(snapshot: ConfigSnapshot): string | undefined 
   );
 }
 
-function printMutation(
+async function printMutation(
   descriptor: SettingDescriptor,
   action: "set" | "unset",
   fresh: SettingResolution,
   result: Awaited<ReturnType<typeof sendControlMessage>>,
   savedValue?: SettingValue,
-): void {
+): Promise<void> {
   const lead = action === "set"
     ? `[conch] ${descriptor.key} = ${settingValue(savedValue ?? fresh.value)} — saved`
     : `[conch] ${descriptor.key} unset — saved; effective ${settingValue(fresh.value)} (${fresh.source})`;
@@ -178,7 +178,9 @@ function printMutation(
 
   if (fresh.diagnostic && !parts.some((part) => part.includes(fresh.diagnostic!))) parts.push(fresh.diagnostic);
   if (descriptor.key === "barge-threshold") {
-    parts.push("existing supervised daemons need `conch service install` once to shed the old inherited env and restart");
+    // An old launchd plist forced its env. The app's daemon never had that plist, and the service won't replace it.
+    const { serviceInstallRefusal } = await import("./install.ts");
+    if (!serviceInstallRefusal()) parts.push("existing supervised daemons need `conch service install` once to shed the old inherited env and restart");
   }
   console.log(parts.join("; "));
 }
@@ -1115,7 +1117,7 @@ switch (command) {
       key: parsed.value.descriptor.key,
       value: parsed.value.value,
     });
-    printMutation(parsed.value.descriptor, "set", fresh, result, parsed.value.value);
+    await printMutation(parsed.value.descriptor, "set", fresh, result, parsed.value.value);
     break;
   }
   case "pair": {
@@ -1247,7 +1249,7 @@ switch (command) {
     }
     const fresh = freshResolution(found.value); // file layer is gone; resolve env -> default now
     const result = await sendControlMessage(cfg.socketPath, { kind: "unset-config", key: found.value.key });
-    printMutation(found.value, "unset", fresh, result);
+    await printMutation(found.value, "unset", fresh, result);
     break;
   }
   case "settings": {
