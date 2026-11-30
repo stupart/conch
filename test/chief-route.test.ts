@@ -1,10 +1,17 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { renderAgentAnswer } from "../src/agent-commands.ts";
 import { AGENT_COMMANDS } from "../src/agent-instructions.ts";
 import { answerChiefInbox, decodeChiefInboxRequest, InboxFile, itemFor, type ChiefInbox, type InboxItem } from "../src/chief-inbox.ts";
-import { buildRoster, ChiefRouter, routedFrame, routeJournal, type RouteDelivery, type RouteSession } from "../src/chief-route.ts";
+import { sessionForCallerPid } from "../src/caller-session.ts";
+import { buildRoster, chiefCallerRefusal, ChiefRouter, routedFrame, routeJournal, type RouteDelivery, type RouteSession } from "../src/chief-route.ts";
 import { promptDigest } from "../src/delivery-evidence.ts";
+import type { SessionInfo } from "../src/sessions.ts";
 import { parseSetting } from "../src/settings.ts";
+import { socketPeerPid } from "../src/socket-ownership.ts";
 import type { SidebarGroups } from "../src/sidebar-groups.ts";
 import { parseWindowKey } from "../src/window-key.ts";
 
@@ -107,6 +114,50 @@ describe("a route is the chief's, of an item that can go, to a session that can 
     const d = desk([item("i-long", "€".repeat(30_000))]);
     expect(d.route("i-long", "lead-a").kind).toBe("chief-inbox-error");
     expect(d.timers).toEqual([]);
+  });
+});
+
+describe("a route, a cancel and a take-back are the chief's by the process that asks, not the id it names", () => {
+  // claude (100) → zsh (200) → bun, `conch agent route` (300) is the chief's shell; 400 is a lead, with its own under it
+  // at 600; 900 is a Terminal no session started.
+  const infos = [{ sessionId: "chief", pid: 100 }, { sessionId: "lead-a", pid: 400 }] as SessionInfo[];
+  const parents = new Map([[300, 200], [200, 100], [100, 1], [600, 500], [500, 400], [400, 1], [900, 1]]);
+  const deps = {
+    walk: (pid: number) => sessionForCallerPid(pid, { infos, claudeDir: "/nowhere", parents: async () => parents, read: async () => { throw new Error("none"); } }),
+    isChief: (sessionId: string) => parseWindowKey(sessionId).sessionId === "chief",
+  };
+  const refused = expect.any(String);
+
+  test("from under the chief it goes; from under another session, under none, or a connection conch can't place, it is refused", async () => {
+    expect(await chiefCallerRefusal("chief", 300, deps)).toBeUndefined();
+    // A lead that writes the socket line itself, naming the chief, or naming itself.
+    expect(await chiefCallerRefusal("chief", 600, deps)).toEqual(refused);
+    expect(await chiefCallerRefusal("lead-a", 600, deps)).toEqual(refused);
+    expect(await chiefCallerRefusal("chief", 900, deps)).toEqual(refused);
+    expect(await chiefCallerRefusal("chief", null, deps)).toEqual(refused);
+    expect(await chiefCallerRefusal("chief", 300, { ...deps, walk: () => new Promise(() => {}), timeoutMs: 5 })).toEqual(refused);
+  });
+
+  test("the chief's own process naming another session as the caller is refused", async () => {
+    expect(await chiefCallerRefusal("lead-a", 300, deps)).toEqual(refused);
+  });
+
+  test("the kernel says which process opened a connection the daemon accepted", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "conch-peer-"));
+    const path = join(dir, "s.sock");
+    let peer: number | null | undefined;
+    let accept = (): void => {};
+    const accepted = new Promise<void>((resolve) => { accept = resolve; });
+    const server = createServer((socket) => { peer = socketPeerPid(socket); socket.end("ok\n"); server.close(); accept(); });
+    await new Promise<void>((resolve) => server.listen(path, resolve));
+    try {
+      const child = Bun.spawn([process.execPath, "-e", `const c = require("node:net").connect(${JSON.stringify(path)}, () => c.write("hi\\n")); c.on("data", () => process.exit(0));`]);
+      await accepted;
+      await child.exited;
+      expect(peer).toBe(child.pid);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

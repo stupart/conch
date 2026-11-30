@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
+import { unverified, type CallerBinding } from "./caller-session.ts";
 import {
   INBOX_LIMITS, itemFor, showItem, type ChiefInbox, type ChiefInboxRequest, type InboxFile, type InboxItem, type PendingShown,
 } from "./chief-inbox.ts";
@@ -93,6 +94,39 @@ export const ROUTE_RETRY = { everyMs: 15_000, forMs: 10 * 60_000 } as const;
 
 /** How long a take-back waits to hear whether the session that had the item was told. */
 export const TAKE_BACK_TOLD_MS = 6_000;
+
+/** How long conch looks for the session a route came from before it refuses: one walk up the process table. */
+export const PROVE_CHIEF_MS = 2_000;
+
+/**
+ * Why a route, a cancel or a take-back is refused for who sent it, or undefined when the chief did.
+ *
+ * These three move his items, so the session a request names (`caller`) isn't taken at its word: any process of his
+ * can write that line to the socket. The daemon asks the kernel which process opened the connection (`peerPid`,
+ * socket-ownership.ts `socketPeerPid`) and walks it up to the session it runs under (`walk`, caller-session.ts
+ * `sessionForCallerPid`): `conch agent route` in the chief's shell is under the chief, and so is its MCP server. That
+ * session must be the chief, and the one the request names must be it too. A connection conch can't place, or not in
+ * `PROVE_CHIEF_MS`, is refused.
+ */
+export async function chiefCallerRefusal(
+  claimed: string,
+  peerPid: number | null,
+  deps: { walk(pid: number): Promise<CallerBinding>; isChief(sessionId: string): boolean; timeoutMs?: number },
+): Promise<string | undefined> {
+  const couldnt = (why: string) => `conch couldn't tell which session is asking (${why}), so it moves none of the user's items for it: the chief of staff runs this in its own shell`;
+  if (peerPid === null) return couldnt("the connection didn't say which process opened it");
+  const ms = deps.timeoutMs ?? PROVE_CHIEF_MS;
+  let stop = (): void => {};
+  const late = new Promise<null>((resolve) => { const timer = setTimeout(() => resolve(null), ms); stop = () => clearTimeout(timer); });
+  const walked = deps.walk(peerPid).catch((error: unknown) => unverified(error instanceof Error ? error.message : String(error)));
+  const peer = await Promise.race([walked, late]).finally(stop);
+  if (peer === null) return couldnt(`looking took over ${ms / 1_000} s; try again`);
+  if (peer.status === "unverified") return couldnt(peer.reason);
+  const from = bare(peer.session.sessionId);
+  if (!deps.isChief(peer.session.sessionId)) return `only conch's chief of staff routes, cancels or takes back an item, and this came from session ${from}`;
+  if (bare(claimed) !== from) return `this says it is from ${claimed}, but it came from session ${from}: conch goes by the process that asked`;
+  return undefined;
+}
 
 export interface ChiefRouterDeps {
   file: InboxFile;

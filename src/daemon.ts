@@ -313,7 +313,7 @@ import { transcriptFolder } from "./review-roots.ts";
 import { helpSessionDir } from "./help-session.ts";
 import { CHIEF_SESSION_LABEL, chiefSessionDir, clearChiefHint, readChiefHint, writeChiefHint } from "./chief-session.ts";
 import { answerChiefInbox, ChiefCapture, chiefInboxPath, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
-import { buildRoster, ChiefRouter, routeJournal, type RouteSession } from "./chief-route.ts";
+import { buildRoster, chiefCallerRefusal, ChiefRouter, routeJournal, type RouteSession } from "./chief-route.ts";
 import { peerDeliveryReason } from "./peer-message-send.ts";
 import {
   acceptStarter, checkAgentClose, dropStarted, readStartedSessions, recordStarted, startedUnder, writeStartedSessions,
@@ -5223,7 +5223,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     },
     agentSessions,
     // The chief of staff's inbox, its routes and the roster it routes from (chief-inbox.ts, chief-route.ts).
-    chiefInbox: (request) => {
+    chiefInbox: async (request, peerPid) => {
       if (request.action === "list" || request.action === "show") {
         return answerChiefInbox(chief.readable(), request, (sessionId) => panelSessions.has(sessionId) ? labelForSessionId(sessionId) : undefined, (id) => chiefRouter.pendingFor(id));
       }
@@ -5233,6 +5233,18 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
           signIns: (readSessionSignInsQuietly() ?? []).map((one) => one.label),
           isChief: (sessionId) => chief.isChief(sessionId), isHelp: isHelpSession,
         }) };
+      }
+      // A route, a cancel or a take-back moves his items: the chief is the process on the other end of this connection,
+      // walked up to its session, not the id the request names (chief-route.ts `chiefCallerRefusal`).
+      if (request.action !== "update") {
+        const refusal = await chiefCallerRefusal(request.caller, peerPid(), {
+          walk: (pid) => sessionForCallerPid(pid, { infos: [...panelSessions.values()], claudeDir: cfg.claudeDir }),
+          isChief: (sessionId) => chief.isChief(sessionId),
+        });
+        if (refusal) {
+          log(`inbox: refused a ${request.action} of ${request.id}: ${refusal}`);
+          return { kind: "chief-inbox-error", error: refusal };
+        }
       }
       return chiefRouter.handle(request);
     },
