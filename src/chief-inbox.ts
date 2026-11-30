@@ -830,9 +830,10 @@ export type ChiefInboxRequest =
   | { kind: "chief-inbox"; action: "roster" };
 
 const ACTIONS = "list, show, update, route, cancel, take-back or roster";
-// U+2028 and U+2029 end a line wherever the text is drawn, as a newline does.
+// U+2028 and U+2029 end a line wherever the text is drawn, as a newline does; the bidi controls (U+202A–202E,
+// U+2066–2069) reorder what is drawn after them, so a note could show as other words than it holds.
 const oneLine = (value: unknown, max: number): value is string =>
-  typeof value === "string" && value.trim().length > 0 && value.length <= max && !CONTROL.test(value) && !/[\u2028\u2029]/.test(value);
+  typeof value === "string" && value.trim().length > 0 && value.length <= max && !CONTROL.test(value) && !/[\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(value);
 
 /** Not this request at all (null), what was wrong with it, or the request. */
 export function decodeChiefInboxRequest(body: unknown): ChiefInboxRequest | { error: string } | null {

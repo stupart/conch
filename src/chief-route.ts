@@ -461,14 +461,16 @@ export class ChiefRouter {
     const told = this.#tell(telling);
     let stopWaiting = (): void => {};
     const late = new Promise<"late">((resolve) => { stopWaiting = this.#schedule(TAKE_BACK_TOLD_MS, () => resolve("late")); });
-    const heard = await Promise.race([told, late]);
+    const raced = await Promise.race([told, late]);
     stopWaiting();
     const took = `took ${request.id} back from "${label}"`;
-    if (heard === "late") {
-      // Still typing: the item says so until the note lands, unless the try ended as the wait did.
-      if (telling.sending) this.#untold(telling, `conch hadn't seen the note land after ${TAKE_BACK_TOLD_MS / 1_000} s`);
-      return { kind: "chief-inbox", done: took, notTold: `conch is still typing the note to "${label}", and can't say yet that it landed; ${still}` };
+    if (raced === "late" && telling.sending) {
+      // The try hasn't answered: the item says so until the note lands.
+      this.#untold(telling, `conch hadn't seen the note land after ${TAKE_BACK_TOLD_MS / 1_000} s`);
+      return { kind: "chief-inbox", done: took, notTold: `conch hasn't heard yet whether the note to "${label}" landed; ${still}` };
     }
+    // The try ended as the wait did: its answer is the one to give.
+    const heard = raced === "late" ? await told : raced;
     if (heard === null) return { kind: "chief-inbox", done: took };
     if (heard.told) return { kind: "chief-inbox", done: `${took}, and told it to stop` };
     return {
