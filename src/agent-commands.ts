@@ -859,12 +859,14 @@ function renderInbox(value: Record<string, unknown>, now: number): string[] {
     const to = pending ? `"${String(pending.toLabel ?? pending.to)}"` : "";
     const held = isRecord(item.held) ? item.held : undefined;
     const notTold = isRecord(item.notTold) ? item.notTold : undefined;
+    const trying = notTold && isRecord(notTold.trying) ? notTold.trying : undefined;
     return [
       waiting ? `routing to ${to} (waiting: ${String(waiting.why)}); try ${String(Number(waiting.tries) + 1)} in ${String(pending!.inSeconds)} s, until ${Math.ceil(Number(waiting.untilSeconds) / 60)} min from now`
         : pending ? `routing to ${to} in ${String(pending.inSeconds)} s` : "",
       held ? `held, not typed into "${String(held.toLabel ?? held.to)}" ${minutes(held.at)} min ago: ${String(held.why)}` : "",
       held?.uncertain === true ? "it may have gone in all the same: look with conch agent tail before routing it again" : "",
-      notTold ? `taken back, but "${String(notTold.toLabel ?? notTold.to)}" wasn't told (${String(notTold.why)}): it may still be working on it, so tell the user` : "",
+      notTold && trying ? `taken back, and "${String(notTold.toLabel ?? notTold.to)}" hasn't been told yet (${String(notTold.why)}): conch tries again in ${String(trying.inSeconds)} s, until ${Math.ceil(Number(trying.untilSeconds) / 60)} min from now; it may still be working on it, so tell the user`
+        : notTold ? `taken back, but "${String(notTold.toLabel ?? notTold.to)}" wasn't told (${String(notTold.why)}): it may still be working on it, so tell the user` : "",
     ].filter(Boolean);
   };
   const notes = (item: Record<string, unknown>) => (Array.isArray(item.notes) ? item.notes.filter(isRecord) : []);

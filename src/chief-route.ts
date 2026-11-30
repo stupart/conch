@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
 import { unverified, type CallerBinding } from "./caller-session.ts";
 import {
-  INBOX_LIMITS, itemFor, showItem, type ChiefInbox, type ChiefInboxRequest, type InboxFile, type InboxItem, type PendingShown,
+  INBOX_LIMITS, itemFor, showItem, type ChiefInbox, type ChiefInboxRequest, type InboxFile, type InboxItem, type PendingShown, type TellingShown,
 } from "./chief-inbox.ts";
 import { CHIEF_ROUTE_DELAY } from "./chief-session.ts";
 import { CONTROL_FRAME_MAX_BYTES } from "./control-framing.ts";
@@ -24,8 +24,9 @@ import { parseWindowKey } from "./window-key.ts";
  * in use, so a Terminal window can't be raised; a dialog open in the session) is tried again every `ROUTE_RETRY.everyMs`
  * for `ROUTE_RETRY.forMs`, the item showing as routing meanwhile; any other reason holds it at once (`InboxItem.held`).
  * One that may have gone in (`uncertain`) is never tried again by conch: the chief looks at the session first. Every
- * try asks again whether the item, the session and the chief are still what they were. Routes on their way live in
- * this daemon's memory only: one a restart interrupts is not sent.
+ * try asks again whether the item, the session and the chief are still what they were. A take-back's note to the
+ * session that had the item is tried again on the same rule. Routes and notes on their way live in this daemon's
+ * memory only: one a restart interrupts is not sent.
  */
 
 /** The tag's suffix: 8 hex digits from the system's CSPRNG. Not a secret; it only keeps his words from closing the frame. */
@@ -167,6 +168,22 @@ interface Pending {
   waiting?: { why: string; since: number; tries: number };
 }
 
+/**
+ * A take-back's note on its way to the session that had the item: the take-back it is for (`at`, when that delivery
+ * was taken back, and its first try), how many tries it has had, and when it is tried next.
+ */
+interface Telling {
+  id: string;
+  to: string;
+  label: string;
+  at: number;
+  tries: number;
+  due: number;
+  cancel(): void;
+  sending?: true;
+}
+const tellingKey = (id: string, to: string) => `${id}\n${to}`;
+
 type Answer = Record<string, unknown>;
 const refused = (error: string): Answer => ({ kind: "chief-inbox-error", error });
 const bare = (id: string) => parseWindowKey(id).sessionId;
@@ -180,6 +197,8 @@ const holding = (item: InboxItem) => {
 export class ChiefRouter {
   readonly #deps: ChiefRouterDeps;
   readonly #pending = new Map<string, Pending>();
+  /** Take-back notes still being tried, by item and the session they go to. */
+  readonly #telling = new Map<string, Telling>();
 
   constructor(deps: ChiefRouterDeps) {
     this.#deps = deps;
@@ -224,6 +243,15 @@ export class ChiefRouter {
       to: bare(pending.to.id), toLabel: pending.to.label, inSeconds: seconds(pending.due),
       ...(pending.waiting ? { waiting: { why: pending.waiting.why, tries: pending.waiting.tries, untilSeconds: seconds(pending.waiting.since + ROUTE_RETRY.forMs) } } : {}),
     };
+  }
+
+  /** A take-back's note still being tried, as the chief's list shows it under the item's `notTold`: only that take-back's. */
+  tellingFor(id: string): TellingShown | undefined {
+    const notTold = this.#deps.file.inbox.items.find((item) => item.id === id)?.notTold;
+    const telling = notTold ? this.#telling.get(tellingKey(id, notTold.to)) : undefined;
+    if (!telling || telling.at !== notTold!.at) return undefined;
+    const seconds = (at: number) => Math.max(0, Math.ceil((at - this.#now()) / 1_000));
+    return { tries: telling.tries, inSeconds: seconds(telling.due), untilSeconds: seconds(telling.at + ROUTE_RETRY.forMs) };
   }
 
   /**
@@ -387,7 +415,8 @@ export class ChiefRouter {
   /**
    * Takes an item back from the session that has it: no one's again, and that session is told so in conch's own
    * words. The answer waits a few seconds to hear whether it was (`TAKE_BACK_TOLD_MS`), and says so only if it was:
-   * one not told may still be working on it, which the chief tells the user, and the item says (`notTold`).
+   * one not told may still be working on it, which the chief tells the user, and the item says (`notTold`) until the
+   * note lands. A note held for a reason that passes is tried again as a route is (`#tell`).
    */
   async takeBack(request: Extract<ChiefInboxRequest, { action: "take-back" }>): Promise<Answer> {
     if (!this.#deps.isChief(request.caller)) return refused("only conch's chief of staff takes an item back");
@@ -414,36 +443,101 @@ export class ChiefRouter {
     const old = this.#deps.sessions().find((row) => bare(row.id) === with_.to && !row.parentSessionId);
     const label = old?.label ?? with_.to;
     this.#deps.log(`inbox: ${request.id} was taken back from "${label}"`);
-    const notTold = (why: string) => this.#save(request.id, (one) => ({ ...one, notTold: { to: with_.to, why: why.slice(0, INBOX_LIMITS.why), at } }));
+    // An earlier take-back's note to the same session says the same thing: this one's takes its place.
+    const key = tellingKey(request.id, with_.to);
+    this.#telling.get(key)?.cancel();
+    const telling: Telling = { id: request.id, to: with_.to, label, at, tries: 0, due: at, cancel: () => {} };
     const still = "it may still be working on it: tell the user";
     if (!old) {
-      notTold("it isn't running");
+      this.#telling.delete(key);
+      this.#untold(telling, "it isn't running");
       return { kind: "chief-inbox", done: `took ${request.id} back from "${label}"`, notTold: `"${label}" isn't running, so it wasn't told; if it comes back, ${still}` };
     }
-    // conch's own words, no frame of his: the session that had it stops, and its inbox says it isn't its any more.
-    const told = this.#deps.deliver(old, CHIEF_OF_STAFF.takenBack(request.id))
-      .catch((error: unknown): RouteDelivery => ({ delivered: false, why: error instanceof Error ? error.message : String(error), uncertain: true }));
+    this.#telling.set(key, telling);
+    const told = this.#tell(telling);
     let stopWaiting = (): void => {};
     const late = new Promise<"late">((resolve) => { stopWaiting = this.#schedule(TAKE_BACK_TOLD_MS, () => resolve("late")); });
     const heard = await Promise.race([told, late]);
     stopWaiting();
+    const took = `took ${request.id} back from "${label}"`;
     if (heard === "late") {
-      notTold(`conch hadn't seen the note land after ${TAKE_BACK_TOLD_MS / 1_000} s`);
-      // A note that lands later says so on the item.
-      void told.then((sent) => {
-        if (!sent.delivered) return;
-        this.#save(request.id, (one) => { const { notTold: _gone, ...rest } = one; return rest; });
-        this.#deps.log(`inbox: "${label}" was told, late, that ${request.id} was taken back`);
+      // Still typing: the item says so until the note lands, unless the try ended as the wait did.
+      if (telling.sending) this.#untold(telling, `conch hadn't seen the note land after ${TAKE_BACK_TOLD_MS / 1_000} s`);
+      return { kind: "chief-inbox", done: took, notTold: `conch is still typing the note to "${label}", and can't say yet that it landed; ${still}` };
+    }
+    if (heard === null) return { kind: "chief-inbox", done: took };
+    if (heard.told) return { kind: "chief-inbox", done: `${took}, and told it to stop` };
+    return {
+      kind: "chief-inbox", done: took,
+      notTold: heard.trying
+        ? `"${label}" wasn't told yet (${heard.why}); conch tries again every ${ROUTE_RETRY.everyMs / 1_000} s for ${ROUTE_RETRY.forMs / 60_000} minutes; ${still}`
+        : `"${label}" wasn't told (${heard.why}); ${still}`,
+    };
+  }
+
+  /**
+   * One try of a take-back's note: conch's own words, no frame of his, so the session that had the item stops and its
+   * inbox says it isn't its any more. Asked again at every try: the item routed back to that session since makes the
+   * note moot, and it is dropped; that session no longer running ends it. Held for a reason that passes, it is tried again on a
+   * route's rule (`ROUTE_RETRY`, `TRANSIENT_ROUTE_REASONS`); one that may have gone in never is. What it says on the
+   * item is its own take-back's alone (`#untold`): a later take-back's `notTold` is never cleared or replaced by it.
+   * Null when it was moot, or a later take-back's note to the same session took its place.
+   */
+  async #tell(telling: Telling): Promise<{ told: true } | { told: false; why: string; trying: boolean } | null> {
+    const key = tellingKey(telling.id, telling.to);
+    const current = () => this.#telling.get(key) === telling;
+    const item = this.#deps.file.inbox.items.find((one) => one.id === telling.id);
+    if (!current()) return null;
+    if (!item || item.deliveries.some((delivery) => delivery.to === telling.to && delivery.at > telling.at)) {
+      this.#telling.delete(key);
+      if (item) this.#deps.log(`inbox: ${telling.id} went back to "${telling.label}", so the note that it was taken back isn't sent`);
+      return null;
+    }
+    const old = this.#deps.sessions().find((row) => bare(row.id) === telling.to && !row.parentSessionId);
+    let outcome: RouteDelivery = { delivered: false, why: "it isn't running" };
+    if (old) {
+      telling.sending = true;
+      outcome = await this.#deps.deliver(old, CHIEF_OF_STAFF.takenBack(telling.id))
+        .catch((error: unknown): RouteDelivery => ({ delivered: false, why: error instanceof Error ? error.message : String(error), uncertain: true }));
+      delete telling.sending;
+    }
+    if (!current()) return null;
+    telling.tries += 1;
+    const at = this.#now();
+    const tries = telling.tries > 1 ? ` on try ${telling.tries}` : "";
+    if (outcome.delivered) {
+      this.#telling.delete(key);
+      this.#save(telling.id, (one) => {
+        if (one.notTold?.at !== telling.at || one.notTold.to !== telling.to) return one;
+        const { notTold: _told, ...rest } = one;
+        return rest;
       });
-      return { kind: "chief-inbox", done: `took ${request.id} back from "${label}"`, notTold: `conch is still typing the note to "${label}", and can't say yet that it landed; ${still}` };
+      this.#deps.log(`inbox: "${telling.label}" was told that ${telling.id} was taken back${tries}`);
+      return { told: true };
     }
-    if (!heard.delivered) {
-      notTold(heard.why);
-      this.#deps.log(`inbox: "${label}" wasn't told that ${request.id} was taken back: ${heard.why}`);
-      return { kind: "chief-inbox", done: `took ${request.id} back from "${label}"`, notTold: `"${label}" wasn't told (${heard.why}); ${still}` };
+    const passing = !outcome.uncertain && outcome.reason !== undefined ? TRANSIENT_ROUTE_REASONS[outcome.reason] : undefined;
+    const why = (passing?.(telling.label) ?? outcome.why).slice(0, INBOX_LIMITS.why);
+    if (passing && at - telling.at < ROUTE_RETRY.forMs) {
+      telling.due = at + ROUTE_RETRY.everyMs;
+      telling.cancel = this.#schedule(ROUTE_RETRY.everyMs, () => void this.#tell(telling));
+      this.#untold(telling, why);
+      this.#deps.log(`inbox: "${telling.label}" wasn't told yet that ${telling.id} was taken back (${outcome.reason}); trying again in ${ROUTE_RETRY.everyMs / 1_000} s`);
+      return { told: false, why, trying: true };
     }
-    this.#deps.log(`inbox: "${label}" was told that ${request.id} was taken back`);
-    return { kind: "chief-inbox", done: `took ${request.id} back from "${label}", and told it to stop` };
+    this.#telling.delete(key);
+    const gaveUp = passing ? `${why}; conch tried for ${Math.round(ROUTE_RETRY.forMs / 60_000)} minutes` : why;
+    this.#untold(telling, gaveUp);
+    this.#deps.log(`inbox: "${telling.label}" wasn't told that ${telling.id} was taken back${tries}${outcome.uncertain ? " (it may have gone in)" : ""}: ${gaveUp}`);
+    return { told: false, why: gaveUp, trying: false };
+  }
+
+  /** The item says a take-back's note hasn't landed, while that take-back is still the item's latest. */
+  #untold(telling: Telling, why: string): void {
+    this.#save(telling.id, (one) => {
+      const latest = one.deliveries.at(-1);
+      if (latest?.to !== telling.to || latest.takenBack !== telling.at) return one;
+      return { ...one, notTold: { to: telling.to, why: why.slice(0, INBOX_LIMITS.why), at: telling.at } };
+    });
   }
 
   /**

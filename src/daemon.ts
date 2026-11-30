@@ -5225,7 +5225,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     // The chief of staff's inbox, its routes and the roster it routes from (chief-inbox.ts, chief-route.ts).
     chiefInbox: async (request, peerPid) => {
       if (request.action === "list" || request.action === "show") {
-        return answerChiefInbox(chief.readable(), request, (sessionId) => panelSessions.has(sessionId) ? labelForSessionId(sessionId) : undefined, (id) => chiefRouter.pendingFor(id));
+        return answerChiefInbox(chief.readable(), request, (sessionId) => panelSessions.has(sessionId) ? labelForSessionId(sessionId) : undefined, (id) => chiefRouter.pendingFor(id), (id) => chiefRouter.tellingFor(id));
       }
       if (request.action === "roster") {
         return { kind: "chief-inbox", ...buildRoster({
