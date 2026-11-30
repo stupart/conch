@@ -306,7 +306,7 @@ import { ParkedJobAttacher } from "./parked-jobs.ts";
 import { claudeSwapRuns } from "./claude-swap-runs.ts";
 import { canonicalDir, elsewhereAccountLabel, elsewhereResumeRequest, ElsewhereWatch, registeredAccount, type ElsewhereRequest } from "./elsewhere.ts";
 import {
-  editSidebarGroups, familyHead, FOCUS_RANK, focusPriority, hasSidebarGroups, listFocusGroups, readSidebarGroups, validateSidebarGroups,
+  editSidebarGroups, familyHead, FOCUS_RANK, focusPriority, hasSidebarGroups, keepLeads, listFocusGroups, readSidebarGroups, validateSidebarGroups,
   writeSidebarGroups, type FocusGroupsRequest, type SidebarGroups,
 } from "./sidebar-groups.ts";
 import { transcriptFolder } from "./review-roots.ts";
@@ -5148,7 +5148,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     teams: teamDesk,
     elsewhere: { act: actOnElsewhere },
     sidebarGroups: {
-      save: (layout) => {
+      save: (saved) => {
+        // The Mac app doesn't send leads yet: the ones held here stay (sidebar-groups.ts `keepLeads`).
+        const layout = keepLeads(saved, sidebarLayout);
         writeSidebarGroups(layout);
         sidebarLayout = layout;
         void renderSessionPanel();

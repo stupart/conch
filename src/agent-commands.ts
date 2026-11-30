@@ -401,8 +401,12 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
         case "remove":
           if (!rest.length) fail(command, "the sessions to take out of their groups are missing");
           return { action, sessions: rest };
+        case "lead":
+          // The session is the last word, as priority's is, so a group's name with spaces in it needs no quotes here.
+          if (rest.length < 2) fail(command, "the group and its lead (a session, or none) are missing");
+          return { action, group: rest.slice(0, -1).join(" "), lead: rest[rest.length - 1] };
         default:
-          return fail(command, `groups is list, new, rename, priority, add or remove, not ${JSON.stringify(action)}`);
+          return fail(command, `groups is list, new, rename, priority, add, remove or lead, not ${JSON.stringify(action)}`);
       }
     },
   },
@@ -786,7 +790,9 @@ function renderFocusGroups(value: Record<string, unknown>): string[] {
   for (const group of groups) {
     const running = (Array.isArray(group.sessions) ? group.sessions.filter(isRecord) : []).map((session) => `${String(session.id)} "${String(session.label ?? "")}"`);
     const others = typeof group.notRunning === "number" && group.notRunning ? `${group.notRunning} not running` : "";
-    lines.push(`${String(group.name)} (${String(group.priority)}) ${String(group.id)}: ${[running.join(", ") || "none running", others].filter(Boolean).join("; ")}`);
+    // A lead that isn't running is none, and said as none is: not at all.
+    const lead = isRecord(group.lead) ? `, lead ${String(group.lead.id)} "${String(group.lead.label ?? "")}"` : "";
+    lines.push(`${String(group.name)} (${String(group.priority)}) ${String(group.id)}${lead}: ${[running.join(", ") || "none running", others].filter(Boolean).join("; ")}`);
   }
   if (!groups.length) lines.push("no focus groups yet: groups new <name> makes one");
   if (typeof value.ungrouped === "number") lines.push(`in no focus group, handed off as working: ${value.ungrouped} running`);

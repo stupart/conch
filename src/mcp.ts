@@ -1971,7 +1971,13 @@ export function createMcpToolHandlers(
     // so the Mac and the phone redraw at once. A session is named as rename names one: an id, or a label that fits one.
     async conch_focus_groups(argumentsValue) {
       const args = toolArguments(argumentsValue);
-      allowOnly(args, ["action", "name", "group", "priority", "sessions"], { session: "sessions (a list)", tier: "priority" });
+      allowOnly(args, ["action", "name", "group", "priority", "sessions", "lead"], { session: "sessions (a list)", tier: "priority" });
+      // A group's lead: a session named as add names one, or none.
+      let lead: string | null | undefined;
+      if (args.lead !== undefined) {
+        if (typeof args.lead !== "string" || !args.lead.trim()) throw new ToolInputError("lead is a session's id or label, or none");
+        lead = args.lead.trim().toLowerCase() === "none" ? null : (await resolveSession(args.lead, config, dependencies)).sessionId;
+      }
       let sessions: string[] | undefined;
       if (args.sessions !== undefined) {
         if (!Array.isArray(args.sessions) || !args.sessions.length || !args.sessions.every((one) => typeof one === "string" && one.trim())) {
@@ -1980,7 +1986,8 @@ export function createMcpToolHandlers(
         sessions = [];
         for (const query of args.sessions as string[]) sessions.push((await resolveSession(query, config, dependencies)).sessionId);
       }
-      const checked = decodeFocusGroupsRequest({ ...args, kind: "focus-groups", action: args.action ?? "list", ...(sessions ? { sessions } : {}) });
+      const { lead: _lead, ...rest } = args;
+      const checked = decodeFocusGroupsRequest({ ...rest, kind: "focus-groups", action: args.action ?? "list", ...(sessions ? { sessions } : {}), ...(lead !== undefined ? { session: lead } : {}) });
       if (!checked || "error" in checked) throw new ToolInputError(checked?.error ?? "not a focus group request");
       const sent = await (dependencies.focusGroups ?? requestFocusGroups)(config.socketPath, checked);
       if (!sent.ok && sent.reason === "daemon-down") throw new Error("failed: conch daemon is not running, and it keeps the focus groups");

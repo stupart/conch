@@ -185,7 +185,8 @@ describe("words to arguments", () => {
     expect(run(["focus-groups", "remove", "1a2b"]).args).toEqual({ action: "remove", sessions: ["1a2b"] });
     expect(refused(["groups", "priority", "Harbor", "urgent"]).message).toContain("a priority is top, working or shelf, not \"urgent\"");
     expect(refused(["groups", "add", "Harbor", "--priority", "top"]).message).toContain("--priority goes with new");
-    expect(refused(["groups", "delete", "Harbor"]).message).toContain("groups is list, new, rename, priority, add or remove");
+    expect(refused(["groups", "delete", "Harbor"]).message).toContain("groups is list, new, rename, priority, add, remove or lead");
+    expect(run(["groups", "lead", "Harbor", "site", "1a2b"]).args).toEqual({ action: "lead", group: "Harbor site", lead: "1a2b" });
   });
 
   test("`--` ends the flags, for words that start with a dash", () => {

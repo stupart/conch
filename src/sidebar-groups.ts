@@ -24,11 +24,18 @@ import { conchHome } from "./home.ts";
  * priority, which orders the hand-off (event-queue.ts `takeNextQueuedEvent`) and nothing else. "In the future the agent
  * can manage these groups": `conch agent groups` edits them here through the daemon (`editSidebarGroups`), as the Mac's
  * save does, so the Mac and the phone redraw at once.
+ *
+ * 2026-11-29, Tyler: "routes my exact messages to the right team lead who then does the work or continues to route it".
+ * A focus group may have a lead: the session the chief of staff routes the group's work to when no session is on it
+ * already (chief-route.ts). One lead a group, and a session leads one group at most.
  */
 export interface SidebarGroups {
   v: 1;
-  /** His focus groups, by id (`group:…`), the name he gave each and its priority: absent is working, the default. */
-  groups: Array<{ id: string; name: string; priority?: FocusPriority }>;
+  /**
+   * His focus groups, by id (`group:…`), the name he gave each, its priority (absent is working, the default), and its
+   * lead's session id. A lead that isn't running is kept, and shown as none.
+   */
+  groups: Array<{ id: string; name: string; priority?: FocusPriority; lead?: string }>;
   /** Which group each session was put in, by session id. A session in none is under its folder. */
   placements: Record<string, string>;
   /** Each section's sessions in the order he dragged them, by section: a group's id or a folder's path. */
@@ -87,7 +94,9 @@ export function validateSidebarGroups(value: unknown): { ok: true; value: Sideba
     // Kept only when it isn't the default: a file says working by leaving it out. One this daemon doesn't know reads as
     // working, as an older daemon (which keeps no priority at all) reads every one: a group is never lost over it.
     const priority = isFocusPriority(group.priority) && group.priority !== "working" ? group.priority : undefined;
-    kept.push({ id: group.id, name, ...(priority ? { priority } : {}) });
+    if (group.lead !== undefined && !sessionKey(group.lead)) return { ok: false, error: "a focus group's lead is a session id" };
+    if (group.lead !== undefined && kept.some((one) => one.lead === group.lead)) return { ok: false, error: `${group.lead} leads two focus groups; a session leads one at most` };
+    kept.push({ id: group.id, name, ...(priority ? { priority } : {}), ...(group.lead !== undefined ? { lead: group.lead as string } : {}) });
   }
   if (!object(placements) || Object.keys(placements).length > SIDEBAR_LIMITS.placements) return { ok: false, error: `at most ${SIDEBAR_LIMITS.placements} placements` };
   const placed: Record<string, string> = {};
@@ -132,6 +141,22 @@ export function writeSidebarGroups(layout: SidebarGroups, path = sidebarGroupsPa
   } finally {
     try { unlinkSync(temp); } catch { /* renamed */ }
   }
+}
+
+/**
+ * The Mac app's save, with the leads the daemon holds kept: the app doesn't send leads yet, and a drag in the sidebar
+ * would otherwise take every group's lead away. A group the save names a lead for has that one; a lead another group
+ * now has is not kept twice.
+ */
+export function keepLeads(saved: SidebarGroups, held: SidebarGroups): SidebarGroups {
+  const taken = new Set(saved.groups.flatMap((group) => (group.lead ? [group.lead] : [])));
+  const groups = saved.groups.map((group) => {
+    const lead = group.lead ?? held.groups.find((one) => one.id === group.id)?.lead;
+    if (group.lead || !lead || taken.has(lead)) return group;
+    taken.add(lead);
+    return { ...group, lead };
+  });
+  return { ...saved, groups };
 }
 
 /** Whether a layout says anything: an empty one isn't published, and an app then groups by folder alone. */
@@ -185,15 +210,17 @@ export type FocusGroupsRequest = { kind: "focus-groups" } & (
   | { action: "priority"; group: string; priority: FocusPriority }
   | { action: "add"; group: string; sessions: string[] }
   | { action: "remove"; sessions: string[] }
+  /** `session` null: the group has no lead now. */
+  | { action: "lead"; group: string; session: string | null }
 );
 
-const FOCUS_ACTIONS = new Set(["list", "new", "rename", "priority", "add", "remove"]);
+const FOCUS_ACTIONS = new Set(["list", "new", "rename", "priority", "add", "remove", "lead"]);
 
 /** An agent's focus-group request, checked field by field. Null for any other body. */
 export function decodeFocusGroupsRequest(body: unknown): FocusGroupsRequest | { error: string } | null {
   if (!object(body) || body.kind !== "focus-groups") return null;
   const { action } = body;
-  if (typeof action !== "string" || !FOCUS_ACTIONS.has(action)) return { error: "action is list, new, rename, priority, add or remove" };
+  if (typeof action !== "string" || !FOCUS_ACTIONS.has(action)) return { error: "action is list, new, rename, priority, add, remove or lead" };
   const text = (value: unknown, max: number) => typeof value === "string" && value.trim().length > 0 && value.length <= max && !CONTROL.test(value);
   const sessions = Array.isArray(body.sessions) && body.sessions.length > 0 && body.sessions.length <= SIDEBAR_LIMITS.rowsPerSection
     && body.sessions.every(sessionKey) ? [...new Set(body.sessions as string[])] : undefined;
@@ -205,6 +232,10 @@ export function decodeFocusGroupsRequest(body: unknown): FocusGroupsRequest | { 
     return { kind: "focus-groups", action, name: body.name as string, ...(body.priority ? { priority: body.priority as FocusPriority } : {}) };
   }
   if (action === "rename") return { kind: "focus-groups", action, group: body.group as string, name: body.name as string };
+  if (action === "lead") {
+    if (body.session !== null && !sessionKey(body.session)) return { error: "session is the lead's session id, or null for none" };
+    return { kind: "focus-groups", action, group: body.group as string, session: body.session as string | null };
+  }
   if (action === "priority") {
     if (!isFocusPriority(body.priority)) return { error: "priority is top, working or shelf" };
     return { kind: "focus-groups", action, group: body.group as string, priority: body.priority };
@@ -236,6 +267,7 @@ function noSuchGroup(layout: SidebarGroups, ref: string): { ok: false; error: st
  *   goes wherever the session above it goes (`headOf` names it). A session not running now may be placed, for when it
  *   is back, as the Mac keeps one's place.
  * - **remove**: back under its folder; one in no group is left as it is.
+ * - **lead**: a session at the top of its family, as add takes, and one leading no other group.
  */
 export function editSidebarGroups(
   layout: SidebarGroups,
@@ -298,14 +330,32 @@ export function editSidebarGroups(
         said: [out.length ? `took ${out.join(", ")} out of their focus groups` : "", stayed.length ? `${stayed.join(", ")} ${stayed.length === 1 ? "was" : "were"} in none` : ""].filter(Boolean).join("; "),
       };
     }
+    case "lead": {
+      const group = findGroup(next, request.group);
+      if (!group) return noSuchGroup(layout, request.group);
+      if (request.session === null) {
+        delete group.lead;
+        return { ok: true, value: next, said: `${group.name} has no lead` };
+      }
+      const head = options.headOf(request.session);
+      if (head !== request.session) return { ok: false, error: `${request.session} goes with the session above it, ${head}: make that one the lead instead` };
+      const other = next.groups.find((one) => one.id !== group.id && one.lead === request.session);
+      if (other) return { ok: false, error: `${request.session} leads ${other.name} already, and a session leads one focus group at most: groups lead ${other.name} none first` };
+      group.lead = request.session;
+      return { ok: true, value: next, said: `${request.session} leads ${group.name}` };
+    }
   }
 }
 
-/** One focus group as `conch agent groups` lists it: its running sessions by id and label, and how many others it holds. */
+/**
+ * One focus group as `conch agent groups` lists it: its running sessions by id and label, how many others it holds,
+ * and its lead when that session is running (one that isn't is none, though the group keeps it).
+ */
 export interface FocusGroupListing {
   id: string;
   name: string;
   priority: FocusPriority;
+  lead?: { id: string; label: string };
   sessions: Array<{ id: string; label: string }>;
   notRunning: number;
 }
@@ -321,10 +371,12 @@ export function listFocusGroups(layout: SidebarGroups, running: ReadonlyArray<{ 
   const live = new Set(running.map((session) => session.id));
   const groups = ordered.map((group) => {
     const placed = Object.entries(layout.placements).filter(([, id]) => id === group.id).map(([session]) => session);
+    const lead = running.find((session) => session.id === group.lead);
     return {
       id: group.id,
       name: group.name,
       priority: group.priority ?? "working",
+      ...(lead ? { lead } : {}),
       sessions: running.filter((session) => layout.placements[session.id] === group.id),
       notRunning: placed.filter((session) => !live.has(session)).length,
     };
