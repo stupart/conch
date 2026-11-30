@@ -49,6 +49,8 @@ export interface SendFailure {
   reason?: string;
   /** The text is on the Mac's clipboard, so it is a paste away rather than lost. */
   onClipboard?: true;
+  /** On a route's send only: it may have gone in, since conch couldn't see it land or fail (a submit that errored, an interrupted paste, a throw). */
+  uncertain?: true;
 }
 
 /** Run an AppleScript (`-e` lines, then `--` argv) and read its stdout, bounded. */

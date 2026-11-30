@@ -1980,7 +1980,7 @@ export function createMcpToolHandlers(
 
     // Tyler's focus groups (sidebar-groups.ts): the daemon holds them and applies the change, as it saves the Mac's,
     // so the Mac and the phone redraw at once. A session is named as rename names one: an id, or a label that fits one.
-    async conch_focus_groups(argumentsValue) {
+    async conch_focus_groups(argumentsValue, meta) {
       const args = toolArguments(argumentsValue);
       allowOnly(args, ["action", "name", "group", "priority", "sessions", "lead"], { session: "sessions (a list)", tier: "priority" });
       // A group's lead: a session named as add names one, or none.
@@ -1997,8 +1997,10 @@ export function createMcpToolHandlers(
         sessions = [];
         for (const query of args.sessions as string[]) sessions.push((await resolveSession(query, config, dependencies)).sessionId);
       }
+      // A lead is the chief of staff's to set (sidebar-groups.ts): the daemon checks who is asking.
+      const caller = args.action === "lead" ? (await verifiedCaller("set a focus group's lead", config, dependencies, meta)).sessionId : undefined;
       const { lead: _lead, ...rest } = args;
-      const checked = decodeFocusGroupsRequest({ ...rest, kind: "focus-groups", action: args.action ?? "list", ...(sessions ? { sessions } : {}), ...(lead !== undefined ? { session: lead } : {}) });
+      const checked = decodeFocusGroupsRequest({ ...rest, kind: "focus-groups", action: args.action ?? "list", ...(sessions ? { sessions } : {}), ...(lead !== undefined ? { session: lead } : {}), ...(caller ? { caller } : {}) });
       if (!checked || "error" in checked) throw new ToolInputError(checked?.error ?? "not a focus group request");
       const sent = await (dependencies.focusGroups ?? requestFocusGroups)(config.socketPath, checked);
       if (!sent.ok && sent.reason === "daemon-down") throw new Error("failed: conch daemon is not running, and it keeps the focus groups");

@@ -306,12 +306,13 @@ export interface ConchPeerFraming {
 }
 
 /**
- * A routed item's tag (chief-route.ts `routedFrame`), broken where another session's words carry one: `<\from-user…`,
- * which no model reads as the user's frame, with every other word left as sent. The user's words reach a session only
- * as conch's chief of staff routes them, never inside an agent's message.
+ * A routed item's tag (chief-route.ts `routedFrame`), broken where another session's words carry one: a backslash after
+ * its `<`, so `<\from-user…`, which no model reads as the user's frame, with every other word left as sent. Spaced
+ * (`< from-user`, `</ from-user`) and as an HTML entity (`&lt;from-user`, `&#60;`, `&#x3c;`), in any case, too. The
+ * user's words reach a session only as conch's chief of staff routes them, never inside an agent's message.
  */
 function neutralizeUserFrames(text: string): string {
-  return text.replace(/<(\/?)(from-user)/gi, "<\\$1$2");
+  return text.replace(/(<|&lt;|&#0*60;|&#x0*3c;)(?=\s*\/?\s*from-user)/gi, "$1\\");
 }
 
 /**

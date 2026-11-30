@@ -162,9 +162,13 @@ test("the list is the groups in his order, each with its running sessions, and h
 });
 
 // 2026-11-29: the chief of staff routes a group's work to its lead (chief-route.ts).
-test("a group has one lead, a session leads one group, a lead not running lists as none, and a Mac save keeps them", () => {
-  const edit = (layout: SidebarGroups, group: string, session: string | null) =>
-    editSidebarGroups(layout, { kind: "focus-groups", action: "lead", group, session }, { newId: () => "group:new", headOf: (id) => (id === "helper" ? "lead" : id) });
+test("only the chief sets a lead; a group has one, a session leads one group, a lead not running lists as none, and a Mac save keeps them", () => {
+  const edit = (layout: SidebarGroups, group: string, session: string | null, caller = "chief") =>
+    editSidebarGroups(layout, { kind: "focus-groups", action: "lead", group, session, caller }, { newId: () => "group:new", headOf: (id) => (id === "helper" ? "lead" : id), isChief: (id) => id === "chief" });
+  // A session that could make itself a lead would be sent the user's words: it, or any other but the chief, is refused.
+  expect(edit(focus, "Ship", "lead", "lead").ok).toBe(false);
+  expect(edit(focus, "Ship", null, "plain").ok).toBe(false);
+  expect(decodeFocusGroupsRequest({ kind: "focus-groups", action: "lead", group: "Ship", session: "lead" })).toHaveProperty("error");
   const led = edit(focus, "Ship", "lead");
   expect(led).toMatchObject({ ok: true, value: { groups: [{ id: "group:top", name: "Ship", priority: "top", lead: "lead" }, focus.groups[1], focus.groups[2]] } });
   const ledLayout = (led as { value: SidebarGroups }).value;
@@ -175,8 +179,9 @@ test("a group has one lead, a session leads one group, a lead not running lists 
   // The lead is said while it runs; stopped, the group keeps it and lists none.
   expect(listFocusGroups(ledLayout, [{ id: "lead", label: "Ship it" }]).groups.find((group) => group.id === "group:top")?.lead).toEqual({ id: "lead", label: "Ship it" });
   expect(listFocusGroups(ledLayout, []).groups.find((group) => group.id === "group:top")).not.toHaveProperty("lead");
-  // The Mac app's save names no leads yet: the daemon's stay.
-  expect(keepLeads({ ...focus, groups: [{ id: "group:top", name: "Ship it", priority: "top" }] }, ledLayout).groups).toEqual([{ id: "group:top", name: "Ship it", priority: "top", lead: "lead" }]);
+  // The Mac app's save names no leads: the daemon's stay, and one a save names is not taken.
+  expect(keepLeads({ ...focus, groups: [{ id: "group:top", name: "Ship it", priority: "top" }, { id: "group:mid", name: "Harbor", lead: "plain" }] }, ledLayout).groups)
+    .toEqual([{ id: "group:top", name: "Ship it", priority: "top", lead: "lead" }, { id: "group:mid", name: "Harbor" }]);
 });
 
 test("the socket saves a layout and acts on an agent, and says what was wrong with either", async () => {

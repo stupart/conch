@@ -1450,7 +1450,7 @@ export interface ControlServerOptions {
   /** An agent's list of the sessions it started, or its close of some (agent-close.ts): the daemon checks whose they are. */
   agentSessions?(request: AgentSessionsRequest): Promise<Record<string, unknown>>;
   /** `conch agent inbox`, `route` and `roster` (chief-inbox.ts, chief-route.ts), answered from the daemon's memory. */
-  chiefInbox?(request: ChiefInboxRequest): Record<string, unknown>;
+  chiefInbox?(request: ChiefInboxRequest): Record<string, unknown> | Promise<Record<string, unknown>>;
   /**
    * A failure this server answered for itself, filed as the daemon files its own (`recordDaemonError`): an inject
    * refused before the voice loop saw it, whose refusal the Mac app's socket client drops unread.
@@ -1778,7 +1778,7 @@ export function createControlServer(options: ControlServerOptions): ControlServe
           if ("error" in chiefInbox) reply = failed(chiefInbox.error);
           else if (!options.chiefInbox) reply = failed("This conch keeps no inbox.");
           else {
-            try { reply = options.chiefInbox(chiefInbox); }
+            try { reply = await options.chiefInbox(chiefInbox); }
             catch (error) { reply = failed(error); }
           }
           let frame: Buffer;

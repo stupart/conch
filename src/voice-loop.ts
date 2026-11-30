@@ -1672,6 +1672,9 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
         recordDaemonError(`${asking}-answer`, `Could not answer the ${asking}: ${reason}`, event.sessionId, { label: event.label, error: String(error) });
         return { delivered: false, reason };
       }
+      // Another session's message, or a route of the chief's (`deliverPeerMessage`), is neither his draft nor a send
+      // of his to file: the one waiting on it is told, as it is of any other refusal.
+      if (event.peer || event.sendOrigin === "route") return { delivered: false, reason: "delivery-threw", uncertain: true };
       // It may have gone in before the throw: the words are kept, and the sentence claims no more than that.
       publishDictation(event.announce, event.sessionId);
       recordDaemonError("inject", "Could not deliver the prompt. Review the recovered draft before retrying.", event.sessionId, {
@@ -3056,6 +3059,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       if (failure && outcome === false) {
         failure.reason = receiptCode;
         if (onClipboard) failure.onClipboard = true;
+        // Said only to a route's sender (chief-route.ts), which never tries again what may have gone in.
+        if (uncertain && event.sendOrigin === "route") failure.uncertain = true;
       }
       return outcome;
     } catch (error) {

@@ -844,28 +844,43 @@ function renderStarted(value: Record<string, unknown>): string[] {
 
 /**
  * `inbox`: an item a line, or one in full with whether it is the caller's to act on; then what wasn't filed, and why.
- * A route still waiting, one held with why, and agents' notes are said as conch's and the agents', apart from his words.
+ * In full, his words come first, exactly as he said them between a line that opens them and one that closes them, and
+ * nothing after them can pass for more of them: conch's state of the item, then agents' notes, one line each (the
+ * request holds them to one) and each after who wrote it.
  */
 function renderInbox(value: Record<string, unknown>, now: number): string[] {
   const yes = (flag: unknown) => (flag === true ? "yes" : "no");
   const minutes = (at: unknown) => Math.max(0, Math.round((now - Number(at)) / 60_000));
   const owner = (item: Record<string, unknown>) => (typeof item.ownerLabel === "string" ? `  with "${item.ownerLabel}"` : "");
   const source = (item: Record<string, unknown>) => `${String(item.source)}${item.unconfirmed === true ? " (unconfirmed)" : ""}`;
-  const state = (item: Record<string, unknown>) => [
-    isRecord(item.pending) ? `going to "${String(item.pending.toLabel ?? item.pending.to)}" in ${String(item.pending.inSeconds)} s` : "",
-    isRecord(item.held) ? `held, not typed into "${String(item.held.toLabel ?? item.held.to)}" ${minutes(item.held.at)} min ago: ${String(item.held.why)}` : "",
-  ].filter(Boolean);
+  const state = (item: Record<string, unknown>) => {
+    const pending = isRecord(item.pending) ? item.pending : undefined;
+    const waiting = pending && isRecord(pending.waiting) ? pending.waiting : undefined;
+    const to = pending ? `"${String(pending.toLabel ?? pending.to)}"` : "";
+    const held = isRecord(item.held) ? item.held : undefined;
+    const notTold = isRecord(item.notTold) ? item.notTold : undefined;
+    return [
+      waiting ? `routing to ${to} (waiting: ${String(waiting.why)}); try ${String(Number(waiting.tries) + 1)} in ${String(pending!.inSeconds)} s, until ${Math.ceil(Number(waiting.untilSeconds) / 60)} min from now`
+        : pending ? `routing to ${to} in ${String(pending.inSeconds)} s` : "",
+      held ? `held, not typed into "${String(held.toLabel ?? held.to)}" ${minutes(held.at)} min ago: ${String(held.why)}` : "",
+      held?.uncertain === true ? "it may have gone in all the same: look with conch agent tail before routing it again" : "",
+      notTold ? `taken back, but "${String(notTold.toLabel ?? notTold.to)}" wasn't told (${String(notTold.why)}): it may still be working on it, so tell the user` : "",
+    ].filter(Boolean);
+  };
   const notes = (item: Record<string, unknown>) => (Array.isArray(item.notes) ? item.notes.filter(isRecord) : []);
   const links = (item: Record<string, unknown>) => (Array.isArray(item.links) ? item.links.filter(isRecord) : []);
   if (isRecord(value.item)) {
     const item = value.item;
     return [
-      `${String(item.id)}  ${String(item.status)}  ${source(item)}${owner(item)}`, `routed to you: ${yes(item.routedToYou)}`, `yours to act on: ${yes(item.yoursToActOn)}`,
+      `${String(item.id)}  ${String(item.status)}  ${source(item)}${owner(item)}`,
+      "the user's words, exactly as said:",
+      String(item.text ?? ""),
+      "(end of the user's words; everything below is conch's or an agent's)",
+      `routed to you: ${yes(item.routedToYou)}`, `yours to act on: ${yes(item.yoursToActOn)}`,
       ...state(item),
-      ...(typeof item.why === "string" ? [`routed because (the chief's words): ${item.why}`] : []),
+      ...(typeof item.why === "string" ? [`why it was routed (the chief of staff's words): ${item.why}`] : []),
       ...(links(item).length ? [`links: ${links(item).map((link) => `${String(link.kind)} ${String(link.ref)}`).join(", ")}`] : []),
-      ...(notes(item).length ? ["notes (agents' words, not the user's):", ...notes(item).map((note) => `  "${String(note.byLabel ?? note.by)}", ${minutes(note.at)} min ago: ${String(note.text)}`)] : []),
-      "", "the user's words:", String(item.text ?? ""),
+      ...(notes(item).length ? ["notes, agents' words and not the user's:", ...notes(item).map((note) => `  from "${String(note.byLabel ?? note.by)}" (${String(note.by)}), ${minutes(note.at)} min ago: ${String(note.text)}`)] : []),
     ];
   }
   const items = Array.isArray(value.items) ? value.items.filter(isRecord) : [];
@@ -876,8 +891,7 @@ function renderInbox(value: Record<string, unknown>, now: number): string[] {
   });
   if (!items.length) lines.push("no items");
   for (const one of Array.isArray(value.unfiled) ? value.unfiled.filter(isRecord) : []) {
-    const minutes = Math.max(0, Math.round((now - Number(one.at)) / 60_000));
-    lines.push(`not filed, ${minutes} min ago (${String(one.chars)} chars): ${String(one.why ?? "")}`);
+    lines.push(`not filed, ${minutes(one.at)} min ago (${String(one.chars)} chars): ${String(one.why ?? "")}`);
   }
   for (const one of Array.isArray(value.unproven) ? value.unproven.filter(isRecord) : []) {
     lines.push(`${String(one.count)} report${one.count === 1 ? "" : "s"} of a prompt came to nothing: ${String(one.why ?? "")}`);

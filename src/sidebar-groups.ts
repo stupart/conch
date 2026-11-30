@@ -144,17 +144,14 @@ export function writeSidebarGroups(layout: SidebarGroups, path = sidebarGroupsPa
 }
 
 /**
- * The Mac app's save, with the leads the daemon holds kept: the app doesn't send leads yet, and a drag in the sidebar
- * would otherwise take every group's lead away. A group the save names a lead for has that one; a lead another group
- * now has is not kept twice.
+ * The Mac app's save, with each group's lead the daemon holds and no other: the app doesn't send leads, a drag in the
+ * sidebar would otherwise take every one away, and a lead is set only by the chief of staff (`editSidebarGroups`), so
+ * one a save names, from whatever wrote it, is not taken.
  */
 export function keepLeads(saved: SidebarGroups, held: SidebarGroups): SidebarGroups {
-  const taken = new Set(saved.groups.flatMap((group) => (group.lead ? [group.lead] : [])));
-  const groups = saved.groups.map((group) => {
-    const lead = group.lead ?? held.groups.find((one) => one.id === group.id)?.lead;
-    if (group.lead || !lead || taken.has(lead)) return group;
-    taken.add(lead);
-    return { ...group, lead };
+  const groups = saved.groups.map(({ lead: _named, ...group }) => {
+    const lead = held.groups.find((one) => one.id === group.id)?.lead;
+    return lead ? { ...group, lead } : group;
   });
   return { ...saved, groups };
 }
@@ -210,8 +207,8 @@ export type FocusGroupsRequest = { kind: "focus-groups" } & (
   | { action: "priority"; group: string; priority: FocusPriority }
   | { action: "add"; group: string; sessions: string[] }
   | { action: "remove"; sessions: string[] }
-  /** `session` null: the group has no lead now. */
-  | { action: "lead"; group: string; session: string | null }
+  /** `session` null: the group has no lead now. `caller`, the session the CLI verified: only the chief of staff's is taken. */
+  | { action: "lead"; group: string; session: string | null; caller: string }
 );
 
 const FOCUS_ACTIONS = new Set(["list", "new", "rename", "priority", "add", "remove", "lead"]);
@@ -234,7 +231,8 @@ export function decodeFocusGroupsRequest(body: unknown): FocusGroupsRequest | { 
   if (action === "rename") return { kind: "focus-groups", action, group: body.group as string, name: body.name as string };
   if (action === "lead") {
     if (body.session !== null && !sessionKey(body.session)) return { error: "session is the lead's session id, or null for none" };
-    return { kind: "focus-groups", action, group: body.group as string, session: body.session as string | null };
+    if (!sessionKey(body.caller)) return { error: "caller is the calling session's id: only the chief of staff sets a lead" };
+    return { kind: "focus-groups", action, group: body.group as string, session: body.session as string | null, caller: body.caller };
   }
   if (action === "priority") {
     if (!isFocusPriority(body.priority)) return { error: "priority is top, working or shelf" };
@@ -267,12 +265,13 @@ function noSuchGroup(layout: SidebarGroups, ref: string): { ok: false; error: st
  *   goes wherever the session above it goes (`headOf` names it). A session not running now may be placed, for when it
  *   is back, as the Mac keeps one's place.
  * - **remove**: back under its folder; one in no group is left as it is.
- * - **lead**: a session at the top of its family, as add takes, and one leading no other group.
+ * - **lead**: set or cleared by the chief of staff alone (`isChief`), since the chief routes the user's words to a lead:
+ *   a session that could name itself one would be sent them. A session at the top of its family, leading no other group.
  */
 export function editSidebarGroups(
   layout: SidebarGroups,
   request: Exclude<FocusGroupsRequest, { action: "list" }>,
-  options: { newId(): string; headOf(sessionId: string): string },
+  options: { newId(): string; headOf(sessionId: string): string; isChief?(sessionId: string): boolean },
 ): { ok: true; value: SidebarGroups; said: string } | { ok: false; error: string } {
   const next: SidebarGroups = { ...layout, groups: layout.groups.map((group) => ({ ...group })), placements: { ...layout.placements }, sections: [...layout.sections] };
   const nameProblem = (name: string, renaming?: string): string | undefined => {
@@ -331,6 +330,7 @@ export function editSidebarGroups(
       };
     }
     case "lead": {
+      if (!options.isChief?.(request.caller)) return { ok: false, error: "only conch's chief of staff sets a focus group's lead, at the user's word: ask the user to tell it" };
       const group = findGroup(next, request.group);
       if (!group) return noSuchGroup(layout, request.group);
       if (request.session === null) {

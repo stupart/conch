@@ -596,10 +596,11 @@ export interface PublishedState {
    */
   sidebarGroups?: SidebarGroups;
   /**
-   * conch's chief of staff (chief-route.ts): its session, and its routes still waiting to be sent, each with the item,
-   * the session it goes to and when. Absent when there is no chief, and from older daemons.
+   * conch's chief of staff (chief-route.ts `ChiefRouter.journal`): its session; its routes whose first try is still to
+   * come, each with the item, the session it goes to and when; the items whose route is waiting to be tried again; and
+   * the items held for it to see to. Ids only. Absent when there is no chief, and from older daemons.
    */
-  chief?: { sessionId: string; pending: Array<{ item: string; to: string; at: number }> };
+  chief?: { sessionId: string; pending: Array<{ item: string; to: string; at: number }>; waiting: string[]; held: string[] };
 }
 
 const MAX_PUBLISHED_CONVERSATION_CHARS = 4_000;

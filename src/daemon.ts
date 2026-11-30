@@ -1952,6 +1952,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     const edited = editSidebarGroups(sidebarLayout, request, {
       newId: () => `group:${crypto.randomUUID()}`,
       headOf: (sessionId) => familyHead(sessionId, sessionAbove),
+      isChief: (sessionId) => chief.isChief(sessionId),
     });
     if (!edited.ok) return { kind: "focus-groups-error", error: edited.error };
     const checked = validateSidebarGroups(edited.value);
@@ -3417,7 +3418,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         }) };
       }
       const chiefId = chief.inbox.chief?.sessionId;
-      if (chiefId) lastPublishedPanelState.chief = { sessionId: chiefId, pending: chiefRouterReady?.pendingRoutes() ?? [] };
+      if (chiefId) lastPublishedPanelState.chief = { sessionId: chiefId, ...(chiefRouterReady?.journal(chief.readable()) ?? { pending: [], waiting: [], held: [] }) };
       // Each working row's line, through its throttle: a fresh build carries none until this puts them back.
       applyLiveActivity();
       publishedStateWriter.request();
@@ -4905,7 +4906,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     deliver: async (target, text) => {
       const session = panelSessions.get(target.id);
       if (!session || dismissedSessionIds.has(target.id)) return { delivered: false, why: "its session is no longer here" };
-      if (!cfg.autoSubmit) return { delivered: false, why: "auto-submit is off, so conch types nothing into a session on its own" };
+      if (!cfg.autoSubmit) return { delivered: false, why: "auto-submit is off, so conch types nothing into a session on its own", reason: "auto-submit-off" };
       const outcome = await enqueue({
         ...approvedInjectEvent({
           sessionId: session.sessionId,
@@ -4915,9 +4916,12 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         }, target.label, text),
         sendOrigin: "route",
       });
-      if (outcome === true || outcome === "staged") return { delivered: true };
-      const reason = typeof outcome === "object" && outcome && "reason" in outcome ? String(outcome.reason ?? "") : "";
-      return { delivered: false, why: peerDeliveryReason(reason || "delivery-failed", target.label) };
+      if (outcome === true) return { delivered: true };
+      // Typed, and never seen submitted: it may yet be, so the chief looks before it is sent again.
+      if (outcome === "staged") return { delivered: false, why: `it was typed into "${target.label}" but conch never saw it submitted`, reason: "staged-not-submitted", uncertain: true };
+      const failure = typeof outcome === "object" && outcome && "reason" in outcome ? outcome as { reason?: string; uncertain?: true } : undefined;
+      const reason = failure?.reason || "delivery-failed";
+      return { delivered: false, why: peerDeliveryReason(reason, target.label), reason, ...(failure?.uncertain ? { uncertain: true as const } : {}) };
     },
     log,
     changed: () => void renderSessionPanel(),
