@@ -66,10 +66,11 @@ describe("help session CLAUDE.md", () => {
     const named = new Set([...doc.matchAll(/`conch agent ([a-z-]+(?: [a-z]+)?)/g)].map((m) => m[1]!));
     expect(named.size).toBeGreaterThanOrEqual(20);
     const commands = ["help", ...AGENT_COMMANDS.map((command) => command.name)];
-    // A command, or a group of them (`conch agent browser …`), or a command's own help (`conch agent help publish`).
+    // A command, or a group of them (`conch agent browser …`), or a command's own help (`conch agent help publish`), or a
+    // command and its first word (`conch agent inbox show <id>`).
     for (const name of named) {
       const asked = name.startsWith("help ") ? name.slice("help ".length) : name;
-      expect(commands.some((command) => command === asked || command.split(" ")[0] === asked), name).toBe(true);
+      expect(commands.some((command) => command === asked || command.split(" ")[0] === asked || command === asked.split(" ")[0]), name).toBe(true);
     }
   });
 });

@@ -189,6 +189,19 @@ describe("words to arguments", () => {
     expect(run(["groups", "lead", "Harbor", "site", "1a2b"]).args).toEqual({ action: "lead", group: "Harbor site", lead: "1a2b" });
   });
 
+  // 2026-11-29: the chief of staff's routes and an owner's word on an item (chief-route.ts). No argument is words to type.
+  test("route, cancel and take-back; inbox update with each --link's kind and its ref in order", () => {
+    expect(run(["route", "i-1", "1a2b", "--why", "it is the Harbor work", "--confidence", "0.8"])).toMatchObject({ tool: "conch_route", args: { id: "i-1", session: "1a2b", why: "it is the Harbor work", confidence: 0.8 } });
+    expect(run(["route", "i-1", "--cancel"]).args).toEqual({ id: "i-1", action: "cancel" });
+    expect(run(["route", "i-1", "--take-back", "--why", "wrong team"]).args).toEqual({ id: "i-1", action: "take-back", why: "wrong team" });
+    expect(refused(["route", "i-1", "1a2b"]).message).toContain("--why is missing");
+    expect(run(["inbox", "update", "i-1", "done", "--note", "merged", "--link", "pr", "https://github.com/a/b/pull/1", "--link", "url", "https://b.dev"]).args).toEqual({
+      action: "update", id: "i-1", status: "done", note: "merged",
+      links: [{ kind: "pr", ref: "https://github.com/a/b/pull/1" }, { kind: "url", ref: "https://b.dev" }],
+    });
+    expect(refused(["inbox", "update", "i-1", "done", "--link", "pr"]).message).toContain("each --link is a kind and a ref");
+  });
+
   test("`--` ends the flags, for words that start with a dash", () => {
     expect(run(["speak", "--", "-5 degrees outside"]).args).toEqual({ text: "-5 degrees outside" });
   });

@@ -1449,7 +1449,7 @@ export interface ControlServerOptions {
   sidebarGroups?: { save(layout: SidebarGroups): Record<string, unknown>; edit?(request: FocusGroupsRequest): Record<string, unknown> };
   /** An agent's list of the sessions it started, or its close of some (agent-close.ts): the daemon checks whose they are. */
   agentSessions?(request: AgentSessionsRequest): Promise<Record<string, unknown>>;
-  /** `conch agent inbox` (chief-inbox.ts): the chief's inbox as the caller may read it, from the daemon's memory. */
+  /** `conch agent inbox`, `route` and `roster` (chief-inbox.ts, chief-route.ts), answered from the daemon's memory. */
   chiefInbox?(request: ChiefInboxRequest): Record<string, unknown>;
   /**
    * A failure this server answered for itself, filed as the daemon files its own (`recordDaemonError`): an inject
@@ -1769,8 +1769,8 @@ export function createControlServer(options: ControlServerOptions): ControlServe
           sock.end(encodeControlFrame(JSON.stringify(reply)));
           return;
         }
-        // An agent's `conch agent inbox` (chief-inbox.ts): from this Mac's shells, never a phone's (phone-bridge.ts
-        // `MAC_APP_ONLY_DECODERS`). A read: nothing sent here makes or changes an item.
+        // An agent's `conch agent inbox`, `route` or `roster` (chief-inbox.ts, chief-route.ts): from this Mac's shells,
+        // never a phone's (phone-bridge.ts `MAC_APP_ONLY_DECODERS`). Nothing sent here makes an item or carries his words.
         const chiefInbox = decodeChiefInboxRequest(body);
         if (chiefInbox) {
           const failed = (error: unknown) => ({ kind: "chief-inbox-error", error: error instanceof Error ? error.message : String(error) });

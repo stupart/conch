@@ -32,7 +32,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { conchHome } from "./home.ts";
 import { helpSessionDir } from "./help-session.ts";
-import { chiefSessionDir } from "./chief-session.ts";
+import { CHIEF_ROUTE_DELAY, chiefSessionDir } from "./chief-session.ts";
 import type { Config } from "./config.ts";
 import {
   isAgentCapabilitiesRead,
@@ -95,6 +95,7 @@ export const SETTING_KEYS = [
   "agent-auto-background",
   "limit-auto-resume",
   "chief-model",
+  "chief-route-delay",
 ] as const;
 
 export type SettingKey = typeof SETTING_KEYS[number];
@@ -142,7 +143,8 @@ export type SettingField =
   | "agentBudgetMemory"
   | "agentAutoBackground"
   | "limitAutoResume"
-  | "chiefModel";
+  | "chiefModel"
+  | "chiefRouteDelaySecs";
 export type HandoffOrder = "newest" | "oldest" | "urgency";
 export type PhoneLanMode = "auto" | "on" | "off";
 export type SettingValue = number | boolean | string;
@@ -239,6 +241,19 @@ function parseModelName(raw: unknown): ParseResult<string> {
   const value = typeof raw === "string" ? raw.trim() : "";
   if (!/^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$/.test(value)) return { ok: false, err: "expected a model alias or name, like sonnet or opus" };
   return { ok: true, value };
+}
+
+/**
+ * The seconds a chief's route waits. Not 0: a route sent at once would act on an item's owner and status before anyone
+ * saw it, and those are only as safe as the user's own files until conch's Mac app holds the inbox's key.
+ */
+function parseRouteDelay(raw: unknown): ParseResult<number> {
+  const range = `a whole number of seconds from ${CHIEF_ROUTE_DELAY.min} to ${CHIEF_ROUTE_DELAY.max}`;
+  const read = numberParser({ min: 0, max: CHIEF_ROUTE_DELAY.max, integer: true }, range)(raw);
+  if (read.ok && read.value === 0) {
+    return { ok: false, err: `${range}: sending a route at once needs conch's Mac app to hold the inbox's key, which comes in a later conch` };
+  }
+  return read.ok && read.value < CHIEF_ROUTE_DELAY.min ? { ok: false, err: `expected ${range}` } : read;
 }
 
 function numberParser(bounds: SettingBounds, description: string): (raw: unknown) => ParseResult<number> {
@@ -841,6 +856,19 @@ export const SETTING_DESCRIPTORS = [
     bounds: null,
     apply: "live",
     help: "the model conch's chief of staff starts on (conch chief); a running one keeps its own",
+  },
+  {
+    // How long the chief of staff's route is shown before it is sent (chief-route.ts), so "no" can stop it. Not one
+    // agents may set (`AGENT_TUNABLE_SETTINGS`): the chief would be shortening its own check.
+    key: "chief-route-delay",
+    field: "chiefRouteDelaySecs",
+    env: "CONCH_CHIEF_ROUTE_DELAY",
+    kind: "integer",
+    default: CHIEF_ROUTE_DELAY.default,
+    parse: parseRouteDelay,
+    bounds: { min: CHIEF_ROUTE_DELAY.min, max: CHIEF_ROUTE_DELAY.max, integer: true },
+    apply: "live",
+    help: "seconds the chief of staff's route waits before conch sends it, so you can say no (3 to 120)",
   },
 ] as const satisfies readonly SettingDescriptor[];
 

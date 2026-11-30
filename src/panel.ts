@@ -369,6 +369,11 @@ export interface PublishedSessionRow {
   /** What it uses all told, its own processes and its leftovers, when that is yellow or red (resource-load.ts). */
   resourceLevel?: "yellow" | "red";
   /**
+   * The chief of staff's inbox items routed to this session and still its own: not taken back, done or dropped
+   * (chief-route.ts `routeJournal`). Ids only, from the daemon's record, never read off anyone's words. Absent at none.
+   */
+  inboxItems?: string[];
+  /**
    * The permission prompt a `needs` row is showing, so an app can put Allow /
    * Deny in front of the person rather than only a red mark. `answerable:
    * false` where conch can't press keys at the agent's dialog (Codex).
@@ -590,6 +595,11 @@ export interface PublishedState {
    * by folder alone.
    */
   sidebarGroups?: SidebarGroups;
+  /**
+   * conch's chief of staff (chief-route.ts): its session, and its routes still waiting to be sent, each with the item,
+   * the session it goes to and when. Absent when there is no chief, and from older daemons.
+   */
+  chief?: { sessionId: string; pending: Array<{ item: string; to: string; at: number }> };
 }
 
 const MAX_PUBLISHED_CONVERSATION_CHARS = 4_000;

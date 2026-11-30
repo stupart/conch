@@ -1030,7 +1030,7 @@ export type McpToolHandlers = Record<McpToolName, McpToolHandler>;
  * tool for them to submit bugs if possible"), reached from a shell or `conch_run`, `whoami`, and `groups` (2026-11-23,
  * his focus groups: "in the future the agent can manage these groups and their priorities").
  */
-export const AGENT_ONLY_HANDLERS = ["conch_bug", "conch_whoami", "conch_focus_groups", "conch_started", "conch_close", "conch_inbox"] as const;
+export const AGENT_ONLY_HANDLERS = ["conch_bug", "conch_whoami", "conch_focus_groups", "conch_started", "conch_close", "conch_inbox", "conch_roster", "conch_route"] as const;
 export type AgentHandlerName = McpToolName | (typeof AGENT_ONLY_HANDLERS)[number];
 export type AgentHandlers = Record<AgentHandlerName, McpToolHandler>;
 
@@ -1858,6 +1858,17 @@ export function createMcpToolHandlers(
     return reply;
   }
 
+  /** The chief of staff's inbox, routes and roster, held by the daemon (chief-inbox.ts, chief-route.ts). */
+  async function askChief(request: ChiefInboxRequest): Promise<Record<string, unknown>> {
+    const sent = await (dependencies.chiefInbox ?? requestChiefInbox)(config.socketPath, request);
+    if (!sent.ok && sent.reason === "daemon-down") throw new Error("failed: conch daemon is not running, and it holds the inbox");
+    if (!sent.ok && sent.reason === "older") throw new Error("failed: conch's daemon is older than this command; once conch is updated and restarted, try again");
+    if (!sent.ok) throw new Error(`failed: conch's daemon didn't answer${sent.diagnostic ? ` (${sent.diagnostic})` : ""}`);
+    const { kind, ...reply } = sent.reply;
+    if (kind === "chief-inbox-error") throw refusal(String(reply.error ?? "refused: the daemon refused it"));
+    return reply;
+  }
+
   /** Who is calling and how conch knows, for `whoami` and a bug report's `via`. */
   async function whoCalls(meta: unknown): Promise<ShellCaller> {
     if (dependencies.shellCaller) return dependencies.shellCaller();
@@ -2027,26 +2038,46 @@ export function createMcpToolHandlers(
       return askAgentSessions(checked);
     },
 
-    // The chief of staff's inbox (chief-inbox.ts), read as the verified caller may read it. The request carries the
-    // caller and an id and nothing else: an item is made by the daemon from the user's own input, never from here.
+    // The chief of staff's inbox (chief-inbox.ts), read as the verified caller may read it, and an item's owner's word
+    // on how it is going. The request carries the caller, an id and an agent's own note and links: an item is made by
+    // the daemon from the user's own input, never from here.
     async conch_inbox(argumentsValue, meta) {
       const args = toolArguments(argumentsValue);
-      allowOnly(args, ["id", "all"]);
+      allowOnly(args, ["id", "all", "action", "status", "note", "links"]);
       if (args.all !== undefined && typeof args.all !== "boolean") throw new ToolInputError("all must be true or false");
+      if (args.action !== undefined && args.action !== "update") throw new ToolInputError("action is update, or omitted to list or show");
       const id = optionalString(args, "id")?.trim();
       const caller = await verifiedCaller("show you what the user said to the chief of staff", config, dependencies, meta);
       const checked = decodeChiefInboxRequest({
         kind: "chief-inbox", caller: caller.sessionId,
-        ...(id !== undefined ? { action: "show", id } : { action: "list", ...(args.all === true ? { all: true } : {}) }),
+        ...(args.action === "update" ? { action: "update", id, status: args.status, note: args.note, links: args.links }
+          : id !== undefined ? { action: "show", id } : { action: "list", ...(args.all === true ? { all: true } : {}) }),
       });
       if (!checked || "error" in checked) throw new ToolInputError(checked?.error ?? "not an inbox request");
-      const sent = await (dependencies.chiefInbox ?? requestChiefInbox)(config.socketPath, checked);
-      if (!sent.ok && sent.reason === "daemon-down") throw new Error("failed: conch daemon is not running, and it holds the inbox");
-      if (!sent.ok && sent.reason === "older") throw new Error("failed: conch's daemon is older than this command; once conch is updated and restarted, try again");
-      if (!sent.ok) throw new Error(`failed: conch's daemon didn't answer${sent.diagnostic ? ` (${sent.diagnostic})` : ""}`);
-      const { kind, ...reply } = sent.reply;
-      if (kind === "chief-inbox-error") throw refusal(String(reply.error ?? "refused: the daemon refused it"));
-      return reply;
+      return askChief(checked);
+    },
+
+    // What the chief of staff routes from (chief-route.ts `buildRoster`): anyone may read it.
+    async conch_roster(argumentsValue) {
+      allowOnly(toolArguments(argumentsValue), []);
+      return askChief({ kind: "chief-inbox", action: "roster" });
+    },
+
+    // The chief of staff's route of an item (chief-route.ts): an item and a session, never words. The daemon checks the
+    // caller is the chief, and copies the item's own text.
+    async conch_route(argumentsValue, meta) {
+      const args = toolArguments(argumentsValue);
+      allowOnly(args, ["id", "session", "why", "confidence", "action"], { text: "nothing: a route names an item, and conch types the user's own words" });
+      const caller = await verifiedCaller("route an item of the chief of staff's inbox", config, dependencies, meta);
+      if (args.action !== undefined && args.action !== "cancel" && args.action !== "take-back") throw new ToolInputError("action is cancel or take-back, or omitted to route");
+      const to = args.action === undefined && typeof args.session === "string" && args.session.trim()
+        ? (await resolveSession(args.session, config, dependencies)).sessionId : args.session;
+      const checked = decodeChiefInboxRequest({
+        kind: "chief-inbox", caller: caller.sessionId, id: typeof args.id === "string" ? args.id.trim() : args.id,
+        ...(args.action === undefined ? { action: "route", to, why: args.why, confidence: args.confidence } : { action: args.action, why: args.why }),
+      });
+      if (!checked || "error" in checked) throw new ToolInputError(checked?.error ?? "not a route");
+      return askChief(checked);
     },
 
     async conch_history(argumentsValue, meta) {

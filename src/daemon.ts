@@ -313,6 +313,8 @@ import { transcriptFolder } from "./review-roots.ts";
 import { helpSessionDir } from "./help-session.ts";
 import { CHIEF_SESSION_LABEL, chiefSessionDir, clearChiefHint, readChiefHint, writeChiefHint } from "./chief-session.ts";
 import { answerChiefInbox, ChiefCapture, chiefInboxPath, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
+import { buildRoster, ChiefRouter, routeJournal, type RouteSession } from "./chief-route.ts";
+import { peerDeliveryReason } from "./peer-message-send.ts";
 import {
   acceptStarter, checkAgentClose, dropStarted, readStartedSessions, recordStarted, startedUnder, writeStartedSessions,
   type AgentSessionsRequest, type LiveSession, type StartedSessions,
@@ -1253,8 +1255,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   // itself typed there.
   let sessionsRead = false;
   const canonicalFolder = (path: string): string => { try { return realpathSync(path); } catch { return path; } };
+  const inboxFile = new InboxFile(chiefInboxPath(), log);
   const chief = new ChiefCapture({
-    file: new InboxFile(chiefInboxPath(), log),
+    file: inboxFile,
     // Top-level sessions as the registry last read them, once it has read them all (`reconcileSessionSnapshot`).
     live: () => sessionsRead
       ? [...panelSessions.values()].filter((session) => !session.parentSessionId)
@@ -2321,6 +2324,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    */
   /** The teams' desk, once it is built below (it needs the runtime's start); a render before then publishes no teams. */
   let teamDeskReady: TeamDesk | undefined;
+  /** The chief of staff's routes (chief-route.ts), once built below (they type through `enqueue`). */
+  let chiefRouterReady: ChiefRouter | undefined;
   const failureDesk = new FailureDesk({
     errorsPath: APP_ERRORS_PATH,
     mcpUsagePath: mcpUsagePath(),
@@ -3402,6 +3407,17 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       const outside = elsewhere.published();
       if (outside.length) lastPublishedPanelState.elsewhere = outside;
       if (hasSidebarGroups(sidebarLayout)) lastPublishedPanelState.sidebarGroups = sidebarLayout;
+      // The chief of staff's journal (chief-route.ts): which items each session has, and the routes waiting, as ids from
+      // the daemon's record, for the apps to draw without reading anyone's words.
+      const routed = routeJournal(chief.readable());
+      if (routed.size) {
+        lastPublishedPanelState = { ...lastPublishedPanelState, rows: lastPublishedPanelState.rows.map((row) => {
+          const items = routed.get(parseWindowKey(row.id).sessionId);
+          return items ? { ...row, inboxItems: items } : row;
+        }) };
+      }
+      const chiefId = chief.inbox.chief?.sessionId;
+      if (chiefId) lastPublishedPanelState.chief = { sessionId: chiefId, pending: chiefRouterReady?.pendingRoutes() ?? [] };
       // Each working row's line, through its throttle: a fresh build carries none until this puts them back.
       applyLiveActivity();
       publishedStateWriter.request();
@@ -4864,6 +4880,49 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     changed: () => void renderSessionPanel(),
   });
   teamDeskReady = teamDesk;
+  /** The rows a route may name: every live one conch publishes, with its label and status. */
+  const routeSessions = (): RouteSession[] => (lastPublishedPanelState?.rows ?? []).flatMap((row) => {
+    const session = panelSessions.get(row.id);
+    if (!session || dismissedSessionIds.has(row.id)) return [];
+    return [{
+      id: row.id, label: row.label, ...(row.status ? { status: row.status } : {}), ...(session.cwd ? { cwd: session.cwd } : {}),
+      ...(session.parentSessionId ? { parentSessionId: session.parentSessionId } : {}),
+    }];
+  });
+  const isHelpSession = (session: RouteSession) => session.cwd !== undefined && canonicalFolder(session.cwd) === canonicalFolder(helpSessionDir());
+  const chiefRouter = new ChiefRouter({
+    file: inboxFile,
+    readable: () => chief.readable(),
+    isChief: (sessionId) => chief.isChief(sessionId),
+    sessions: routeSessions,
+    isHelp: isHelpSession,
+    groupOf: (sessionId) => {
+      const group = sidebarLayout.placements[familyHead(sessionId, sessionAbove)];
+      return sidebarLayout.groups.some((one) => one.id === group) ? group : undefined;
+    },
+    delaySeconds: () => cfg.chiefRouteDelaySecs,
+    // Through the inject `deliverFromUser` takes, as a route's (voice-loop: delivered quietly, exactly as framed).
+    deliver: async (target, text) => {
+      const session = panelSessions.get(target.id);
+      if (!session || dismissedSessionIds.has(target.id)) return { delivered: false, why: "its session is no longer here" };
+      if (!cfg.autoSubmit) return { delivered: false, why: "auto-submit is off, so conch types nothing into a session on its own" };
+      const outcome = await enqueue({
+        ...approvedInjectEvent({
+          sessionId: session.sessionId,
+          cwd: session.cwd,
+          pid: session.pid,
+          transcriptPath: session.transcriptPath ?? findTranscript(cfg.claudeDir, session.sessionId),
+        }, target.label, text),
+        sendOrigin: "route",
+      });
+      if (outcome === true || outcome === "staged") return { delivered: true };
+      const reason = typeof outcome === "object" && outcome && "reason" in outcome ? String(outcome.reason ?? "") : "";
+      return { delivered: false, why: peerDeliveryReason(reason || "delivery-failed", target.label) };
+    },
+    log,
+    changed: () => void renderSessionPanel(),
+  });
+  chiefRouterReady = chiefRouter;
   // Device operations remain whole: the server decodes, the daemon owns effects.
   function deviceCommand(message: DeviceCommand): DeviceControlResponse {
     if (message.kind === "audio-sink") {
@@ -5159,7 +5218,20 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       edit: (request) => editFocusGroups(request),
     },
     agentSessions,
-    chiefInbox: (request) => answerChiefInbox(chief.readable(), request, (sessionId) => panelSessions.has(sessionId) ? labelForSessionId(sessionId) : undefined),
+    // The chief of staff's inbox, its routes and the roster it routes from (chief-inbox.ts, chief-route.ts).
+    chiefInbox: (request) => {
+      if (request.action === "list" || request.action === "show") {
+        return answerChiefInbox(chief.readable(), request, (sessionId) => panelSessions.has(sessionId) ? labelForSessionId(sessionId) : undefined, (id) => chiefRouter.pendingFor(id));
+      }
+      if (request.action === "roster") {
+        return { kind: "chief-inbox", ...buildRoster({
+          layout: sidebarLayout, sessions: routeSessions(), inbox: chief.readable(),
+          signIns: (readSessionSignInsQuietly() ?? []).map((one) => one.label),
+          isChief: (sessionId) => chief.isChief(sessionId), isHelp: isHelpSession,
+        }) };
+      }
+      return chiefRouter.handle(request);
+    },
     // A send the socket refused before it reached the voice loop: the Mac app drops that reply, so it is filed here.
     onFailure: recordDaemonError,
     pageCapture,

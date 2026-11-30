@@ -1689,8 +1689,10 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     if (event.type === "session-start") return sessionStarted(event);
     if (event.type === "interrupt") return void (await interruptSession(event));
     if (event.type === "inject") {
-      // Another session's message is not Tyler answering: none of what follows is his (`deliverPeerMessage`).
-      if (event.peer) return deliverPeerMessage(event);
+      // Another session's message is not Tyler answering: none of what follows is his (`deliverPeerMessage`). Nor is
+      // the chief of staff's route of an item (chief-route.ts): his words, framed by the daemon, typed exactly as they
+      // are, never matched to a choice on screen or answered for him, and never raising a window while he is at the Mac.
+      if (event.peer || event.sendOrigin === "route") return deliverPeerMessage(event);
       // Answering STOPS the reading.
       //
       // Typing into Claude Code directly interrupts a read, because conch
@@ -2292,7 +2294,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
   async function deliverPeerMessage(event: TurnEvent): Promise<boolean | "staged" | inject.SendFailure> {
     const failure: inject.SendFailure = { delivered: false };
     const delivered = await deliverToSession({ ...event, type: "turn-end" }, event.announce, undefined, undefined, failure);
-    log(`message from another session into "${event.label}" ${delivered === "staged" ? "staged" : delivered ? "delivered" : "not delivered"}${delivered === false && failure.reason ? ` (${failure.reason})` : ""}`);
+    log(`${event.peer ? "message from another session" : "routed item"} into "${event.label}" ${delivered === "staged" ? "staged" : delivered ? "delivered" : "not delivered"}${delivered === false && failure.reason ? ` (${failure.reason})` : ""}`);
     return delivered === false ? failure : delivered;
   }
 
@@ -2483,9 +2485,10 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     receipt.emit("accepted", "delivery-accepted");
     // Another session's message (`deliverPeerMessage`): what it would have done with Tyler's words when they don't
     // land (his draft, a spoken line, his clipboard, a failure filed as his send's) is not done.
-    const quiet = event.peer === true;
+    // A route (`sendOrigin: route`) is delivered the same quiet way.
+    const quiet = event.peer === true || event.sendOrigin === "route";
     // Whose the words are, said as they are typed (`deps.typed`). One nobody named is nobody's.
-    const typing = (): void => deps.typed?.(event.sessionId, text, quiet ? "peer" : event.sendOrigin ?? "unknown", event.heardOverSound === true);
+    const typing = (): void => deps.typed?.(event.sessionId, text, event.peer ? "peer" : event.sendOrigin ?? "unknown", event.heardOverSound === true);
     const draft = (words: string, sessionId: string): void => {
       if (!quiet) publishDictation(words, sessionId);
     };
