@@ -436,6 +436,29 @@ describe("a take-back's note is tried again as a route is", () => {
     expect(d.live()).toEqual([]);
   });
 
+  test("routed back to that session, by whichever chief, the note never comes after it, even while the route is typed", async () => {
+    let land = (_sent: RouteDelivery): void => {};
+    const typing = new Promise<RouteDelivery>((resolve) => { land = resolve; });
+    const d = desk([item("i-1", "make the hero bigger")], { outcomes: [{ delivered: true }, heldFor("would-take-focus"), typing] });
+    d.route("i-1", "lead-a");
+    await d.elapse();
+    await d.takeBack("i-1");
+    // A new chief routes it back to lead-a, and the note's next try comes while that route is being typed.
+    d.world.chief = "chief-after";
+    d.route("i-1", "lead-a", "it is the Harbor work after all", "chief-after");
+    const route = d.live().find((timer) => timer.ms === 8_000)!;
+    route.cancelled = true;
+    d.world.now += 8_000;
+    route.run();
+    await d.settle();
+    await d.elapse();
+    land({ delivered: true });
+    await d.settle();
+    expect(d.typed.map(([to, text]) => [to, text.startsWith("<from-user-")])).toEqual([["lead-a", true], ["lead-a", false], ["lead-a", true]]);
+    expect(d.held("i-1")).toMatchObject({ status: "routed", owner: { sessionId: "lead-a" } });
+    expect(d.live()).toEqual([]);
+  });
+
   test("an earlier take-back's note landing late leaves a later take-back's not-told alone", async () => {
     let land = (_sent: RouteDelivery): void => {};
     const slow = new Promise<RouteDelivery>((resolve) => { land = resolve; });

@@ -355,6 +355,9 @@ export class ChiefRouter {
     const tries = (pending.waiting?.tries ?? 0) + 1;
     if (outcome.delivered) {
       this.#pending.delete(id);
+      // A take-back's note still being tried there is moot now: the session has the item again.
+      this.#telling.get(tellingKey(id, to))?.cancel();
+      this.#telling.delete(tellingKey(id, to));
       const group = this.#deps.groupOf(to);
       this.#save(id, (item) => {
         const { held: _held, notTold: _notTold, ...rest } = item;
@@ -488,9 +491,14 @@ export class ChiefRouter {
     const current = () => this.#telling.get(key) === telling;
     const item = this.#deps.file.inbox.items.find((one) => one.id === telling.id);
     if (!current()) return null;
-    if (!item || item.deliveries.some((delivery) => delivery.to === telling.to && delivery.at > telling.at)) {
+    // Routed back to that session since, by whichever chief, or on its way there (waiting, held, being typed): the note
+    // would land after the item, or beside it, and tell the session to stop the work it has just been given.
+    const route = this.#pending.get(telling.id);
+    const back = (route !== undefined && bare(route.to.id) === telling.to)
+      || item?.deliveries.some((delivery) => delivery.to === telling.to && delivery.at > telling.at);
+    if (!item || back) {
       this.#telling.delete(key);
-      if (item) this.#deps.log(`inbox: ${telling.id} went back to "${telling.label}", so the note that it was taken back isn't sent`);
+      if (item) this.#deps.log(`inbox: ${telling.id} is going back to "${telling.label}", so the note that it was taken back isn't sent`);
       return null;
     }
     const old = this.#deps.sessions().find((row) => bare(row.id) === telling.to && !row.parentSessionId);
