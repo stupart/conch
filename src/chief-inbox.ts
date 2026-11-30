@@ -815,8 +815,8 @@ export type UpdateStatus = (typeof UPDATE_STATUSES)[number];
 
 /**
  * `conch agent inbox`, `route` and `roster`, as the daemon gets them. `caller` is the session the CLI verified; for a
- * route, a cancel or a take-back it is only a cross-check of the process the daemon finds on the connection
- * (chief-route.ts `chiefCallerRefusal`). No field
+ * route, a cancel, a take-back or an update it is only a cross-check of the process the daemon finds on the connection
+ * (chief-route.ts `provenCaller`). No field
  * carries his words, and none is ever typed as them: a route names an item and a session, and the daemon copies the
  * item's own text (chief-route.ts). A why, a note or a link is an agent's, kept and shown as an agent's.
  */

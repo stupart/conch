@@ -157,7 +157,7 @@ import { captureFolderPath } from "./capture-folder.ts";
 import { addBrowserProfile, cachedBrowserSignIns, readBrowserProfiles } from "./browser-profiles.ts";
 import { BROWSER_ASK_CHECK_MS, BrowserWorkbench, createBrowserService, fileTabStore, withBrowserState } from "./browser-workbench.ts";
 import { MCP_TOOLSET } from "./mcp-toolset.ts";
-import { sessionForCallerPid } from "./caller-session.ts";
+import { CODEX_THREAD_ENV, sessionForCallerPid, sessionForShell } from "./caller-session.ts";
 import { CONCH_DATA } from "./config.ts";
 import {
   keepConversationTails,
@@ -313,7 +313,7 @@ import { transcriptFolder } from "./review-roots.ts";
 import { helpSessionDir } from "./help-session.ts";
 import { CHIEF_SESSION_LABEL, chiefSessionDir, clearChiefHint, readChiefHint, writeChiefHint } from "./chief-session.ts";
 import { answerChiefInbox, ChiefCapture, chiefInboxPath, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
-import { buildRoster, chiefCallerRefusal, ChiefRouter, routeJournal, type RouteSession } from "./chief-route.ts";
+import { buildRoster, ChiefRouter, provenCaller, routeJournal, type RouteSession } from "./chief-route.ts";
 import { peerDeliveryReason } from "./peer-message-send.ts";
 import {
   acceptStarter, checkAgentClose, dropStarted, readStartedSessions, recordStarted, startedUnder, writeStartedSessions,
@@ -5234,19 +5234,25 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
           isChief: (sessionId) => chief.isChief(sessionId), isHelp: isHelpSession,
         }) };
       }
-      // A route, a cancel or a take-back moves his items: the chief is the process on the other end of this connection,
-      // walked up to its session, not the id the request names (chief-route.ts `chiefCallerRefusal`).
-      if (request.action !== "update") {
-        const refusal = await chiefCallerRefusal(request.caller, peerPid(), {
-          walk: (pid) => sessionForCallerPid(pid, { infos: [...panelSessions.values()], claudeDir: cfg.claudeDir }),
-          isChief: (sessionId) => chief.isChief(sessionId),
-        });
-        if (refusal) {
-          log(`inbox: refused a ${request.action} of ${request.id}: ${refusal}`);
-          return { kind: "chief-inbox-error", error: refusal };
-        }
+      // A route, a cancel, a take-back or an update moves his items: the caller is the process on the other end of this
+      // connection, walked up to its session, not the id the request names (chief-route.ts `provenCaller`).
+      const chiefOnly = request.action !== "update";
+      const infos = [...panelSessions.values()];
+      const proven = await provenCaller(request.caller, peerPid(), {
+        chiefOnly,
+        isChief: (sessionId) => chief.isChief(sessionId),
+        // An update from a Codex app-server's thread is placed as `conch agent` places it in that thread's shell: among
+        // the threads that app-server hosts (caller-session.ts `sessionForShell`). A route is the chief's alone, and
+        // has to be its own process.
+        walk: (pid) => chiefOnly
+          ? sessionForCallerPid(pid, { infos, claudeDir: cfg.claudeDir })
+          : sessionForShell({ pid, env: { [CODEX_THREAD_ENV]: request.caller }, infos, claudeDir: cfg.claudeDir }).then((found) => found.binding),
+      });
+      if ("error" in proven) {
+        log(`inbox: refused a ${request.action} of ${request.id}: ${proven.error}`);
+        return { kind: "chief-inbox-error", error: proven.error };
       }
-      return chiefRouter.handle(request);
+      return chiefRouter.handle({ ...request, caller: proven.caller });
     },
     // A send the socket refused before it reached the voice loop: the Mac app drops that reply, so it is filed here.
     onFailure: recordDaemonError,

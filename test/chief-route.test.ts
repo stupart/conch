@@ -7,7 +7,7 @@ import { renderAgentAnswer } from "../src/agent-commands.ts";
 import { AGENT_COMMANDS } from "../src/agent-instructions.ts";
 import { answerChiefInbox, decodeChiefInboxRequest, InboxFile, itemFor, type ChiefInbox, type InboxItem } from "../src/chief-inbox.ts";
 import { sessionForCallerPid } from "../src/caller-session.ts";
-import { buildRoster, chiefCallerRefusal, ChiefRouter, routedFrame, routeJournal, type RouteDelivery, type RouteSession } from "../src/chief-route.ts";
+import { buildRoster, ChiefRouter, provenCaller, routedFrame, routeJournal, type RouteDelivery, type RouteSession } from "../src/chief-route.ts";
 import { promptDigest } from "../src/delivery-evidence.ts";
 import type { SessionInfo } from "../src/sessions.ts";
 import { parseSetting } from "../src/settings.ts";
@@ -117,7 +117,7 @@ describe("a route is the chief's, of an item that can go, to a session that can 
   });
 });
 
-describe("a route, a cancel and a take-back are the chief's by the process that asks, not the id it names", () => {
+describe("a route, a cancel, a take-back and an update are by the process that asks, not the id it names", () => {
   // claude (100) → zsh (200) → bun, `conch agent route` (300) is the chief's shell; 400 is a lead, with its own under it
   // at 600; 900 is a Terminal no session started.
   const infos = [{ sessionId: "chief", pid: 100 }, { sessionId: "lead-a", pid: 400 }] as SessionInfo[];
@@ -125,21 +125,30 @@ describe("a route, a cancel and a take-back are the chief's by the process that 
   const deps = {
     walk: (pid: number) => sessionForCallerPid(pid, { infos, claudeDir: "/nowhere", parents: async () => parents, read: async () => { throw new Error("none"); } }),
     isChief: (sessionId: string) => parseWindowKey(sessionId).sessionId === "chief",
+    chiefOnly: true,
   };
-  const refused = expect.any(String);
+  const refused = { error: expect.any(String) };
 
-  test("from under the chief it goes; from under another session, under none, or a connection conch can't place, it is refused", async () => {
-    expect(await chiefCallerRefusal("chief", 300, deps)).toBeUndefined();
+  test("a route from under the chief goes; from under another session, under none, or a connection conch can't place, it is refused", async () => {
+    expect(await provenCaller("chief", 300, deps)).toEqual({ caller: "chief" });
     // A lead that writes the socket line itself, naming the chief, or naming itself.
-    expect(await chiefCallerRefusal("chief", 600, deps)).toEqual(refused);
-    expect(await chiefCallerRefusal("lead-a", 600, deps)).toEqual(refused);
-    expect(await chiefCallerRefusal("chief", 900, deps)).toEqual(refused);
-    expect(await chiefCallerRefusal("chief", null, deps)).toEqual(refused);
-    expect(await chiefCallerRefusal("chief", 300, { ...deps, walk: () => new Promise(() => {}), timeoutMs: 5 })).toEqual(refused);
+    expect(await provenCaller("chief", 600, deps)).toEqual(refused);
+    expect(await provenCaller("lead-a", 600, deps)).toEqual(refused);
+    expect(await provenCaller("chief", 900, deps)).toEqual(refused);
+    expect(await provenCaller("chief", null, deps)).toEqual(refused);
+    expect(await provenCaller("chief", 300, { ...deps, walk: () => new Promise(() => {}), timeoutMs: 5 })).toEqual(refused);
   });
 
   test("the chief's own process naming another session as the caller is refused", async () => {
-    expect(await chiefCallerRefusal("lead-a", 300, deps)).toEqual(refused);
+    expect(await provenCaller("lead-a", 300, deps)).toEqual(refused);
+  });
+
+  test("an update is the session its process runs under, the owner's as much as the chief's, and no other's", async () => {
+    const update = { ...deps, chiefOnly: false };
+    expect(await provenCaller("lead-a", 600, update)).toEqual({ caller: "lead-a" });
+    // Any process claiming an owner's id to mark its item done.
+    expect(await provenCaller("lead-a", 900, update)).toEqual(refused);
+    expect(await provenCaller("lead-a", 300, update)).toEqual(refused);
   });
 
   test("the kernel says which process opened a connection the daemon accepted", async () => {

@@ -96,37 +96,38 @@ export const ROUTE_RETRY = { everyMs: 15_000, forMs: 10 * 60_000 } as const;
 /** How long a take-back waits to hear whether the session that had the item was told. */
 export const TAKE_BACK_TOLD_MS = 6_000;
 
-/** How long conch looks for the session a route came from before it refuses: one walk up the process table. */
-export const PROVE_CHIEF_MS = 2_000;
+/** How long conch looks for the session a route or an update came from before it refuses: one walk up the process table. */
+export const PROVE_CALLER_MS = 2_000;
 
 /**
- * Why a route, a cancel or a take-back is refused for who sent it, or undefined when the chief did.
+ * The session a route, a cancel, a take-back or an update came from, proved, or why it is refused.
  *
- * These three move his items, so the session a request names (`caller`) isn't taken at its word: any process of his
- * can write that line to the socket. The daemon asks the kernel which process opened the connection (`peerPid`,
- * socket-ownership.ts `socketPeerPid`) and walks it up to the session it runs under (`walk`, caller-session.ts
- * `sessionForCallerPid`): `conch agent route` in the chief's shell is under the chief, and so is its MCP server. That
- * session must be the chief, and the one the request names must be it too. A connection conch can't place, or not in
- * `PROVE_CHIEF_MS`, is refused.
+ * These move his items, so the session a request names (`caller`) isn't taken at its word: any process of his can
+ * write that line to the socket, and claim an owner's id to mark its item done. The daemon asks the kernel which
+ * process opened the connection (`peerPid`, socket-ownership.ts `socketPeerPid`) and walks it up to the session it
+ * runs under (`walk`, caller-session.ts): `conch agent …` in a session's shell is under that session, and so is its
+ * MCP server. The session the request names must be that one; for a route, a cancel or a take-back (`chiefOnly`) it
+ * must be the chief as well. An update's owner-or-chief rule is then applied to the session proved. A connection
+ * conch can't place, or not in `PROVE_CALLER_MS`, is refused.
  */
-export async function chiefCallerRefusal(
+export async function provenCaller(
   claimed: string,
   peerPid: number | null,
-  deps: { walk(pid: number): Promise<CallerBinding>; isChief(sessionId: string): boolean; timeoutMs?: number },
-): Promise<string | undefined> {
-  const couldnt = (why: string) => `conch couldn't tell which session is asking (${why}), so it moves none of the user's items for it: the chief of staff runs this in its own shell`;
+  deps: { walk(pid: number): Promise<CallerBinding>; isChief(sessionId: string): boolean; chiefOnly: boolean; timeoutMs?: number },
+): Promise<{ caller: string } | { error: string }> {
+  const couldnt = (why: string) => ({ error: `conch couldn't tell which session is asking (${why}), so it changes none of the user's items for it: run this in your own session's shell` });
   if (peerPid === null) return couldnt("the connection didn't say which process opened it");
-  const ms = deps.timeoutMs ?? PROVE_CHIEF_MS;
+  const ms = deps.timeoutMs ?? PROVE_CALLER_MS;
   let stop = (): void => {};
   const late = new Promise<null>((resolve) => { const timer = setTimeout(() => resolve(null), ms); stop = () => clearTimeout(timer); });
   const walked = deps.walk(peerPid).catch((error: unknown) => unverified(error instanceof Error ? error.message : String(error)));
   const peer = await Promise.race([walked, late]).finally(stop);
   if (peer === null) return couldnt(`looking took over ${ms / 1_000} s; try again`);
   if (peer.status === "unverified") return couldnt(peer.reason);
-  const from = bare(peer.session.sessionId);
-  if (!deps.isChief(peer.session.sessionId)) return `only conch's chief of staff routes, cancels or takes back an item, and this came from session ${from}`;
-  if (bare(claimed) !== from) return `this says it is from ${claimed}, but it came from session ${from}: conch goes by the process that asked`;
-  return undefined;
+  const from = peer.session.sessionId;
+  if (deps.chiefOnly && !deps.isChief(from)) return { error: `only conch's chief of staff routes, cancels or takes back an item, and this came from session ${bare(from)}` };
+  if (bare(claimed) !== bare(from)) return { error: `this says it is from ${claimed}, but it came from session ${bare(from)}: conch goes by the process that asked` };
+  return { caller: from };
 }
 
 export interface ChiefRouterDeps {
