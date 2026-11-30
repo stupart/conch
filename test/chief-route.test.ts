@@ -247,7 +247,7 @@ describe("a route held for a while is tried again", () => {
   });
 
   test("a failure that doesn't say no key was typed may have left the words in the box, so it isn't tried again either", async () => {
-    const d = desk([item("i-1", "make the hero bigger")], { outcomes: [{ delivered: false, why: "tmux refused the paste", reason: "tmux-paste-failed" }, { delivered: true }] });
+    const d = desk([item("i-1", "make the hero bigger")], { outcomes: [{ delivered: false, why: "tmux refused the paste", reason: "submit-failed" }, { delivered: true }] });
     d.route("i-1", "lead-a");
     await d.elapse();
     expect(d.typed).toHaveLength(1);

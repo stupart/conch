@@ -14,7 +14,6 @@ export interface InjectTextResult {
   /** Why delivery failed or used the clipboard fallback. */
   reason?:
     | "keystroke-fallback-off"
-    | "tmux-paste-failed"
     | "window-not-focusable"
     | "session-not-routable"
     /** A modal dialog on the Mac is swallowing every AppleScript call. */
@@ -455,9 +454,10 @@ async function injectTextInTransaction(
       }
       return { via: "tmux" };
     }
-    // tmux was handed the words and said no: a paste that timed out may still be in the session's box, so a send that
-    // may not raise the window says so, and is not one to try again blind.
-    if (options.raiseWindow === false) return failed("tmux-paste-failed");
+    // tmux was handed the words and said no: a paste that timed out may still be in the session's box, unsubmitted. A
+    // send that may not raise the window says that (the reason a Return that didn't land gives), and is not one to try
+    // again blind.
+    if (options.raiseWindow === false) return failed("submit-failed");
   }
 
   if (options.raiseWindow === false) {
