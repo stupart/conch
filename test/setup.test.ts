@@ -217,6 +217,21 @@ describe("one-command setup", () => {
 // Path 1 of docs/install-journeys.md: the three places `conch setup` went
 // quiet — a download that looked hung, hooks that open sessions never reloaded,
 // and a manual mode persisted from an old install that nobody was told about.
+test("setup --service with the Mac app hosting the daemon leaves the service to it, and still installs the plugin", async () => {
+  const calls: string[] = [];
+  const completion = await runSetupIntegrations(
+    {} as Config,
+    { service: true, plugin: true, absBun: "/absolute/bun", absCli: "/absolute/cli.ts" },
+    {
+      service: async () => { calls.push("service"); },
+      plugin: async () => { calls.push("plugin"); return true; },
+      serviceRefusal: () => "conch's Mac app started the daemon running here",
+    },
+  );
+  expect(calls).toEqual(["plugin"]);
+  expect(completion).toEqual({ service: "skipped", plugin: "installed" });
+});
+
 describe("setup says what it does", () => {
   test("sizes read the way a person says them, and an unknown size is said rather than guessed", () => {
     expect(formatBytes(885_098)).toBe("885 KB");

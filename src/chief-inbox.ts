@@ -814,7 +814,9 @@ export const UPDATE_STATUSES = ["working", "needs-you", "done", "dropped"] as co
 export type UpdateStatus = (typeof UPDATE_STATUSES)[number];
 
 /**
- * `conch agent inbox`, `route` and `roster`, as the daemon gets them. `caller` is the session the CLI verified. No field
+ * `conch agent inbox`, `route` and `roster`, as the daemon gets them. `caller` is the session the CLI verified; for a
+ * route, a cancel, a take-back or an update it is only a cross-check of the process the daemon finds on the connection
+ * (chief-route.ts `provenCaller`). No field
  * carries his words, and none is ever typed as them: a route names an item and a session, and the daemon copies the
  * item's own text (chief-route.ts). A why, a note or a link is an agent's, kept and shown as an agent's.
  */
@@ -828,8 +830,10 @@ export type ChiefInboxRequest =
   | { kind: "chief-inbox"; action: "roster" };
 
 const ACTIONS = "list, show, update, route, cancel, take-back or roster";
+// U+2028 and U+2029 end a line wherever the text is drawn, as a newline does; the bidi controls (U+202A–202E,
+// U+2066–2069) reorder what is drawn after them, so a note could show as other words than it holds.
 const oneLine = (value: unknown, max: number): value is string =>
-  typeof value === "string" && value.trim().length > 0 && value.length <= max && !CONTROL.test(value);
+  typeof value === "string" && value.trim().length > 0 && value.length <= max && !CONTROL.test(value) && !/[\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(value);
 
 /** Not this request at all (null), what was wrong with it, or the request. */
 export function decodeChiefInboxRequest(body: unknown): ChiefInboxRequest | { error: string } | null {
@@ -878,6 +882,9 @@ export function decodeChiefInboxRequest(body: unknown): ChiefInboxRequest | { er
  */
 export interface PendingShown { to: string; toLabel?: string; inSeconds: number; waiting?: { why: string; tries: number; untilSeconds: number } }
 
+/** A take-back's note conch is still trying to type (chief-route.ts `tellingFor`): its tries, when the next is, until when. */
+export interface TellingShown { tries: number; inSeconds: number; untilSeconds: number }
+
 /**
  * The daemon's answer to a list or a show, from its memory. An item the caller may not read is answered in the words an
  * id nobody filed gets, so asking tells a session nothing about what Tyler said to someone else.
@@ -887,6 +894,7 @@ export function answerChiefInbox(
   request: Extract<ChiefInboxRequest, { action: "list" | "show" }>,
   labelOf: (sessionId: string) => string | undefined,
   pendingOf: (id: string) => PendingShown | undefined = () => undefined,
+  tellingOf: (id: string) => TellingShown | undefined = () => undefined,
 ): Record<string, unknown> {
   const caller = parseWindowKey(request.caller).sessionId;
   const mine = inbox.chief?.sessionId === caller;
@@ -894,6 +902,8 @@ export function answerChiefInbox(
     const ownerLabel = item.owner ? labelOf(item.owner.sessionId) : undefined;
     const heldLabel = item.held ? labelOf(item.held.to) : undefined;
     const untoldLabel = item.notTold ? labelOf(item.notTold.to) : undefined;
+    // A note conch is still trying to type into the session it was taken back from: the chief's to see.
+    const trying = item.notTold && mine ? tellingOf(item.id) : undefined;
     // A route waiting out its delay is the chief's to see, and stop.
     const pending = mine ? pendingOf(item.id) : undefined;
     const notes = item.notes?.map((note) => ({ ...note, ...(labelOf(note.by) ? { byLabel: labelOf(note.by) } : {}) }));
@@ -902,7 +912,7 @@ export function answerChiefInbox(
     return {
       ...(pending ? { ...rest, status: "routing", pending } : item),
       ...(ownerLabel ? { ownerLabel } : {}), ...(item.held && heldLabel && !pending ? { held: { ...item.held, toLabel: heldLabel } } : {}),
-      ...(item.notTold && untoldLabel ? { notTold: { ...item.notTold, toLabel: untoldLabel } } : {}),
+      ...(item.notTold && (untoldLabel || trying) ? { notTold: { ...item.notTold, ...(untoldLabel ? { toLabel: untoldLabel } : {}), ...(trying ? { trying } : {}) } } : {}),
       ...(notes ? { notes } : {}),
     };
   };

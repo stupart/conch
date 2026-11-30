@@ -21,7 +21,7 @@ import type { SkillsLibraryReply, SkillsLibraryRequest } from "./skills-library.
 import { createServer, connect } from "node:net";
 import { chmodSync, existsSync, lstatSync, renameSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { lockSocketPath, type SocketOwnership } from "./socket-ownership.ts";
+import { lockSocketPath, socketPeerPid, type SocketOwnership } from "./socket-ownership.ts";
 import { CODEX_TURN_ID, isSessionStartSource, type TurnEvent } from "./hook.ts";
 import type { SendFailure } from "./inject.ts";
 import { checkReviewScene, LINK_REFUSED_MAX, sanitizeReviewSummary } from "./snippet.ts";
@@ -1449,8 +1449,12 @@ export interface ControlServerOptions {
   sidebarGroups?: { save(layout: SidebarGroups): Record<string, unknown>; edit?(request: FocusGroupsRequest): Record<string, unknown> };
   /** An agent's list of the sessions it started, or its close of some (agent-close.ts): the daemon checks whose they are. */
   agentSessions?(request: AgentSessionsRequest): Promise<Record<string, unknown>>;
-  /** `conch agent inbox`, `route` and `roster` (chief-inbox.ts, chief-route.ts), answered from the daemon's memory. */
-  chiefInbox?(request: ChiefInboxRequest): Record<string, unknown> | Promise<Record<string, unknown>>;
+  /**
+   * `conch agent inbox`, `route` and `roster` (chief-inbox.ts, chief-route.ts), answered from the daemon's memory.
+   * `peerPid` asks the kernel which process opened this connection (socket-ownership.ts `socketPeerPid`), for the
+   * requests that must prove they are the chief's.
+   */
+  chiefInbox?(request: ChiefInboxRequest, peerPid: () => number | null): Record<string, unknown> | Promise<Record<string, unknown>>;
   /**
    * A failure this server answered for itself, filed as the daemon files its own (`recordDaemonError`): an inject
    * refused before the voice loop saw it, whose refusal the Mac app's socket client drops unread.
@@ -1778,7 +1782,7 @@ export function createControlServer(options: ControlServerOptions): ControlServe
           if ("error" in chiefInbox) reply = failed(chiefInbox.error);
           else if (!options.chiefInbox) reply = failed("This conch keeps no inbox.");
           else {
-            try { reply = await options.chiefInbox(chiefInbox); }
+            try { reply = await options.chiefInbox(chiefInbox, () => socketPeerPid(sock)); }
             catch (error) { reply = failed(error); }
           }
           let frame: Buffer;

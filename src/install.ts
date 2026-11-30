@@ -2,8 +2,10 @@ import { join, dirname } from "node:path";
 import { existsSync, mkdirSync, unlinkSync, rmSync, renameSync } from "node:fs";
 import { conchHome } from "./home.ts";
 import type { Config } from "./config.ts";
-import { CONCH_DATA } from "./config.ts";
+import { CONCH_DATA, DEFAULT_SOCKET_PATH } from "./config.ts";
+import { readIdentity, type DaemonIdentity } from "./daemon-identity.ts";
 import { readState } from "./daemon-state.ts";
+import { readProcessIdentity } from "./process-identity.ts";
 import { runInstallPlugin } from "./plugin-install.ts";
 import { checkAgentBinaries, checkConchBinaries, checkKokoro, checkMicrophone, checkNaturalVoices, checkSpeechEngine, checkTmux, checkTts, checkWhisperServer, formatDoctorProbe } from "./doctor-checks.ts";
 import { acquireFetchLock, VAD_MODEL, WHISPER_MODEL } from "./speech-engine.ts";
@@ -104,6 +106,8 @@ export interface HardDependency {
 export interface SetupInstallers {
   service: (cfg: Config, action: "install") => Promise<void>;
   plugin: (absBun: string, absCli: string) => Promise<boolean>;
+  /** Why the service is left alone (`serviceInstallRefusal`); absent, it never is. */
+  serviceRefusal?: () => string | null;
 }
 
 /**
@@ -200,12 +204,17 @@ export async function runSetupIntegrations(
   installers: SetupInstallers = {
     service: runService,
     plugin: runInstallPlugin,
+    serviceRefusal: () => serviceInstallRefusal(),
   },
 ): Promise<SetupCompletion> {
   let service: SetupCompletion["service"] = "skipped";
   let plugin: SetupCompletion["plugin"] = "skipped";
+  // `--service` with the app hosting the daemon: the app owns it, and the rest of setup still runs.
+  const refusal = options.service ? installers.serviceRefusal?.() ?? null : null;
 
-  if (options.service) {
+  if (refusal) {
+    console.log(`\nSkipping the background service: ${refusal}`);
+  } else if (options.service) {
     console.log("\nInstalling the background service…");
     await installers.service(cfg, "install");
     service = "installed";
@@ -583,6 +592,35 @@ export function renderServicePlist(
 `;
 }
 
+/** The socket the launchd job's daemon listens on: its plist carries no `CONCH_SOCKET` (`renderServicePlist`). */
+const SERVICE_SOCKET_PATH = DEFAULT_SOCKET_PATH;
+
+/**
+ * Why `conch service install` won't run, or null when it may: conch's Mac app started the live daemon on the socket
+ * the service's daemon would take. Installing would kickstart a launchd daemon beside the app's, and at the next login
+ * launchd's would start first and hold that socket. No flag overrides it, since an agent could pass one: a person who
+ * means it quits the app first. `service off` only unloads launchd's job, never the app's daemon, so it is left alone
+ * (the app runs it itself for "Let the app own it").
+ *
+ * The identity file's pid is the daemon only if that process began before the file was written (a second's slack),
+ * as the app's `DaemonHealth.identityMatchesProcess` has it: a pid reused since a crash began after, and refuses no
+ * one. So a refusal always names a running daemon, and deleting the file wouldn't free its socket; quitting the app
+ * stops it, and a daemon that outlived its app is replaced by the app's next launch (DaemonHost `takeOverOrphan`).
+ */
+export function serviceInstallRefusal(
+  identity: DaemonIdentity | null = readIdentity(),
+  processStartedAt: (pid: number) => number | null = (pid) => readProcessIdentity(pid)?.birthTimeMs ?? null,
+): string | null {
+  if (identity?.startedBy !== "app") return null;
+  // The identity file is one per home; a daemon on another socket (a test's, an e2e's) is not the one it would meet.
+  if (identity.socketPath && identity.socketPath !== SERVICE_SOCKET_PATH) return null;
+  const began = processStartedAt(identity.pid);
+  if (began === null || began > identity.startedAt + 1_000) return null;
+  return `conch's Mac app started the daemon running here (pid ${identity.pid}), so the service won't replace it: quit or `
+    + `restart conch.app instead. If the app isn't open, that daemon outlived it: open conch.app, which replaces it, or stop pid `
+    + `${identity.pid}; then quit the app and run this again if launchd should run the daemon`;
+}
+
 export async function runService(cfg: Config, action: "install" | "off"): Promise<void> {
   const uid = process.getuid?.() ?? 501;
   const plistPath = join(conchHome(), "Library/LaunchAgents", `${SERVICE_LABEL}.plist`);
@@ -591,6 +629,12 @@ export async function runService(cfg: Config, action: "install" | "off"): Promis
     serviceOff(uid, plistPath);
     console.log("[conch] service removed — the daemon it was running has stopped");
     return;
+  }
+
+  const refusal = serviceInstallRefusal();
+  if (refusal) {
+    console.error(`[conch] ${refusal}`);
+    process.exit(1);
   }
 
   const conchRoot = dirname(import.meta.dir); // src/.. (real only when run via bun)
