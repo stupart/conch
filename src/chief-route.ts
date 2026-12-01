@@ -383,6 +383,14 @@ export class ChiefRouter {
   async #send(id: string): Promise<void> {
     const pending = this.#pending.get(id);
     if (!pending || pending.sending) return;
+    if (pending.waiting && this.#now() > pending.waiting.since + ROUTE_RETRY.forMs) {
+      this.#pending.delete(id);
+      const at = this.#now();
+      const why = `${pending.waiting.why}; conch tried for 10 minutes`.slice(0, INBOX_LIMITS.why);
+      this.#save(id, (item) => ({ ...item, held: { to: bare(pending.to.id), why, at, tries: pending.waiting!.tries } }));
+      this.#deps.event?.({ id, kind: "route-gave-up", label: pending.to.label });
+      return;
+    }
     pending.sending = true;
     if (!this.#save(id, (item) => item)) {
       this.#pending.delete(id);
@@ -421,7 +429,7 @@ export class ChiefRouter {
         const last = item.deliveries.at(-1);
         const correctedFrom = last?.takenBack !== undefined ? last.to : undefined;
         return {
-          ...rest, status: "routed", owner: { sessionId: to, ...(group ? { group } : {}) },
+          ...rest, status: "routed", statusAt: at, owner: { sessionId: to, ...(group ? { group } : {}) },
           route: { why: pending.why, ...(pending.confidence !== undefined ? { confidence: pending.confidence } : {}), ...(correctedFrom ? { correctedFrom } : {}), ...(tries > 1 ? { tries } : {}) },
           deliveries: [...item.deliveries, { to, at, digest: promptDigest(framed!) }].slice(-INBOX_LIMITS.deliveries),
         };
@@ -449,7 +457,7 @@ export class ChiefRouter {
     const gaveUp = passes ? `${why}; conch tried for ${Math.round(ROUTE_RETRY.forMs / 60_000)} minutes` : why;
     this.#save(id, (item) => {
       const { owner: _owner, ...rest } = item;
-      return { ...rest, ...(open(item) ? { status: "new" as const } : {}), held: { to, why: gaveUp.slice(0, INBOX_LIMITS.why), at, ...(tries > 1 ? { tries } : {}), ...(outcome.uncertain ? { uncertain: true as const } : {}) } };
+      return { ...rest, ...(open(item) ? { status: "new" as const, ...(item.status !== "new" ? { statusAt: at } : {}) } : {}), held: { to, why: gaveUp.slice(0, INBOX_LIMITS.why), at, ...(tries > 1 ? { tries } : {}), ...(outcome.uncertain ? { uncertain: true as const } : {}) } };
     });
     this.#deps.event?.({ id, kind: "route-gave-up", label: pending.to.label });
     this.#deps.log(`inbox: ${id} wasn't typed into "${pending.to.label}"${outcome.uncertain ? " (it may have gone in)" : ""}: ${gaveUp}`);
@@ -496,7 +504,7 @@ export class ChiefRouter {
     this.#save(request.id, (one) => {
       const { owner: _owner, notTold: _notTold, ...rest } = one;
       return {
-        ...rest, status: "new",
+        ...rest, status: "new", statusAt: at,
         deliveries: one.deliveries.map((delivery, index) => (index === one.deliveries.length - 1 ? { ...delivery, takenBack: at } : delivery)),
         // The chief's reason is an agent's words, kept as a note: never typed into the session it was with.
         ...(request.why ? { notes: [...(one.notes ?? []), { at, by: bare(request.caller), text: request.why }].slice(-INBOX_LIMITS.notes) } : {}),
@@ -639,11 +647,11 @@ export class ChiefRouter {
     if (pending && !open({ ...item, status: request.status })) this.#drop(request.id);
     const at = this.#now();
     this.#save(request.id, (one) => ({
-      ...one, status: request.status, links,
+      ...one, status: request.status, ...(one.status !== request.status ? { statusAt: at } : {}), links,
       ...(request.note ? { notes: [...(one.notes ?? []), { at, by: caller, text: request.note }].slice(-INBOX_LIMITS.notes) } : {}),
     }));
     if (item.status !== request.status && (request.status === "needs-you" || request.status === "done")) {
-      this.#deps.event?.({ id: request.id, kind: request.status, label: this.#label(caller), ...(chief ? { silent: true } : {}) });
+      this.#deps.event?.({ id: request.id, kind: request.status, label: this.#label(item.owner?.sessionId ?? caller), ...(chief ? { silent: true } : {}) });
     }
     this.#deps.log(`inbox: ${request.id} is ${request.status} (${chief ? "the chief of staff" : `"${this.#label(caller)}"`})`);
     return { kind: "chief-inbox", done: `${request.id} is ${request.status}` };

@@ -5,6 +5,7 @@ import { requestOfDaemon } from "./agent-close.ts";
 import { unwrapPastedContent } from "./conversation.ts";
 import { claudeTypedPrompts, claudeTypedPromptsSince, promptDigest, sentWords } from "./delivery-evidence.ts";
 import { conchHome } from "./home.ts";
+import { parseSince } from "./mcp-usage.ts";
 import { parseWindowKey } from "./window-key.ts";
 
 /**
@@ -29,10 +30,10 @@ import { parseWindowKey } from "./window-key.ts";
  * read as unconfirmed, and the chief it names is the chief only once met (`tend`). The accepted residue: an item's
  * deliveries, owner and status are taken as read (they only ever attach to an item whose words verified as his), and
  * so is the ledger of what conch typed. So a process that edits the file and restarts the daemon can change a verified
- * item's owner, status or deliveries and delete ledger entries; it cannot add words, clear "unconfirmed", or name a
- * chief. Until the file is signed with a key the Mac app holds, the inbox is only as safe as the files of the user it
- * runs as, and a route is always shown to Tyler before it is sent: an instant route would act on an owner or status
- * nobody checked.
+ * item's owner, status, deliveries or stored route (including its destination), and delete ledger entries; it cannot
+ * add words, clear "unconfirmed", or name a chief. A stored route is never resumed until the item verifies and the
+ * recorded chief is met, but its destination is part of that residue. Until the file is signed with a key the Mac app
+ * holds, the inbox is only as safe as the files of the user it runs as, and a new route always has a visible delay.
  */
 
 /** Where Tyler's words came in. */
@@ -52,6 +53,8 @@ export interface InboxItem {
   at: number;
   source: ItemSource;
   status: ItemStatus;
+  /** When the current status was set; older items may predate this field. */
+  statusAt?: number;
   /** The session that has it now, and the focus group it was routed through. */
   owner?: { sessionId: string; group?: string };
   /** The chief's reason, how sure it was, whom it was taken back from, and how many tries it took to type. */
@@ -158,6 +161,7 @@ function checkItem(raw: unknown): InboxItem | null {
   const unconfirmed = raw.unconfirmed === true || (raw.source === "voice" && deliveries.length === 0);
   return {
     id: raw.id, text: raw.text, at: raw.at, source: raw.source as ItemSource, status: raw.status as ItemStatus,
+    ...(time(raw.statusAt) ? { statusAt: raw.statusAt } : {}),
     ...(owner ? { owner } : {}), ...(route ? { route } : {}), links, deliveries,
     ...(notes.length ? { notes } : {}), ...(held ? { held } : {}), ...(notTold ? { notTold } : {}),
     ...(unconfirmed ? { unconfirmed: true as const } : {}),
@@ -595,7 +599,9 @@ export class ChiefCapture {
 
   /** A recorded chief has no restart authority until this daemon has met its live process. */
   met(sessionId: string): boolean {
-    return this.#met?.sessionId === parseWindowKey(sessionId).sessionId && this.isChief(sessionId) && "row" in this.tend();
+    const held = this.tend();
+    const id = parseWindowKey(sessionId).sessionId;
+    return "row" in held && parseWindowKey(held.row.sessionId).sessionId === id && this.#met?.sessionId === id && this.isChief(id);
   }
 
   /** The session conch just saw start as the chief (daemon.ts `startChief`). */
@@ -859,6 +865,7 @@ export type UpdateStatus = (typeof UPDATE_STATUSES)[number];
  */
 export type ChiefInboxRequest =
   | { kind: "chief-inbox"; action: "list"; caller: string; all?: true }
+  | { kind: "chief-inbox"; action: "digest"; caller: string; since?: string }
   | { kind: "chief-inbox"; action: "show"; caller: string; id: string }
   | { kind: "chief-inbox"; action: "update"; caller: string; id: string; status: UpdateStatus; note?: string; links?: InboxItem["links"] }
   | { kind: "chief-inbox"; action: "route"; caller: string; id: string; to: string; why: string; confidence?: number }
@@ -866,7 +873,7 @@ export type ChiefInboxRequest =
   | { kind: "chief-inbox"; action: "take-back"; caller: string; id: string; why?: string }
   | { kind: "chief-inbox"; action: "roster" };
 
-const ACTIONS = "list, show, update, route, cancel, take-back or roster";
+const ACTIONS = "list, digest, show, update, route, cancel, take-back or roster";
 // U+2028 and U+2029 end a line wherever the text is drawn, as a newline does; the bidi controls (U+202A–202E,
 // U+2066–2069) reorder what is drawn after them, so a note could show as other words than it holds.
 const oneLine = (value: unknown, max: number): value is string =>
@@ -882,6 +889,12 @@ export function decodeChiefInboxRequest(body: unknown): ChiefInboxRequest | { er
   if (body.action === "list") {
     if (body.all !== undefined && body.all !== true) return { error: "all is true when present" };
     return { kind: "chief-inbox", action: "list", caller, ...(body.all ? { all: true as const } : {}) };
+  }
+  if (body.action === "digest") {
+    if (body.since !== undefined && (typeof body.since !== "string" || body.since.length > 64 || !Number.isFinite(parseSince(body.since, 0)))) {
+      return { error: "since is a span like 24h or 7d, or a date" };
+    }
+    return { kind: "chief-inbox", action: "digest", caller, ...(body.since !== undefined ? { since: body.since as string } : {}) };
   }
   if (typeof body.action !== "string" || !["show", "update", "route", "cancel", "take-back"].includes(body.action)) return { error: `action is ${ACTIONS}` };
   if (!key(body.id)) return { error: "id is the item's id" };
@@ -921,6 +934,43 @@ export interface PendingShown { to: string; toLabel?: string; inSeconds: number;
 
 /** A take-back's note conch is still trying to type (chief-route.ts `tellingFor`): its tries, when the next is, until when. */
 export interface TellingShown { tries: number; inSeconds: number; untilSeconds: number }
+
+/** Current status counts and the requested interval's completions; old completions have no known completion time. */
+export function answerChiefDigest(
+  inbox: ChiefInbox, request: Extract<ChiefInboxRequest, { action: "digest" }>, now = Date.now(),
+  labelOf: (sessionId: string) => string | undefined = () => undefined,
+): Record<string, unknown> {
+  if (inbox.chief?.sessionId !== parseWindowKey(request.caller).sessionId) return { kind: "chief-inbox-error", error: "only the chief of staff reads the digest" };
+  const since = parseSince(request.since ?? "24h", now);
+  if (since === null || !Number.isFinite(since) || since > now) return { kind: "chief-inbox-error", error: "since must be a span or date in the past" };
+  const counts: Record<ItemStatus, number> = { new: 0, routed: 0, working: 0, "needs-you": 0, done: 0, dropped: 0 };
+  for (const item of inbox.items) counts[item.status] += 1;
+  const open = inbox.items.filter((item) => item.status !== "done" && item.status !== "dropped").sort((a, b) => a.at - b.at);
+  const summary = (item: InboxItem) => ({ id: item.id, status: item.status, at: item.at,
+    excerpt: item.text.slice(0, 60).replace(/\s+/g, " ").trim(),
+    ...(item.owner ? { owner: item.owner.sessionId, ...(labelOf(item.owner.sessionId) ? { ownerLabel: labelOf(item.owner.sessionId) } : {}) } : {}) });
+  const finished = inbox.items.filter((item) => item.status === "done" && item.statusAt !== undefined && item.statusAt >= since && item.statusAt <= now)
+    .sort((a, b) => b.statusAt! - a.statusAt!).map((item) => ({ id: item.id, at: item.statusAt, links: item.links }));
+  const finishedUnknown = inbox.items.filter((item) => item.status === "done" && item.statusAt === undefined)
+    .map((item) => ({ id: item.id, links: item.links }));
+  // Socket replies have a 64 KiB ceiling. Keep complete entries and say how many did not fit; never silently cut a link.
+  const limit = <T>(items: T[], bytes: number) => {
+    const kept: T[] = [];
+    let used = 2;
+    for (const item of items) {
+      const size = Buffer.byteLength(JSON.stringify(item)) + 1;
+      if (used + size <= bytes) { kept.push(item); used += size; }
+    }
+    return { kept, omitted: items.length - kept.length };
+  };
+  const recent = limit(finished, 12_000);
+  const undated = limit(finishedUnknown, 12_000);
+  const waiting = limit(open.filter((item) => item.status === "needs-you").map(summary), 12_000);
+  const longest = limit(open.slice(0, 10).map(summary), 8_000);
+  const omitted = { finished: recent.omitted, finishedUnknown: undated.omitted, waiting: waiting.omitted, longestOpen: longest.omitted };
+  return { kind: "chief-inbox", digest: { since, until: now, counts, finished: recent.kept, finishedUnknown: undated.kept,
+    waiting: waiting.kept, longestOpen: longest.kept, ...(Object.values(omitted).some(Boolean) ? { omitted } : {}) } };
+}
 
 /**
  * The daemon's answer to a list or a show, from its memory. An item the caller may not read is answered in the words an

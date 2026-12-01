@@ -116,6 +116,18 @@ describe("conch agent inbox", () => {
     expect(missing.code).not.toBe(0);
     expect(missing.err).toContain("i-9");
   });
+
+  test("digest sends its lookback to the daemon and renders the same digest as text and JSON", async () => {
+    const sent: ChiefInboxRequest[] = [];
+    const digest = { since: 100, until: 200, counts: { new: 1, done: 1 }, finished: [{ id: "i-2", at: 190, links: [{ kind: "url", ref: "https://example.com" }] }], finishedUnknown: [], waiting: [], longestOpen: [{ id: "i-1", status: "new", at: 1, excerpt: "new task" }] };
+    const chiefInbox: McpDependencies["chiefInbox"] = async (_socket, request) => { sent.push(request); return { ok: true, reply: { kind: "chief-inbox", digest } }; };
+    const shown = await agent(["inbox", "digest", "--since", "48h"], { deps: { chiefInbox } });
+    const json = await agent(["inbox", "digest", "--json"], { deps: { chiefInbox } });
+    expect(sent).toEqual([{ kind: "chief-inbox", action: "digest", caller: "s-alpha", since: "48h" }, { kind: "chief-inbox", action: "digest", caller: "s-alpha" }]);
+    expect(shown.out).toContain("i-2  url https://example.com");
+    expect(shown.out).toContain("i-1  new  new task");
+    expect(JSON.parse(json.out)).toEqual({ digest });
+  });
 });
 
 // What the chief of staff's mic hears is filed as the user's own words, so no agent opens it.

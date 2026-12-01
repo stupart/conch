@@ -312,7 +312,7 @@ import {
 import { transcriptFolder } from "./review-roots.ts";
 import { helpSessionDir } from "./help-session.ts";
 import { CHIEF_SESSION_LABEL, chiefSessionDir, clearChiefHint, readChiefHint, writeChiefHint } from "./chief-session.ts";
-import { answerChiefInbox, ChiefCapture, chiefInboxPath, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
+import { answerChiefDigest, answerChiefInbox, ChiefCapture, chiefInboxPath, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
 import { ChiefWake, closedOwnerEvents } from "./chief-notify.ts";
 import { buildRoster, ChiefRouter, provenCaller, routeJournal, type RouteSession } from "./chief-route.ts";
 import { peerDeliveryReason } from "./peer-message-send.ts";
@@ -5267,7 +5267,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       const infos = [...panelSessions.values()];
       const proven = await provenCaller(request.caller, peerPid(), {
         chiefOnly,
-        isChief: (sessionId) => chief.isChief(sessionId),
+        isChief: (sessionId) => request.action === "digest" ? chief.met(sessionId) : chief.isChief(sessionId),
         // An update from a Codex app-server's thread is placed as `conch agent` places it in that thread's shell: among
         // the threads that app-server hosts (caller-session.ts `sessionForShell`). A route is the chief's alone, and
         // has to be its own process.
@@ -5276,9 +5276,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
           : sessionForShell({ pid, env: { [CODEX_THREAD_ENV]: request.caller }, infos, claudeDir: cfg.claudeDir }).then((found) => found.binding),
       });
       if ("error" in proven) {
-        log(`inbox: refused a ${request.action} of ${request.id}: ${proven.error}`);
+        log(`inbox: refused a ${request.action}${"id" in request ? ` of ${request.id}` : ""}: ${proven.error}`);
         return { kind: "chief-inbox-error", error: proven.error };
       }
+      if (request.action === "digest") return answerChiefDigest(chief.readable(), { ...request, caller: proven.caller }, Date.now(), (id) => panelSessions.has(id) ? labelForSessionId(id) : undefined);
       return chiefRouter.handle({ ...request, caller: proven.caller });
     },
     // A send the socket refused before it reached the voice loop: the Mac app drops that reply, so it is filed here.

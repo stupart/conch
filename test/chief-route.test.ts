@@ -32,8 +32,8 @@ const SESSIONS: RouteSession[] = [
 
 /** A daemon's router over a chief's inbox held in memory, with a clock, timers the test runs, and what was typed where. */
 function desk(items: InboxItem[], options: { stored?: ChiefInbox; unverified?: string[]; delay?: number; suffixes?: string[]; outcomes?: Array<RouteDelivery | Promise<RouteDelivery>> } = {}) {
-  const state = { file: JSON.stringify(options.stored ?? { v: 1, chief: { sessionId: "chief", since: 1 }, items } satisfies ChiefInbox) };
-  const file = new InboxFile("/virtual/chief-inbox.json", { read: () => state.file, write: (_path, text) => { state.file = text; }, log: () => {} });
+  const state = { file: JSON.stringify(options.stored ?? { v: 1, chief: { sessionId: "chief", since: 1 }, items } satisfies ChiefInbox), fail: false };
+  const file = new InboxFile("/virtual/chief-inbox.json", { read: () => state.file, write: (_path, text) => { if (state.fail) throw new Error("disk unavailable"); state.file = text; }, log: () => {} });
   const typed: Array<[string, string]> = [];
   const events: ChiefEvent[] = [];
   const timers: Array<{ ms: number; run(): void; cancelled: boolean }> = [];
@@ -119,6 +119,13 @@ describe("routes survive a daemon restart", () => {
     expired.router.resume();
     expect(expired.typed).toEqual([]);
     expect(expired.held("i-1").held).toMatchObject({ to: "lead-a", tries: 1 });
+    const delayed = desk([], { stored });
+    delayed.world.now = 18_000 + 590_000;
+    delayed.router.resume();
+    delayed.world.now += 100_000;
+    await delayed.elapse();
+    expect(delayed.typed).toEqual([]);
+    expect(delayed.held("i-1").held).toMatchObject({ to: "lead-a", tries: 1 });
   });
 
   test("a crash during a send is held as uncertain and never sent again", async () => {
@@ -130,6 +137,17 @@ describe("routes survive a daemon restart", () => {
     expect(after.held("i-1").held).toMatchObject({ to: "lead-a", uncertain: true });
     expect(after.live()).toEqual([]);
     expect(after.typed).toEqual([]);
+  });
+
+  test("nothing is typed if conch cannot persist that a send has started", async () => {
+    const d = desk([item("i-1", "fix the sync")]);
+    d.route("i-1", "lead-a");
+    d.state.fail = true;
+    await d.elapse();
+    expect(d.typed).toEqual([]);
+    const restarted = desk([], { stored: JSON.parse(d.state.file) });
+    restarted.router.resume();
+    expect(restarted.live().map((timer) => timer.ms)).toEqual([8_000]);
   });
 
   test("a stored route for another chief has no authority", async () => {
@@ -457,7 +475,7 @@ describe("taking an item back, and saying how it is going", () => {
     expect(d.update("lead-a", "i-3", "dropped")).toBe("chief-inbox-error");
     expect(d.update("lead-a", "i-1", "done")).toBe("chief-inbox-error");
     expect(d.update("lead-a", "i-1", "done", [{ kind: "pr", ref: "https://github.com/acme/site/pull/12" }])).toBe("chief-inbox");
-    expect(d.held("i-1")).toMatchObject({ status: "done", links: [{ kind: "pr", ref: "https://github.com/acme/site/pull/12" }] });
+    expect(d.held("i-1")).toMatchObject({ status: "done", statusAt: 18_000, links: [{ kind: "pr", ref: "https://github.com/acme/site/pull/12" }] });
     // Done, it is the chief's to reopen; and the chief may close one without a link, or drop one.
     expect(d.update("lead-a", "i-1", "working")).toBe("chief-inbox-error");
     expect(d.update("chief", "i-2", "done")).toBe("chief-inbox");

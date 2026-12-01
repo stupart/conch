@@ -4827,4 +4827,13 @@ describe("the chief of staff's route of an item (chief-route.ts), delivered as f
     expect(h.errors).toEqual([]);
     expect(h.said).toEqual([]);
   });
+
+  test("a chief notice takes the quiet path with conch as its sender", async () => {
+    const origins: string[] = [];
+    const h = harness({ typed: (_sessionId, _words, origin) => void origins.push(origin) });
+    expect(await h.voice.handle(inject("conch inbox: i-1 filed.", { sendOrigin: "conch", chiefNotice: true }))).toBe(true);
+    expect(h.texts).toEqual(["conch inbox: i-1 filed."]);
+    expect(origins).toEqual(["conch"]);
+    expect(h.said).toEqual([]);
+  });
 });
