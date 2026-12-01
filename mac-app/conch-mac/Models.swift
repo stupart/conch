@@ -104,6 +104,8 @@ struct PublishedState: Decodable, Equatable, Sendable {
     /// Tyler's own sidebar groups and order (src/sidebar-groups.ts). Nil until he has arranged anything, and from an
     /// older daemon: the sidebar then groups by folder alone.
     let sidebarGroups: SidebarLayout?
+    /// The daemon's chief and its route counts, absent when there is no chief or on an older daemon.
+    let chief: ChiefJournal?
 
     /// How many tickets are open, being fixed, and new since Settings › Failures was last shown: conch's own, which an
     /// agent's calls (`agents`) aren't. `alert` is the newest conch bug worth the window's banner (src/failure-triage.ts).
@@ -305,6 +307,7 @@ struct PublishedState: Decodable, Equatable, Sendable {
         case teams
         case elsewhere
         case sidebarGroups
+        case chief
     }
 
     init(
@@ -341,7 +344,8 @@ struct PublishedState: Decodable, Equatable, Sendable {
         resources: PublishedResources? = nil,
         teams: [TeamSummary] = [],
         elsewhere: [ElsewhereAgent] = [],
-        sidebarGroups: SidebarLayout? = nil
+        sidebarGroups: SidebarLayout? = nil,
+        chief: ChiefJournal? = nil
     ) {
         self.v = v
         self.ownerDeviceId = ownerDeviceId
@@ -378,6 +382,7 @@ struct PublishedState: Decodable, Equatable, Sendable {
         self.teams = teams
         self.elsewhere = elsewhere
         self.sidebarGroups = sidebarGroups
+        self.chief = chief
     }
 
     init(from decoder: Decoder) throws {
@@ -436,6 +441,7 @@ struct PublishedState: Decodable, Equatable, Sendable {
         teams = Self.decodeLossyArray(TeamSummary.self, from: container, forKey: .teams)
         elsewhere = Self.decodeLossyArray(ElsewhereAgent.self, from: container, forKey: .elsewhere)
         sidebarGroups = try? container.decodeIfPresent(SidebarLayout.self, forKey: .sidebarGroups)
+        chief = try? container.decodeIfPresent(ChiefJournal.self, forKey: .chief)
     }
 
     private static func decodeLossyArray<Element: Decodable>(
@@ -498,6 +504,7 @@ struct PublishedState: Decodable, Equatable, Sendable {
             // The sidebar's Not in conch, and Tyler's groups and order.
             && elsewhere == other.elsewhere
             && sidebarGroups == other.sidebarGroups
+            && chief == other.chief
     }
 }
 
@@ -1426,6 +1433,8 @@ struct SessionRow: Decodable, Equatable, Identifiable, Sendable {
     /// What it uses all told, its own processes and its leftovers, when yellow or red (src/resource-load.ts): the dot
     /// before its "3 still running". Older daemons never send it.
     let resourceLevel: String?
+    /// The ids of open items routed here, as published by the daemon. Older daemons send none.
+    let inboxItems: [String]
 
     /// Its turn is over and nothing of it is still running or waiting on an answer, so a restart loses nothing
     /// (`ToolsStaleRestart.isIdle`): the tools line's Restart restarts it at once, and Settings' "Restart idle sessions"
@@ -1494,6 +1503,7 @@ struct SessionRow: Decodable, Equatable, Identifiable, Sendable {
         case toolsStale
         case stillRunning
         case resourceLevel
+        case inboxItems
     }
 
     init(
@@ -1536,7 +1546,8 @@ struct SessionRow: Decodable, Equatable, Identifiable, Sendable {
         activity: Activity? = nil,
         toolsStale: ToolsStale? = nil,
         stillRunning: Int? = nil,
-        resourceLevel: String? = nil
+        resourceLevel: String? = nil,
+        inboxItems: [String] = []
     ) {
         self.id = id
         self.label = label
@@ -1578,6 +1589,7 @@ struct SessionRow: Decodable, Equatable, Identifiable, Sendable {
         self.toolsStale = toolsStale
         self.stillRunning = stillRunning
         self.resourceLevel = resourceLevel
+        self.inboxItems = inboxItems
     }
 
     init(from decoder: Decoder) throws {
@@ -1633,6 +1645,7 @@ struct SessionRow: Decodable, Equatable, Identifiable, Sendable {
         toolsStale = try? container.decodeIfPresent(ToolsStale.self, forKey: .toolsStale)
         stillRunning = try? container.decodeIfPresent(Int.self, forKey: .stillRunning)
         resourceLevel = try? container.decodeIfPresent(String.self, forKey: .resourceLevel)
+        inboxItems = (try? ChiefSidebarRow(from: decoder).inboxItems) ?? []
     }
 
     func replacingLabel(with label: String) -> SessionRow {
@@ -1676,7 +1689,8 @@ struct SessionRow: Decodable, Equatable, Identifiable, Sendable {
             activity: activity,
             toolsStale: toolsStale,
             stillRunning: stillRunning,
-            resourceLevel: resourceLevel
+            resourceLevel: resourceLevel,
+            inboxItems: inboxItems
         )
     }
 }
@@ -1699,7 +1713,7 @@ extension SessionRow {
             waitingOnAgents: waitingOnAgents, approval: approval, parentSessionId: parentSessionId,
             startedBySessionId: startedBySessionId, cwd: cwd, workDirs: workDirs, activity: activity, toolsStale: toolsStale,
             stillRunning: stillRunning,
-            resourceLevel: resourceLevel
+            resourceLevel: resourceLevel, inboxItems: inboxItems
         )
     }
 
@@ -1717,7 +1731,7 @@ extension SessionRow {
             waitingOnAgents: waitingOnAgents, approval: approval, parentSessionId: parentSessionId,
             startedBySessionId: startedBySessionId, cwd: cwd, workDirs: workDirs, activity: nil, toolsStale: toolsStale,
             stillRunning: stillRunning,
-            resourceLevel: resourceLevel
+            resourceLevel: resourceLevel, inboxItems: inboxItems
         )
     }
 

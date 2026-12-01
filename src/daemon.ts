@@ -312,7 +312,7 @@ import {
 import { transcriptFolder } from "./review-roots.ts";
 import { helpSessionDir } from "./help-session.ts";
 import { CHIEF_SESSION_LABEL, chiefSessionDir, clearChiefHint, readChiefHint, writeChiefHint } from "./chief-session.ts";
-import { answerChiefInbox, ChiefCapture, chiefInboxPath, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
+import { answerChiefInbox, ChiefCapture, chiefInboxPath, chiefRunning, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
 import { buildRoster, ChiefRouter, provenCaller, routeJournal, type RouteSession } from "./chief-route.ts";
 import { peerDeliveryReason } from "./peer-message-send.ts";
 import {
@@ -3422,7 +3422,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         }) };
       }
       const chiefId = chief.inbox.chief?.sessionId;
-      if (chiefId) lastPublishedPanelState.chief = { sessionId: chiefId, ...(chiefRouterReady?.journal(chief.readable()) ?? { pending: [], waiting: [], held: [] }) };
+      if (chiefId) {
+        const live = chiefRunning(chiefId, sessionsRead ? [...panelSessions.values()] : null);
+        lastPublishedPanelState.chief = { sessionId: chiefId, ...(live === undefined ? {} : { live }), ...(chiefRouterReady?.journal(chief.readable()) ?? { pending: [], waiting: [], held: [] }) };
+      }
       // Each working row's line, through its throttle: a fresh build carries none until this puts them back.
       applyLiveActivity();
       publishedStateWriter.request();
@@ -4154,8 +4157,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   const startChief = async (request: StartSessionRequest): ReturnType<typeof startLiveSession> => {
     if (!sessionsRead) throw new Error("conch has only just started and hasn't yet read which sessions are running. Try again in a moment.");
     const recorded = chief.inbox.chief?.sessionId;
-    const live = recorded !== undefined && [...panelSessions.values()].some((session) =>
-      parseWindowKey(session.sessionId).sessionId === recorded || session.agentSessionId === recorded);
+    const live = chiefRunning(recorded, [...panelSessions.values()]);
     if (live || chiefStarting) throw new Error(live ? "conch's chief of staff is already running." : "conch's chief of staff is already starting.");
     chiefStarting = true;
     try {

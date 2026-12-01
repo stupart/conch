@@ -163,6 +163,7 @@ struct GalleryFolderHeader: View {
     var isDropTarget = false
     /// A focus group's Top or Shelf, after its name (`FocusPriorityLabel`).
     var priority: FocusPriority? = nil
+    var openItems = 0
 
     var body: some View {
         HStack(spacing: 4) {
@@ -174,6 +175,7 @@ struct GalleryFolderHeader: View {
             Text(name).font(.system(size: 12, weight: .medium)).lineLimit(1)
             if let priority { FocusPriorityLabel(priority) }
             Spacer(minLength: 4)
+            if isCollapsed, openItems > 0 { SidebarInboxCount(openItems) }
             if isCollapsed || alwaysCounts { Text("\(count)").font(.system(size: 10, weight: .medium)).monospacedDigit() }
         }
         .foregroundStyle(ConchColor.textTertiary)
