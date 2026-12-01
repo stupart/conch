@@ -684,6 +684,10 @@ struct SidebarSessionRow: View {
     var voice: SessionVoice.Mark? = nil
     /// Hovered or selected: the row shows its age.
     var selected = false
+    var isChief = false
+    var isLead = false
+    var inboxCount = 0
+    var chiefJournal: ChiefJournal? = nil
 
     var body: some View {
         HStack(spacing: 8) {
@@ -699,6 +703,9 @@ struct SidebarSessionRow: View {
                         .font(.system(size: 13, weight: mark.wantsYou ? .semibold : .regular))
                         .foregroundStyle(ConchColor.textPrimary)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    if isChief { SidebarRoleLabel("Chief") }
+                    if isLead { SidebarRoleLabel("Lead") }
+                    SidebarInboxCount(inboxCount)
                     if let voice {
                         SessionVoiceGlyph(voice, pointSize: 9.5).frame(width: 16, height: 16)
                     }
@@ -712,10 +719,11 @@ struct SidebarSessionRow: View {
                         .foregroundStyle(ConchColor.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                if let chiefJournal { ChiefRouteSummary(chiefJournal) }
             }
         }
         .padding(.trailing, 10)
-        .padding(.vertical, mark.asks && !summary.isEmpty ? 5 : 0)
+        .padding(.vertical, (mark.asks && !summary.isEmpty) || chiefJournal?.routeSummary != nil ? 5 : 0)
         .frame(minHeight: 30)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ConchColor.rowSelected).opacity(selected ? 1 : 0))
     }
@@ -1153,6 +1161,7 @@ try renderStillRunning()
 // Settings › Teams and a team in the sidebar (TeamsGallery.swift).
 try MainActor.assumeIsolated { try renderTeams() }
 try renderSidebarOrganise()
+try renderChiefSidebar()
 // A video deliverable's card, its poster and its symbol row (VideoPosterGallery.swift).
 try renderVideoPosters()
 

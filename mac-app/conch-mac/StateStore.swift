@@ -1714,7 +1714,8 @@ final class StateStore: ObservableObject {
             // The sidebar's teams (ConchDesign/Teams.swift).
             teams: sourceState.teams,
             elsewhere: sourceState.elsewhere,
-            sidebarGroups: sourceState.sidebarGroups
+            sidebarGroups: sourceState.sidebarGroups,
+            chief: sourceState.chief
         )
         if state?.hasSamePresentation(as: next) != true {
             state = next

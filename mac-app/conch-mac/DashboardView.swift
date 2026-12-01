@@ -648,9 +648,11 @@ private struct SessionLedger: View {
     /// `SessionGrouping.sidebar`, which the lagoon is sent the names of (`LagoonSnapshot.folders`).
     /// A running team's members are grouped under the team instead (2026-11-12, ConchDesign/Teams.swift); the lagoon's
     /// `folders`, agreed with the brand repo as folders, stay folders.
-    private var sessionFolders: [SessionFolder] {
-        SessionGrouping.sidebar(groupedSessions, home: NSHomeDirectory(), order: folderOrder, layout: layout, teams: Teams.sidebarTeams(state?.teams ?? []))
+    private var arrangement: ChiefSidebar.Arrangement {
+        ChiefSidebar.arrange((state?.rows ?? []).map(\.groupedAs), home: NSHomeDirectory(), order: folderOrder,
+                             layout: layout, teams: Teams.sidebarTeams(state?.teams ?? []), chief: state?.chief)
     }
+    private var sessionFolders: [SessionFolder] { arrangement.sections }
 
     /// The team whose header asked for Pass task… (ConchDesign/TeamsViews.swift `TeamTaskSheet`).
     @State private var passingTaskTo: TeamSummary?
@@ -662,7 +664,7 @@ private struct SessionLedger: View {
     }
 
     private var layout: SidebarLayout { pendingLayout ?? state?.sidebarGroups ?? .empty }
-    private var groupedSessions: [SessionGrouping.Session] { (state?.rows ?? []).map(\.groupedAs) }
+    private var groupedSessions: [SessionGrouping.Session] { arrangement.sessions }
     /// The rows that move: a subagent or a started session goes with the session above it.
     private var topLevel: Set<String> { SessionGrouping.topLevel(groupedSessions) }
 
@@ -698,6 +700,8 @@ private struct SessionLedger: View {
     private func move(_ session: String, into section: String, before: String?) -> Bool {
         // A running team's members stay under its header (`SidebarMove.moves` offers them nothing either).
         guard sessionFolders.first(where: { $0.sessionIDs.contains(session) })?.team == nil else { return false }
+        // The chief assigns a lead, and it stays first while it leads. Moving another row cannot put it above the lead.
+        guard !arrangement.leads.values.contains(session), !(before != nil && before == arrangement.leads[section]) else { return false }
         let home = SessionGrouping.homeFolders(groupedSessions, home: NSHomeDirectory())[session]?.id
         guard layout.accepts(session, into: section, folder: home) else { return false }
         apply(layout.moving(session, into: section, before: before, shown: sessionFolders, topLevel: topLevel, fallbackOrder: folderOrder))
@@ -723,14 +727,27 @@ private struct SessionLedger: View {
         let folders: [SessionFolder]
         let topLevel: Set<String>
         let homes: [String: SessionFolder]
+        let leads: [String: String]
+        let chiefRowID: String?
+        let chiefAgentIDs: [String]
     }
 
     private var plan: Plan {
-        Plan(folders: sessionFolders, topLevel: topLevel, homes: SessionGrouping.homeFolders(groupedSessions, home: NSHomeDirectory()))
+        let arranged = arrangement
+        return Plan(folders: arranged.sections, topLevel: SessionGrouping.topLevel(arranged.sessions),
+                    homes: SessionGrouping.homeFolders(arranged.sessions, home: NSHomeDirectory()), leads: arranged.leads,
+                    chiefRowID: arranged.chiefRowID, chiefAgentIDs: arranged.chiefAgentIDs)
     }
 
     private func moves(for row: SessionRow, in plan: Plan) -> [SidebarMove] {
-        SidebarMove.moves(for: row.id, layout: layout, shown: plan.folders, topLevel: plan.topLevel, folder: plan.homes[row.id])
+        guard !plan.leads.values.contains(row.id) else { return [] }
+        let folder = plan.folders.first { $0.sessionIDs.contains(row.id) }
+        let siblings = folder?.sessionIDs.filter(plan.topLevel.contains) ?? []
+        let behindLead = folder.flatMap { plan.leads[$0.id] }.map { lead in
+            siblings.firstIndex(of: row.id).map { $0 > 0 && siblings[$0 - 1] == lead } ?? false
+        } ?? false
+        return SidebarMove.moves(for: row.id, layout: layout, shown: plan.folders, topLevel: plan.topLevel, folder: plan.homes[row.id])
+            .filter { !behindLead || $0.kind != .up }
     }
 
     /// A change shown at once and sent to the daemon, which saves it and publishes it back; one it refused is undone.
@@ -802,9 +819,59 @@ private struct SessionLedger: View {
     /// Stop, Keep or Ask later on something a session left running (`ResourceRequests.decide`).
     static let decideResource = ResourceRequests.decide
 
+    private func dashboardRow(_ row: SessionRow, state: PublishedState, now: Date, asks: [String: String],
+                              plan: Plan, isChief: Bool = false, isLead: Bool = false) -> some View {
+        DashboardRow(
+            row: row.needingYou(in: asks[row.id]), now: now,
+            isSelected: selectedSessionID == row.id,
+            isFollowing: selectedSessionID == nil && focusID == row.id,
+            isRenaming: renamingSessionID == row.id, renameDraft: $renameDraft,
+            rowMessage: rowMessages[row.id], everythingQuiet: state.mode.paused,
+            onSelect: { actions.onSelectSession(row) }, onDoubleClick: { actions.onDoubleClickSession(row) },
+            onToggleQuiet: { actions.onToggleQuiet(row) }, onBeginRename: { actions.onBeginRename(row) },
+            onCommitRename: { actions.onCommitRename(row) }, onCancelRename: actions.onCancelRename,
+            onDismiss: { actions.onDismiss(row) }, onFork: row.canFork ? { actions.onFork(row) } : nil,
+            startedByLabel: row.startedBySessionId.flatMap { id in state.rows.first(where: { $0.id == id })?.label },
+            moves: isChief ? [] : moves(for: row, in: plan), onMove: { perform($0, on: row.id) },
+            isChief: isChief, isLead: isLead, chiefJournal: isChief ? state.chief : nil
+        )
+        .equatable()
+    }
+
+    /// The chief is above the scrollable sections. If its session has no unique row, show its journal without choosing
+    /// an arbitrary window or offering an action on it.
+    @ViewBuilder
+    private func pinnedChief(_ state: PublishedState, now: Date) -> some View {
+        if let journal = state.chief {
+            let plan = self.plan
+            if let id = plan.chiefRowID, let row = state.rows.first(where: { $0.id == id }) {
+                dashboardRow(row, state: state, now: now, asks: browserAsks, plan: plan, isChief: true)
+            } else {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text("Chief of staff").font(ConchTypography.font(size: 13))
+                        Spacer()
+                        SidebarRoleLabel("Chief")
+                    }
+                    if journal.routeSummary != nil { ChiefRouteSummary(journal) }
+                }
+                .foregroundStyle(ConchPalette.textDim)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .help("The chief's session is not available as a single sidebar row.")
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
     var body: some View {
         Group {
-            if let state, !state.rows.isEmpty || !state.dismissedRows.isEmpty || !(state.resources?.items.isEmpty ?? true) {
+            if let state, !state.rows.isEmpty || !state.dismissedRows.isEmpty || !(state.resources?.items.isEmpty ?? true) || state.chief != nil {
+              VStack(spacing: 0) {
+                if state.chief != nil {
+                    PeriodicClock(every: 10) { now in pinnedChief(state, now: now) }
+                        .padding(.horizontal, 8)
+                        .padding(.top, 8)
+                }
                 ScrollViewReader { proxy in
                     // The rows' ages on a ten-second clock that the window's frame clock never reaches (`PeriodicClock`):
                     // under a `TimelineView` every frame of any animation in the window dirtied the whole list.
@@ -824,6 +891,15 @@ private struct SessionLedger: View {
                             // out in full; the conversation stack dropped its lazy stack for the same reason
                             // (mac-phase1-source.test.ts). sidebar-settle.test.ts holds the list to settling.
                             VStack(spacing: 2) {
+                                // The pinned chief is one row, so a large group of its agents cannot fill the window.
+                                // Its agents remain directly below it, in the scrollable portion of the sidebar.
+                                let plan = self.plan
+                                let chiefAgents = state.rows.filter { plan.chiefAgentIDs.contains($0.id) }
+                                if !chiefAgents.isEmpty {
+                                    AgentGroup(agents: chiefAgents, selectedID: selectedSessionID, onSelect: { actions.onSelectSession($0) })
+                                        .equatable()
+                                        .id("chief-agents")
+                                }
                                 // The way back to "everything".
                                 //
                                 // Escape released a selection, and Escape stops
@@ -847,7 +923,6 @@ private struct SessionLedger: View {
                                 // checkouts of one repo and a child whose folder differs from
                                 // its parent's — is ConchDesign/SessionGrouping.swift; Tyler's
                                 // own groups and order on top of it, ConchDesign/SidebarLayout.swift.
-                                let plan = self.plan
                                 ForEach(plan.folders) { folder in
                                     if let team = folder.team {
                                         // A running team's members under its name and task, wherever each works
@@ -922,40 +997,12 @@ private struct SessionLedger: View {
                                                 .padding(.leading, 20)
                                         }
                                         ForEach(folderRows.filter { $0.parentSessionId == nil }, id: \.id) { row in
+                                          let starterIsChief = plan.chiefRowID != nil && (row.startedBySessionId == state.chief?.sessionId || row.startedBySessionId == plan.chiefRowID)
                                           VStack(alignment: .leading, spacing: 0) {
-                                            DashboardRow(
-                                                // A session one of whose browser tabs needs Tyler is drawn as one that
-                                                // needs him (`SessionRow.needingYou`): its mark, its bold name, the ask
-                                                // as what it is blocked on.
-                                                row: row.needingYou(in: browserAsks[row.id]),
-                                                now: now,
-                                                isSelected: selectedSessionID == row.id,
-                                                isFollowing: selectedSessionID == nil && focusID == row.id,
-                                                isRenaming: renamingSessionID == row.id,
-                                                renameDraft: $renameDraft,
-                                                rowMessage: rowMessages[row.id],
-                                                // Everything quiet subsumes one quiet row (`SessionVoice.mark`).
-                                                everythingQuiet: state.mode.paused,
-                                                onSelect: { actions.onSelectSession(row) },
-                                                onDoubleClick: { actions.onDoubleClickSession(row) },
-                                                onToggleQuiet: { actions.onToggleQuiet(row) },
-                                                onBeginRename: { actions.onBeginRename(row) },
-                                                onCommitRename: { actions.onCommitRename(row) },
-                                                onCancelRename: actions.onCancelRename,
-                                                onDismiss: { actions.onDismiss(row) },
-                                                onFork: row.canFork ? { actions.onFork(row) } : nil,
-                                                // The starter's current label, so a rename
-                                                // there reads through here (C15).
-                                                startedByLabel: row.startedBySessionId.flatMap { id in
-                                                    state.rows.first(where: { $0.id == id })?.label
-                                                },
-                                                moves: moves(for: row, in: plan),
-                                                onMove: { perform($0, on: row.id) }
-                                            )
-                                            // Drawn again only when what it shows changed (`DashboardRow ==`).
-                                            .equatable()
+                                            dashboardRow(row, state: state, now: now, asks: browserAsks, plan: plan,
+                                                         isLead: plan.leads[folder.id] == row.id)
                                             // A started session sits under its starter (C15).
-                                            .padding(.leading, row.startedBySessionId == nil ? 0 : 30)
+                                            .padding(.leading, row.startedBySessionId == nil || starterIsChief ? 0 : 30)
                                             let agents = folderRows.filter { $0.parentSessionId == row.id }
                                             if !agents.isEmpty {
                                                 AgentGroup(
@@ -964,7 +1011,7 @@ private struct SessionLedger: View {
                                                     onSelect: { actions.onSelectSession($0) }
                                                 )
                                                 .equatable()
-                                                .padding(.leading, row.startedBySessionId == nil ? 0 : 30)
+                                                .padding(.leading, row.startedBySessionId == nil || starterIsChief ? 0 : 30)
                                             }
                                           }
                                           // Drag a session to reorder it in its section, or into another group
@@ -975,7 +1022,7 @@ private struct SessionLedger: View {
                                                   SidebarDropLine(color: ConchPalette.dropTarget).offset(y: -4)
                                               }
                                           }
-                                          .modifier(SessionDrag(id: plan.topLevel.contains(row.id) ? "\(Self.sessionDrag)\(row.id)" : nil))
+                                          .modifier(SessionDrag(id: plan.topLevel.contains(row.id) && !plan.leads.values.contains(row.id) ? "\(Self.sessionDrag)\(row.id)" : nil))
                                           .dropDestination(for: String.self) { items, _ in
                                               dropOnRow(items, row: row.id)
                                           } isTargeted: { over in
@@ -1084,6 +1131,7 @@ private struct SessionLedger: View {
                         }
                     }
                 }
+              }
             } else {
                 ScrollView {
                     VStack {
@@ -1215,6 +1263,7 @@ private struct SessionLedger: View {
     private var scrollTargets: Set<String> {
         guard let state else { return [] }
         var targets: Set<String> = []
+        if !arrangement.chiefAgentIDs.isEmpty { targets.insert("chief-agents") }
         for folder in sessionFolders {
             if !folder.name.isEmpty { targets.insert("folder:\(folder.id)") }
             guard !collapsedFolders.contains(folder.id) else { continue }
@@ -1236,6 +1285,7 @@ private struct SessionLedger: View {
     /// dismissed session its row while the group is open, else the group's header.
     private func scrollTarget(for sessionID: SessionRow.ID) -> String? {
         guard let state else { return nil }
+        if arrangement.chiefAgentIDs.contains(sessionID) { return "chief-agents" }
         let target: String?
         if let row = state.rows.first(where: { $0.id == sessionID }) {
             let shownID = row.parentSessionId ?? row.id
@@ -1518,6 +1568,9 @@ private struct DashboardRow: View {
     /// one. Empty for a row that moves with the session above it.
     var moves: [SidebarMove] = []
     var onMove: (SidebarMove) -> Void = { _ in }
+    var isChief = false
+    var isLead = false
+    var chiefJournal: ChiefJournal? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
@@ -1605,7 +1658,7 @@ private struct DashboardRow: View {
     /// With the name faded and the summary off the line, VoiceOver is told them in words: the
     /// whole name, what the mark says and which agent it is; then the summary and age as its value.
     private var accessibilityName: String {
-        SidebarRowText.accessibilityLabel(
+        let name = SidebarRowText.accessibilityLabel(
             name: row.label,
             state: LedgerVisual(row: row).accessibilityLabel,
             agent: AgentBadge.name(for: row.backend),
@@ -1614,6 +1667,12 @@ private struct DashboardRow: View {
             activity: activity,
             stillRunning: row.stillRunning
         )
+        var parts = [name]
+        if isChief { parts.append("chief of staff") }
+        if isLead { parts.append("focus group lead") }
+        if !row.inboxItems.isEmpty { parts.append("\(row.inboxItems.count) open inbox \(row.inboxItems.count == 1 ? "item" : "items")") }
+        if let summary = chiefJournal?.routeSummary { parts.append("routes: \(summary)") }
+        return parts.joined(separator: ", ")
     }
 
 
@@ -1633,7 +1692,9 @@ private struct DashboardRow: View {
                 }
                 .buttonStyle(.plain)
                 // The whole name, which the row may fade, and the summary it no longer draws.
-                .help(SidebarRowText.tooltip(name: row.label, snippet: detailLine, startedBy: startedByLabel))
+                .help(([SidebarRowText.tooltip(name: row.label, snippet: detailLine, startedBy: startedByLabel)]
+                       + (row.inboxItems.isEmpty ? [] : ["\(row.inboxItems.count) open inbox \(row.inboxItems.count == 1 ? "item" : "items")"])
+                       + (chiefJournal?.routeSummary.map { ["Routes: \($0)"] } ?? [])).joined(separator: "\n"))
                 .accessibilityLabel(accessibilityName)
                 .accessibilityValue([isFollowing ? "Currently shown in All sessions" : "", detailLine, age ?? ""].filter { !$0.isEmpty }.joined(separator: ", "))
                 // The quiet mark is a button inside this one. Its toggle is an action here too, so
@@ -1827,6 +1888,9 @@ private struct DashboardRow: View {
                     // which are details and show for the row under the pointer and the
                     // selected one (`showsDetails`).
                     HStack(spacing: 6) {
+                        if isChief { SidebarRoleLabel("Chief") }
+                        if isLead { SidebarRoleLabel("Lead") }
+                        SidebarInboxCount(row.inboxItems.count)
                         if row.prioritized {
                             Image(systemName: "diamond.fill")
                                 .font(.system(size: 5.5, weight: .medium))
@@ -1886,10 +1950,11 @@ private struct DashboardRow: View {
                 if let secondLine {
                     SidebarSecondLine(secondLine, font: ConchTypography.font(size: 11))
                 }
+                if let chiefJournal, !isRenaming { ChiefRouteSummary(chiefJournal) }
             }
         }
         .padding(.trailing, 4)
-        .padding(.vertical, secondLine == nil ? 0 : 5)
+        .padding(.vertical, secondLine == nil && chiefJournal?.routeSummary == nil ? 0 : 5)
         .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
         .contentShape(Rectangle())
     }
@@ -1935,6 +2000,7 @@ extension DashboardRow: Equatable {
         a.row == b.row && a.age == b.age && a.isSelected == b.isSelected && a.isFollowing == b.isFollowing
             && a.isRenaming == b.isRenaming && a.rowMessage == b.rowMessage && a.everythingQuiet == b.everythingQuiet
             && (a.onFork == nil) == (b.onFork == nil) && a.startedByLabel == b.startedByLabel && a.moves == b.moves
+            && a.isChief == b.isChief && a.isLead == b.isLead && a.chiefJournal == b.chiefJournal
     }
 }
 
@@ -3948,7 +4014,8 @@ extension PublishedState {
             teams: teams,
             // Not in conch, and Tyler's own groups and order: both drawn in the list.
             elsewhere: elsewhere,
-            sidebarGroups: sidebarGroups
+            sidebarGroups: sidebarGroups,
+            chief: chief
         )
     }
 }
