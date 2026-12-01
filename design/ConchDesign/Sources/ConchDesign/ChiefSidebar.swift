@@ -101,10 +101,12 @@ public enum ChiefSidebar {
                 && sections.first(where: { $0.sessionIDs.contains(id) })?.team == nil
         }
 
-        /// The same rule decides whether a drop is accepted and whether its line can be drawn.
+        /// The same rule decides whether a drop is accepted and whether its line can be drawn. Its own folder takes a
+        /// session even when that folder isn't drawn: Back to <folder>, for the only session running there.
         public func canMove(_ id: String, into section: String, before: String?) -> Bool {
-            guard canDrag(id), sections.contains(where: { $0.id == section && $0.team == nil }),
-                  layout.accepts(id, into: section, folder: homes[id]?.id) else { return false }
+            let home = homes[id]?.id
+            guard canDrag(id), section == home || sections.contains(where: { $0.id == section && $0.team == nil }),
+                  layout.accepts(id, into: section, folder: home) else { return false }
             guard let before else { return true }
             return before != id && before != leads[section] && topLevel.contains(before)
                 && (sections.first(where: { $0.id == section })?.sessionIDs.contains(before) ?? false)

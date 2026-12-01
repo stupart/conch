@@ -198,13 +198,9 @@ public struct LagoonSnapshot: Encodable, Equatable, Sendable {
         /// Tyler's own sidebar groups and order (`SidebarLayout`, 2026-11-12), so a session in one of his groups is under
         /// that group here too; empty for a reader who never made one.
         public var layout: SidebarLayout
-        /// Local inputs to the sidebar projection. They affect folder membership but are never encoded to the page.
-        public var chief: ChiefJournal?
-        public var teams: [SessionGrouping.Team]
 
         public init(ts: Double?, paused: Bool, holding: Int, liveState: String?, rows: [Row], conversations: [String: [Item]], dismissed: [String],
-                    seaGlass: Int? = nil, folderOrder: [String] = [], layout: SidebarLayout = .empty,
-                    chief: ChiefJournal? = nil, teams: [SessionGrouping.Team] = []) {
+                    seaGlass: Int? = nil, folderOrder: [String] = [], layout: SidebarLayout = .empty) {
             self.ts = ts
             self.paused = paused
             self.holding = holding
@@ -215,8 +211,6 @@ public struct LagoonSnapshot: Encodable, Equatable, Sendable {
             self.seaGlass = seaGlass
             self.folderOrder = folderOrder
             self.layout = layout
-            self.chief = chief
-            self.teams = teams
         }
 
         public struct Row: Equatable, Sendable {
@@ -412,8 +406,7 @@ public struct LagoonSnapshot: Encodable, Equatable, Sendable {
         let statuses: Set<String> = ["working", "waiting", "needs"]
         // The sidebar's own folders (`SessionGrouping.sidebar`), from the rows' own paths, before `~` replaces home in
         // them, and with the same home the sidebar names "Home".
-        let sidebar = ChiefSidebar.arrange(source.rows.map(\.groupedAs), home: home, order: source.folderOrder,
-                                          layout: source.layout, teams: source.teams, chief: source.chief).sections
+        let sidebar = SessionGrouping.sidebar(source.rows.map(\.groupedAs), home: home, order: source.folderOrder, layout: source.layout)
             .filter { !$0.name.isEmpty }
         var folderOf: [String: String] = [:]
         for folder in sidebar {

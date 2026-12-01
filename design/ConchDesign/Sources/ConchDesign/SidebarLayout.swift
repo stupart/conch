@@ -99,6 +99,8 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
     public static let maxNameLength = 60
     public static let maxPlacements = 2_000
     public static let maxGroups = 64
+    /// How many sessions one section's saved order may hold (`SIDEBAR_LIMITS.rowsPerSection`).
+    public static let maxRowsPerSection = 500
 
     public static func isGroup(_ sectionID: String) -> Bool {
         sectionID.hasPrefix("group:")
@@ -204,17 +206,20 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
             next.placements[session] = nil
         }
         let family = topLevel ?? Set(shown.flatMap(\.sessionIDs))
-        // A saved slot can belong to a closed or temporarily hidden session. Keep it, then freeze any visible
-        // unplaced families in their existing order: moving one row must not erase the rest of the stored order.
-        var order = (rows[section] ?? []).filter { $0 != session }
-        let held = Set(order)
-        order += (shown.first { $0.id == section }?.sessionIDs ?? []).filter { family.contains($0) && $0 != session && !held.contains($0) }
+        let drawn = (shown.first { $0.id == section }?.sessionIDs ?? []).filter { family.contains($0) && $0 != session }
+        // The saved order first, for the sessions still running: one not drawn in this section right now (the chief,
+        // pinned above the list; a lead, drawn in the group it leads; a running team's member) keeps its slot. Then the
+        // rest drawn here, as they are drawn. A session that has closed gives its slot up, so the saved order is never
+        // longer than what runs.
+        var seen: Set<String> = []
+        var order = (rows[section] ?? []).filter { family.contains($0) && $0 != session && seen.insert($0).inserted }
+        order += drawn.filter { seen.insert($0).inserted }
         if let before, let index = order.firstIndex(of: before) {
             order.insert(session, at: index)
         } else {
             order.append(session)
         }
-        next.rows[section] = order
+        next.rows[section] = Self.fitting(order, keeping: session, drawn: Set(drawn))
         for (key, sessions) in next.rows where key != section && sessions.contains(session) {
             next.rows[key] = sessions.filter { $0 != session }
         }
@@ -249,6 +254,15 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
     func frozen(shown: [SessionFolder], fallback: [String]) -> [String] {
         let base = sections.isEmpty ? fallback : sections
         return base + shown.map(\.id).filter { !$0.isEmpty && !base.contains($0) }
+    }
+
+    /// At most `maxRowsPerSection`, in the same order: the session moved, then the ones drawn in the section, then those
+    /// holding a slot while drawn elsewhere, each group by its place. The daemon refuses a longer section outright.
+    static func fitting(_ order: [String], keeping session: String, drawn: Set<String>) -> [String] {
+        guard order.count > maxRowsPerSection else { return order }
+        func rank(_ index: Int) -> (Int, Int) { (order[index] == session ? 0 : drawn.contains(order[index]) ? 1 : 2, index) }
+        let kept = Set(order.indices.sorted { rank($0) < rank($1) }.prefix(maxRowsPerSection))
+        return order.indices.filter(kept.contains).map { order[$0] }
     }
 
     /// At most `maxPlacements`: the ones for sessions on screen first, then the rest. ponytail: a placement outlives

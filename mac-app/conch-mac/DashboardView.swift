@@ -656,7 +656,10 @@ private struct SessionLedger: View {
     /// folding the group the instant you dismiss would take the undo with it.
     private var showsDismissedRows: Bool { showsDismissed || undoDismissal != nil }
 
-    /// The shared projection the sidebar and lagoon both draw. Read once per body; event handlers may read it again.
+    /// The rows grouped by the folder they run in, Tyler's focus groups and running teams on top (`SessionGrouping.sidebar`),
+    /// with the chief pinned above them and each group's lead first in it (ConchDesign/ChiefSidebar.swift). The lagoon's
+    /// `folders`, agreed with the brand repo as folders, stay folders: it groups by `SessionGrouping.sidebar` alone.
+    /// Read once per body; event handlers may read it again.
     private var arrangement: ChiefSidebar.Arrangement {
         ChiefSidebar.arrange((state?.rows ?? []).map(\.groupedAs), home: NSHomeDirectory(), order: folderOrder,
                              layout: layout, teams: Teams.sidebarTeams(state?.teams ?? []), chief: state?.chief)
@@ -810,8 +813,9 @@ private struct SessionLedger: View {
         .equatable()
     }
 
-    /// The chief is above the scrollable sections. If its session has no unique row, show its journal without choosing
-    /// an arbitrary window or offering an action on it.
+    /// The chief's own row, above the scrolling list; the sessions it started are the list's first section
+    /// (`chiefFamily`). If its session has no unique row, show its journal without choosing an arbitrary window or
+    /// offering an action on it.
     @ViewBuilder
     private func pinnedChief(_ state: PublishedState, now: Date, plan: ChiefSidebar.Arrangement) -> some View {
         if let journal = state.chief {
@@ -826,21 +830,7 @@ private struct SessionLedger: View {
                     }
                 }
             } else if let id = plan.chiefRowID, let row = state.rows.first(where: { $0.id == id }) {
-                VStack(alignment: .leading, spacing: 0) {
-                    dashboardRow(row, state: state, now: now, asks: browserAsks, plan: plan, isChief: true)
-                    ForEach(plan.chiefChildren) { child in
-                        if let row = state.rows.first(where: { $0.id == child.id }) {
-                            if child.isAgent {
-                                AgentGroup(agents: [row], selectedID: selectedSessionID, onSelect: { actions.onSelectSession($0) })
-                                    .equatable()
-                                    .padding(.leading, CGFloat(child.depth - 1) * 30)
-                            } else {
-                                dashboardRow(row, state: state, now: now, asks: browserAsks, plan: plan)
-                                    .padding(.leading, CGFloat(child.depth) * 30)
-                            }
-                        }
-                    }
-                }
+                dashboardRow(row, state: state, now: now, asks: browserAsks, plan: plan, isChief: true)
             } else {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack {
@@ -855,6 +845,27 @@ private struct SessionLedger: View {
                 .padding(.horizontal, 10).padding(.vertical, 6)
                 .help(journal.live == nil ? "Conch hasn't reported whether the chief is running." : "The chief is running, but its session is not available as a single sidebar row.")
                 .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    /// The sessions the chief started and their agents, the scrolling list's first section: directly under the pinned
+    /// chief and nested under it, a family that moves only with the chief (`ChiefSidebar.canDrag`), so many of them never
+    /// push the rest of the list out of the window.
+    @ViewBuilder
+    private func chiefFamily(_ state: PublishedState, now: Date, plan: ChiefSidebar.Arrangement, asks: [String: String]) -> some View {
+        let byID = Dictionary(state.rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        ForEach(plan.chiefChildren) { child in
+            if let row = byID[child.id] {
+                if child.isAgent {
+                    AgentGroup(agents: [row], selectedID: selectedSessionID, onSelect: { actions.onSelectSession($0) })
+                        .equatable()
+                        .padding(.leading, CGFloat(child.depth - 1) * 30)
+                } else {
+                    dashboardRow(row, state: state, now: now, asks: asks, plan: plan)
+                        .padding(.leading, CGFloat(child.depth) * 30)
+                        .id(row.id)
+                }
             }
         }
     }
@@ -889,6 +900,8 @@ private struct SessionLedger: View {
                             // out in full; the conversation stack dropped its lazy stack for the same reason
                             // (mac-phase1-source.test.ts). sidebar-settle.test.ts holds the list to settling.
                             VStack(spacing: 2) {
+                                chiefFamily(state, now: now, plan: plan, asks: browserAsks)
+
                                 // The way back to "everything".
                                 //
                                 // Escape released a selection, and Escape stops
@@ -1090,7 +1103,9 @@ private struct SessionLedger: View {
                                 RemoteMacGroups(onSelect: onSelectRemote)
                             }
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 8)
+                            // Under the pinned chief the list goes on at the rows' own spacing, not a second margin.
+                            .padding(.top, state.chief == nil ? 8 : 2)
+                            .padding(.bottom, 8)
                         }
                         .scrollIndicators(.visible)
                         // Every scroll goes through `keepInView`: only to an id the list draws right now,
@@ -1272,11 +1287,12 @@ private struct SessionLedger: View {
     }
 
     /// Every id the list draws right now, each a `.id` a scroll can land on: a session's own row (its
-    /// sub-agents are drawn inside it), a named folder's header, and the Dismissed group's header and,
+    /// sub-agents are drawn inside it), the chief's started sessions' rows (the chief's own is pinned
+    /// above the list), a named folder's header, and the Dismissed group's header and,
     /// while it is open, its rows. `ScrollViewProxy.scrollTo` is only ever asked for one of these.
     private func scrollTargets(_ plan: ChiefSidebar.Arrangement) -> Set<String> {
         guard let state else { return [] }
-        var targets: Set<String> = []
+        var targets: Set<String> = Set(plan.chiefChildren.filter { !$0.isAgent }.map(\.id))
         for folder in plan.sections {
             if !folder.name.isEmpty { targets.insert("folder:\(folder.id)") }
             guard !collapsedFolders.contains(folder.id) else { continue }

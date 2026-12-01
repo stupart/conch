@@ -19,13 +19,44 @@ final class ChiefSidebarTests: XCTestCase {
         XCTAssertFalse(result.canMove("child", into: "/work", before: nil))
     }
 
-    func testMovingOneRowPreservesTheSavedSlotsOfRowsNotShown() {
-        let section = SessionFolder(id: "group:a", name: "A", sessionIDs: ["one", "lead", "two"])
+    /// The menu offers Back to <folder> for a session whose folder isn't drawn (it is the only one running there and sits
+    /// in a focus group), and that move has to happen.
+    func testBackToAFolderTheListDoesNotDrawMovesTheSessionHome() throws {
+        let sessions = [session("solo", "/work"), session("other", "/other")]
+        let layout = SidebarLayout(groups: [.init(id: "group:a", name: "A")], placements: ["solo": "group:a"])
+        let result = ChiefSidebar.arrange(sessions, home: "/home", order: [], layout: layout)
+        XCTAssertEqual(result.sections.map(\.id), ["group:a", "/other"])
+        XCTAssertTrue(result.moves(for: "solo").contains { $0.kind == .folder("/work") })
+        let back = try XCTUnwrap(result.moving("solo", into: "/work", before: nil))
+        XCTAssertNil(back.placements["solo"])
+        XCTAssertEqual(ChiefSidebar.arrange(sessions, home: "/home", order: [], layout: back).sections.map(\.sessionIDs),
+                       [[], ["other"], ["solo"]])
+        XCTAssertNil(result.moving("solo", into: "/other", before: nil), "another folder still refuses it")
+    }
+
+    /// A session that has closed gives up its saved slot, so moving rows round after round never grows the saved order.
+    func testTheSavedOrderDropsClosedSessionsRoundAfterRound() throws {
+        var layout = SidebarLayout(groups: [.init(id: "group:a", name: "A")],
+                                   placements: ["one": "group:a", "two": "group:a"],
+                                   rows: ["group:a": (0..<600).map { "gone-\($0)" } + ["one", "two"]])
+        for round in 0..<20 {
+            // Each round one new session is put in the group, and the one put there the round before has closed.
+            let sessions = [session("one"), session("two"), session("new-\(round)")]
+            let result = ChiefSidebar.arrange(sessions, home: "/home", order: [], layout: layout)
+            layout = try XCTUnwrap(result.moving("new-\(round)", into: "group:a", before: nil))
+        }
+        XCTAssertEqual(layout.rows["group:a"], ["one", "two", "new-19"])
+    }
+
+    /// The daemon refuses a section of more than 500 rows (src/sidebar-groups.ts), so a move never makes one.
+    func testAMoveNeverSavesASectionTheDaemonWouldRefuse() throws {
+        let ids = (0..<520).map { "s-\($0)" }
         let layout = SidebarLayout(groups: [.init(id: "group:a", name: "A")],
-                                   rows: ["group:a": ["chief", "one", "lead", "two", "away"]])
-        let moved = layout.moving("two", into: "group:a", before: "one", shown: [section],
-                                  topLevel: Set(["one", "lead", "two"]))
-        XCTAssertEqual(moved.rows["group:a"], ["chief", "two", "one", "lead", "away"])
+                                   placements: Dictionary(uniqueKeysWithValues: ids.map { ($0, "group:a") }))
+        let result = ChiefSidebar.arrange(ids.map { session($0) }, home: "/home", order: [], layout: layout)
+        let moved = try XCTUnwrap(result.moving("s-519", into: "group:a", before: "s-0"))
+        XCTAssertEqual(moved.rows["group:a"]?.count, 500)
+        XCTAssertEqual(moved.rows["group:a"]?.prefix(3), ["s-519", "s-0", "s-1"])
     }
 
     func testPublishedFieldsDecodeAndASidebarSaveDoesNotAssignLeads() throws {
@@ -107,7 +138,8 @@ final class ChiefSidebarTests: XCTestCase {
         let result = ChiefSidebar.arrange(sessions, home: "/home", order: [], layout: layout, chief: ChiefJournal(sessionId: "chief"))
         XCTAssertEqual(result.sections.first { $0.id == "group:a" }?.sessionIDs, ["lead", "one", "two"])
         layout = try XCTUnwrap(result.moving("two", into: "group:a", before: "one"))
-        XCTAssertEqual(layout.rows["group:a"], ["chief", "two", "one", "away"])
+        // The pinned chief keeps its slot; "away" has closed and gives its up.
+        XCTAssertEqual(layout.rows["group:a"], ["chief", "two", "one"])
         XCTAssertEqual(layout.rows["/work"], ["lead"])
         layout.groups[0].lead = nil
         let later = ChiefSidebar.arrange(sessions.filter { $0.id != "chief" }, home: "/home", order: [], layout: layout)

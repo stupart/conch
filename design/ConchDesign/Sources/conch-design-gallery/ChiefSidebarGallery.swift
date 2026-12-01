@@ -77,13 +77,35 @@ func renderChiefSidebar() throws {
     }
 
     try render("chief-sidebar-family", width: 400) {
-        Heading(title: "The chief's family", note: "Started sessions stay with the chief")
+        Heading(title: "The chief's family", note: "Only the chief is pinned; what it started is the list's first section")
         SidebarColumn(title: "The chief and its started session") {
             VStack(spacing: 2) {
                 SidebarSessionRow(mark: .working, label: "Chief of staff", isChief: true, chiefJournal: empty)
                 SidebarSessionRow(mark: .working, label: "Research session").padding(.leading, 30)
                 GalleryFolderHeader(name: "Harbor", count: 1, isGroup: true)
                 SidebarSessionRow(mark: .idle, label: "Review notes")
+            }.frame(width: 264)
+        }
+    }
+
+    // The list scrolled down: the chief stays at the top, and its started sessions go by under it with everything else.
+    let started = ["Research session", "Draft brief", "Check sources", "Compare vendors", "Summarise notes"]
+    try render("chief-sidebar-family-scrolled", width: 400) {
+        Heading(title: "A large family scrolls", note: "The chief stays put; its sessions scroll with the rest")
+        SidebarColumn(title: "Five started sessions, the list scrolled down") {
+            VStack(spacing: 2) {
+                SidebarSessionRow(mark: .working, label: "Chief of staff", isChief: true, chiefJournal: empty)
+                VStack(spacing: 2) {
+                    ForEach(started, id: \.self) { label in
+                        SidebarSessionRow(mark: label == "Draft brief" ? .waiting : .working, label: label).padding(.leading, 30)
+                    }
+                    GalleryFolderHeader(name: "Harbor", count: 2, isGroup: true)
+                    SidebarSessionRow(mark: .idle, label: "Review notes")
+                    SidebarSessionRow(mark: .working, label: "Planning")
+                }
+                .offset(y: -84)
+                .frame(height: 150, alignment: .top)
+                .clipped()
             }.frame(width: 264)
         }
     }
