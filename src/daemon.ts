@@ -5285,7 +5285,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         log(`inbox: refused a ${request.action}${"id" in request ? ` of ${request.id}` : ""}: ${proven.error}`);
         return { kind: "chief-inbox-error", error: proven.error };
       }
-      if (request.action === "digest") return answerChiefDigest(chief.readable(), { ...request, caller: proven.caller }, Date.now(), (id) => panelSessions.has(id) ? labelForSessionId(id) : undefined);
+      if (request.action === "digest") return answerChiefDigest(chief.readable(), { ...request, caller: proven.caller }, Date.now(),
+        (id) => panelSessions.has(id) ? labelForSessionId(id) : undefined, (id) => chiefRouter.pendingFor(id));
       return chiefRouter.handle({ ...request, caller: proven.caller });
     },
     // A send the socket refused before it reached the voice loop: the Mac app drops that reply, so it is filed here.

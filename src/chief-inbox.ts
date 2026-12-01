@@ -942,14 +942,16 @@ export interface TellingShown { tries: number; inSeconds: number; untilSeconds: 
 export function answerChiefDigest(
   inbox: ChiefInbox, request: Extract<ChiefInboxRequest, { action: "digest" }>, now = Date.now(),
   labelOf: (sessionId: string) => string | undefined = () => undefined,
+  pendingOf: (id: string) => PendingShown | undefined = () => undefined,
 ): Record<string, unknown> {
   if (inbox.chief?.sessionId !== parseWindowKey(request.caller).sessionId) return { kind: "chief-inbox-error", error: "only the chief of staff reads the digest" };
   const since = parseSince(request.since ?? "24h", now);
   if (since === null || !Number.isFinite(since) || since > now) return { kind: "chief-inbox-error", error: "since must be a span or date in the past" };
-  const counts: Record<ItemStatus, number> = { new: 0, routed: 0, working: 0, "needs-you": 0, done: 0, dropped: 0 };
-  for (const item of inbox.items) counts[item.status] += 1;
+  const counts: Record<ItemStatus | "routing", number> = { new: 0, routing: 0, routed: 0, working: 0, "needs-you": 0, done: 0, dropped: 0 };
+  const status = (item: InboxItem) => pendingOf(item.id) ? "routing" as const : item.status;
+  for (const item of inbox.items) counts[status(item)] += 1;
   const open = inbox.items.filter((item) => item.status !== "done" && item.status !== "dropped").sort((a, b) => a.at - b.at);
-  const summary = (item: InboxItem) => ({ id: item.id, status: item.status, at: item.at,
+  const summary = (item: InboxItem) => ({ id: item.id, status: status(item), at: item.at,
     excerpt: item.text.slice(0, 60).replace(/\s+/g, " ").trim(),
     ...(item.owner ? { owner: item.owner.sessionId, ...(labelOf(item.owner.sessionId) ? { ownerLabel: labelOf(item.owner.sessionId) } : {}) } : {}) });
   const finished = inbox.items.filter((item) => item.status === "done" && item.statusAt !== undefined && item.statusAt >= since && item.statusAt <= now)
@@ -968,7 +970,7 @@ export function answerChiefDigest(
   };
   const recent = limit(finished, 12_000);
   const undated = limit(finishedUnknown, 12_000);
-  const waiting = limit(open.filter((item) => item.status === "needs-you").map(summary), 12_000);
+  const waiting = limit(open.filter((item) => status(item) === "needs-you").map(summary), 12_000);
   const longest = limit(open.slice(0, 10).map(summary), 8_000);
   const omitted = { finished: recent.omitted, finishedUnknown: undated.omitted, waiting: waiting.omitted, longestOpen: longest.omitted };
   return { kind: "chief-inbox", digest: { since, until: now, counts, finished: recent.kept, finishedUnknown: undated.kept,

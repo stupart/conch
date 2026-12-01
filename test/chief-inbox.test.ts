@@ -153,7 +153,7 @@ test("the chief's digest counts current states, dates completions and limits ope
   expect(answerChiefDigest(inbox, request, 100_000_000, (id) => id === "lead" ? "Lead" : undefined)).toEqual({
     kind: "chief-inbox", digest: {
       since: 13_600_000, until: 100_000_000,
-      counts: { new: 1, routed: 0, working: 0, "needs-you": 1, done: 3, dropped: 1 },
+      counts: { new: 1, routing: 0, routed: 0, working: 0, "needs-you": 1, done: 3, dropped: 1 },
       finished: [{ id: "i-3", at: 99_000_000, links: [{ kind: "pr", ref: "https://example.com/pr/1" }] }],
       finishedUnknown: [{ id: "i-5", links: [{ kind: "url", ref: "https://example.com" }] }],
       waiting: [{ id: "i-2", status: "needs-you", at: 200, excerpt: "Please choose", owner: "lead", ownerLabel: "Lead" }],
@@ -163,6 +163,9 @@ test("the chief's digest counts current states, dates completions and limits ope
       ],
     },
   });
+  const routing = answerChiefDigest(inbox, request, 100_000_000, () => undefined, (id) => id === "i-1" ? { to: "lead", inSeconds: 8 } : undefined);
+  expect(routing).toMatchObject({ digest: { counts: { new: 0, routing: 1 } } });
+  expect((routing.digest as { longestOpen: unknown[] }).longestOpen[0]).toMatchObject({ id: "i-1", status: "routing" });
   expect(answerChiefDigest(inbox, { ...request, caller: "lead" }, 100_000_000)).toMatchObject({ kind: "chief-inbox-error" });
   expect(decodeChiefInboxRequest({ ...request, since: "yesterday please" })).toHaveProperty("error");
 });
