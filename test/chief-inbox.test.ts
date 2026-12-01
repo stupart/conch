@@ -148,6 +148,7 @@ function chiefOfStaff(options: { stored?: ChiefInbox; live?: LiveRow[] | null; s
   const { state, io } = memoryIo(JSON.stringify(options.stored ?? { v: 1, chief: { sessionId: "chief", since: 1, pid: 500 }, items: [] }));
   const rows = { live: options.live === undefined ? [{ sessionId: "chief", pid: 500, cwd: "/conch/chief" }] as LiveRow[] | null : options.live };
   const hints: Array<string | null> = [];
+  const filed: string[] = [];
   const processes = { count: 1 };
   let ids = 0;
   /** A prompt as Claude Code 2.1 records one typed into its input box. */
@@ -168,11 +169,12 @@ function chiefOfStaff(options: { stored?: ChiefInbox; live?: LiveRow[] | null; s
     startedByAnother: () => options.startedByAnother === true,
     hint: (sessionId) => void hints.push(sessionId),
     log: () => {},
+    filed: (id) => void filed.push(id),
     sleep: options.sleep ?? (async () => {}),
     newId: () => `i-${++ids}`,
   });
   return {
-    capture, rows, hints, state, processes, transcript,
+    capture, rows, hints, filed, state, processes, transcript,
     /** Claude Code writes down a prompt typed into the chief; `over` makes it some other kind of record. */
     wrote: typedRecord,
     /** The hook's report, through the socket's own check, as the daemon hands it on. */
@@ -195,6 +197,7 @@ describe("a hook's report of a prompt is a claim, filed only on the chief's own 
       // The same report again has no second prompt in the transcript to stand on.
       await h.claimed("make the hero  bigger\nand bolder");
       expect(h.items()).toEqual([["i-1", "make the hero  bigger\nand bolder", "terminal"]]);
+      expect(h.filed).toEqual(["i-1"]);
     } finally { h.done(); }
   });
 

@@ -313,6 +313,7 @@ import { transcriptFolder } from "./review-roots.ts";
 import { helpSessionDir } from "./help-session.ts";
 import { CHIEF_SESSION_LABEL, chiefSessionDir, clearChiefHint, readChiefHint, writeChiefHint } from "./chief-session.ts";
 import { answerChiefInbox, ChiefCapture, chiefInboxPath, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
+import { ChiefWake, closedOwnerEvents } from "./chief-notify.ts";
 import { buildRoster, ChiefRouter, provenCaller, routeJournal, type RouteSession } from "./chief-route.ts";
 import { peerDeliveryReason } from "./peer-message-send.ts";
 import {
@@ -1256,6 +1257,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   let sessionsRead = false;
   const canonicalFolder = (path: string): string => { try { return realpathSync(path); } catch { return path; } };
   const inboxFile = new InboxFile(chiefInboxPath(), log);
+  let chiefWakeReady: ChiefWake | undefined;
   const chief = new ChiefCapture({
     file: inboxFile,
     // Top-level sessions as the registry last read them, once it has read them all (`reconcileSessionSnapshot`).
@@ -1280,6 +1282,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       } catch (error) { log(`couldn't write which session the chief of staff is, so its prompts won't be filed: ${(error as Error).message}`); }
     },
     log,
+    filed: (id) => chiefWakeReady?.event({ id, kind: "filed" }),
   });
   // Known to this process alone: what marks an inject as one the phone bridge forwarded (control-server.ts `phoneStamped`).
   const phoneProof = crypto.randomUUID();
@@ -3318,6 +3321,11 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       // An incomplete registry is uncertainty, so merge what it proved instead
       // of discarding labels that only a later complete snapshot may prune.
       if (snap?.complete) {
+        if (sessionsRead && chiefWakeReady) {
+          const next = new Set(registryLive.map((session) => parseWindowKey(session.sessionId).sessionId));
+          const before = new Set([...panelSessions.keys()].map((id) => parseWindowKey(id).sessionId));
+          for (const event of closedOwnerEvents(before, next, chief.readable())) chiefWakeReady.event(event);
+        }
         panelSessions = new Map(registryLive.map((session) => [session.sessionId, session]));
         // Who the chief of staff is follows what is running, from the first complete read on (chief-inbox.ts `tend`).
         sessionsRead = true;
@@ -3422,6 +3430,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       if (snap?.complete && chiefRouterReady && inboxFile.inbox.routes?.length) {
         void chief.verify().then(() => chiefRouterReady?.resume());
       }
+      if (snap?.complete) chiefWakeReady?.poke();
       // Each working row's line, through its throttle: a fresh build carries none until this puts them back.
       applyLiveActivity();
       publishedStateWriter.request();
@@ -3667,6 +3676,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         void renderSessionPanel();
       }
       if (key === "meeting-autopause") meetingMic?.setEnabled(value === true);
+      if (key === "chief-notify") chiefWakeReady?.poke();
       if (key === "phone" || key === "phone-port" || key === "phone-relay-url" || key === "phone-lan") syncPhoneBridge();
       if (key === "whisper-idle-unload") whisperSupervisor?.armIdleUnload(); // re-arm with the new window (cfg is already updated)
       if (key === "records" && recordsMayStart && !shuttingDown) {
@@ -4894,6 +4904,23 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     }];
   });
   const isHelpSession = (session: RouteSession) => session.cwd !== undefined && canonicalFolder(session.cwd) === canonicalFolder(helpSessionDir());
+  const deliverChiefMessage = async (target: RouteSession, text: string, origin: "route" | "conch") => {
+    const session = panelSessions.get(target.id);
+    if (!session || dismissedSessionIds.has(target.id)) return { delivered: false as const, why: "its session is no longer here", reason: "target-gone" };
+    if (!cfg.autoSubmit) return { delivered: false as const, why: "auto-submit is off, so conch types nothing into a session on its own", reason: "auto-submit-off" };
+    const outcome = await enqueue({
+      ...approvedInjectEvent({
+        sessionId: session.sessionId, cwd: session.cwd, pid: session.pid,
+        transcriptPath: session.transcriptPath ?? findTranscript(cfg.claudeDir, session.sessionId),
+      }, target.label, text),
+      sendOrigin: origin, ...(origin === "conch" ? { chiefNotice: true as const } : {}),
+    });
+    if (outcome === true) return { delivered: true as const };
+    if (outcome === "staged") return { delivered: false as const, why: `it was typed into "${target.label}" but conch never saw it submitted`, reason: "staged-not-submitted", uncertain: true as const };
+    const failure = typeof outcome === "object" && outcome && "reason" in outcome ? outcome as { reason?: string; uncertain?: true } : undefined;
+    const reason = failure?.reason || "delivery-failed";
+    return { delivered: false as const, why: peerDeliveryReason(reason, target.label), reason, ...(failure?.uncertain ? { uncertain: true as const } : {}) };
+  };
   const chiefRouter = new ChiefRouter({
     file: inboxFile,
     readable: () => chief.readable(),
@@ -4907,30 +4934,23 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     },
     delaySeconds: () => cfg.chiefRouteDelaySecs,
     // Through the inject `deliverFromUser` takes, as a route's (voice-loop: delivered quietly, exactly as framed).
-    deliver: async (target, text) => {
-      const session = panelSessions.get(target.id);
-      if (!session || dismissedSessionIds.has(target.id)) return { delivered: false, why: "its session is no longer here" };
-      if (!cfg.autoSubmit) return { delivered: false, why: "auto-submit is off, so conch types nothing into a session on its own", reason: "auto-submit-off" };
-      const outcome = await enqueue({
-        ...approvedInjectEvent({
-          sessionId: session.sessionId,
-          cwd: session.cwd,
-          pid: session.pid,
-          transcriptPath: session.transcriptPath ?? findTranscript(cfg.claudeDir, session.sessionId),
-        }, target.label, text),
-        sendOrigin: "route",
-      });
-      if (outcome === true) return { delivered: true };
-      // Typed, and never seen submitted: it may yet be, so the chief looks before it is sent again.
-      if (outcome === "staged") return { delivered: false, why: `it was typed into "${target.label}" but conch never saw it submitted`, reason: "staged-not-submitted", uncertain: true };
-      const failure = typeof outcome === "object" && outcome && "reason" in outcome ? outcome as { reason?: string; uncertain?: true } : undefined;
-      const reason = failure?.reason || "delivery-failed";
-      return { delivered: false, why: peerDeliveryReason(reason, target.label), reason, ...(failure?.uncertain ? { uncertain: true as const } : {}) };
-    },
+    deliver: (target, text) => deliverChiefMessage(target, text, "route"),
+    event: (event) => chiefWakeReady?.event(event),
     log,
     changed: () => void renderSessionPanel(),
   });
   chiefRouterReady = chiefRouter;
+  chiefWakeReady = new ChiefWake({
+    enabled: () => cfg.chiefNotify,
+    chief: () => {
+      const id = chief.inbox.chief?.sessionId;
+      return id && chief.met(id) ? routeSessions().find((row) => parseWindowKey(row.id).sessionId === id) : undefined;
+    },
+    deliver: (session, text) => deliverChiefMessage(session, text, "conch"),
+    notifyUser: (notice) => { void notifier.notify(notice).catch((error: unknown) => log(`chief notice: ${error}`)); },
+    log,
+  });
+  void chief.verify().then(() => chiefRouter.resume());
   // Device operations remain whole: the server decodes, the daemon owns effects.
   function deviceCommand(message: DeviceCommand): DeviceControlResponse {
     if (message.kind === "audio-sink") {
@@ -5182,6 +5202,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         // them. Before the dispatch, which turns a dismissed session's events away: what he says to a chief he
         // dismissed from conch's sidebar is still said to it.
         const { prompt: said, ...event } = socketSendOrigin(incoming, phoneProof);
+        if (chief.isChief(event.sessionId) && (event.type === "working" || event.type === "turn-end")) {
+          chiefWakeReady?.turn(event.sessionId, event.type === "working");
+        }
         if (event.type === "working" && (said !== undefined || event.promptDigest)) {
           void chief.claim({ sessionId: event.sessionId, ...(event.pid ? { pid: event.pid } : {}), ...(said !== undefined ? { prompt: said } : {}), ...(event.promptDigest ? { promptDigest: event.promptDigest } : {}) });
         }

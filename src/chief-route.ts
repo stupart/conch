@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { ChiefEvent } from "./chief-notify.ts";
 import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
 import { unverified, type CallerBinding } from "./caller-session.ts";
 import {
@@ -150,6 +151,7 @@ export interface ChiefRouterDeps {
   log(line: string): void;
   /** The published state should be drawn again. */
   changed?(): void;
+  event?(event: ChiefEvent): void;
   now?(): number;
   /** Runs `run` after `ms`; the function it returns cancels it. */
   schedule?(ms: number, run: () => void): () => void;
@@ -239,19 +241,22 @@ export class ChiefRouter {
   resume(): void {
     for (const route of [...(this.#deps.file.inbox.routes ?? [])]) {
       if (this.#pending.has(route.id)) continue;
-      if (this.#deps.file.inbox.chief?.sessionId !== route.chief) continue;
-      if (!(this.#deps.metChief ?? this.#deps.isChief)(route.chief)) continue;
+      const chief = this.#deps.file.inbox.chief?.sessionId;
+      if (!chief || !(this.#deps.metChief ?? this.#deps.isChief)(chief)) continue;
       const readable = this.#deps.readable().items.find((item) => item.id === route.id);
       if (!readable) continue;
-      const routable = this.#routable(route.id);
-      if ("error" in routable) { this.#save(route.id, (item) => item); continue; }
       const to = this.#deps.sessions().find((row) => row.id === route.to) ?? { id: route.to, label: route.to };
       if (route.state === "sending") {
         this.#save(route.id, (item) => ({ ...item, held: { to: bare(route.to), why: "the daemon stopped while typing; it may have gone in", at: this.#now(), uncertain: true } }));
+        this.#deps.event?.({ id: route.id, kind: "route-gave-up", label: to.label });
         continue;
       }
+      if (route.chief !== chief) { this.#save(route.id, (item) => item); continue; }
+      const routable = this.#routable(route.id);
+      if ("error" in routable) { this.#save(route.id, (item) => item); continue; }
       if (route.state === "waiting" && route.waiting && this.#now() - route.waiting.since >= ROUTE_RETRY.forMs) {
         this.#save(route.id, (item) => ({ ...item, held: { to: bare(route.to), why: `${route.waiting!.why}; conch tried for 10 minutes`.slice(0, INBOX_LIMITS.why), at: this.#now(), tries: route.waiting!.tries } }));
+        this.#deps.event?.({ id: route.id, kind: "route-gave-up", label: to.label });
         continue;
       }
       const ms = route.waiting ? Math.min(ROUTE_RETRY.everyMs, route.waiting.since + ROUTE_RETRY.forMs - this.#now()) : route.delay * 1_000;
@@ -341,6 +346,7 @@ export class ChiefRouter {
     if (!this.#deps.isChief(request.caller)) return refused("only conch's chief of staff routes an item");
     const waiting = this.#pending.get(request.id);
     if (waiting) return refused(`item ${request.id} is already going to "${waiting.to.label}": route ${request.id} --cancel first`);
+    if (this.#deps.file.inbox.routes?.some((route) => route.id === request.id)) return refused(`item ${request.id}'s earlier route is still being recovered`);
     const routable = this.#routable(request.id);
     if ("error" in routable) return refused(routable.error);
     const target = this.#target(request.to);
@@ -431,10 +437,12 @@ export class ChiefRouter {
     const why = (passing?.(pending.to.label) ?? outcome.why).slice(0, INBOX_LIMITS.why);
     if (passes && at - since < ROUTE_RETRY.forMs) {
       // Held for a reason that passes: tried again, and the item is routing, with its hold on the file in case the daemon stops.
+      const first = !pending.waiting;
       pending.waiting = { why, since, tries };
       pending.due = at + ROUTE_RETRY.everyMs;
       pending.cancel = this.#schedule(ROUTE_RETRY.everyMs, () => void this.#send(id));
       this.#save(id, (item) => ({ ...item, held: { to, why, at, tries } }));
+      if (first) this.#deps.event?.({ id, kind: "route-held" });
       return this.#deps.log(`inbox: ${id} wasn't typed into "${pending.to.label}" (${outcome.reason}); trying again in ${ROUTE_RETRY.everyMs / 1_000} s`);
     }
     this.#pending.delete(id);
@@ -443,6 +451,7 @@ export class ChiefRouter {
       const { owner: _owner, ...rest } = item;
       return { ...rest, ...(open(item) ? { status: "new" as const } : {}), held: { to, why: gaveUp.slice(0, INBOX_LIMITS.why), at, ...(tries > 1 ? { tries } : {}), ...(outcome.uncertain ? { uncertain: true as const } : {}) } };
     });
+    this.#deps.event?.({ id, kind: "route-gave-up", label: pending.to.label });
     this.#deps.log(`inbox: ${id} wasn't typed into "${pending.to.label}"${outcome.uncertain ? " (it may have gone in)" : ""}: ${gaveUp}`);
   }
 
@@ -593,11 +602,15 @@ export class ChiefRouter {
 
   /** The item says a take-back's note hasn't landed, while that take-back is still the item's latest. */
   #untold(telling: Telling, why: string): void {
+    const existing = this.#deps.file.inbox.items.find((item) => item.id === telling.id)?.notTold;
+    let added = false;
     this.#save(telling.id, (one) => {
       const latest = one.deliveries.at(-1);
       if (latest?.to !== telling.to || latest.takenBack !== telling.at) return one;
+      added = existing?.to !== telling.to || existing.at !== telling.at;
       return { ...one, notTold: { to: telling.to, why: why.slice(0, INBOX_LIMITS.why), at: telling.at } };
     });
+    if (added) this.#deps.event?.({ id: telling.id, kind: "not-told" });
   }
 
   /**
@@ -629,6 +642,9 @@ export class ChiefRouter {
       ...one, status: request.status, links,
       ...(request.note ? { notes: [...(one.notes ?? []), { at, by: caller, text: request.note }].slice(-INBOX_LIMITS.notes) } : {}),
     }));
+    if (item.status !== request.status && (request.status === "needs-you" || request.status === "done")) {
+      this.#deps.event?.({ id: request.id, kind: request.status, label: this.#label(caller), ...(chief ? { silent: true } : {}) });
+    }
     this.#deps.log(`inbox: ${request.id} is ${request.status} (${chief ? "the chief of staff" : `"${this.#label(caller)}"`})`);
     return { kind: "chief-inbox", done: `${request.id} is ${request.status}` };
   }

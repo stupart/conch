@@ -902,6 +902,7 @@ export function validateSocketTurnEvent(value: unknown): SocketTurnEventValidati
   }
   // Whose an inject's words are is the daemon's finding (`socketSendOrigin`), never a client's claim.
   if (value.sendOrigin !== undefined) return { ok: false, err: "sendOrigin is set by the daemon, never by a client" };
+  if (value.chiefNotice !== undefined) return { ok: false, err: "chiefNotice is set by the daemon, never by a client" };
   if (value.heardOverSound !== undefined) return { ok: false, err: "heardOverSound is set by the daemon, never by a client" };
   if (value.composer !== undefined && (type !== "inject" || value.composer !== true)) return { ok: false, err: "composer is true when present, on inject" };
   if (value.phoneProof !== undefined && (type !== "inject" || typeof value.phoneProof !== "string")) {

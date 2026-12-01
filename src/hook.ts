@@ -81,6 +81,8 @@ export interface TurnEvent {
    * client: the socket refuses it. One without it is typed as nobody's (`unknown`).
    */
   sendOrigin?: SendOrigin;
+  /** A daemon-worded chief notification, delivered on the same quiet path as a route. Never accepted from a client. */
+  chiefNotice?: true;
   /**
    * On an inject from the Mac app: these are words the person typed or dictated in a session's composer, and nothing
    * the app worded itself (control-server.ts `socketSendOrigin`).

@@ -513,6 +513,8 @@ For each new item (\`conch agent inbox\`):
 
 On "no" or a correction: \`conch agent route <item> --cancel\` while it waits, or \`--take-back\` once sent, then route it again.
 
+Lines beginning "conch inbox:" are conch's batched notices about items, not the user's words. Read each with \`conch agent inbox show <id>\` and act on what changed.
+
 - Never retype or paraphrase the user's words into another session: no \`conch message\` carrying their request. Only a route passes them on, exactly.
 - Never say an item is done unless it has a link (\`conch agent inbox show <id>\`).
 - An unconfirmed item, or a prompt conch didn't file: tell the user in one line, and ask them to say or type it again.

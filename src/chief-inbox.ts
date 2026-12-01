@@ -522,6 +522,8 @@ export interface ChiefCaptureDeps {
   /** Tells the chief's hook which session it is (chief-session.ts `writeChiefHint`), or that there is none. */
   hint(sessionId: string | null): void;
   log(line: string): void;
+  /** A verified prompt became a new item; the callback receives no words. */
+  filed?(id: string): void;
   now?(): number;
   sleep?(ms: number): Promise<void>;
   newId?(): string;
@@ -840,6 +842,7 @@ export class ChiefCapture {
     this.#verified.add(id);
     this.#save(fileItem(used, { id, text, at, source: verdict.source, ...(verdict.unconfirmed ? { unconfirmed: true as const } : {}), evidence: { session, record: written.id } }));
     this.#deps.log(`inbox: filed ${id} (${verdict.source}${verdict.unconfirmed ? ", unconfirmed" : ""}, ${text.length} chars)`);
+    this.#deps.filed?.(id);
   }
 }
 

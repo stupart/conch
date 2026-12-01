@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { renderAgentAnswer } from "../src/agent-commands.ts";
 import { AGENT_COMMANDS } from "../src/agent-instructions.ts";
+import type { ChiefEvent } from "../src/chief-notify.ts";
 import { answerChiefInbox, decodeChiefInboxRequest, InboxFile, itemFor, type ChiefInbox, type InboxItem } from "../src/chief-inbox.ts";
 import { sessionForCallerPid } from "../src/caller-session.ts";
 import { buildRoster, ChiefRouter, provenCaller, routedFrame, routeJournal, type RouteDelivery, type RouteSession } from "../src/chief-route.ts";
@@ -34,6 +35,7 @@ function desk(items: InboxItem[], options: { stored?: ChiefInbox; unverified?: s
   const state = { file: JSON.stringify(options.stored ?? { v: 1, chief: { sessionId: "chief", since: 1 }, items } satisfies ChiefInbox) };
   const file = new InboxFile("/virtual/chief-inbox.json", { read: () => state.file, write: (_path, text) => { state.file = text; }, log: () => {} });
   const typed: Array<[string, string]> = [];
+  const events: ChiefEvent[] = [];
   const timers: Array<{ ms: number; run(): void; cancelled: boolean }> = [];
   const world = { now: 10_000, chief: "chief", met: true, sessions: [...SESSIONS] };
   const suffixes = [...(options.suffixes ?? [])];
@@ -50,13 +52,14 @@ function desk(items: InboxItem[], options: { stored?: ChiefInbox; unverified?: s
     delaySeconds: () => options.delay ?? 8,
     deliver: async (session, text) => { typed.push([session.id, text]); return outcomes.shift() ?? { delivered: true }; },
     log: () => {},
+    event: (event) => void events.push(event),
     now: () => world.now,
     schedule: (ms, run) => { const timer = { ms, run, cancelled: false }; timers.push(timer); return () => { timer.cancelled = true; }; },
     suffix: () => suffixes.shift() ?? "1a2b3c4d",
   });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   return {
-    router, file, state, typed, timers, world, unverified, settle,
+    router, file, state, typed, events, timers, world, unverified, settle,
     held: (id: string) => file.inbox.items.find((one) => one.id === id)!,
     live: () => timers.filter((timer) => !timer.cancelled),
     /** The next timer is due: the clock moves on to it, every timer set runs, and what it typed has landed. */
@@ -68,7 +71,7 @@ function desk(items: InboxItem[], options: { stored?: ChiefInbox; unverified?: s
       await settle();
     },
     route: (id: string, to: string, why = "it is the Harbor work", caller = "chief") => router.route({ kind: "chief-inbox", action: "route", caller, id, to, why }),
-    update: (caller: string, id: string, status: "working" | "done" | "dropped", links?: InboxItem["links"]) =>
+    update: (caller: string, id: string, status: "working" | "needs-you" | "done" | "dropped", links?: InboxItem["links"]) =>
       router.update({ kind: "chief-inbox", action: "update", caller, id, status, ...(links ? { links } : {}) }).kind,
     takeBack: (id: string, why?: string, caller = "chief") => router.takeBack({ kind: "chief-inbox", action: "take-back", caller, id, ...(why ? { why } : {}) }),
     list: () => answerChiefInbox(file.inbox, { kind: "chief-inbox", action: "list", caller: "chief" }, (id) => world.sessions.find((one) => one.id === id)?.label, (id) => router.pendingFor(id), (id) => router.tellingFor(id)),
@@ -405,6 +408,15 @@ describe("a route held for a while is tried again", () => {
 });
 
 describe("taking an item back, and saying how it is going", () => {
+  test("owner status changes and a failed take-back emit ids without notes, once per state", async () => {
+    const d = desk([item("i-1", "private request")], { outcomes: [{ delivered: true }, heldFor("session-not-routable")] });
+    d.route("i-1", "lead-a");
+    await d.elapse();
+    d.router.update({ kind: "chief-inbox", action: "update", caller: "lead-a", id: "i-1", status: "needs-you", note: "private note" });
+    d.update("lead-a", "i-1", "needs-you");
+    await d.takeBack("i-1");
+    expect(d.events).toEqual([{ id: "i-1", kind: "needs-you", label: "Harbor lead" }, { id: "i-1", kind: "not-told" }]);
+  });
   test("taken back, it is no one's, the session that had it is told in conch's words, and routed again it says from whom", async () => {
     const d = desk([item("i-1", "make the hero bigger")]);
     d.route("i-1", "lead-a");
