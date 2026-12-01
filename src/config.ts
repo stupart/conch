@@ -154,6 +154,8 @@ export interface Config {
   chiefModel: string;
   /** How long the chief's route waits before it is sent (settings `chief-route-delay`, chief-route.ts). Read live. */
   chiefRouteDelaySecs: number;
+  /** Wake the chief about inbox changes (settings `chief-notify`). */
+  chiefNotify: boolean;
   socketPath: string;
   /** Override the Stop hook's trace when this conch runs separately from the user's. */
   hookTracePath?: string;
@@ -269,6 +271,7 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     limitAutoResume: settings["limit-auto-resume"].value as boolean,
     chiefModel: settings["chief-model"].value as string,
     chiefRouteDelaySecs: settings["chief-route-delay"].value as number,
+    chiefNotify: settings["chief-notify"].value as boolean,
     socketPath: env.CONCH_SOCKET ?? DEFAULT_SOCKET_PATH,
     ...(env.CONCH_HOOK_TRACE_PATH ? { hookTracePath: env.CONCH_HOOK_TRACE_PATH } : {}),
     claudeDir: env.CLAUDE_CONFIG_DIR ?? join(HOME, ".claude"),

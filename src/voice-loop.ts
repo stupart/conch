@@ -477,6 +477,12 @@ export interface VoiceLoopDeps {
    */
   typed?(sessionId: string, words: string, origin: SendOrigin, unconfirmed?: boolean): void;
   /**
+   * Whether a chief notice (chief-notify.ts) may be typed now: right before its first key (`box`: its input box is read
+   * again, and must be empty, so the notice never joins a message the user has started), and between keys, where the
+   * box holds the notice itself and only the session's state is asked.
+   */
+  chiefNoticeReady?(sessionId: string, box: boolean): boolean | Promise<boolean>;
+  /**
    * A session whose prompts are kept as the user's exact words (the chief of staff's, chief-inbox.ts): what he said is
    * typed as he said it, and "the first one" is not swapped for the label of an option an agent wrote.
    */
@@ -1674,7 +1680,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       }
       // Another session's message, or a route of the chief's (`deliverPeerMessage`), is neither his draft nor a send
       // of his to file: the one waiting on it is told, as it is of any other refusal.
-      if (event.peer || event.sendOrigin === "route") return { delivered: false, reason: "delivery-threw", uncertain: true };
+      if (event.peer || event.sendOrigin === "route" || event.chiefNotice) return { delivered: false, reason: "delivery-threw", uncertain: true };
       // It may have gone in before the throw: the words are kept, and the sentence claims no more than that.
       publishDictation(event.announce, event.sessionId);
       recordDaemonError("inject", "Could not deliver the prompt. Review the recovered draft before retrying.", event.sessionId, {
@@ -1695,7 +1701,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       // Another session's message is not Tyler answering: none of what follows is his (`deliverPeerMessage`). Nor is
       // the chief of staff's route of an item (chief-route.ts): his words, framed by the daemon, typed exactly as they
       // are, never matched to a choice on screen or answered for him, and never raising a window while he is at the Mac.
-      if (event.peer || event.sendOrigin === "route") return deliverPeerMessage(event);
+      if (event.peer || event.sendOrigin === "route" || event.chiefNotice) return deliverPeerMessage(event);
       // Answering STOPS the reading.
       //
       // Typing into Claude Code directly interrupts a read, because conch
@@ -2297,7 +2303,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
   async function deliverPeerMessage(event: TurnEvent): Promise<boolean | "staged" | inject.SendFailure> {
     const failure: inject.SendFailure = { delivered: false };
     const delivered = await deliverToSession({ ...event, type: "turn-end" }, event.announce, undefined, undefined, failure);
-    log(`${event.peer ? "message from another session" : "routed item"} into "${event.label}" ${delivered === "staged" ? "staged" : delivered ? "delivered" : "not delivered"}${delivered === false && failure.reason ? ` (${failure.reason})` : ""}`);
+    log(`${event.peer ? "message from another session" : event.chiefNotice ? "chief notification" : "routed item"} into "${event.label}" ${delivered === "staged" ? "staged" : delivered ? "delivered" : "not delivered"}${delivered === false && failure.reason ? ` (${failure.reason})` : ""}`);
     return delivered === false ? failure : delivered;
   }
 
@@ -2489,7 +2495,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     // Another session's message (`deliverPeerMessage`): what it would have done with Tyler's words when they don't
     // land (his draft, a spoken line, his clipboard, a failure filed as his send's) is not done.
     // A route (`sendOrigin: route`) is delivered the same quiet way.
-    const quiet = event.peer === true || event.sendOrigin === "route";
+    const quiet = event.peer === true || event.sendOrigin === "route" || event.chiefNotice === true;
     // Whose the words are, said as they are typed (`deps.typed`). One nobody named is nobody's.
     const typing = (): void => deps.typed?.(event.sessionId, text, event.peer ? "peer" : event.sendOrigin ?? "unknown", event.heardOverSound === true);
     const draft = (words: string, sessionId: string): void => {
@@ -2497,6 +2503,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     };
     const say: typeof speak = quiet ? async () => {} : speak;
     const clip = (words: string): Promise<void> => (quiet ? Promise.resolve() : toClipboard(words));
+    const noticeReady = event.chiefNotice && deps.chiefNoticeReady ? (box: boolean) => deps.chiefNoticeReady!(event.sessionId, box) : undefined;
+    const noticeKeys = noticeReady ? () => noticeReady(false) : undefined;
     let receiptCode = "delivery-unconfirmed";
     let uncertain = false;
     // Whether the words survived on the Mac's clipboard. Worth saying: it is the
@@ -2738,10 +2746,11 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
         // Tests supplying a fake terminal must never reach the real desktop.
         const send = deps.hostedSend ?? (deps.terminal ? undefined : sendCodexAppMessage);
         if (!send) return failedDelivery("hosted-app-unavailable");
+        if (noticeReady && !(await noticeReady(true))) return failedDelivery("session-awaiting-answer");
         typing();
         const delivered = await send({
           codexHome: target.codexHome, threadId: target.agentSessionId ?? target.sessionId,
-          text, cwd: target.cwd, messageId: event.opId, beforeSend: beforeInject,
+          text, cwd: target.cwd, messageId: event.opId, beforeSend: noticeKeys ?? beforeInject,
         });
         if (!delivered.delivered) {
           uncertain = delivered.uncertain === true;
@@ -2766,11 +2775,12 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       }
       const injectStartedAt = Date.now();
       let result: inject.InjectTextResult;
+      if (noticeReady && !(await noticeReady(true))) return failedDelivery("session-awaiting-answer");
       typing();
       try {
         // Another session's message never falls back to Tyler's clipboard, and raises a window only when he isn't using the Mac.
         result = quiet
-          ? await injectText(cfg, event.pid, text, beforeInject, {
+          ? await injectText(cfg, event.pid, text, noticeKeys ?? beforeInject, {
             steps, clipboardFallback: false, raiseWindow: ((await idleSeconds()) ?? 0) >= PEER_RAISE_IDLE_SECS,
           })
           : await injectText(cfg, event.pid, text, beforeInject, { steps });
@@ -3060,7 +3070,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
         failure.reason = receiptCode;
         if (onClipboard) failure.onClipboard = true;
         // Said only to a route's sender (chief-route.ts), which never tries again what may have gone in.
-        if (uncertain && event.sendOrigin === "route") failure.uncertain = true;
+        if (uncertain && (event.sendOrigin === "route" || event.chiefNotice)) failure.uncertain = true;
       }
       return outcome;
     } catch (error) {

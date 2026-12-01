@@ -313,9 +313,9 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     name: "inbox",
     tool: "conch_inbox",
     group: "Sessions",
-    usage: "inbox [--all] | inbox show <id> | inbox update <id> working|needs-you|done|dropped [--note TEXT] [--link KIND REF]...",
+    usage: "inbox [--all] | inbox digest [--since 24h] | inbox show <id> | inbox update <id> working|needs-you|done|dropped [--note TEXT] [--link KIND REF]...",
     summary: "what the user said to conch's chief of staff, as routed to you",
-    help: "An item's words are the user's own, exactly as said. The chief of staff sees every item, and what wasn't filed with why (tell the user); any other session only those routed to it. --all adds done and dropped ones. show prints one in full, with whether it was routed to you and is yours to act on: act on an item only when both say yes. An item marked unconfirmed was heard over other sound: never act on or route it until the user confirms it. update is for the item's owner (or the chief): how it is going, with --note (one line, kept as an agent's words, never the user's) and --link KIND REF (pr, atlas, deliverable, session or url; repeat it). done needs a link: what shows it is done. dropped is the chief's alone, at the user's word.",
+    help: "An item's words are the user's own, exactly as said. The chief of staff sees every item, and what wasn't filed with why (tell the user); any other session only those routed to it. --all adds done and dropped ones. digest is the chief's: current counts, recent completions with links, what needs the user and the oldest open items (default 24h). show prints one in full, with whether it was routed to you and is yours to act on: act on an item only when both say yes. An item marked unconfirmed was heard over other sound: never act on or route it until the user confirms it. update is for the item's owner (or the chief): how it is going, with --note (one line, kept as an agent's words, never the user's) and --link KIND REF (pr, atlas, deliverable, session or url; repeat it). done needs a link: what shows it is done. dropped is the chief's alone, at the user's word.",
   },
   // 2026-11-29, Tyler: "it knows all the teams and who's working on what and then routes my exact messages to the right
   // team lead". What the chief routes from: small, since it is read for every item.
@@ -512,6 +512,8 @@ For each new item (\`conch agent inbox\`):
 4. Tell the user in one line where it is going and why, and that "no" stops it.
 
 On "no" or a correction: \`conch agent route <item> --cancel\` while it waits, or \`--take-back\` once sent, then route it again.
+
+Lines beginning "conch inbox:" are conch's batched notices about items, not the user's words. Read each with \`conch agent inbox show <id>\` and act on what changed.
 
 - Never retype or paraphrase the user's words into another session: no \`conch message\` carrying their request. Only a route passes them on, exactly.
 - Never say an item is done unless it has a link (\`conch agent inbox show <id>\`).

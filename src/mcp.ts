@@ -2047,14 +2047,15 @@ export function createMcpToolHandlers(
     // the daemon from the user's own input, never from here.
     async conch_inbox(argumentsValue, meta) {
       const args = toolArguments(argumentsValue);
-      allowOnly(args, ["id", "all", "action", "status", "note", "links"]);
+      allowOnly(args, ["id", "all", "action", "status", "note", "links", "since"]);
       if (args.all !== undefined && typeof args.all !== "boolean") throw new ToolInputError("all must be true or false");
-      if (args.action !== undefined && args.action !== "update") throw new ToolInputError("action is update, or omitted to list or show");
+      if (args.action !== undefined && args.action !== "update" && args.action !== "digest") throw new ToolInputError("action is update or digest, or omitted to list or show");
       const id = optionalString(args, "id")?.trim();
       const caller = await verifiedCaller("show you what the user said to the chief of staff", config, dependencies, meta);
       const checked = decodeChiefInboxRequest({
         kind: "chief-inbox", caller: caller.sessionId,
-        ...(args.action === "update" ? { action: "update", id, status: args.status, note: args.note, links: args.links }
+        ...(args.action === "digest" ? { action: "digest", since: args.since }
+          : args.action === "update" ? { action: "update", id, status: args.status, note: args.note, links: args.links }
           : id !== undefined ? { action: "show", id } : { action: "list", ...(args.all === true ? { all: true } : {}) }),
       });
       if (!checked || "error" in checked) throw new ToolInputError(checked?.error ?? "not an inbox request");

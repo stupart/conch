@@ -96,6 +96,7 @@ export const SETTING_KEYS = [
   "limit-auto-resume",
   "chief-model",
   "chief-route-delay",
+  "chief-notify",
 ] as const;
 
 export type SettingKey = typeof SETTING_KEYS[number];
@@ -144,7 +145,8 @@ export type SettingField =
   | "agentAutoBackground"
   | "limitAutoResume"
   | "chiefModel"
-  | "chiefRouteDelaySecs";
+  | "chiefRouteDelaySecs"
+  | "chiefNotify";
 export type HandoffOrder = "newest" | "oldest" | "urgency";
 export type PhoneLanMode = "auto" | "on" | "off";
 export type SettingValue = number | boolean | string;
@@ -869,6 +871,17 @@ export const SETTING_DESCRIPTORS = [
     bounds: { min: CHIEF_ROUTE_DELAY.min, max: CHIEF_ROUTE_DELAY.max, integer: true },
     apply: "live",
     help: "seconds the chief of staff's route waits before conch sends it, so you can say no (3 to 120)",
+  },
+  {
+    key: "chief-notify",
+    field: "chiefNotify",
+    env: "CONCH_CHIEF_NOTIFY",
+    kind: "boolean",
+    default: true,
+    parse: parseBoolean,
+    bounds: null,
+    apply: "live",
+    help: "tell the chief of staff when inbox work needs its attention",
   },
 ] as const satisfies readonly SettingDescriptor[];
 

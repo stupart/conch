@@ -5,6 +5,7 @@ import { requestOfDaemon } from "./agent-close.ts";
 import { unwrapPastedContent } from "./conversation.ts";
 import { claudeTypedPrompts, claudeTypedPromptsSince, promptDigest, sentWords } from "./delivery-evidence.ts";
 import { conchHome } from "./home.ts";
+import { parseSince } from "./mcp-usage.ts";
 import { parseWindowKey } from "./window-key.ts";
 
 /**
@@ -29,10 +30,10 @@ import { parseWindowKey } from "./window-key.ts";
  * read as unconfirmed, and the chief it names is the chief only once met (`tend`). The accepted residue: an item's
  * deliveries, owner and status are taken as read (they only ever attach to an item whose words verified as his), and
  * so is the ledger of what conch typed. So a process that edits the file and restarts the daemon can change a verified
- * item's owner, status or deliveries and delete ledger entries; it cannot add words, clear "unconfirmed", or name a
- * chief. Until the file is signed with a key the Mac app holds, the inbox is only as safe as the files of the user it
- * runs as, and a route is always shown to Tyler before it is sent: an instant route would act on an owner or status
- * nobody checked.
+ * item's owner, status, deliveries or stored route (including its destination), and delete ledger entries; it cannot
+ * add words, clear "unconfirmed", or name a chief. A stored route is never resumed until the item verifies and the
+ * recorded chief is met, but its destination is part of that residue. Until the file is signed with a key the Mac app
+ * holds, the inbox is only as safe as the files of the user it runs as, and a new route always has a visible delay.
  */
 
 /** Where Tyler's words came in. */
@@ -52,6 +53,8 @@ export interface InboxItem {
   at: number;
   source: ItemSource;
   status: ItemStatus;
+  /** When the current status was set; older items may predate this field. */
+  statusAt?: number;
   /** The session that has it now, and the focus group it was routed through. */
   owner?: { sessionId: string; group?: string };
   /** The chief's reason, how sure it was, whom it was taken back from, and how many tries it took to type. */
@@ -97,6 +100,27 @@ export interface ChiefInbox {
   evidence?: string[];
   /** The transcript records of prompts that were conch's, not his: none of them is ever an item's evidence. */
   conchs?: string[];
+  /** Routes on their way; never authority for an item or for who the chief is. */
+  routes?: StoredRoute[];
+  /** Latest chief notice that landed, or may have landed, for the one-minute limit across restarts. */
+  chiefNoticeAt?: number;
+}
+
+/**
+ * A route on its way, as the file keeps it (chief-route.ts): to whom, for which chief, the delay it was made with, when
+ * it was made (`at`: one too old when conch is back is held, not sent), and its state. `sending`: the daemon stopped
+ * while typing it, so it may have gone in and is never typed again.
+ */
+export interface StoredRoute {
+  id: string;
+  to: string;
+  chief: string;
+  why: string;
+  confidence?: number;
+  delay: number;
+  at: number;
+  state: "pending" | "waiting" | "sending";
+  waiting?: { why: string; since: number; tries: number };
 }
 
 export const EMPTY_INBOX: ChiefInbox = { v: 1, items: [] };
@@ -118,9 +142,10 @@ export function chiefInboxPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.CONCH_CONFIG_DIR ?? join(conchHome(), ".config", "conch"), "chief-inbox.json");
 }
 
-function checkItem(raw: unknown): InboxItem | null {
+function checkItem(raw: unknown, now: number): InboxItem | null {
   if (!object(raw) || !key(raw.id) || typeof raw.text !== "string" || !raw.text || raw.text.length > INBOX_LIMITS.text) return null;
   if (!time(raw.at) || !SOURCES.has(raw.source as string) || !STATUSES.has(raw.status as string)) return null;
+  const stamp = (value: number) => Math.min(value, now);
   const owner = object(raw.owner) && key(raw.owner.sessionId)
     ? { sessionId: raw.owner.sessionId, ...(key(raw.owner.group) ? { group: raw.owner.group } : {}) } : undefined;
   const route = object(raw.route) && typeof raw.route.why === "string" ? {
@@ -133,18 +158,20 @@ function checkItem(raw: unknown): InboxItem | null {
     object(one) && KINDS.has(one.kind as string) && typeof one.ref === "string" && one.ref.length > 0 && one.ref.length <= INBOX_LIMITS.link).slice(0, INBOX_LIMITS.links);
   const notes = (Array.isArray(raw.notes) ? raw.notes : []).filter((one): one is ItemNote =>
     object(one) && time(one.at) && key(one.by) && typeof one.text === "string" && one.text.length > 0 && one.text.length <= INBOX_LIMITS.note)
-    .map((one) => ({ at: one.at, by: one.by, text: one.text })).slice(-INBOX_LIMITS.notes);
+    .map((one) => ({ at: stamp(one.at), by: one.by, text: one.text })).slice(-INBOX_LIMITS.notes);
   const held = object(raw.held) && key(raw.held.to) && typeof raw.held.why === "string" && raw.held.why.length <= INBOX_LIMITS.why && time(raw.held.at)
-    ? { to: raw.held.to, why: raw.held.why, at: raw.held.at, ...(count(raw.held.tries) ? { tries: raw.held.tries } : {}), ...(raw.held.uncertain === true ? { uncertain: true as const } : {}) } : undefined;
+    ? { to: raw.held.to, why: raw.held.why, at: stamp(raw.held.at), ...(count(raw.held.tries) ? { tries: raw.held.tries } : {}), ...(raw.held.uncertain === true ? { uncertain: true as const } : {}) } : undefined;
   const notTold = object(raw.notTold) && key(raw.notTold.to) && typeof raw.notTold.why === "string" && raw.notTold.why.length <= INBOX_LIMITS.why && time(raw.notTold.at)
-    ? { to: raw.notTold.to, why: raw.notTold.why, at: raw.notTold.at } : undefined;
+    ? { to: raw.notTold.to, why: raw.notTold.why, at: stamp(raw.notTold.at) } : undefined;
   const deliveries = (Array.isArray(raw.deliveries) ? raw.deliveries : []).filter((one): one is ItemDelivery =>
-    object(one) && key(one.to) && time(one.at) && typeof one.digest === "string" && (one.takenBack === undefined || time(one.takenBack))).slice(-INBOX_LIMITS.deliveries);
+    object(one) && key(one.to) && time(one.at) && typeof one.digest === "string" && (one.takenBack === undefined || time(one.takenBack))).slice(-INBOX_LIMITS.deliveries)
+    .map((one) => ({ to: one.to, at: stamp(one.at), digest: one.digest, ...(one.takenBack !== undefined ? { takenBack: stamp(one.takenBack) } : {}) }));
   // What the mic heard and nobody has been given yet is read as unconfirmed, whatever the file says: the flag is one
   // deleted line away from gone, and nothing has acted on the item that would be undone.
   const unconfirmed = raw.unconfirmed === true || (raw.source === "voice" && deliveries.length === 0);
   return {
-    id: raw.id, text: raw.text, at: raw.at, source: raw.source as ItemSource, status: raw.status as ItemStatus,
+    id: raw.id, text: raw.text, at: stamp(raw.at), source: raw.source as ItemSource, status: raw.status as ItemStatus,
+    ...(time(raw.statusAt) ? { statusAt: stamp(raw.statusAt) } : {}),
     ...(owner ? { owner } : {}), ...(route ? { route } : {}), links, deliveries,
     ...(notes.length ? { notes } : {}), ...(held ? { held } : {}), ...(notTold ? { notTold } : {}),
     ...(unconfirmed ? { unconfirmed: true as const } : {}),
@@ -152,36 +179,56 @@ function checkItem(raw: unknown): InboxItem | null {
   };
 }
 
-function checkSend(raw: unknown): DaemonSend | null {
+function checkSend(raw: unknown, now: number): DaemonSend | null {
   if (!object(raw) || !ORIGINS.has(raw.origin as string) || !time(raw.at) || typeof raw.sha !== "string" || !/^[0-9a-f]{64}$/.test(raw.sha)) return null;
   const origin = raw.origin as SendOrigin;
   // A send that wasn't his is held with its words, to be found inside a prompt; one read without them is nobody's.
   const text = typeof raw.text === "string" && raw.text && raw.text.length <= INBOX_LIMITS.text ? raw.text : undefined;
   const unconfirmed = raw.unconfirmed === true && TYLERS[origin] !== undefined;
   if ((!TYLERS[origin] || unconfirmed) && !text) return null;
-  return { origin, at: raw.at, sha: raw.sha, ...(!TYLERS[origin] || unconfirmed ? { text } : {}), ...(unconfirmed ? { unconfirmed: true as const } : {}) };
+  return { origin, at: Math.min(raw.at, now), sha: raw.sha, ...(!TYLERS[origin] || unconfirmed ? { text } : {}), ...(unconfirmed ? { unconfirmed: true as const } : {}) };
 }
 
-/** A file's contents as an inbox: every item checked, one that isn't an item left out; not this shape at all is null. */
-export function decodeInbox(raw: unknown): ChiefInbox | null {
+/**
+ * A file's contents as an inbox: every item checked, one that isn't an item left out; not this shape at all is null.
+ * No time read back is later than `now`, the time it is read: a stamp from the future would hold a notice back for ever,
+ * or make an old route look new.
+ */
+export function decodeInbox(raw: unknown, now = Date.now()): ChiefInbox | null {
   if (!object(raw) || raw.v !== 1 || !Array.isArray(raw.items)) return null;
+  const stamp = (value: number) => Math.min(value, now);
   const chief = object(raw.chief) && key(raw.chief.sessionId) && time(raw.chief.since)
-    ? { sessionId: raw.chief.sessionId, since: raw.chief.since } : undefined;
+    ? { sessionId: raw.chief.sessionId, since: stamp(raw.chief.since) } : undefined;
   const pid = chief && Number.isSafeInteger((raw.chief as Record<string, unknown>).pid) && ((raw.chief as Record<string, unknown>).pid as number) > 0
     ? { pid: (raw.chief as Record<string, unknown>).pid as number } : {};
-  const items = raw.items.map(checkItem).filter((one): one is InboxItem => one !== null);
-  const sends = (Array.isArray(raw.sends) ? raw.sends : []).map(checkSend).filter((one): one is DaemonSend => one !== null).slice(-INBOX_LIMITS.sends);
+  const items = raw.items.map((one) => checkItem(one, now)).filter((one): one is InboxItem => one !== null);
+  const sends = (Array.isArray(raw.sends) ? raw.sends : []).map((one) => checkSend(one, now)).filter((one): one is DaemonSend => one !== null).slice(-INBOX_LIMITS.sends);
   const unfiled = (Array.isArray(raw.unfiled) ? raw.unfiled : []).filter((one): one is Unfiled =>
     object(one) && time(one.at) && typeof one.chars === "number" && typeof one.why === "string" && one.why.length <= INBOX_LIMITS.why)
-    .map((one) => ({ at: one.at, chars: one.chars, why: one.why })).slice(-INBOX_LIMITS.unfiled);
+    .map((one) => ({ at: stamp(one.at), chars: one.chars, why: one.why })).slice(-INBOX_LIMITS.unfiled);
   const evidence = (Array.isArray(raw.evidence) ? raw.evidence : []).filter(key).slice(-INBOX_LIMITS.evidence);
   const conchs = (Array.isArray(raw.conchs) ? raw.conchs : []).filter(key).slice(-INBOX_LIMITS.evidence);
   const unproven = (Array.isArray(raw.unproven) ? raw.unproven : []).filter((one): one is Unproven =>
     object(one) && typeof one.why === "string" && one.why.length <= INBOX_LIMITS.why && typeof one.count === "number" && time(one.last))
-    .map((one) => ({ why: one.why, count: one.count, last: one.last })).slice(-INBOX_LIMITS.unproven);
+    .map((one) => ({ why: one.why, count: one.count, last: stamp(one.last) })).slice(-INBOX_LIMITS.unproven);
+  const routes: StoredRoute[] = [];
+  for (const one of Array.isArray(raw.routes) ? raw.routes : []) {
+    if (!object(one) || !key(one.id) || !key(one.to) || !key(one.chief) || typeof one.why !== "string"
+      || one.why.length > INBOX_LIMITS.why || !Number.isInteger(one.delay) || (one.delay as number) < 3 || (one.delay as number) > 120 || !time(one.at)
+      || !["pending", "waiting", "sending"].includes(one.state as string) || routes.some((route) => route.id === one.id)) continue;
+    const waiting = one.state !== "pending" && object(one.waiting) && typeof one.waiting.why === "string" && one.waiting.why.length <= INBOX_LIMITS.why
+      && time(one.waiting.since) && count(one.waiting.tries)
+      ? { why: one.waiting.why, since: stamp(one.waiting.since), tries: one.waiting.tries as number } : undefined;
+    if (one.state === "waiting" && !waiting) continue;
+    routes.push({ id: one.id, to: one.to, chief: one.chief, why: one.why, delay: one.delay as number, at: stamp(one.at as number),
+      state: one.state as StoredRoute["state"], ...(waiting ? { waiting } : {}),
+      ...(typeof one.confidence === "number" && one.confidence >= 0 && one.confidence <= 1 ? { confidence: one.confidence } : {}) });
+    if (routes.length >= INBOX_LIMITS.items) break;
+  }
   return {
     v: 1, ...(chief ? { chief: { ...chief, ...pid } } : {}), items: items.slice(-INBOX_LIMITS.items),
-    ...(sends.length ? { sends } : {}), ...(unfiled.length ? { unfiled } : {}), ...(unproven.length ? { unproven } : {}), ...(evidence.length ? { evidence } : {}), ...(conchs.length ? { conchs } : {}),
+    ...(sends.length ? { sends } : {}), ...(unfiled.length ? { unfiled } : {}), ...(unproven.length ? { unproven } : {}), ...(evidence.length ? { evidence } : {}), ...(conchs.length ? { conchs } : {}), ...(routes.length ? { routes } : {}),
+    ...(time(raw.chiefNoticeAt) ? { chiefNoticeAt: stamp(raw.chiefNoticeAt) } : {}),
   };
 }
 
@@ -192,6 +239,8 @@ export interface InboxFileIo {
   /** Move a file that isn't an inbox out of the way, kept for a person to look at; where it went. */
   setAside?(path: string): string;
   log(line: string): void;
+  /** The clock no stamp read back may be later than. */
+  now?(): number;
 }
 
 const diskIo = (log: (line: string) => void): InboxFileIo => ({
@@ -234,7 +283,7 @@ export class InboxFile {
     let decoded: ChiefInbox | null = null;
     let aside: string | undefined;
     if (text !== null) {
-      try { decoded = decodeInbox(JSON.parse(text)); } catch { decoded = null; }
+      try { decoded = decodeInbox(JSON.parse(text), this.#io.now?.() ?? Date.now()); } catch { decoded = null; }
       if (!decoded) {
         // Set aside, as a team's file is (team-desk.ts): what it held is kept for a person, and never written over.
         try { aside = this.#io.setAside?.(path); } catch { /* left where it is; the next save says it changed */ }
@@ -257,15 +306,17 @@ export class InboxFile {
   }
 
   /** The inbox is now this, and the file is its copy. */
-  save(next: ChiefInbox): void {
+  save(next: ChiefInbox): boolean {
     this.changedByAnother();
     this.#inbox = next;
     const text = JSON.stringify(next, null, 2) + "\n";
     try {
       this.#io.write(this.#path, text);
       this.#written = sha(text);
+      return true;
     } catch (error) {
       this.#io.log(`couldn't save the chief's inbox: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
     }
   }
 }
@@ -568,6 +619,18 @@ export class ChiefCapture {
     return chief !== undefined && parseWindowKey(sessionId).sessionId === chief;
   }
 
+  /**
+   * Whether this is the chief this daemon has met (`tend`), running now as the one window on its conversation, in the
+   * process it was met in. A recorded chief has no restart authority until then. Only reads: `tend` is what changes it.
+   */
+  met(sessionId: string): boolean {
+    const chief = this.inbox.chief;
+    const id = parseWindowKey(sessionId).sessionId;
+    if (!chief || chief.sessionId !== id || this.#met?.sessionId !== id) return false;
+    const held = chiefHolder(chief, this.#deps.live());
+    return "row" in held && (this.#met.pid === undefined || held.row.pid === undefined || this.#met.pid === held.row.pid);
+  }
+
   /** The session conch just saw start as the chief (daemon.ts `startChief`). */
   record(sessionId: string, pid?: number): void {
     const id = parseWindowKey(sessionId).sessionId;
@@ -828,6 +891,7 @@ export type UpdateStatus = (typeof UPDATE_STATUSES)[number];
  */
 export type ChiefInboxRequest =
   | { kind: "chief-inbox"; action: "list"; caller: string; all?: true }
+  | { kind: "chief-inbox"; action: "digest"; caller: string; since?: string }
   | { kind: "chief-inbox"; action: "show"; caller: string; id: string }
   | { kind: "chief-inbox"; action: "update"; caller: string; id: string; status: UpdateStatus; note?: string; links?: InboxItem["links"] }
   | { kind: "chief-inbox"; action: "route"; caller: string; id: string; to: string; why: string; confidence?: number }
@@ -835,7 +899,7 @@ export type ChiefInboxRequest =
   | { kind: "chief-inbox"; action: "take-back"; caller: string; id: string; why?: string }
   | { kind: "chief-inbox"; action: "roster" };
 
-const ACTIONS = "list, show, update, route, cancel, take-back or roster";
+const ACTIONS = "list, digest, show, update, route, cancel, take-back or roster";
 // U+2028 and U+2029 end a line wherever the text is drawn, as a newline does; the bidi controls (U+202A–202E,
 // U+2066–2069) reorder what is drawn after them, so a note could show as other words than it holds.
 const oneLine = (value: unknown, max: number): value is string =>
@@ -851,6 +915,12 @@ export function decodeChiefInboxRequest(body: unknown): ChiefInboxRequest | { er
   if (body.action === "list") {
     if (body.all !== undefined && body.all !== true) return { error: "all is true when present" };
     return { kind: "chief-inbox", action: "list", caller, ...(body.all ? { all: true as const } : {}) };
+  }
+  if (body.action === "digest") {
+    if (body.since !== undefined && (typeof body.since !== "string" || body.since.length > 64 || !Number.isFinite(parseSince(body.since, 0)))) {
+      return { error: "since is a span like 24h or 7d, or a date" };
+    }
+    return { kind: "chief-inbox", action: "digest", caller, ...(body.since !== undefined ? { since: body.since as string } : {}) };
   }
   if (typeof body.action !== "string" || !["show", "update", "route", "cancel", "take-back"].includes(body.action)) return { error: `action is ${ACTIONS}` };
   if (!key(body.id)) return { error: "id is the item's id" };
@@ -890,6 +960,47 @@ export interface PendingShown { to: string; toLabel?: string; inSeconds: number;
 
 /** A take-back's note conch is still trying to type (chief-route.ts `tellingFor`): its tries, when the next is, until when. */
 export interface TellingShown { tries: number; inSeconds: number; untilSeconds: number }
+
+/** Current status counts and the requested interval's completions; old completions have no known completion time. */
+export function answerChiefDigest(
+  inbox: ChiefInbox, request: Extract<ChiefInboxRequest, { action: "digest" }>, now = Date.now(),
+  labelOf: (sessionId: string) => string | undefined = () => undefined,
+  pendingOf: (id: string) => PendingShown | undefined = () => undefined,
+): Record<string, unknown> {
+  if (inbox.chief?.sessionId !== parseWindowKey(request.caller).sessionId) return { kind: "chief-inbox-error", error: "only the chief of staff reads the digest" };
+  const since = parseSince(request.since ?? "24h", now);
+  if (since === null || !Number.isFinite(since) || since > now) return { kind: "chief-inbox-error", error: "since must be a span or date in the past" };
+  const counts: Record<ItemStatus | "routing", number> = { new: 0, routing: 0, routed: 0, working: 0, "needs-you": 0, done: 0, dropped: 0 };
+  const status = (item: InboxItem) => pendingOf(item.id) ? "routing" as const : item.status;
+  for (const item of inbox.items) counts[status(item)] += 1;
+  const open = inbox.items.filter((item) => item.status !== "done" && item.status !== "dropped").sort((a, b) => a.at - b.at);
+  // His first 60 UTF-16 units on one line, never ending in half of a surrogate pair; an unconfirmed item says so.
+  const cut = (text: string) => text.slice(0, /[\uD800-\uDBFF]/.test(text[59] ?? "") ? 59 : 60);
+  const summary = (item: InboxItem) => ({ id: item.id, status: status(item), at: item.at,
+    excerpt: cut(item.text).replace(/\s+/g, " ").trim(), ...(item.unconfirmed ? { unconfirmed: true as const } : {}),
+    ...(item.owner ? { owner: item.owner.sessionId, ...(labelOf(item.owner.sessionId) ? { ownerLabel: labelOf(item.owner.sessionId) } : {}) } : {}) });
+  const finished = inbox.items.filter((item) => item.status === "done" && item.statusAt !== undefined && item.statusAt >= since && item.statusAt <= now)
+    .sort((a, b) => b.statusAt! - a.statusAt!).map((item) => ({ id: item.id, at: item.statusAt, links: item.links }));
+  const finishedUnknown = inbox.items.filter((item) => item.status === "done" && item.statusAt === undefined)
+    .map((item) => ({ id: item.id, links: item.links }));
+  // Socket replies have a 64 KiB ceiling. Keep complete entries and say how many did not fit; never silently cut a link.
+  const limit = <T>(items: T[], bytes: number) => {
+    const kept: T[] = [];
+    let used = 2;
+    for (const item of items) {
+      const size = Buffer.byteLength(JSON.stringify(item)) + 1;
+      if (used + size <= bytes) { kept.push(item); used += size; }
+    }
+    return { kept, omitted: items.length - kept.length };
+  };
+  const recent = limit(finished, 12_000);
+  const undated = limit(finishedUnknown, 12_000);
+  const waiting = limit(open.filter((item) => status(item) === "needs-you").map(summary), 12_000);
+  const longest = limit(open.slice(0, 10).map(summary), 8_000);
+  const omitted = { finished: recent.omitted, finishedUnknown: undated.omitted, waiting: waiting.omitted, longestOpen: longest.omitted };
+  return { kind: "chief-inbox", digest: { since, until: now, counts, finished: recent.kept, finishedUnknown: undated.kept,
+    waiting: waiting.kept, longestOpen: longest.kept, ...(Object.values(omitted).some(Boolean) ? { omitted } : {}) } };
+}
 
 /**
  * The daemon's answer to a list or a show, from its memory. An item the caller may not read is answered in the words an

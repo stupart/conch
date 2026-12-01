@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { renderAgentAnswer } from "../src/agent-commands.ts";
 import { AGENT_COMMANDS } from "../src/agent-instructions.ts";
+import type { ChiefEvent } from "../src/chief-notify.ts";
 import { answerChiefInbox, decodeChiefInboxRequest, InboxFile, itemFor, type ChiefInbox, type InboxItem } from "../src/chief-inbox.ts";
 import { sessionForCallerPid } from "../src/caller-session.ts";
 import { buildRoster, ChiefRouter, provenCaller, routedFrame, routeJournal, type RouteDelivery, type RouteSession } from "../src/chief-route.ts";
@@ -30,12 +31,14 @@ const SESSIONS: RouteSession[] = [
 ];
 
 /** A daemon's router over a chief's inbox held in memory, with a clock, timers the test runs, and what was typed where. */
-function desk(items: InboxItem[], options: { unverified?: string[]; delay?: number; suffixes?: string[]; outcomes?: Array<RouteDelivery | Promise<RouteDelivery>> } = {}) {
-  const state = { file: JSON.stringify({ v: 1, chief: { sessionId: "chief", since: 1 }, items } satisfies ChiefInbox) };
-  const file = new InboxFile("/virtual/chief-inbox.json", { read: () => state.file, write: (_path, text) => { state.file = text; }, log: () => {} });
+function desk(items: InboxItem[], options: { stored?: ChiefInbox; now?: number; notifying?: boolean; unverified?: string[]; delay?: number; suffixes?: string[]; outcomes?: Array<RouteDelivery | Promise<RouteDelivery>> } = {}) {
+  const world = { now: options.now ?? 10_000, chief: "chief", met: true, sessions: [...SESSIONS] };
+  const state = { file: JSON.stringify(options.stored ?? { v: 1, chief: { sessionId: "chief", since: 1 }, items } satisfies ChiefInbox), fail: false };
+  const file = new InboxFile("/virtual/chief-inbox.json", { read: () => state.file, write: (_path, text) => { if (state.fail) throw new Error("disk unavailable"); state.file = text; }, log: () => {}, now: () => world.now });
   const typed: Array<[string, string]> = [];
+  const events: ChiefEvent[] = [];
+  const resumed: string[][] = [];
   const timers: Array<{ ms: number; run(): void; cancelled: boolean }> = [];
-  const world = { now: 10_000, chief: "chief", sessions: [...SESSIONS] };
   const suffixes = [...(options.suffixes ?? [])];
   const outcomes = [...(options.outcomes ?? [])];
   const unverified = new Set(options.unverified ?? []);
@@ -43,19 +46,23 @@ function desk(items: InboxItem[], options: { unverified?: string[]; delay?: numb
     file,
     readable: () => ({ ...file.inbox, items: file.inbox.items.filter((one) => !unverified.has(one.id)) }),
     isChief: (sessionId) => parseWindowKey(sessionId).sessionId === world.chief,
+    metChief: (sessionId) => world.met && sessionId === world.chief,
     sessions: () => world.sessions,
     isHelp: (session) => session.cwd === "/conch/help",
     groupOf: (sessionId) => (sessionId === "lead-a" ? "group:harbor" : undefined),
     delaySeconds: () => options.delay ?? 8,
+    notifying: () => options.notifying ?? true,
+    resumed: (ids) => void resumed.push(ids),
     deliver: async (session, text) => { typed.push([session.id, text]); return outcomes.shift() ?? { delivered: true }; },
     log: () => {},
+    event: (event) => void events.push(event),
     now: () => world.now,
     schedule: (ms, run) => { const timer = { ms, run, cancelled: false }; timers.push(timer); return () => { timer.cancelled = true; }; },
     suffix: () => suffixes.shift() ?? "1a2b3c4d",
   });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   return {
-    router, file, typed, timers, world, unverified, settle,
+    router, file, state, typed, events, resumed, timers, world, unverified, settle,
     held: (id: string) => file.inbox.items.find((one) => one.id === id)!,
     live: () => timers.filter((timer) => !timer.cancelled),
     /** The next timer is due: the clock moves on to it, every timer set runs, and what it typed has landed. */
@@ -67,7 +74,7 @@ function desk(items: InboxItem[], options: { unverified?: string[]; delay?: numb
       await settle();
     },
     route: (id: string, to: string, why = "it is the Harbor work", caller = "chief") => router.route({ kind: "chief-inbox", action: "route", caller, id, to, why }),
-    update: (caller: string, id: string, status: "working" | "done" | "dropped", links?: InboxItem["links"]) =>
+    update: (caller: string, id: string, status: "working" | "needs-you" | "done" | "dropped", links?: InboxItem["links"]) =>
       router.update({ kind: "chief-inbox", action: "update", caller, id, status, ...(links ? { links } : {}) }).kind,
     takeBack: (id: string, why?: string, caller = "chief") => router.takeBack({ kind: "chief-inbox", action: "take-back", caller, id, ...(why ? { why } : {}) }),
     list: () => answerChiefInbox(file.inbox, { kind: "chief-inbox", action: "list", caller: "chief" }, (id) => world.sessions.find((one) => one.id === id)?.label, (id) => router.pendingFor(id), (id) => router.tellingFor(id)),
@@ -76,6 +83,194 @@ function desk(items: InboxItem[], options: { unverified?: string[]; delay?: numb
 }
 
 const heldFor = (reason: string): RouteDelivery => ({ delivered: false, why: `held: ${reason}`, reason });
+
+describe("routes survive a daemon restart", () => {
+  test("a route read back waits for the chief and the item to be verified, then for its notice to land, then its full delay", async () => {
+    const before = desk([item("i-1", "make the hero bigger")], { delay: 12 });
+    before.route("i-1", "lead-a");
+    const after = desk([], { stored: JSON.parse(before.state.file), unverified: ["i-1"] });
+    after.world.met = false;
+    after.router.resume();
+    expect(after.live()).toHaveLength(0);
+    after.world.met = true;
+    after.router.resume();
+    expect(after.live()).toHaveLength(0);
+    after.unverified.delete("i-1");
+    after.world.now = 70_000;
+    after.router.resume();
+    expect(after.resumed).toEqual([["i-1"]]);
+    // Only the hold at fifteen minutes old is waiting: nothing is typed before the chief has been told.
+    expect(after.live().map((timer) => timer.ms)).toEqual([840_000]);
+    after.router.noticeLanded("i-1");
+    expect(after.live().map((timer) => timer.ms)).toEqual([12_000]);
+    expect(after.typed).toEqual([]);
+    await after.elapse();
+    expect(after.held("i-1")).toMatchObject({ status: "routed", owner: { sessionId: "lead-a" } });
+    expect(after.file.inbox.routes).toEqual([]);
+  });
+
+  test("a waiting route keeps its first retry's deadline, even across restarts", async () => {
+    const before = desk([item("i-1", "fix the sync")], { outcomes: [heldFor("would-take-focus")] });
+    before.route("i-1", "lead-a");
+    await before.elapse();
+    const stored = JSON.parse(before.state.file) as ChiefInbox;
+    const after = desk([], { stored, now: 18_000 + 590_000, outcomes: [heldFor("would-take-focus")] });
+    after.router.resume();
+    after.router.noticeLanded("i-1");
+    expect(after.live().map((timer) => timer.ms)).toEqual([10_000]);
+    await after.elapse();
+    expect(after.typed).toHaveLength(1);
+    expect(after.held("i-1")).toMatchObject({ status: "new", held: { to: "lead-a", tries: 2 } });
+    expect(after.live()).toEqual([]);
+    const expired = desk([], { stored, now: 18_000 + 600_000 });
+    expired.router.resume();
+    expect(expired.typed).toEqual([]);
+    expect(expired.held("i-1").held).toMatchObject({ to: "lead-a", tries: 1 });
+    const delayed = desk([], { stored, now: 18_000 + 590_000 });
+    delayed.router.resume();
+    delayed.router.noticeLanded("i-1");
+    delayed.world.now += 100_000;
+    await delayed.elapse();
+    expect(delayed.typed).toEqual([]);
+    expect(delayed.held("i-1").held).toMatchObject({ to: "lead-a", tries: 1 });
+  });
+
+  test("a crash during a send is held as uncertain and never sent again", async () => {
+    const before = desk([item("i-1", "fix the sync")], { outcomes: [new Promise(() => {})] });
+    before.route("i-1", "lead-a");
+    await before.elapse();
+    const after = desk([], { stored: JSON.parse(before.state.file) });
+    after.router.resume();
+    expect(after.held("i-1").held).toMatchObject({ to: "lead-a", uncertain: true });
+    expect(after.live()).toEqual([]);
+    expect(after.typed).toEqual([]);
+  });
+
+  test("nothing is typed if conch cannot persist that a send has started, and a restart doesn't send it either", async () => {
+    const d = desk([item("i-1", "fix the sync")]);
+    d.route("i-1", "lead-a");
+    d.state.fail = true;
+    await d.elapse();
+    expect(d.typed).toEqual([]);
+    expect(d.events).toEqual([{ id: "i-1", kind: "route-gave-up", label: "Harbor lead" }]);
+    // The disk comes back, and conch writes down what it told the chief before it restarts.
+    d.state.fail = false;
+    await d.elapse();
+    const restarted = desk([], { stored: JSON.parse(d.state.file) });
+    restarted.router.resume();
+    await restarted.elapse();
+    expect(restarted.typed).toEqual([]);
+    expect(restarted.held("i-1").held).toMatchObject({ to: "lead-a" });
+  });
+
+  test("a route refused because it couldn't be saved is never sent", async () => {
+    const d = desk([item("i-1", "fix the sync")]);
+    d.state.fail = true;
+    expect(d.route("i-1", "lead-a")).toMatchObject({ kind: "chief-inbox-error" });
+    d.state.fail = false;
+    d.router.resume();
+    await d.elapse();
+    await d.elapse();
+    expect(d.typed).toEqual([]);
+    expect(d.router.pendingFor("i-1")).toBeUndefined();
+  });
+
+  test("a route read back is listed at once, a cancel stops it before it resumes, and the chief is told which resumed", async () => {
+    const before = desk([item("i-1", "fix the sync"), item("i-2", "ship the page")], { delay: 3 });
+    before.route("i-1", "lead-a");
+    before.route("i-2", "lead-b");
+    const after = desk([], { stored: JSON.parse(before.state.file), delay: 20 });
+    after.world.met = false;
+    expect(after.router.pendingFor("i-1")).toMatchObject({ to: "lead-a", inSeconds: 20 });
+    expect(after.router.journal(after.inbox()).pending.map((one) => one.item)).toEqual(["i-1", "i-2"]);
+    expect(after.router.cancel({ kind: "chief-inbox", action: "cancel", caller: "chief", id: "i-1" })).toMatchObject({ kind: "chief-inbox" });
+    after.world.met = true;
+    after.router.resume();
+    expect(after.resumed).toEqual([["i-2"]]);
+    after.router.noticeLanded("i-2");
+    // Never sooner than today's delay, though it was made with a shorter one.
+    expect(after.live().map((timer) => timer.ms)).toEqual([20_000]);
+    await after.elapse();
+    expect(after.typed.map(([to]) => to)).toEqual(["lead-b"]);
+    expect(after.held("i-1")).toMatchObject({ status: "new", deliveries: [] });
+    expect(after.file.inbox.routes).toEqual([]);
+  });
+
+  test("a resumed route whose notice hasn't landed by the time it is fifteen minutes old is held, not sent", async () => {
+    const before = desk([item("i-1", "fix the sync")]);
+    before.route("i-1", "lead-a");
+    const after = desk([], { stored: JSON.parse(before.state.file) });
+    after.router.resume();
+    await after.elapse();
+    after.router.noticeLanded("i-1");
+    await after.elapse();
+    expect(after.typed).toEqual([]);
+    expect(after.held("i-1")).toMatchObject({ status: "new", held: { to: "lead-a" } });
+    expect(after.events).toEqual([{ id: "i-1", kind: "route-gave-up", label: "Harbor lead" }]);
+  });
+
+  test("with chief-notify off, a route read back is held as it is loaded", async () => {
+    const before = desk([item("i-1", "fix the sync")]);
+    before.route("i-1", "lead-a");
+    const after = desk([], { stored: JSON.parse(before.state.file), notifying: false });
+    expect(after.held("i-1").held).toMatchObject({ to: "lead-a" });
+    expect(after.router.pendingFor("i-1")).toBeUndefined();
+    after.router.resume();
+    await after.elapse();
+    expect(after.typed).toEqual([]);
+    expect(after.file.inbox.routes).toEqual([]);
+  });
+
+  test("a route dated in the future counts from when it was read, so fifteen minutes later it is held", async () => {
+    const before = desk([item("i-1", "fix the sync")]);
+    before.route("i-1", "lead-a");
+    const stored = JSON.parse(before.state.file) as ChiefInbox;
+    stored.routes = stored.routes!.map((route) => ({ ...route, at: 9_000_000_000_000_000 }));
+    const after = desk([], { stored });
+    after.world.now = 10_000 + 15 * 60_000 + 1;
+    after.router.resume();
+    after.router.noticeLanded("i-1");
+    await after.elapse();
+    expect(after.typed).toEqual([]);
+    expect(after.held("i-1").held).toMatchObject({ to: "lead-a" });
+  });
+
+  test("a route read back more than fifteen minutes after it was made is held, not sent", async () => {
+    const before = desk([item("i-1", "fix the sync")]);
+    before.route("i-1", "lead-a");
+    const after = desk([], { stored: JSON.parse(before.state.file) });
+    after.world.now = 10_000 + 15 * 60_000 + 1;
+    after.router.resume();
+    await after.elapse();
+    expect(after.typed).toEqual([]);
+    expect(after.held("i-1")).toMatchObject({ status: "new", held: { to: "lead-a" } });
+    expect(after.events).toEqual([{ id: "i-1", kind: "route-gave-up", label: "Harbor lead" }]);
+    expect(after.file.inbox.routes).toEqual([]);
+  });
+
+  test("a voice item read back unconfirmed is held and reported instead of being silently resumed", () => {
+    const before = desk([item("i-1", "fix the sync")]);
+    before.file.save({ ...before.inbox(), items: [{ ...before.held("i-1"), source: "voice" }] });
+    before.route("i-1", "lead-a");
+    const after = desk([], { stored: JSON.parse(before.state.file) });
+    after.router.resume();
+    expect(after.live()).toEqual([]);
+    expect(after.held("i-1")).toMatchObject({ unconfirmed: true, held: { to: "lead-a" } });
+    expect(after.events).toEqual([{ id: "i-1", kind: "route-gave-up", label: "Harbor lead" }]);
+  });
+
+  test("a stored route for another chief has no authority", async () => {
+    const before = desk([item("i-1", "fix the sync")]);
+    before.route("i-1", "lead-a");
+    const stored = JSON.parse(before.state.file) as ChiefInbox;
+    stored.chief = { sessionId: "new-chief", since: 2 };
+    const after = desk([], { stored });
+    after.world.chief = "new-chief";
+    after.router.resume();
+    await after.elapse();
+    expect(after.typed).toEqual([]);
+  });
+});
 
 describe("a route is the chief's, of an item that can go, to a session that can take it", () => {
   test("refused from any other session, and for every item and session it can't be", async () => {
@@ -340,6 +535,15 @@ describe("a route held for a while is tried again", () => {
 });
 
 describe("taking an item back, and saying how it is going", () => {
+  test("owner status changes and a failed take-back emit ids without notes, once per state", async () => {
+    const d = desk([item("i-1", "private request")], { outcomes: [{ delivered: true }, heldFor("session-not-routable")] });
+    d.route("i-1", "lead-a");
+    await d.elapse();
+    d.router.update({ kind: "chief-inbox", action: "update", caller: "lead-a", id: "i-1", status: "needs-you", note: "private note" });
+    d.update("lead-a", "i-1", "needs-you");
+    await d.takeBack("i-1");
+    expect(d.events).toEqual([{ id: "i-1", kind: "needs-you", by: "owner", label: "Harbor lead", delivery: 18_000 }, { id: "i-1", kind: "not-told" }]);
+  });
   test("taken back, it is no one's, the session that had it is told in conch's words, and routed again it says from whom", async () => {
     const d = desk([item("i-1", "make the hero bigger")]);
     d.route("i-1", "lead-a");
@@ -380,7 +584,7 @@ describe("taking an item back, and saying how it is going", () => {
     expect(d.update("lead-a", "i-3", "dropped")).toBe("chief-inbox-error");
     expect(d.update("lead-a", "i-1", "done")).toBe("chief-inbox-error");
     expect(d.update("lead-a", "i-1", "done", [{ kind: "pr", ref: "https://github.com/acme/site/pull/12" }])).toBe("chief-inbox");
-    expect(d.held("i-1")).toMatchObject({ status: "done", links: [{ kind: "pr", ref: "https://github.com/acme/site/pull/12" }] });
+    expect(d.held("i-1")).toMatchObject({ status: "done", statusAt: 18_000, links: [{ kind: "pr", ref: "https://github.com/acme/site/pull/12" }] });
     // Done, it is the chief's to reopen; and the chief may close one without a link, or drop one.
     expect(d.update("lead-a", "i-1", "working")).toBe("chief-inbox-error");
     expect(d.update("chief", "i-2", "done")).toBe("chief-inbox");

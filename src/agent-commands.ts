@@ -362,16 +362,19 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
     },
   },
   inbox: {
-    flags: { all: "bool", note: "value", link: "list" },
+    flags: { all: "bool", note: "value", link: "list", since: "value" },
     build(parsed, _context, command) {
       const [action, id, ...more] = parsed.words;
       const note = parsed.values.get("note");
       const kinds = parsed.lists.get("link") ?? [];
+      const since = parsed.values.get("since");
       if (action !== "update" && (note !== undefined || kinds.length)) fail(command, "--note and --link go with inbox update");
+      if (action !== "digest" && since !== undefined) fail(command, "--since goes with inbox digest");
       if (action === undefined) return defined({ all: parsed.bools.has("all") || undefined });
       if (parsed.bools.has("all")) fail(command, "--all goes with the list");
+      if (action === "digest" && !id && !more.length) return defined({ action: "digest", since });
       if (action === "show" && id && !more.length) return { id };
-      if (action !== "update" || !id) fail(command, "that is inbox [--all], inbox show <id>, or inbox update <id> <status>");
+      if (action !== "update" || !id) fail(command, "that is inbox [--all], inbox digest, inbox show <id>, or inbox update <id> <status>");
       // `--link pr <ref>`: each kind is the flag's, and its ref the next word after the status, in the same order. Which
       // statuses and kinds there are is the daemon's request to say (chief-inbox.ts), not this module's.
       const [status, ...refs] = more;
@@ -901,6 +904,34 @@ function renderInbox(value: Record<string, unknown>, now: number): string[] {
   return lines;
 }
 
+/** A digest contains only brief open-item excerpts, and no completed item's text. */
+function renderInboxDigest(digest: Record<string, unknown>): string[] {
+  const records = (key: string) => Array.isArray(digest[key]) ? (digest[key] as unknown[]).filter(isRecord) : [];
+  const counts = isRecord(digest.counts) ? digest.counts : {};
+  const lines = [`current: ${Object.entries(counts).map(([status, count]) => `${status} ${String(count)}`).join(", ")}`];
+  const finished = (key: string, heading: string) => {
+    const items = records(key);
+    lines.push(`${heading}:`);
+    if (!items.length) lines.push("  none");
+    for (const item of items) {
+      const links = Array.isArray(item.links) ? item.links.filter(isRecord).map((link) => `${String(link.kind)} ${String(link.ref)}`).join(", ") : "";
+      lines.push(`  ${String(item.id)}${links ? `  ${links}` : ""}`);
+    }
+  };
+  const open = (key: string, heading: string) => {
+    const items = records(key);
+    lines.push(`${heading}:`);
+    if (!items.length) lines.push("  none");
+    for (const item of items) lines.push(`  ${String(item.id)}  ${String(item.status)}${item.unconfirmed === true ? "  unconfirmed" : ""}${item.ownerLabel ? `  ${String(item.ownerLabel)}` : ""}  ${String(item.excerpt ?? "")}`);
+  };
+  finished("finished", "finished in the requested period");
+  if (records("finishedUnknown").length) finished("finishedUnknown", "finished, date unknown");
+  open("waiting", "waiting on you");
+  open("longestOpen", "open longest");
+  if (isRecord(digest.omitted)) lines.push(`some entries did not fit: ${Object.entries(digest.omitted).filter(([, count]) => Number(count) > 0).map(([key, count]) => `${key} ${String(count)}`).join(", ")}`);
+  return lines;
+}
+
 /** `roster`: a focus group a line with its lead, its other sessions a line each under it, then the rest by folder. */
 function renderRoster(value: Record<string, unknown>): string[] {
   const records = (list: unknown) => (Array.isArray(list) ? list.filter(isRecord) : []);
@@ -941,6 +972,7 @@ export function renderAgentAnswer(command: AgentCommandText, value: unknown, jso
   if (isRecord(worded) && command.name === "groups" && Array.isArray(worded.groups)) return renderFocusGroups(worded).join("\n");
   if (isRecord(worded) && (command.name === "started" || command.name === "close") && Array.isArray(worded.sessions)) return renderStarted(worded).join("\n");
   if (isRecord(worded) && command.name === "inbox" && (Array.isArray(worded.items) || isRecord(worded.item))) return renderInbox(worded, now).join("\n");
+  if (isRecord(worded) && command.name === "inbox" && isRecord(worded.digest)) return renderInboxDigest(worded.digest).join("\n");
   if (isRecord(worded) && command.name === "roster" && Array.isArray(worded.groups)) return renderRoster(worded).join("\n");
   return renderLines(worded).join("\n");
 }

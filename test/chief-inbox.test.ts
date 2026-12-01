@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { answerChiefInbox, captureVerdict, ChiefCapture, chiefRunning, chiefStartRefusal, fileItem, InboxFile, itemFor, listFor, noteSend, voiceUnconfirmed, type ChiefInbox, type InboxFileIo, type LiveRow, type SendOrigin } from "../src/chief-inbox.ts";
+import { answerChiefDigest, answerChiefInbox, captureVerdict, ChiefCapture, chiefRunning, chiefStartRefusal, decodeChiefInboxRequest, fileItem, InboxFile, itemFor, listFor, noteSend, voiceUnconfirmed, type ChiefInbox, type InboxFileIo, type LiveRow, type SendOrigin } from "../src/chief-inbox.ts";
 import { socketSendOrigin, phoneStamped, validateSocketTurnEvent } from "../src/control-server.ts";
 import { promptDigest } from "../src/delivery-evidence.ts";
 import { anyOutputOnlyDeviceRunning } from "../src/mic-claim.ts";
@@ -147,6 +147,46 @@ describe("who an item is shown to", () => {
     expect(list("chief").unfiled).toEqual(held.unfiled);
     expect(list("lead-a")).not.toHaveProperty("unfiled");
   });
+});
+
+test("the chief's digest counts current states, dates completions and limits open excerpts", () => {
+  const inbox: ChiefInbox = { v: 1, chief: { sessionId: "chief", since: 1 }, items: [
+    { id: "i-1", text: "12345678901234567890123456789012345678901234567890123456789\u{1F680}SECRET", at: 100, source: "terminal", status: "new", unconfirmed: true, links: [], deliveries: [] },
+    { id: "i-2", text: "Please choose", at: 200, source: "terminal", status: "needs-you", owner: { sessionId: "lead" }, links: [], deliveries: [] },
+    { id: "i-3", text: "completed private words", at: 300, source: "terminal", status: "done", statusAt: 99_000_000, links: [{ kind: "pr", ref: "https://example.com/pr/1" }], deliveries: [] },
+    { id: "i-4", text: "old private words", at: 400, source: "terminal", status: "done", statusAt: 1, links: [], deliveries: [] },
+    { id: "i-5", text: "undated private words", at: 500, source: "terminal", status: "done", links: [{ kind: "url", ref: "https://example.com" }], deliveries: [] },
+    { id: "i-6", text: "dropped", at: 600, source: "terminal", status: "dropped", links: [], deliveries: [] },
+  ] };
+  const request = { kind: "chief-inbox", action: "digest", caller: "chief" } as const;
+  expect(answerChiefDigest(inbox, request, 100_000_000, (id) => id === "lead" ? "Lead" : undefined)).toEqual({
+    kind: "chief-inbox", digest: {
+      since: 13_600_000, until: 100_000_000,
+      counts: { new: 1, routing: 0, routed: 0, working: 0, "needs-you": 1, done: 3, dropped: 1 },
+      finished: [{ id: "i-3", at: 99_000_000, links: [{ kind: "pr", ref: "https://example.com/pr/1" }] }],
+      finishedUnknown: [{ id: "i-5", links: [{ kind: "url", ref: "https://example.com" }] }],
+      waiting: [{ id: "i-2", status: "needs-you", at: 200, excerpt: "Please choose", owner: "lead", ownerLabel: "Lead" }],
+      longestOpen: [
+        { id: "i-1", status: "new", at: 100, excerpt: "12345678901234567890123456789012345678901234567890123456789", unconfirmed: true },
+        { id: "i-2", status: "needs-you", at: 200, excerpt: "Please choose", owner: "lead", ownerLabel: "Lead" },
+      ],
+    },
+  });
+  const routing = answerChiefDigest(inbox, request, 100_000_000, () => undefined, (id) => id === "i-1" ? { to: "lead", inSeconds: 8 } : undefined);
+  expect(routing).toMatchObject({ digest: { counts: { new: 0, routing: 1 } } });
+  expect((routing.digest as { longestOpen: unknown[] }).longestOpen[0]).toMatchObject({ id: "i-1", status: "routing" });
+  expect(answerChiefDigest(inbox, { ...request, caller: "lead" }, 100_000_000)).toMatchObject({ kind: "chief-inbox-error" });
+  expect(decodeChiefInboxRequest({ ...request, since: "yesterday please" })).toHaveProperty("error");
+});
+
+test("a digest that cannot fit a completed item's links says it omitted that item", () => {
+  const inbox: ChiefInbox = { v: 1, chief: { sessionId: "chief", since: 1 }, items: [{
+    id: "i-1", text: "private", at: 1, source: "terminal", status: "done", statusAt: 10,
+    links: Array.from({ length: 16 }, () => ({ kind: "url" as const, ref: "🚀".repeat(1_000) })), deliveries: [],
+  }] };
+  expect(answerChiefDigest(inbox, { kind: "chief-inbox", action: "digest", caller: "chief" }, 20)).toMatchObject({ digest: {
+    counts: { done: 1 }, finished: [], omitted: { finished: 1, finishedUnknown: 0, waiting: 0, longestOpen: 0 },
+  } });
 });
 
 /** A chief on disk and in memory, a transcript the test writes prompts to, and the claims a hook would send. */
