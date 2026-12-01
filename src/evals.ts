@@ -719,6 +719,8 @@ export function formatLatency(latency: Record<string, unknown>, baseline?: Recor
 
 export const EVALS_HELP = `usage: conch evals [--only tokens|compute|latency[,…]] [--json] [--compare [file]] [--write-baseline [--force]]
                    [--seconds N] [--sessions N] [--since 7d] [--transcripts [7d]] [--no-live] [--offline]
+       conch evals routing --cases <file> [--model sonnet] [--effort medium] [--limit 20] [--max-minutes 20] [--json]
+                           [--details <private-file>]
 
   tokens   what conch puts in every agent's context (instructions, skill, tool schemas), each tool's share, and
            this Mac's tool calls (mcp-usage.jsonl); --transcripts also reads Claude Code's transcripts for result sizes
@@ -785,6 +787,10 @@ export function parseEvalsArgs(argv: readonly string[], now = Date.now()): Evals
 
 /** `conch evals`: measure, print, compare, maybe write the baseline. Progress goes to stderr. */
 export async function runEvalsCli(argv: readonly string[]): Promise<number> {
+  if (argv[0] === "routing") {
+    const { runRoutingCli } = await import("./evals-routing.ts");
+    return runRoutingCli(argv.slice(1));
+  }
   const parsed = parseEvalsArgs(argv);
   if ("error" in parsed) {
     if (parsed.error) console.error(parsed.error);
