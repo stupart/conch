@@ -93,7 +93,7 @@ export interface CodexThreadsOptions {
  * A Claude session is listed for as long as its process lives, which is usually
  * a working day, so this is the closer analogue. The cost of being generous is
  * an extra row or two from this morning; the cost of being strict is hiding
- * work someone is in the middle of. `CODEX_ROW_LIMIT` bounds the noise.
+ * work someone is in the middle of. `CODEX_ROW_LIMIT` bounds the noise of those; a thread Codex has open is always listed.
  */
 const DEFAULT_LIVE_WITHIN_MS = 8 * 60 * 60 * 1000;
 
@@ -1027,9 +1027,9 @@ export function codexHomeDir(options: CodexThreadsOptions = {}): string | null {
  * database cannot be read, because a thread with no known turn is still a
  * real session worth showing — losing this must never cost the thread list.
  *
- * Scoped to the candidates, never the whole table. A listing shows at most
- * `CODEX_ROW_LIMIT` rows, and this ran a correlated MAX() across every turn
- * Codex has ever recorded to answer for those six — on the daemon's one
+ * Scoped to the candidates, never the whole table. A listing shows the open threads and at most
+ * `CODEX_ROW_LIMIT` others, and this ran a correlated MAX() across every turn
+ * Codex has ever recorded to answer for those few — on the daemon's one
  * thread, every twenty seconds. The answer for a listed thread is identical
  * either way; only the work is different.
  */
