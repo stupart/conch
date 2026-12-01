@@ -1,4 +1,4 @@
-import { readProcessIdentity, registryProcessAlive, type ProcessIdentity, type ProcessIdentityProbe } from "./process-identity.ts";
+import { pidAlive, readProcessIdentity, registryProcessAlive, type ProcessIdentity, type ProcessIdentityProbe } from "./process-identity.ts";
 import { conchHome } from "./home.ts";
 import { basename, dirname, join } from "node:path";
 import {
@@ -7,6 +7,7 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  statSync,
   renameSync,
   unlinkSync,
   writeFileSync,
@@ -936,9 +937,23 @@ export async function registrySnapshot(
   const allEntries: any[] = [];
   const liveIds = new Set<string>();
   let complete = claudeAvailable || claudeMissing;
+  // Whether a file that can't be read is what a dead process left, not one mid-write: its process is gone (someone
+  // else's live process is not gone), or the process holding that pid now started after the file was last written, so
+  // it can't be the writer: a pid comes round again, and a reused one would bring the old bug back.
+  const debris = (name: string): boolean => {
+    const pid = Number(name.slice(0, -".json".length));
+    if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+    if (!(options.isPidAlive ?? pidAlive)(pid)) return true;
+    if (options.isPidAlive) return false;
+    let written: number | undefined;
+    try { written = statSync(join(dir, name)).mtimeMs; } catch { /* gone since it was listed */ }
+    const born = readProcessIdentity(pid)?.birthTimeMs;
+    return written !== undefined && born !== undefined && born > written + 1_000;
+  };
   for (const f of files) {
     const raw = await Bun.file(join(dir, f)).text().catch(() => null);
     if (raw == null) {
+      if (debris(f)) continue;
       complete = false;
       continue;
     }
@@ -949,6 +964,9 @@ export async function registrySnapshot(
       // torn mid-write file — Claude rewrites <pid>.json on every status change,
       // and the Stop hook fires at that same moment, so this race is real. Salvage
       // the id so a live session is never dropped as "closed".
+      // Only a running process rewrites its file. One whose process is gone is debris a crash left (three empty files in
+      // a retired profile kept every read "incomplete" for weeks, 2026-12-01): it says nothing, and hides nothing.
+      if (debris(f)) continue;
       complete = false;
       const m = raw.match(/"sessionId"\s*:\s*"([^"]+)"/);
       if (m) liveIds.add(m[1]);

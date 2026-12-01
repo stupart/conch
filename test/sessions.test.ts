@@ -53,9 +53,18 @@ describe("registrySnapshot — torn-file salvage + completeness (FEATURE C safet
     });
   });
 
+  test("an empty or torn file whose process is gone is debris: the read is complete, and it names no live session", async () => {
+    const root = makeRegistry({ "1.json": engageable("aaa"), "2.json": "", "3.json": '{"sessionId":"ddd","kind":"inter' });
+    const snap = await registrySnapshot(root, { configDir: join(root, "conch-config"), isPidAlive: (pid) => pid === 1 });
+    expect(snap!.complete).toBe(true);
+    expect(snap!.liveIds.has("ddd")).toBe(false);
+    expect(snap!.infos.map((s) => s.sessionId)).toEqual(["aaa"]);
+    rmSync(root, { recursive: true, force: true });
+  });
+
   test("a torn mid-write file → complete=false, but its id is SALVAGED into liveIds (not treated as closed)", () => {
     const root = makeRegistry({ "1.json": engageable("aaa"), "2.json": '{"sessionId":"ccc","kind":"inter' /* truncated */ });
-    return registrySnapshot(root, { configDir: join(root, "conch-config") }).then((snap) => {
+    return registrySnapshot(root, { configDir: join(root, "conch-config"), isPidAlive: () => true }).then((snap) => {
       expect(snap!.complete).toBe(false);
       expect(snap!.liveIds.has("ccc")).toBe(true); // salvaged — a held reply for ccc survives resume
       expect(snap!.infos.map((s) => s.sessionId)).toEqual(["aaa"]); // unparseable → not rendered
@@ -74,7 +83,7 @@ describe("registrySnapshot — torn-file salvage + completeness (FEATURE C safet
       }),
       "2.json": '{"sessionId":"reciting","name":"duplicate","kind":"inter',
     });
-    const snap = await registrySnapshot(root, { configDir: join(root, "conch-config") });
+    const snap = await registrySnapshot(root, { configDir: join(root, "conch-config"), isPidAlive: () => true });
     const live = { state: "speaking" as const, label: "duplicate", partial: "" };
     const rows = buildPanelRows({
       sessions: snap!.infos,
