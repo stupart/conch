@@ -25,8 +25,8 @@ import { parseWindowKey } from "./window-key.ts";
  * for `ROUTE_RETRY.forMs`, the item showing as routing meanwhile; any other reason holds it at once (`InboxItem.held`).
  * One that may have gone in (`uncertain`) is never tried again by conch: the chief looks at the session first. Every
  * try asks again whether the item, the session and the chief are still what they were. A take-back's note to the
- * session that had the item is tried again on the same rule. Routes and notes on their way live in this daemon's
- * memory only: one a restart interrupts is not sent.
+ * session that had the item is tried again on the same rule. Routes are written through with the inbox; a restart
+ * rechecks their chief and item and never repeats a send whose outcome was interrupted.
  */
 
 /** The tag's suffix: 8 hex digits from the system's CSPRNG. Not a secret; it only keeps his words from closing the frame. */
@@ -135,6 +135,8 @@ export interface ChiefRouterDeps {
   /** The inbox as anyone may act on it: only items found again in the chief's conversation (`ChiefCapture.readable`). */
   readable(): ChiefInbox;
   isChief(sessionId: string): boolean;
+  /** The recorded chief has been met by this daemon, not merely read from the file. */
+  metChief?(sessionId: string): boolean;
   /** Every live row, subagents' too. */
   sessions(): readonly RouteSession[];
   /** conch's help session, which takes no routed work. */
@@ -163,6 +165,7 @@ interface Pending {
   chief: string;
   why: string;
   confidence?: number;
+  delay: number;
   due: number;
   cancel(): void;
   sending?: true;
@@ -215,14 +218,50 @@ export class ChiefRouter {
     return this.#deps.sessions().find((row) => bare(row.id) === bare(sessionId))?.label ?? sessionId;
   }
   /** One item changed, in the inbox the daemon holds (never the filtered copy `readable` gives). */
-  #save(id: string, change: (item: InboxItem) => InboxItem): void {
+  #save(id: string, change: (item: InboxItem) => InboxItem): boolean {
     const inbox = this.#deps.file.inbox;
-    this.#deps.file.save({ ...inbox, items: inbox.items.map((item) => (item.id === id ? change(item) : item)) });
+    const pending = this.#pending.get(id);
+    const routes = (inbox.routes ?? []).filter((route) => route.id !== id);
+    if (pending) routes.push({ id, to: pending.to.id, chief: pending.chief, why: pending.why, delay: pending.delay,
+      state: pending.sending ? "sending" : pending.waiting ? "waiting" : "pending",
+      ...(pending.waiting ? { waiting: pending.waiting } : {}), ...(pending.confidence !== undefined ? { confidence: pending.confidence } : {}) });
+    const saved = this.#deps.file.save({ ...inbox, items: inbox.items.map((item) => (item.id === id ? change(item) : item)), routes });
     this.#deps.changed?.();
+    return saved;
   }
   #drop(id: string): void {
     this.#pending.get(id)?.cancel();
     this.#pending.delete(id);
+    this.#save(id, (item) => item);
+  }
+
+  /** Reconsider stored routes after meeting the chief and verifying the inbox's transcript evidence. */
+  resume(): void {
+    for (const route of [...(this.#deps.file.inbox.routes ?? [])]) {
+      if (this.#pending.has(route.id)) continue;
+      if (this.#deps.file.inbox.chief?.sessionId !== route.chief) continue;
+      if (!(this.#deps.metChief ?? this.#deps.isChief)(route.chief)) continue;
+      const readable = this.#deps.readable().items.find((item) => item.id === route.id);
+      if (!readable) continue;
+      const routable = this.#routable(route.id);
+      if ("error" in routable) { this.#save(route.id, (item) => item); continue; }
+      const to = this.#deps.sessions().find((row) => row.id === route.to) ?? { id: route.to, label: route.to };
+      if (route.state === "sending") {
+        this.#save(route.id, (item) => ({ ...item, held: { to: bare(route.to), why: "the daemon stopped while typing; it may have gone in", at: this.#now(), uncertain: true } }));
+        continue;
+      }
+      if (route.state === "waiting" && route.waiting && this.#now() - route.waiting.since >= ROUTE_RETRY.forMs) {
+        this.#save(route.id, (item) => ({ ...item, held: { to: bare(route.to), why: `${route.waiting!.why}; conch tried for 10 minutes`.slice(0, INBOX_LIMITS.why), at: this.#now(), tries: route.waiting!.tries } }));
+        continue;
+      }
+      const ms = route.waiting ? Math.min(ROUTE_RETRY.everyMs, route.waiting.since + ROUTE_RETRY.forMs - this.#now()) : route.delay * 1_000;
+      const pending: Pending = { to, chief: route.chief, why: route.why, delay: route.delay,
+        ...(route.confidence !== undefined ? { confidence: route.confidence } : {}), ...(route.waiting ? { waiting: route.waiting } : {}),
+        due: this.#now() + ms, cancel: () => {} };
+      this.#pending.set(route.id, pending);
+      pending.cancel = this.#schedule(ms, () => void this.#send(route.id));
+      this.#deps.changed?.();
+    }
   }
 
   /** `route`, `--cancel`, `--take-back` and `inbox update`. */
@@ -317,10 +356,15 @@ export class ChiefRouter {
       ? Math.min(CHIEF_ROUTE_DELAY.max, Math.max(CHIEF_ROUTE_DELAY.min, Math.round(asked))) : CHIEF_ROUTE_DELAY.default;
     const { session } = target;
     this.#pending.set(request.id, {
-      to: session, chief: bare(request.caller), why: request.why, ...(request.confidence !== undefined ? { confidence: request.confidence } : {}),
+      to: session, chief: bare(request.caller), why: request.why, delay: seconds, ...(request.confidence !== undefined ? { confidence: request.confidence } : {}),
       due: this.#now() + seconds * 1_000,
-      cancel: this.#schedule(seconds * 1_000, () => void this.#send(request.id)),
+      cancel: () => {},
     });
+    if (!this.#save(request.id, (item) => item)) {
+      this.#pending.delete(request.id);
+      return refused("conch couldn't save the route, so it won't send it");
+    }
+    this.#pending.get(request.id)!.cancel = this.#schedule(seconds * 1_000, () => void this.#send(request.id));
     this.#deps.log(`inbox: ${request.id} goes to "${session.label}" in ${seconds} s`);
     this.#deps.changed?.();
     return {
@@ -334,6 +378,11 @@ export class ChiefRouter {
     const pending = this.#pending.get(id);
     if (!pending || pending.sending) return;
     pending.sending = true;
+    if (!this.#save(id, (item) => item)) {
+      this.#pending.delete(id);
+      this.#save(id, (item) => ({ ...item, held: { to: bare(pending.to.id), why: "conch couldn't save the route before sending", at: this.#now() } }));
+      return;
+    }
     const routable = this.#routable(id);
     const target = this.#target(pending.to.id);
     const framed = "item" in routable ? routedFrame(routable.item, this.#deps.suffix) : null;

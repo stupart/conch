@@ -97,6 +97,19 @@ export interface ChiefInbox {
   evidence?: string[];
   /** The transcript records of prompts that were conch's, not his: none of them is ever an item's evidence. */
   conchs?: string[];
+  /** Routes on their way; never authority for an item or for who the chief is. */
+  routes?: StoredRoute[];
+}
+
+export interface StoredRoute {
+  id: string;
+  to: string;
+  chief: string;
+  why: string;
+  confidence?: number;
+  delay: number;
+  state: "pending" | "waiting" | "sending";
+  waiting?: { why: string; since: number; tries: number };
 }
 
 export const EMPTY_INBOX: ChiefInbox = { v: 1, items: [] };
@@ -179,9 +192,23 @@ export function decodeInbox(raw: unknown): ChiefInbox | null {
   const unproven = (Array.isArray(raw.unproven) ? raw.unproven : []).filter((one): one is Unproven =>
     object(one) && typeof one.why === "string" && one.why.length <= INBOX_LIMITS.why && typeof one.count === "number" && time(one.last))
     .map((one) => ({ why: one.why, count: one.count, last: one.last })).slice(-INBOX_LIMITS.unproven);
+  const routes: StoredRoute[] = [];
+  for (const one of Array.isArray(raw.routes) ? raw.routes : []) {
+    if (!object(one) || !key(one.id) || !key(one.to) || !key(one.chief) || typeof one.why !== "string"
+      || one.why.length > INBOX_LIMITS.why || !Number.isInteger(one.delay) || (one.delay as number) < 3 || (one.delay as number) > 120
+      || !["pending", "waiting", "sending"].includes(one.state as string) || routes.some((route) => route.id === one.id)) continue;
+    const waiting = object(one.waiting) && typeof one.waiting.why === "string" && one.waiting.why.length <= INBOX_LIMITS.why
+      && time(one.waiting.since) && count(one.waiting.tries)
+      ? { why: one.waiting.why, since: one.waiting.since, tries: one.waiting.tries as number } : undefined;
+    if (one.state === "waiting" && !waiting) continue;
+    routes.push({ id: one.id, to: one.to, chief: one.chief, why: one.why, delay: one.delay as number,
+      state: one.state as StoredRoute["state"], ...(waiting ? { waiting } : {}),
+      ...(typeof one.confidence === "number" && one.confidence >= 0 && one.confidence <= 1 ? { confidence: one.confidence } : {}) });
+    if (routes.length >= INBOX_LIMITS.items) break;
+  }
   return {
     v: 1, ...(chief ? { chief: { ...chief, ...pid } } : {}), items: items.slice(-INBOX_LIMITS.items),
-    ...(sends.length ? { sends } : {}), ...(unfiled.length ? { unfiled } : {}), ...(unproven.length ? { unproven } : {}), ...(evidence.length ? { evidence } : {}), ...(conchs.length ? { conchs } : {}),
+    ...(sends.length ? { sends } : {}), ...(unfiled.length ? { unfiled } : {}), ...(unproven.length ? { unproven } : {}), ...(evidence.length ? { evidence } : {}), ...(conchs.length ? { conchs } : {}), ...(routes.length ? { routes } : {}),
   };
 }
 
@@ -257,15 +284,17 @@ export class InboxFile {
   }
 
   /** The inbox is now this, and the file is its copy. */
-  save(next: ChiefInbox): void {
+  save(next: ChiefInbox): boolean {
     this.changedByAnother();
     this.#inbox = next;
     const text = JSON.stringify(next, null, 2) + "\n";
     try {
       this.#io.write(this.#path, text);
       this.#written = sha(text);
+      return true;
     } catch (error) {
       this.#io.log(`couldn't save the chief's inbox: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
     }
   }
 }
@@ -560,6 +589,11 @@ export class ChiefCapture {
   isChief(sessionId: string): boolean {
     const chief = this.inbox.chief?.sessionId;
     return chief !== undefined && parseWindowKey(sessionId).sessionId === chief;
+  }
+
+  /** A recorded chief has no restart authority until this daemon has met its live process. */
+  met(sessionId: string): boolean {
+    return this.#met?.sessionId === parseWindowKey(sessionId).sessionId && this.isChief(sessionId) && "row" in this.tend();
   }
 
   /** The session conch just saw start as the chief (daemon.ts `startChief`). */

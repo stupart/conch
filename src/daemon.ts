@@ -3419,6 +3419,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       }
       const chiefId = chief.inbox.chief?.sessionId;
       if (chiefId) lastPublishedPanelState.chief = { sessionId: chiefId, ...(chiefRouterReady?.journal(chief.readable()) ?? { pending: [], waiting: [], held: [] }) };
+      if (snap?.complete && chiefRouterReady && inboxFile.inbox.routes?.length) {
+        void chief.verify().then(() => chiefRouterReady?.resume());
+      }
       // Each working row's line, through its throttle: a fresh build carries none until this puts them back.
       applyLiveActivity();
       publishedStateWriter.request();
@@ -4895,6 +4898,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     file: inboxFile,
     readable: () => chief.readable(),
     isChief: (sessionId) => chief.isChief(sessionId),
+    metChief: (sessionId) => chief.met(sessionId),
     sessions: routeSessions,
     isHelp: isHelpSession,
     groupOf: (sessionId) => {
