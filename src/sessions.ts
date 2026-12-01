@@ -949,6 +949,10 @@ export async function registrySnapshot(
       // torn mid-write file — Claude rewrites <pid>.json on every status change,
       // and the Stop hook fires at that same moment, so this race is real. Salvage
       // the id so a live session is never dropped as "closed".
+      // Only a running process rewrites its file. One whose process is gone is debris a crash left (three empty files in
+      // a retired profile kept every read "incomplete" for weeks, 2026-12-01): it says nothing, and hides nothing.
+      const filePid = Number(f.slice(0, -".json".length));
+      if (Number.isSafeInteger(filePid) && filePid > 0 && !(options.isPidAlive ?? defaultIsPidAlive)(filePid)) continue;
       complete = false;
       const m = raw.match(/"sessionId"\s*:\s*"([^"]+)"/);
       if (m) liveIds.add(m[1]);
