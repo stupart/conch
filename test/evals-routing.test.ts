@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { evaluateRouting, parseClaudeReply, parseRoutingArgs, parseRoutingCases, type RoutingCase, type RoutingModel } from "../src/evals-routing.ts";
@@ -80,7 +80,7 @@ describe("routing evaluation", () => {
     expect("error" in parseRoutingArgs([])).toBe(true);
   });
 
-  test("the CLI runs an isolated tool-free model and reports a JSON score", async () => {
+  test("the CLI keeps the caller's login, runs tool-free in a temporary folder and reports a JSON score", async () => {
     const root = mkdtempSync(join(tmpdir(), "conch-routing-test-"));
     try {
       const bin = join(root, "bin");
@@ -90,16 +90,19 @@ describe("routing evaluation", () => {
       writeFileSync(casesPath, `${JSON.stringify(one("Plan the orchard"))}\n`);
       const answer = JSON.stringify({ result: JSON.stringify({ route: "s-orchard", ask: false, why: "planning", confidence: 0.96 }), usage: { input_tokens: 20, output_tokens: 5 }, total_cost_usd: 0.002 });
       const fakeClaude = join(bin, "claude");
-      writeFileSync(fakeClaude, `#!/bin/sh\ncase " $* " in *" --tools  --safe-mode "*) ;; *) exit 42 ;; esac\n[ "$HOME" = '${root}' ] && exit 43\ncat >/dev/null\nprintf '%s' '${answer}'\n`);
+      const profile = join(root, "signed-in-profile");
+      writeFileSync(fakeClaude, `#!/bin/sh\nfail() { printf '%s' "$1" > "$EXPECTED_HOME/failure"; exit "$1"; }\ncase " $* " in *" --tools  --safe-mode "*) ;; *) fail 42 ;; esac\n[ "$HOME" = "$EXPECTED_HOME" ] || fail 43\n[ "$CLAUDE_CONFIG_DIR" = "$EXPECTED_PROFILE" ] || fail 44\ncase "$(basename "$PWD")" in conch-routing-eval-*) ;; *) fail 45 ;; esac\n[ -z "$CLAUDECODE" ] || fail 46\ncat >/dev/null\nprintf '%s' '${answer}'\n`);
       chmodSync(fakeClaude, 0o755);
       const proc = Bun.spawn([process.execPath, "src/cli.ts", "evals", "routing", "--cases", casesPath, "--json", "--details", detailsPath], {
         cwd: join(import.meta.dir, ".."),
-        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: root, CONCH_CONFIG_DIR: join(root, "conch"), TMPDIR: root },
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: root, CLAUDE_CONFIG_DIR: profile, CONCH_CONFIG_DIR: join(root, "conch"), TMPDIR: root, EXPECTED_HOME: root, EXPECTED_PROFILE: profile, CLAUDECODE: "1" },
         stdout: "pipe", stderr: "pipe",
       });
       const stdout = await new Response(proc.stdout).text();
       const stderr = await new Response(proc.stderr).text();
-      expect({ code: await proc.exited, stderr }).toEqual({ code: 0, stderr: "" });
+      const code = await proc.exited;
+      const failure = join(root, "failure");
+      expect({ code, stderr, failure: existsSync(failure) ? readFileSync(failure, "utf8") : null }).toEqual({ code: 0, stderr: "", failure: null });
       const result = JSON.parse(stdout) as { right: number; accuracy: number; usage: { total: number }; results?: unknown };
       const details = JSON.parse(readFileSync(detailsPath, "utf8")) as Array<{ route: string }>;
       expect({ right: result.right, accuracy: result.accuracy, tokens: result.usage.total, route: details[0]?.route })

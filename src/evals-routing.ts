@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENT_COMMANDS, CHIEF_OF_STAFF } from "./agent-instructions.ts";
@@ -119,13 +119,12 @@ export function parseClaudeReply(text: string): ModelReply {
   };
 }
 
-/** A fresh working and configuration directory, with user/project customizations and tools disabled. */
+/** A fresh working directory, the caller's Claude login, and user/project customizations and tools disabled. */
 export async function callClaude(input: Parameters<RoutingModel>[0]): Promise<ModelReply> {
   const root = mkdtempSync(join(tmpdir(), "conch-routing-eval-"));
-  const home = join(root, "home");
-  const scratch = join(root, "tmp");
-  mkdirSync(home);
-  mkdirSync(scratch);
+  const env = { ...process.env };
+  // A chief running inside Claude can start this separate print-mode evaluation, without inheriting its session.
+  delete env.CLAUDECODE;
   try {
     const proc = Bun.spawn([
       "claude", "-p", "--model", input.model, "--output-format", "json", "--tools", "", "--safe-mode",
@@ -133,7 +132,7 @@ export async function callClaude(input: Parameters<RoutingModel>[0]): Promise<Mo
       "--permission-prompts", "none", "--no-chrome", "--system-prompt", input.instructions,
     ], {
       cwd: root,
-      env: { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: join(root, "claude"), XDG_CONFIG_HOME: join(home, ".config"), TMPDIR: scratch },
+      env,
       stdin: "pipe", stdout: "pipe", stderr: "ignore",
     });
     const timer = setTimeout(() => proc.kill(), 180_000);
@@ -211,7 +210,7 @@ export const ROUTING_HELP = `usage: conch evals routing --cases <file> [--model 
   Runs at most 60 cases by default. Input is private: Claude receives the roster and message.
   --details writes per-case answers and reasons to a new private file; reports contain only aggregates.
   Accuracy excludes asks; invalid replies are counted as failures and reported separately.
-  The first 20 taking over 10 minutes stops the run. Claude needs authentication in its environment.`;
+  The first 20 taking over 10 minutes stops the run. Claude uses the caller's normal login.`;
 
 export type RoutingOptions = { cases: string; model: string; limit: number; json: boolean; details?: string };
 export function parseRoutingArgs(argv: readonly string[]): RoutingOptions | { error: string } {
