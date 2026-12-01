@@ -43,8 +43,9 @@ function take(text: string): void {
     message: { role: "user", content: text } }) + "\n");
   turns = turns.then(async () => {
     await hook("UserPromptSubmit", text);
+    // The run's mark leads the reply, so a Stop hook's trace line (its head) says which run it came from.
     appendFileSync(transcript, JSON.stringify({ type: "assistant", uuid: crypto.randomUUID(), timestamp: new Date().toISOString(),
-      sessionId: id, message: { role: "assistant", content: [{ type: "text", text: "Done." }], stop_reason: "end_turn" } }) + "\n");
+      sessionId: id, message: { role: "assistant", content: [{ type: "text", text: `${process.env.CHIEF_E2E_MARK} done.` }], stop_reason: "end_turn" } }) + "\n");
     await hook("Stop");
   });
 }
