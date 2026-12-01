@@ -76,6 +76,22 @@ export function dropStarted(store: StartedSessions, sessionId: string): StartedS
     : store;
 }
 
+/**
+ * The process tree's starters, kept as records: once a session started from an agent's shell has ended, the tree no
+ * longer says whose it was, and its row stays shown (a closed Codex thread, for hours). One already recorded as its
+ * starter's, for this run, is left as it is.
+ */
+export function keepTreeStarters(store: StartedSessions, live: readonly LiveSession[], now: number): StartedSessions {
+  let next = store;
+  for (const one of live) {
+    if (!one.startedBy || one.ended) continue;
+    const kept = next.started.find((record) => record.sessionId === one.sessionId);
+    if (kept?.by === one.startedBy && kept.at >= (one.startedAt ?? 0)) continue;
+    next = recordStarted(next, { sessionId: one.sessionId, by: one.startedBy, at: now });
+  }
+  return next;
+}
+
 /** A start that says who started it: an agent's CLI on this Mac says so, never a phone (phone-bridge.ts). */
 export function claimsStarter(body: unknown): boolean {
   return object(body) && (body.kind === "session-start" || body.kind === "session-fork") && body.startedBy !== undefined;
@@ -91,8 +107,13 @@ export interface LiveSession {
   startedAt?: number;
   /** It has agents or tasks running in the background, or Claude Code is already asking whether to stop them. */
   backgroundWork?: true;
-  /** conch's own session (its help session): no agent closes it, forced or not. */
+  /** conch's own session (its help session, the chief of staff): no agent closes it, forced or not. */
   kept?: true;
+  /**
+   * Its process has ended but its row still shows: a Codex thread no process has open, listed for hours after, or a
+   * Claude window whose process exited. A close of it only takes the row away.
+   */
+  ended?: true;
 }
 
 /**
@@ -106,7 +127,7 @@ export function acceptStarter(
   live: readonly LiveSession[],
 ): { ok: true } | { ok: false; why: string } {
   if (claimedBy === sessionId) return { ok: false, why: "a session doesn't start itself" };
-  if (!live.some((one) => one.sessionId === claimedBy)) return { ok: false, why: `${claimedBy} is not a session running now` };
+  if (!live.some((one) => one.sessionId === claimedBy && !one.ended)) return { ok: false, why: `${claimedBy} is not a session running now` };
   const fromTree = live.find((one) => one.sessionId === sessionId)?.startedBy;
   if (fromTree !== undefined && fromTree !== claimedBy) return { ok: false, why: `its process was started by ${fromTree}, not ${claimedBy}` };
   return { ok: true };
@@ -143,8 +164,17 @@ export function startedUnder(caller: string, live: readonly LiveSession[], store
 }
 
 /**
+ * A session a close may close, and what the close does: `end` its process (not one that has already ended), and
+ * `dismiss` its row (2026-12-01, Tyler: "don't forget for u and your agents to close old sessions in conch when done"),
+ * as the Mac's Dismiss does, so it leaves the sidebar and the phone at once and its conversation stays resumable. A
+ * restart ends it and opens it again, and keeps its row.
+ */
+export interface AgentClose extends StartedSession { end: boolean; dismiss: boolean }
+
+/**
  * Whether `caller` may close every session it named, now: all of them, or none with why. A session that isn't under the
- * caller is refused whatever its state; one that is busy is refused unless forced.
+ * caller is refused whatever its state; one that is busy is refused unless forced. One that has already ended is busy
+ * with nothing.
  */
 export function checkAgentClose(
   caller: string,
@@ -152,25 +182,49 @@ export function checkAgentClose(
   live: readonly LiveSession[],
   store: StartedSessions,
   force = false,
-): { ok: true; close: StartedSession[] } | { ok: false; error: string } {
+  restart = false,
+): { ok: true; close: AgentClose[] } | { ok: false; error: string } {
   const mine = new Map(startedUnder(caller, live, store).map((one) => [one.sessionId, one]));
-  const close: StartedSession[] = [];
+  const close: AgentClose[] = [];
   const refused: string[] = [];
   for (const sessionId of new Set(targets)) {
     const session = live.find((one) => one.sessionId === sessionId);
     const named = session ? JSON.stringify(session.label) : sessionId;
     const owned = mine.get(sessionId);
+    const busy = !force && !session?.ended;
     if (sessionId === caller) refused.push("that is your own session: an agent closes the sessions it started, not itself");
     else if (!session) refused.push(`${sessionId} is not a live session`);
     else if (session.kept) refused.push(`${named} is conch's own session, which no agent closes`);
     else if (!owned) refused.push(`${named} wasn't started by you or by a session you started, so it isn't yours to close`);
-    else if (!force && session.backgroundWork) refused.push(`${named} has agents or tasks running in the background; pass --force to stop them and close it`);
-    else if (!force && session.status === undefined) refused.push(`conch can't tell whether ${named} is mid-turn; pass --force to close it anyway`);
-    else if (!force && session.status === "working") refused.push(`${named} is mid-turn; close it once it has finished, or pass --force to stop it now`);
-    else if (!force && session.status === "needs") refused.push(`${named} is waiting on the user for an answer; pass --force to close it anyway`);
-    else close.push(owned);
+    else if (busy && session.backgroundWork) refused.push(`${named} has agents or tasks running in the background; pass --force to stop them and close it`);
+    else if (busy && session.status === undefined) refused.push(`conch can't tell whether ${named} is mid-turn; pass --force to close it anyway`);
+    else if (busy && session.status === "working") refused.push(`${named} is mid-turn; close it once it has finished, or pass --force to stop it now`);
+    else if (busy && session.status === "needs") refused.push(`${named} is waiting on the user for an answer; pass --force to close it anyway`);
+    else close.push({ ...owned, end: restart || !session.ended, dismiss: !restart });
   }
   return refused.length ? { ok: false, error: `refused, and nothing was closed: ${refused.join("; ")}` } : { ok: true, close };
+}
+
+/**
+ * The sessions an agent's close took off conch's list that have run again since (resumed, from conch or a terminal),
+ * which go back on it. Each is watched from its close: once its row is seen ended, a row seen running is a resume (one
+ * still running in a listing made before its close is not). One no longer listed at all is forgotten, its dismissal
+ * with it (`pruneSessionCommandSets`). `watch` maps a session to whether it has been seen ended.
+ */
+export function resumedSinceClose(
+  watch: ReadonlyMap<string, boolean>,
+  rows: ReadonlyArray<{ sessionId: string; ended: boolean }>,
+): { watch: Map<string, boolean>; resumed: string[] } {
+  const listed = new Map(rows.map((row) => [row.sessionId, row.ended]));
+  const next = new Map<string, boolean>();
+  const resumed: string[] = [];
+  for (const [sessionId, seenEnded] of watch) {
+    const ended = listed.get(sessionId);
+    if (ended === undefined) continue;
+    if (seenEnded && !ended) resumed.push(sessionId);
+    else next.set(sessionId, seenEnded || ended);
+  }
+  return { watch: next, resumed };
 }
 
 /** `conch agent started` and `conch agent close`, as the daemon gets them. `caller` is the session the CLI verified. */

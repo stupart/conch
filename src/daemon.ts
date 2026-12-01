@@ -243,6 +243,7 @@ import {
   readCodexTurnSnapshots,
   type CodexTurnMemory,
   hostedBySharedServer,
+  CODEX_THREAD_CLOSED,
 } from "./codex-threads.ts";
 import { appServerHost, closeHostedCodexThread, CodexTurnRunning } from "./codex-thread-close.ts";
 import { watchChangingPaths, watchSessionSources } from "./session-watch.ts";
@@ -317,7 +318,8 @@ import { ChiefWake, closedOwnerEvents } from "./chief-notify.ts";
 import { buildRoster, ChiefRouter, provenCaller, routeJournal, type RouteSession } from "./chief-route.ts";
 import { peerDeliveryReason } from "./peer-message-send.ts";
 import {
-  acceptStarter, checkAgentClose, dropStarted, readStartedSessions, recordStarted, startedUnder, writeStartedSessions,
+  acceptStarter, checkAgentClose, dropStarted, keepTreeStarters, readStartedSessions, recordStarted, resumedSinceClose, startedUnder,
+  writeStartedSessions,
   type AgentSessionsRequest, type LiveSession, type StartedSessions,
 } from "./agent-close.ts";
 import { defaultCodexDir, readCodexAccounts, addCodexAccount, removeCodexAccount, requireCodexAccount, cachedCodexAccount, invalidateCodexAccount, codexAccountForLaunch } from "./codex-accounts.ts";
@@ -653,6 +655,15 @@ export function sessionsToPublish<T extends Pick<SessionInfo, "sessionId" | "sta
     .sort((a, b) => b.busy - a.busy || b.at - a.at || a.index - b.index)
     .slice(0, Math.max(0, limit))
     .map(({ session }) => session);
+}
+
+/**
+ * Whether a listed session's process has ended while its row still shows (agent-close.ts `LiveSession.ended`): a Codex
+ * thread no process has open, or a Claude window whose own process is gone. A background job or a parked one is not.
+ */
+export function sessionProcessEnded(session: Pick<SessionInfo, "backend" | "pid" | "procStart" | "jobId" | "noTerminal">): boolean {
+  if (session.backend === "codex") return !session.pid && session.noTerminal === CODEX_THREAD_CLOSED;
+  return !session.jobId && Boolean(session.pid) && !registryProcessAlive(session.pid, session.procStart);
 }
 
 /** Restoration only changes visibility; quiet mode is an independent choice. */
@@ -1067,6 +1078,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   let sidebarLayout: SidebarGroups = readSidebarGroups();
   /** Who started which session through conch (agent-close.ts): what an agent may close. */
   let startedSessions: StartedSessions = readStartedSessions();
+  /** Sessions an agent's close dismissed, and whether each has been seen ended since: one that runs again shows again (`resumedSinceClose`). */
+  let closedByAgents = new Map<string, boolean>();
   /** The live session above this one (a subagent's, or the one that started it), whose focus group it is drawn in. */
   const sessionAbove = (sessionId: string): string | undefined => {
     const session = panelSessions.get(sessionId);
@@ -3026,6 +3039,26 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         );
       }
     }
+    if (snap?.complete) {
+      const rows = registryLive.filter((s) => !s.parentSessionId).map((s) => ({
+        sessionId: s.sessionId, label: s.sessionId, ended: sessionProcessEnded(s),
+        ...(s.startedBySessionId ? { startedBy: s.startedBySessionId } : {}), ...(s.startedAt ? { startedAt: s.startedAt } : {}),
+      }));
+      // A session an agent's close took off the list shows again once it runs again (agent-close.ts `resumedSinceClose`).
+      if (closedByAgents.size) {
+        const seen = resumedSinceClose(closedByAgents, rows);
+        closedByAgents = seen.watch;
+        for (const sessionId of seen.resumed) {
+          if (restoreDismissedSession(sessionId)) log(`"${labelForSessionId(sessionId)}" runs again since an agent closed it, so it shows again`);
+        }
+      }
+      // Whose a session started from an agent's shell is, kept for once it has ended (agent-close.ts `keepTreeStarters`).
+      const kept = keepTreeStarters(startedSessions, rows.map(({ ended, ...row }) => (ended ? { ...row, ended: true as const } : row)), Date.now());
+      if (kept !== startedSessions) {
+        startedSessions = kept;
+        try { writeStartedSessions(kept); } catch (error) { log(`couldn't save who started a session: ${(error as Error).message}`); }
+      }
+    }
     pruneSessionCommandSets(snap, prioritizedSessionIds, dismissedSessionIds);
     saveDismissed(dismissedSessionIds);
     // Prune a latch only on a COMPLETE snapshot — a torn/unreadable file must not
@@ -3864,17 +3897,21 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   /** The sessions as an agent's close reads them, with the status the apps show (the published rows'), not the registry's. */
   const liveForAgents = (): LiveSession[] => {
     const rows = new Map((lastPublishedPanelState?.rows ?? []).map((row) => [row.id, row]));
-    return [...panelSessions.values()].filter((session) => !session.parentSessionId).map((session) => {
+    return [...panelSessions.values()].filter((session) => !session.parentSessionId).flatMap((session): LiveSession[] => {
       const row = rows.get(session.sessionId);
-      return {
+      const ended = sessionProcessEnded(session);
+      // Ended and dismissed, it is on no surface: nothing of it is left to close.
+      if (ended && dismissedSessionIds.has(session.sessionId)) return [];
+      return [{
         sessionId: session.sessionId,
         label: labelForSessionId(session.sessionId),
         ...(row?.status === "working" || row?.status === "waiting" || row?.status === "needs" ? { status: row.status } : {}),
         ...(session.startedBySessionId ? { startedBy: session.startedBySessionId } : {}),
         ...(session.startedAt ? { startedAt: session.startedAt } : {}),
         ...(row?.waitingOnAgents ? { backgroundWork: true as const } : {}),
-        ...(session.cwd === helpSessionDir() ? { kept: true as const } : {}),
-      };
+        ...(session.cwd === helpSessionDir() || session.sessionId === chief.inbox.chief?.sessionId ? { kept: true as const } : {}),
+        ...(ended ? { ended: true as const } : {}),
+      }];
     });
   };
   const saveStartedSessions = (next: StartedSessions, what: string): void => {
@@ -3892,16 +3929,30 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   const agentSessions = async (request: AgentSessionsRequest): Promise<Record<string, unknown>> => {
     const gone = new Set<string>();
     const listed = () => startedUnder(request.caller, liveForAgents(), startedSessions).filter((one) => !gone.has(one.sessionId))
-      .map(({ sessionId, label, status, by, backgroundWork }) => ({
-        id: sessionId, label, ...(status ? { status } : {}), ...(backgroundWork ? { backgroundWork: true } : {}), startedBy: by,
+      .map(({ sessionId, label, status, by, backgroundWork, ended }) => ({
+        id: sessionId, label, ...(status ? { status } : {}), ...(backgroundWork ? { backgroundWork: true } : {}), ...(ended ? { ended: true } : {}), startedBy: by,
       }));
     if (request.action === "list") return { kind: "agent-sessions", sessions: listed() };
     // Whose each session is, and whether it is busy, is read here and now: the request names sessions, and proves nothing.
-    const checked = checkAgentClose(request.caller, request.sessions, liveForAgents(), startedSessions, request.force === true);
+    const checked = checkAgentClose(request.caller, request.sessions, liveForAgents(), startedSessions, request.force === true, request.restart === true);
     if (!checked.ok) return { kind: "agent-sessions-error", error: checked.error };
-    const closed: Array<{ id: string; label: string; forced?: string; notCarriedOver?: string[]; note?: string; dismissed?: true }> = [];
+    const closed: Array<{ id: string; label: string; forced?: string; notCarriedOver?: string[]; note?: string; dismissed?: true; ended?: true }> = [];
     const notClosed: Array<{ id: string; label: string; error: string }> = [];
+    /** Its row off the sidebar and the phone, as the Mac's Dismiss does, until it runs again (`resumedSinceClose`). */
+    const dismissClosed = (session: { sessionId: string; label: string }): void => {
+      if (!dismissedSessionIds.has(session.sessionId)) dismissSession(session);
+      closedByAgents.set(session.sessionId, false);
+    };
     for (const session of checked.close) {
+      if (!session.end) {
+        // Its process had already ended: only its row is left to take away.
+        dismissClosed(session);
+        gone.add(session.sessionId);
+        saveStartedSessions(dropStarted(startedSessions, session.sessionId), "the close");
+        closed.push({ id: session.sessionId, label: session.label, ended: true });
+        log(`dismissed "${session.label}" (${session.sessionId}), which had already ended, for "${labelForSessionId(request.caller)}" (${request.caller}), which started it`);
+        continue;
+      }
       // Unforced, a session that turns out to have background tasks is left running, and nothing is left on its screen.
       const close = () => closeLiveSession(session.sessionId, request.restart === true, request.force !== true, true);
       const asks = (error: unknown) => error instanceof Error && error.message.startsWith("Claude Code is asking before it stops");
@@ -3925,7 +3976,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         } else {
           gone.add(session.sessionId);
           // Only dismissed, it is still open in Codex and still its starter's, should it come back.
-          if (!(done && done.dismissed)) saveStartedSessions(dropStarted(startedSessions, session.sessionId), "the close");
+          if (!(done && done.dismissed)) {
+            saveStartedSessions(dropStarted(startedSessions, session.sessionId), "the close");
+            if (session.dismiss) dismissClosed(session);
+          }
         }
       } catch (error) {
         // A forced close asked a second time (the highlight was off Exit): in an agent's words, not the Close button's.

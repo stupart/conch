@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { acceptStarter, checkAgentClose, recordStarted, startedUnder, type LiveSession, type StartedSessions } from "../src/agent-close.ts";
+import { acceptStarter, checkAgentClose, keepTreeStarters, recordStarted, resumedSinceClose, startedUnder, type LiveSession, type StartedSessions } from "../src/agent-close.ts";
 import { isMacAppOnlyRequest } from "../src/phone-bridge.ts";
 
 // 2026-11-24, Tyler: "the add is tools for agents to close sessions they've started ect". A lead started two workers
@@ -76,6 +76,57 @@ describe("an agent closes the sessions it started", () => {
     const resumed = live.map((one) => (one.sessionId === "worker-done" ? { ...one, startedAt: 50 } : one));
     expect(startedUnder("lead", resumed, store).map((one) => one.sessionId)).toEqual(["worker-busy", "helper", "asking"]);
     expect(checkAgentClose("lead", ["worker-done"], resumed, store, true).ok).toBe(false);
+  });
+
+  // 2026-12-01, Tyler: "don't forget for u and your agents to close old sessions in conch when done pls". A closed Codex
+  // thread stayed on the sidebar for hours, and so did one whose process had ended by itself.
+  test("a close takes the session off the sidebar as well as ending it, and a restart keeps it there", () => {
+    const steps = (checked: ReturnType<typeof checkAgentClose>) =>
+      checked.ok ? checked.close.map(({ sessionId, end, dismiss }) => ({ sessionId, end, dismiss })) : checked.error;
+    expect(steps(checkAgentClose("lead", ["worker-done"], live, store))).toEqual([{ sessionId: "worker-done", end: true, dismiss: true }]);
+    expect(steps(checkAgentClose("lead", ["worker-done"], live, store, false, true))).toEqual([{ sessionId: "worker-done", end: true, dismiss: false }]);
+  });
+
+  const withEnded: LiveSession[] = [
+    ...live,
+    { sessionId: "worker-ended", label: "Fix round S3", ended: true },
+    { sessionId: "others-ended", label: "Someone else's, ended", ended: true },
+  ];
+  const endedStore = [
+    { sessionId: "worker-ended", by: "lead", at: 5 },
+    { sessionId: "others-ended", by: "another-lead", at: 6 },
+  ].reduce(recordStarted, store);
+
+  test("a session it started whose process has already ended is listed as ended, and its close only dismisses it", () => {
+    expect(startedUnder("lead", withEnded, endedStore).find((one) => one.sessionId === "worker-ended"))
+      .toEqual({ sessionId: "worker-ended", label: "Fix round S3", ended: true, by: "lead" });
+    const checked = checkAgentClose("lead", ["worker-ended"], withEnded, endedStore);
+    expect(checked.ok && checked.close.map(({ sessionId, end, dismiss }) => ({ sessionId, end, dismiss })))
+      .toEqual([{ sessionId: "worker-ended", end: false, dismiss: true }]);
+    // Nor can one that has ended vouch for a start.
+    expect(acceptStarter("new", "worker-ended", [...withEnded, { sessionId: "new", label: "New" }]).ok).toBe(false);
+  });
+
+  test("a session started from an agent's shell is still its once its process has ended and the tree no longer says so", () => {
+    const helperEnded: LiveSession[] = live.map((one) => (one.sessionId === "helper" ? { sessionId: "helper", label: "Helper", ended: true } : one));
+    expect(startedUnder("worker-busy", helperEnded, store)).toEqual([]);
+    expect(startedUnder("worker-busy", helperEnded, keepTreeStarters(store, live, 10)).map((one) => one.sessionId)).toEqual(["helper"]);
+  });
+
+  test("someone else's ended session is refused, forced or not", () => {
+    expect(checkAgentClose("lead", ["others-ended"], withEnded, endedStore).ok).toBe(false);
+    expect(checkAgentClose("lead", ["others-ended"], withEnded, endedStore, true).ok).toBe(false);
+  });
+
+  test("a session an agent closed shows again once it runs again, not while a listing from before the close has it running", () => {
+    const before = resumedSinceClose(new Map([["worker-done", false]]), [{ sessionId: "worker-done", ended: false }]);
+    expect(before.resumed).toEqual([]);
+    const closed = resumedSinceClose(before.watch, [{ sessionId: "worker-done", ended: true }]);
+    expect(closed.resumed).toEqual([]);
+    const resumed = resumedSinceClose(closed.watch, [{ sessionId: "worker-done", ended: false }]);
+    expect(resumed).toEqual({ watch: new Map(), resumed: ["worker-done"] });
+    // One no longer listed has nothing to come back as.
+    expect(resumedSinceClose(closed.watch, [])).toEqual({ watch: new Map(), resumed: [] });
   });
 
   test("a phone can neither list nor close, nor say who started a session", () => {

@@ -836,12 +836,12 @@ function renderStarted(value: Record<string, unknown>): string[] {
   const records = (key: string) => (Array.isArray(value[key]) ? (value[key] as unknown[]).filter(isRecord) : []);
   const lines: string[] = [];
   for (const [key, word] of [["closed", "closed"], ["restarted", "restarted"]] as const) {
-    for (const one of records(key)) lines.push(`${one.dismissed ? "only dismissed, still open in Codex:" : word} ${String(one.id)} "${String(one.label ?? "")}"${one.forced ? ` (forced: ${String(one.forced)})` : ""}${Array.isArray(one.notCarriedOver) && one.notCarriedOver.length ? `; not carried over: ${one.notCarriedOver.join(", ")}` : ""}${typeof one.note === "string" && one.note ? `; ${one.note}` : ""}`);
+    for (const one of records(key)) lines.push(`${one.dismissed ? "only dismissed, still open in Codex:" : one.ended ? "dismissed, as it had already ended:" : word} ${String(one.id)} "${String(one.label ?? "")}"${one.forced ? ` (forced: ${String(one.forced)})` : ""}${Array.isArray(one.notCarriedOver) && one.notCarriedOver.length ? `; not carried over: ${one.notCarriedOver.join(", ")}` : ""}${typeof one.note === "string" && one.note ? `; ${one.note}` : ""}`);
   }
   for (const one of records("notClosed")) lines.push(`not closed ${String(one.id)} "${String(one.label ?? "")}": ${String(one.error ?? "")}`);
   const sessions = records("sessions");
-  for (const one of sessions) lines.push(`${String(one.id)}  ${String(one.status ?? "unknown")}${one.backgroundWork ? " (background work)" : ""}  "${String(one.label ?? "")}"  started by ${String(one.startedBy)}`);
-  if (!sessions.length) lines.push(lines.length ? "nothing you started is still running" : "no running session was started by you");
+  for (const one of sessions) lines.push(`${String(one.id)}  ${one.ended ? "ended, still shown until you close it" : String(one.status ?? "unknown")}${one.backgroundWork ? " (background work)" : ""}  "${String(one.label ?? "")}"  started by ${String(one.startedBy)}`);
+  if (!sessions.length) lines.push(lines.length ? "nothing you started is still shown" : "no session shown was started by you");
   return lines;
 }
 
