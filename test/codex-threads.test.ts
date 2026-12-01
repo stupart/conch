@@ -532,6 +532,25 @@ describe("an open Codex thread stays listed however idle", () => {
     }
   });
 
+  test("every thread Codex has open is listed, however many; only the merely recent ones are capped", async () => {
+    const open = ["o1", "o2", "o3", "o4", "o5", "o6", "o7", "o8"];
+    const recent = ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8"];
+    const home = homeWith(
+      [
+        // The recent closed ones are all newer than the open ones, which have sat idle for half a day.
+        ...recent.map((id, index) => ({ id, name: id, updated_at_ms: NOW - 1_000 * (index + 1) })),
+        ...open.map((id, index) => ({ id, name: id, updated_at_ms: NOW - 12 * 3_600_000 - index })),
+      ],
+      open,
+    );
+    try {
+      const listed = (await readCodexThreads({ codexHome: home, now: NOW, lockProbe: (paths) => paths.join("\n") })).entries.map((e) => e.sessionId);
+      expect(listed).toEqual(["r1", "r2", "r3", "r4", "r5", "r6", "o1", "o2", "o3", "o4", "o5", "o6", "o7", "o8"]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   test("a long-idle thread with no lock is gone", async () => {
     const home = homeWith(
       [{ id: "closed", name: "yesterday", updated_at_ms: NOW - 12 * 3_600_000 }],
