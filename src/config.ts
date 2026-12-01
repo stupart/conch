@@ -155,6 +155,8 @@ export interface Config {
   /** How long the chief's route waits before it is sent (settings `chief-route-delay`, chief-route.ts). Read live. */
   chiefRouteDelaySecs: number;
   socketPath: string;
+  /** Override the Stop hook's trace when this conch runs separately from the user's. */
+  hookTracePath?: string;
   claudeDir: string;
   /** TTS engine: owned stdin/stdout worker (default) | legacy HTTP server | say */
   ttsEngine: "worker" | "server" | "say";
@@ -268,6 +270,7 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     chiefModel: settings["chief-model"].value as string,
     chiefRouteDelaySecs: settings["chief-route-delay"].value as number,
     socketPath: env.CONCH_SOCKET ?? DEFAULT_SOCKET_PATH,
+    ...(env.CONCH_HOOK_TRACE_PATH ? { hookTracePath: env.CONCH_HOOK_TRACE_PATH } : {}),
     claudeDir: env.CLAUDE_CONFIG_DIR ?? join(HOME, ".claude"),
     ttsEngine: parseTtsEngine(env.CONCH_TTS),
     ttsPort: zeroable(env.CONCH_TTS_PORT, 8880),

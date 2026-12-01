@@ -49,6 +49,8 @@ mkdirSync(testHome, { recursive: true });
 process.env.CONCH_HOME = testHome;
 process.env.CONCH_CONFIG_DIR = testConfigDir;
 process.env.CLAUDE_CONFIG_DIR = testClaudeDir;
+// A real Stop hook can write a trace even when the daemon log is redirected.
+process.env.CONCH_HOOK_TRACE_PATH = join(testConfigRoot, "hook.log");
 // Published so a test can check its own scratch paths sit inside the root.
 process.env.CONCH_TEST_ROOT = testConfigRoot;
 
