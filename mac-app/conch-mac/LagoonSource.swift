@@ -29,7 +29,9 @@ extension LagoonSnapshot.Source {
             // The jar's count (2026-10-05): nil from a daemon too old to approve, sent as 0.
             seaGlass: state.seaGlass,
             folderOrder: folderOrder,
-            layout: state.sidebarGroups ?? .empty
+            layout: state.sidebarGroups ?? .empty,
+            chief: state.chief,
+            teams: Teams.sidebarTeams(state.teams)
         )
     }
 }

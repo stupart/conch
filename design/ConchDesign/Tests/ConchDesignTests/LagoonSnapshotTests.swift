@@ -5,6 +5,24 @@ import XCTest
 /// sanitize.mjs), cut where it cuts, and never a field from its NEVER list. test/lagoon-page.test.ts runs sanitize.mjs
 /// itself on a fixture `PublishedState` and compares, when that repo is on the Mac.
 final class LagoonSnapshotTests: XCTestCase {
+    func testFoldersUseTheSameChiefLeadAndTeamArrangementAsTheSidebar() throws {
+        let rows: [LagoonSnapshot.Source.Row] = [
+            .init(id: "chief", cwd: "/work"),
+            .init(id: "child", cwd: "/elsewhere", startedBySessionId: "chief"),
+            .init(id: "lead", cwd: "/work"),
+            .init(id: "member", cwd: "/team"),
+        ]
+        let layout = SidebarLayout(groups: [.init(id: "group:a", name: "A", lead: "lead")], sections: ["group:a", "team:t"])
+        let team = SessionGrouping.Team(id: "t", name: "Team", task: "Build", memberSessionIDs: ["member"])
+        let source = LagoonSnapshot.Source(ts: 0, paused: false, holding: 0, liveState: nil, rows: rows,
+                                           conversations: [:], dismissed: [], layout: layout,
+                                           chief: ChiefJournal(sessionId: "chief", live: true, held: ["i-private"]), teams: [team])
+        let snapshot = LagoonSnapshot(source, home: "/home")
+        XCTAssertEqual(snapshot.folders, ["A", "Team"])
+        XCTAssertEqual(snapshot.rows.map(\.folder), [nil, nil, "A", "Team"])
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(snapshot), as: UTF8.self).contains("i-private"))
+    }
+
     /// sanitize.mjs `NEVER`, as of 2026-10-04: every key that must never reach the world.
     static let never: Set<String> = [
         "transcriptPath", "accountLabel", "claudeAccountId", "codexAccountId", "settings", "voice", "execution", "ownerDeviceId",

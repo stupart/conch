@@ -204,7 +204,11 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
             next.placements[session] = nil
         }
         let family = topLevel ?? Set(shown.flatMap(\.sessionIDs))
-        var order = (shown.first { $0.id == section }?.sessionIDs ?? []).filter { family.contains($0) && $0 != session }
+        // A saved slot can belong to a closed or temporarily hidden session. Keep it, then freeze any visible
+        // unplaced families in their existing order: moving one row must not erase the rest of the stored order.
+        var order = (rows[section] ?? []).filter { $0 != session }
+        let held = Set(order)
+        order += (shown.first { $0.id == section }?.sessionIDs ?? []).filter { family.contains($0) && $0 != session && !held.contains($0) }
         if let before, let index = order.firstIndex(of: before) {
             order.insert(session, at: index)
         } else {

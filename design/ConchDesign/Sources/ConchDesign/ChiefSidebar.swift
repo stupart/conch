@@ -15,31 +15,43 @@ public struct ChiefJournal: Decodable, Equatable, Sendable {
     }
 
     public let sessionId: String
+    /// Nil until a daemon has read the sessions, or with an older daemon that didn't publish liveness.
+    public let live: Bool?
     public let pending: [Pending]
     public let waiting: [String]
     public let held: [String]
 
-    public init(sessionId: String, pending: [Pending] = [], waiting: [String] = [], held: [String] = []) {
+    public init(sessionId: String, live: Bool? = nil, pending: [Pending] = [], waiting: [String] = [], held: [String] = []) {
         self.sessionId = sessionId
+        self.live = live
         self.pending = pending
         self.waiting = waiting
         self.held = held
     }
 
-    private enum CodingKeys: String, CodingKey { case sessionId, pending, waiting, held }
+    private enum CodingKeys: String, CodingKey { case sessionId, live, pending, waiting, held }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         sessionId = try container.decode(String.self, forKey: .sessionId)
+        live = try? container.decodeIfPresent(Bool.self, forKey: .live)
         pending = (try? container.decodeIfPresent([Pending].self, forKey: .pending)) ?? []
         waiting = (try? container.decodeIfPresent([String].self, forKey: .waiting)) ?? []
         held = (try? container.decodeIfPresent([String].self, forKey: .held)) ?? []
     }
 
+    public struct RouteCounts: Equatable, Sendable {
+        public let pending: Int
+        public let waiting: Int
+        public let held: Int
+    }
+
+    public var counts: RouteCounts { RouteCounts(pending: pending.count, waiting: waiting.count, held: held.count) }
+
     /// Only nonzero counts are shown; the ids and routed words aren't drawn in the sidebar.
     public var routeSummary: String? {
-        let counts = [(pending.count, "pending"), (waiting.count, "waiting"), (held.count, "held")]
-        let parts = counts.compactMap { count, label in count > 0 ? "\(count) \(label)" : nil }
+        let parts = [(counts.pending, "pending"), (counts.waiting, "waiting"), (counts.held, "held")]
+            .compactMap { count, label in count > 0 ? "\(count) \(label)" : nil }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
@@ -60,14 +72,70 @@ public struct ChiefSidebarRow: Decodable, Equatable, Sendable {
 
 /// The Mac's sidebar projection. This changes no placement or lead in the daemon's layout.
 public enum ChiefSidebar {
+    public struct Child: Equatable, Sendable, Identifiable {
+        public let id: String
+        public let depth: Int
+        public let isAgent: Bool
+    }
+
     public struct Arrangement: Equatable, Sendable {
         /// Nil when the published chief has no unique row. The app can still show its journal without choosing a window.
         public let chiefRowID: String?
-        public let chiefAgentIDs: [String]
+        /// The chief's whole family, in parent-before-child order, to draw below its pinned row.
+        public let chiefChildren: [Child]
         public let sessions: [SessionGrouping.Session]
         public let sections: [SessionFolder]
+        /// The actual arrangement before the chief and leads are projected; used to save moves.
+        public let underlyingSections: [SessionFolder]
         /// Only leads actually drawn in their focus group, by section id.
         public let leads: [String: String]
+        public let topLevel: Set<String>
+        public let homes: [String: SessionFolder]
+        fileprivate let originalTopLevel: Set<String>
+        fileprivate let layout: SidebarLayout
+        fileprivate let order: [String]
+
+        /// The chief's family, a lead, and a running team's members cannot be dragged away.
+        public func canDrag(_ id: String) -> Bool {
+            topLevel.contains(id) && !leads.values.contains(id)
+                && sections.first(where: { $0.sessionIDs.contains(id) })?.team == nil
+        }
+
+        /// The same rule decides whether a drop is accepted and whether its line can be drawn.
+        public func canMove(_ id: String, into section: String, before: String?) -> Bool {
+            guard canDrag(id), sections.contains(where: { $0.id == section && $0.team == nil }),
+                  layout.accepts(id, into: section, folder: homes[id]?.id) else { return false }
+            guard let before else { return true }
+            return before != id && before != leads[section] && topLevel.contains(before)
+                && (sections.first(where: { $0.id == section })?.sessionIDs.contains(before) ?? false)
+        }
+
+        public func moves(for id: String) -> [SidebarMove] {
+            guard canDrag(id) else { return [] }
+            let section = sections.first { $0.sessionIDs.contains(id) }
+            let siblings = section?.sessionIDs.filter(topLevel.contains) ?? []
+            let behindLead = section.flatMap { leads[$0.id] }.map { lead in
+                siblings.firstIndex(of: id).map { $0 > 0 && siblings[$0 - 1] == lead } ?? false
+            } ?? false
+            return SidebarMove.moves(for: id, layout: layout, shown: sections, topLevel: topLevel, folder: homes[id])
+                .filter { !behindLead || $0.kind != .up }
+        }
+
+        public func moving(_ id: String, into section: String, before: String?) -> SidebarLayout? {
+            guard canMove(id, into: section, before: before) else { return nil }
+            return layout.moving(id, into: section, before: before, shown: underlyingSections,
+                                 topLevel: originalTopLevel, fallbackOrder: order)
+        }
+
+        public func nudging(_ id: String, by offset: Int) -> SidebarLayout? {
+            guard let section = sections.first(where: { $0.sessionIDs.contains(id) }) else { return nil }
+            let siblings = section.sessionIDs.filter(topLevel.contains)
+            guard let index = siblings.firstIndex(of: id) else { return nil }
+            let target = index + offset
+            guard target >= 0, target < siblings.count else { return nil }
+            let before = offset < 0 ? siblings[target] : siblings.indices.contains(target + 1) ? siblings[target + 1] : nil
+            return moving(id, into: section.id, before: before)
+        }
     }
 
     /// A window key is `session#pid` only when a session is shared by multiple windows (src/window-key.ts).
@@ -87,21 +155,24 @@ public enum ChiefSidebar {
         _ sessions: [SessionGrouping.Session], home: String, order: [String], layout: SidebarLayout,
         teams: [SessionGrouping.Team] = [], chief: ChiefJournal? = nil
     ) -> Arrangement {
-        let chiefRow = chief.flatMap { uniqueRow(for: $0.sessionId, in: sessions) }
-        func isChief(_ id: String?) -> Bool {
-            guard let id, let chiefRow else { return false }
-            return id == chiefRow || bare(id) == bare(chiefRow)
+        let chiefRow = chief.flatMap { $0.live == false ? nil : uniqueRow(for: $0.sessionId, in: sessions) }
+        // Resolve a bare parent id only when it names one row. This keeps an ambiguous window from acquiring a family.
+        func parent(of session: SessionGrouping.Session) -> String? {
+            guard let id = session.parentSessionId ?? session.startedBySessionId else { return nil }
+            return uniqueRow(for: id, in: sessions)
         }
-        let agents = sessions.filter { isChief($0.parentSessionId) }.map(\.id)
-        let pinned = Set(agents + (chiefRow.map { [$0] } ?? []))
-        // A session the chief started is still listed, but its parent is now outside the sections. Treat it as a root
-        // for grouping so its own placement and folder work, while the row still says who started it.
-        let grouped = sessions.filter { !pinned.contains($0.id) }.map { session in
-            SessionGrouping.Session(id: session.id, cwd: session.cwd, workDirs: session.workDirs,
-                                    parentSessionId: session.parentSessionId,
-                                    startedBySessionId: isChief(session.startedBySessionId) ? nil : session.startedBySessionId)
+        var children: [Child] = []
+        var pinned = Set(chiefRow.map { [$0] } ?? [])
+        func visit(_ parentID: String, depth: Int) {
+            for child in sessions where parent(of: child) == parentID && pinned.insert(child.id).inserted {
+                children.append(Child(id: child.id, depth: depth, isAgent: child.parentSessionId != nil))
+                visit(child.id, depth: depth + 1)
+            }
         }
+        if let chiefRow { visit(chiefRow, depth: 1) }
+        let grouped = sessions.filter { !pinned.contains($0.id) }
         let roots = SessionGrouping.topLevel(grouped)
+        let underlying = SessionGrouping.sidebar(sessions, home: home, order: order, layout: layout, teams: teams)
         var drawing = layout
         var proposed: [String: String] = [:]
         for group in layout.groups {
@@ -114,7 +185,15 @@ public enum ChiefSidebar {
         let sections = SessionGrouping.sidebar(grouped, home: home, order: order, layout: drawing, teams: teams)
         // A running team's members stay in their team; a missing or ambiguous lead never gets a guessed label.
         let leads = proposed.filter { group, row in sections.contains { $0.id == group && $0.sessionIDs.contains(row) } }
-        return Arrangement(chiefRowID: chiefRow, chiefAgentIDs: agents, sessions: grouped, sections: sections, leads: leads)
+        return Arrangement(chiefRowID: chiefRow, chiefChildren: children, sessions: grouped, sections: sections,
+                           underlyingSections: underlying, leads: leads, topLevel: roots,
+                           homes: SessionGrouping.homeFolders(grouped, home: home), originalTopLevel: SessionGrouping.topLevel(sessions),
+                           layout: layout, order: order)
+    }
+
+    /// A folded group counts items, not windows: an item published on two windows is still one item.
+    public static func openItems(in section: SessionFolder, itemsBySession: [String: [String]]) -> Int {
+        Set(section.sessionIDs.flatMap { itemsBySession[$0] ?? [] }).count
     }
 }
 
@@ -166,5 +245,49 @@ public struct ChiefRouteSummary: View {
                 .lineLimit(1)
                 .accessibilityLabel("Routes: \(summary)")
         }
+    }
+}
+
+/// The recorded chief has stopped; the journal is still held, and Start asks the daemon for a new chief.
+public struct ChiefStoppedRow: View {
+    private let journal: ChiefJournal
+    private let starting: Bool
+    private let failure: String?
+    private let onStart: () -> Void
+
+    public init(_ journal: ChiefJournal, starting: Bool = false, failure: String? = nil, onStart: @escaping () -> Void) {
+        self.journal = journal
+        self.starting = starting
+        self.failure = failure
+        self.onStart = onStart
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Text("Chief of staff · not running")
+                    .font(.system(size: 12))
+                    .foregroundStyle(ConchColor.textPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button(action: onStart) {
+                    Text(starting ? "Starting…" : "Start")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(ConchColor.textSecondary)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(ConchColor.surface, in: RoundedRectangle(cornerRadius: 5))
+                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(ConchColor.hairlineStrong, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .disabled(starting)
+            }
+            if let failure {
+                Text(failure).font(.system(size: 11)).foregroundStyle(ConchColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ChiefRouteSummary(journal)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .help("The recorded chief is not running. Start creates a new chief of staff.")
     }
 }

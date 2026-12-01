@@ -64,4 +64,37 @@ func renderChiefSidebar() throws {
             }.frame(width: 264)
         }
     }
+
+    try render("chief-sidebar-stopped", width: 400) {
+        Heading(title: "Chief not running", note: "The journal is kept and Start is available")
+        SidebarColumn(title: "A stopped chief") {
+            VStack(spacing: 2) {
+                ChiefStoppedRow(ChiefJournal(sessionId: "chief", live: false, held: ["i-3"]), onStart: {})
+                GalleryFolderHeader(name: "Harbor", count: 1, isGroup: true)
+                SidebarSessionRow(mark: .idle, label: "Review notes")
+            }.frame(width: 264)
+        }
+    }
+
+    try render("chief-sidebar-family", width: 400) {
+        Heading(title: "The chief's family", note: "Started sessions stay with the chief")
+        SidebarColumn(title: "The chief and its started session") {
+            VStack(spacing: 2) {
+                SidebarSessionRow(mark: .working, label: "Chief of staff", isChief: true, chiefJournal: empty)
+                SidebarSessionRow(mark: .working, label: "Research session").padding(.leading, 30)
+                GalleryFolderHeader(name: "Harbor", count: 1, isGroup: true)
+                SidebarSessionRow(mark: .idle, label: "Review notes")
+            }.frame(width: 264)
+        }
+    }
+
+    try render("chief-sidebar-folded", width: 400) {
+        Heading(title: "A folded focus group", note: "Its open items remain visible")
+        SidebarColumn(title: "Two open items across three sessions") {
+            VStack(spacing: 2) {
+                GalleryFolderHeader(name: "Harbor", count: 3, isGroup: true, isCollapsed: true, openItems: 2)
+                SidebarSessionRow(mark: .idle, label: "Other work")
+            }.frame(width: 264)
+        }
+    }
 }

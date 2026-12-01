@@ -113,7 +113,15 @@ struct DashboardView: View {
                         undoDismissal: store.undoDismissal,
                         actions: actions,
                         onSaveLayout: { await store.saveSidebarGroups($0) },
-                        onElsewhere: { await store.actOnElsewhere($0, action: $1, host: $2) }
+                        onElsewhere: { await store.actOnElsewhere($0, action: $1, host: $2) },
+                        onStartChief: { host in
+                            switch await store.startSession(backend: .claude, host: host, resumeSessionId: nil,
+                                                            cwd: nil, trustFolder: true, chief: true) {
+                            case .started: return nil
+                            case let .needsTrust(cwd): return "Trust is needed for \(cwd)."
+                            case let .failed(message): return message
+                            }
+                        }
                     )
                     .equatable()
                     .frame(width: sidebarWidth)
@@ -590,6 +598,8 @@ private struct SessionLedger: View {
     var onSaveLayout: (SidebarLayout) async -> Bool = { _ in false }
     /// Not in conch's action on an agent, once asked (StateStore `actOnElsewhere`): nil when done, else why not.
     var onElsewhere: (ElsewhereAgent, ElsewhereAgent.Action, String) async -> String? = { _, _, _ in "Not connected to conch" }
+    /// Start the stopped chief through the same daemon request as the New Session sheet.
+    var onStartChief: (String) async -> String? = { _ in "Not connected to conch" }
 
     /// Which row the ledger keeps in view. The same question the pane answers, so it asks the
     /// same rule (ConchDesign/Workspace.swift) rather than keeping a chain — and a label
@@ -624,6 +634,9 @@ private struct SessionLedger: View {
     @State private var pendingLayout: SidebarLayout?
     /// The row a dragged session is over: it lands just above it, where the drop line is drawn.
     @State private var dropTargetRowID: String?
+    @State private var draggingSessionID: String?
+    @State private var startingChief = false
+    @State private var chiefStartFailure: String?
     /// A group being named, new or renamed, and the name being typed.
     @State private var naming: GroupNaming?
     @State private var groupName = ""
@@ -643,16 +656,11 @@ private struct SessionLedger: View {
     /// folding the group the instant you dismiss would take the undo with it.
     private var showsDismissedRows: Bool { showsDismissed || undoDismissal != nil }
 
-    /// The rows grouped by the folder they run in. A folder the reader collapsed keeps its
-    /// rows out of the list entirely, which is why the count moves onto its header. The rule is
-    /// `SessionGrouping.sidebar`, which the lagoon is sent the names of (`LagoonSnapshot.folders`).
-    /// A running team's members are grouped under the team instead (2026-11-12, ConchDesign/Teams.swift); the lagoon's
-    /// `folders`, agreed with the brand repo as folders, stay folders.
+    /// The shared projection the sidebar and lagoon both draw. Read once per body; event handlers may read it again.
     private var arrangement: ChiefSidebar.Arrangement {
         ChiefSidebar.arrange((state?.rows ?? []).map(\.groupedAs), home: NSHomeDirectory(), order: folderOrder,
                              layout: layout, teams: Teams.sidebarTeams(state?.teams ?? []), chief: state?.chief)
     }
-    private var sessionFolders: [SessionFolder] { arrangement.sections }
 
     /// The team whose header asked for Pass task… (ConchDesign/TeamsViews.swift `TeamTaskSheet`).
     @State private var passingTaskTo: TeamSummary?
@@ -664,47 +672,40 @@ private struct SessionLedger: View {
     }
 
     private var layout: SidebarLayout { pendingLayout ?? state?.sidebarGroups ?? .empty }
-    private var groupedSessions: [SessionGrouping.Session] { arrangement.sessions }
-    /// The rows that move: a subagent or a started session goes with the session above it.
-    private var topLevel: Set<String> { SessionGrouping.topLevel(groupedSessions) }
 
     /// A dragged session, as its drag carries it. A folder's header carries its path or group id, as before.
     private static let sessionDrag = "conch-session:"
 
-    private func draggedSession(_ items: [String]) -> String? {
+    private func draggedSession(_ items: [String], plan: ChiefSidebar.Arrangement) -> String? {
         guard let item = items.first, item.hasPrefix(Self.sessionDrag) else { return nil }
         let id = String(item.dropFirst(Self.sessionDrag.count))
-        return topLevel.contains(id) ? id : nil
+        return plan.canDrag(id) ? id : nil
     }
 
     /// A section's header dropped on another takes its slot (SessionGrouping.order); a session dropped on a header goes
     /// to the end of that section, if it may (`SidebarLayout.accepts`). Anything else that lands here as text — a
     /// dragged selection from the transcript — is refused.
     private func dropFolder(_ items: [String], onto target: String) -> Bool {
-        if let session = draggedSession(items) { return move(session, into: target, before: nil) }
+        let plan = arrangement
+        if let session = draggedSession(items, plan: plan) { return move(session, into: target, before: nil) }
         guard let dragged = items.first, dragged != target,
-              sessionFolders.contains(where: { $0.id == dragged }) else { return false }
-        apply(layout.movingSection(dragged, onto: target, shown: sessionFolders, fallbackOrder: folderOrder))
+              plan.sections.contains(where: { $0.id == dragged }) else { return false }
+        apply(layout.movingSection(dragged, onto: target, shown: plan.underlyingSections, fallbackOrder: folderOrder))
         return true
     }
 
     /// A session dropped on a row lands just above it, in that row's section; a header dropped on a row takes the slot
     /// of the row's section.
     private func dropOnRow(_ items: [String], row: SessionRow.ID) -> Bool {
-        guard let section = sessionFolders.first(where: { $0.sessionIDs.contains(row) }) else { return false }
-        guard let session = draggedSession(items) else { return dropFolder(items, onto: section.id) }
-        guard session != row else { return false }
+        let plan = arrangement
+        guard let section = plan.sections.first(where: { $0.sessionIDs.contains(row) }) else { return false }
+        guard let session = draggedSession(items, plan: plan) else { return dropFolder(items, onto: section.id) }
         return move(session, into: section.id, before: row)
     }
 
     private func move(_ session: String, into section: String, before: String?) -> Bool {
-        // A running team's members stay under its header (`SidebarMove.moves` offers them nothing either).
-        guard sessionFolders.first(where: { $0.sessionIDs.contains(session) })?.team == nil else { return false }
-        // The chief assigns a lead, and it stays first while it leads. Moving another row cannot put it above the lead.
-        guard !arrangement.leads.values.contains(session), !(before != nil && before == arrangement.leads[section]) else { return false }
-        let home = SessionGrouping.homeFolders(groupedSessions, home: NSHomeDirectory())[session]?.id
-        guard layout.accepts(session, into: section, folder: home) else { return false }
-        apply(layout.moving(session, into: section, before: before, shown: sessionFolders, topLevel: topLevel, fallbackOrder: folderOrder))
+        guard let next = arrangement.moving(session, into: section, before: before) else { return false }
+        apply(next)
         return true
     }
 
@@ -717,37 +718,8 @@ private struct SessionLedger: View {
             groupName = ""
             naming = GroupNaming(renaming: nil, placing: session)
         case .up, .down:
-            apply(layout.nudging(session, by: move.kind == .up ? -1 : 1, shown: sessionFolders, topLevel: topLevel, fallbackOrder: folderOrder))
+            if let next = arrangement.nudging(session, by: move.kind == .up ? -1 : 1) { apply(next) }
         }
-    }
-
-    /// What one drawing of the list reads of the layout, worked out once: its sections, the rows that move, and the
-    /// folder each runs in. Every row's menu asks them, and worked out per row they would group the list once a row.
-    private struct Plan {
-        let folders: [SessionFolder]
-        let topLevel: Set<String>
-        let homes: [String: SessionFolder]
-        let leads: [String: String]
-        let chiefRowID: String?
-        let chiefAgentIDs: [String]
-    }
-
-    private var plan: Plan {
-        let arranged = arrangement
-        return Plan(folders: arranged.sections, topLevel: SessionGrouping.topLevel(arranged.sessions),
-                    homes: SessionGrouping.homeFolders(arranged.sessions, home: NSHomeDirectory()), leads: arranged.leads,
-                    chiefRowID: arranged.chiefRowID, chiefAgentIDs: arranged.chiefAgentIDs)
-    }
-
-    private func moves(for row: SessionRow, in plan: Plan) -> [SidebarMove] {
-        guard !plan.leads.values.contains(row.id) else { return [] }
-        let folder = plan.folders.first { $0.sessionIDs.contains(row.id) }
-        let siblings = folder?.sessionIDs.filter(plan.topLevel.contains) ?? []
-        let behindLead = folder.flatMap { plan.leads[$0.id] }.map { lead in
-            siblings.firstIndex(of: row.id).map { $0 > 0 && siblings[$0 - 1] == lead } ?? false
-        } ?? false
-        return SidebarMove.moves(for: row.id, layout: layout, shown: plan.folders, topLevel: plan.topLevel, folder: plan.homes[row.id])
-            .filter { !behindLead || $0.kind != .up }
     }
 
     /// A change shown at once and sent to the daemon, which saves it and publishes it back; one it refused is undone.
@@ -774,7 +746,7 @@ private struct SessionLedger: View {
         if let id = naming.renaming {
             apply(layout.renamingGroup(id, to: name))
         } else {
-            apply(layout.creatingGroup(named: name, placing: naming.placing, shown: sessionFolders, fallbackOrder: folderOrder))
+            apply(layout.creatingGroup(named: name, placing: naming.placing, shown: arrangement.underlyingSections, fallbackOrder: folderOrder))
         }
         self.naming = nil
     }
@@ -820,7 +792,7 @@ private struct SessionLedger: View {
     static let decideResource = ResourceRequests.decide
 
     private func dashboardRow(_ row: SessionRow, state: PublishedState, now: Date, asks: [String: String],
-                              plan: Plan, isChief: Bool = false, isLead: Bool = false) -> some View {
+                              plan: ChiefSidebar.Arrangement, isChief: Bool = false, isLead: Bool = false) -> some View {
         DashboardRow(
             row: row.needingYou(in: asks[row.id]), now: now,
             isSelected: selectedSessionID == row.id,
@@ -832,7 +804,7 @@ private struct SessionLedger: View {
             onCommitRename: { actions.onCommitRename(row) }, onCancelRename: actions.onCancelRename,
             onDismiss: { actions.onDismiss(row) }, onFork: row.canFork ? { actions.onFork(row) } : nil,
             startedByLabel: row.startedBySessionId.flatMap { id in state.rows.first(where: { $0.id == id })?.label },
-            moves: isChief ? [] : moves(for: row, in: plan), onMove: { perform($0, on: row.id) },
+            moves: isChief ? [] : plan.moves(for: row.id), onMove: { perform($0, on: row.id) },
             isChief: isChief, isLead: isLead, chiefJournal: isChief ? state.chief : nil
         )
         .equatable()
@@ -841,15 +813,39 @@ private struct SessionLedger: View {
     /// The chief is above the scrollable sections. If its session has no unique row, show its journal without choosing
     /// an arbitrary window or offering an action on it.
     @ViewBuilder
-    private func pinnedChief(_ state: PublishedState, now: Date) -> some View {
+    private func pinnedChief(_ state: PublishedState, now: Date, plan: ChiefSidebar.Arrangement) -> some View {
         if let journal = state.chief {
-            let plan = self.plan
-            if let id = plan.chiefRowID, let row = state.rows.first(where: { $0.id == id }) {
-                dashboardRow(row, state: state, now: now, asks: browserAsks, plan: plan, isChief: true)
+            if journal.live == false {
+                ChiefStoppedRow(journal, starting: startingChief, failure: chiefStartFailure) {
+                    guard !startingChief else { return }
+                    startingChief = true
+                    chiefStartFailure = nil
+                    Task { @MainActor in
+                        chiefStartFailure = await onStartChief(sessionHost)
+                        startingChief = false
+                    }
+                }
+            } else if let id = plan.chiefRowID, let row = state.rows.first(where: { $0.id == id }) {
+                VStack(alignment: .leading, spacing: 0) {
+                    dashboardRow(row, state: state, now: now, asks: browserAsks, plan: plan, isChief: true)
+                    ForEach(plan.chiefChildren) { child in
+                        if let row = state.rows.first(where: { $0.id == child.id }) {
+                            if child.isAgent {
+                                AgentGroup(agents: [row], selectedID: selectedSessionID, onSelect: { actions.onSelectSession($0) })
+                                    .equatable()
+                                    .padding(.leading, CGFloat(child.depth - 1) * 30)
+                            } else {
+                                dashboardRow(row, state: state, now: now, asks: browserAsks, plan: plan)
+                                    .padding(.leading, CGFloat(child.depth) * 30)
+                            }
+                        }
+                    }
+                }
             } else {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack {
-                        Text("Chief of staff").font(ConchTypography.font(size: 13))
+                        Text(journal.live == nil ? "Chief of staff · status unknown" : "Chief of staff")
+                            .font(ConchTypography.font(size: 13))
                         Spacer()
                         SidebarRoleLabel("Chief")
                     }
@@ -857,7 +853,7 @@ private struct SessionLedger: View {
                 }
                 .foregroundStyle(ConchPalette.textDim)
                 .padding(.horizontal, 10).padding(.vertical, 6)
-                .help("The chief's session is not available as a single sidebar row.")
+                .help(journal.live == nil ? "Conch hasn't reported whether the chief is running." : "The chief is running, but its session is not available as a single sidebar row.")
                 .accessibilityElement(children: .combine)
             }
         }
@@ -865,10 +861,11 @@ private struct SessionLedger: View {
 
     var body: some View {
         Group {
-            if let state, !state.rows.isEmpty || !state.dismissedRows.isEmpty || !(state.resources?.items.isEmpty ?? true) || state.chief != nil {
+            if let state, !state.rows.isEmpty || !state.dismissedRows.isEmpty || !(state.resources?.items.isEmpty ?? true) {
+              let plan = arrangement
               VStack(spacing: 0) {
                 if state.chief != nil {
-                    PeriodicClock(every: 10) { now in pinnedChief(state, now: now) }
+                    PeriodicClock(every: 10) { now in pinnedChief(state, now: now, plan: plan) }
                         .padding(.horizontal, 8)
                         .padding(.top, 8)
                 }
@@ -878,6 +875,7 @@ private struct SessionLedger: View {
                     PeriodicClock(every: 10) { now in
                         // Once a body: read in the loop below, it mapped every browser tab again for each row.
                         let browserAsks = self.browserAsks
+                        let inboxBySession = Dictionary(state.rows.map { ($0.id, $0.inboxItems) }, uniquingKeysWith: { first, _ in first })
                         ScrollView {
                             // Eager, not lazy (2026-10-05). The app froze five times, the main thread pegged
                             // in a LazyVStack that never stopped re-placing its rows (LazySubviewPlacements,
@@ -891,15 +889,6 @@ private struct SessionLedger: View {
                             // out in full; the conversation stack dropped its lazy stack for the same reason
                             // (mac-phase1-source.test.ts). sidebar-settle.test.ts holds the list to settling.
                             VStack(spacing: 2) {
-                                // The pinned chief is one row, so a large group of its agents cannot fill the window.
-                                // Its agents remain directly below it, in the scrollable portion of the sidebar.
-                                let plan = self.plan
-                                let chiefAgents = state.rows.filter { plan.chiefAgentIDs.contains($0.id) }
-                                if !chiefAgents.isEmpty {
-                                    AgentGroup(agents: chiefAgents, selectedID: selectedSessionID, onSelect: { actions.onSelectSession($0) })
-                                        .equatable()
-                                        .id("chief-agents")
-                                }
                                 // The way back to "everything".
                                 //
                                 // Escape released a selection, and Escape stops
@@ -923,7 +912,7 @@ private struct SessionLedger: View {
                                 // checkouts of one repo and a child whose folder differs from
                                 // its parent's — is ConchDesign/SessionGrouping.swift; Tyler's
                                 // own groups and order on top of it, ConchDesign/SidebarLayout.swift.
-                                ForEach(plan.folders) { folder in
+                                ForEach(plan.sections) { folder in
                                     if let team = folder.team {
                                         // A running team's members under its name and task, wherever each works
                                         // (2026-11-12). Dragged and dropped as a folder's header is.
@@ -941,9 +930,13 @@ private struct SessionLedger: View {
                                             Divider()
                                             Button("End team…") { endingTeam = self.team(team.id) }
                                         }
-                                        .draggable(folder.id)
+                                        .onDrag {
+                                            draggingSessionID = nil
+                                            return NSItemProvider(object: folder.id as NSString)
+                                        }
                                         .dropDestination(for: String.self) { items, _ in
-                                            dropFolder(items, onto: folder.id)
+                                            defer { draggingSessionID = nil; dropTargetRowID = nil }
+                                            return dropFolder(items, onto: folder.id)
                                         } isTargeted: { over in
                                             if over {
                                                 dropTargetFolderID = folder.id
@@ -960,6 +953,7 @@ private struct SessionLedger: View {
                                             isDropTarget: dropTargetFolderID == folder.id,
                                             // A focus group's Top or Shelf, quietly (2026-11-23); a folder has none.
                                             priority: layout.priority(of: folder.id),
+                                            openItems: folder.isGroup ? ChiefSidebar.openItems(in: folder, itemsBySession: inboxBySession) : 0,
                                             onToggle: { toggleFolder(folder.id) }
                                         )
                                         .equatable()
@@ -969,9 +963,13 @@ private struct SessionLedger: View {
                                         // would contradict where it runs (`SidebarLayout.accepts`).
                                         // ponytail: the payload is the path as plain text;
                                         // a custom UTType if a stray text drop ever misfires.
-                                        .draggable(folder.id)
+                                        .onDrag {
+                                            draggingSessionID = nil
+                                            return NSItemProvider(object: folder.id as NSString)
+                                        }
                                         .dropDestination(for: String.self) { items, _ in
-                                            dropFolder(items, onto: folder.id)
+                                            defer { draggingSessionID = nil; dropTargetRowID = nil }
+                                            return dropFolder(items, onto: folder.id)
                                         } isTargeted: { over in
                                             if over {
                                                 dropTargetFolderID = folder.id
@@ -997,12 +995,11 @@ private struct SessionLedger: View {
                                                 .padding(.leading, 20)
                                         }
                                         ForEach(folderRows.filter { $0.parentSessionId == nil }, id: \.id) { row in
-                                          let starterIsChief = plan.chiefRowID != nil && (row.startedBySessionId == state.chief?.sessionId || row.startedBySessionId == plan.chiefRowID)
                                           VStack(alignment: .leading, spacing: 0) {
                                             dashboardRow(row, state: state, now: now, asks: browserAsks, plan: plan,
                                                          isLead: plan.leads[folder.id] == row.id)
                                             // A started session sits under its starter (C15).
-                                            .padding(.leading, row.startedBySessionId == nil || starterIsChief ? 0 : 30)
+                                            .padding(.leading, row.startedBySessionId == nil ? 0 : 30)
                                             let agents = folderRows.filter { $0.parentSessionId == row.id }
                                             if !agents.isEmpty {
                                                 AgentGroup(
@@ -1011,7 +1008,7 @@ private struct SessionLedger: View {
                                                     onSelect: { actions.onSelectSession($0) }
                                                 )
                                                 .equatable()
-                                                .padding(.leading, row.startedBySessionId == nil || starterIsChief ? 0 : 30)
+                                                .padding(.leading, row.startedBySessionId == nil ? 0 : 30)
                                             }
                                           }
                                           // Drag a session to reorder it in its section, or into another group
@@ -1022,11 +1019,19 @@ private struct SessionLedger: View {
                                                   SidebarDropLine(color: ConchPalette.dropTarget).offset(y: -4)
                                               }
                                           }
-                                          .modifier(SessionDrag(id: plan.topLevel.contains(row.id) && !plan.leads.values.contains(row.id) ? "\(Self.sessionDrag)\(row.id)" : nil))
+                                          .modifier(SessionDrag(id: plan.canDrag(row.id) ? "\(Self.sessionDrag)\(row.id)" : nil,
+                                                                onBegin: { draggingSessionID = row.id }))
                                           .dropDestination(for: String.self) { items, _ in
-                                              dropOnRow(items, row: row.id)
+                                              defer { draggingSessionID = nil; dropTargetRowID = nil }
+                                              return dropOnRow(items, row: row.id)
                                           } isTargeted: { over in
-                                              if over {
+                                              // Only show the line for this app's active session drag, and only where
+                                              // the shared rule would accept it. A cancelled drag cannot lend its id to
+                                              // unrelated text dragged later.
+                                              let payload = NSPasteboard(name: .drag).string(forType: .string)
+                                              if over, let dragged = draggingSessionID,
+                                                 payload == "\(Self.sessionDrag)\(dragged)",
+                                                 plan.canMove(dragged, into: folder.id, before: row.id) {
                                                   dropTargetRowID = row.id
                                               } else if dropTargetRowID == row.id {
                                                   dropTargetRowID = nil
@@ -1092,33 +1097,33 @@ private struct SessionLedger: View {
                         // once per turn, never the same target twice while one may still be moving, and
                         // animated only for a change of focus while no row is changing shape.
                         .onAppear {
-                            keepInView(keptInView, proxy, animated: false)
+                            keepInView(keptInView(plan), proxy, plan: plan, animated: false)
                         }
                         .onChange(of: focusID) { _, _ in
-                            keepInView(keptInView, proxy, animated: true)
+                            keepInView(keptInView(plan), proxy, plan: plan, animated: true)
                         }
                         .onChange(of: rowOrder) { _, _ in
                             scroller.rowsChanged()
-                            keepInView(keptInView, proxy, animated: false)
+                            keepInView(keptInView(plan), proxy, plan: plan, animated: false)
                         }
                         .onChange(of: rowShape) { _, _ in
                             scroller.rowsChanged()
                         }
                         .onChange(of: undoDismissal?.id) { _, _ in
                             scroller.rowsChanged()
-                            keepInView(keptInView, proxy, animated: false)
+                            keepInView(keptInView(plan), proxy, plan: plan, animated: false)
                         }
                         // The lagoon's panel is on a session (`focusSession`, 2026-10-13): its row unfolded and in
                         // view, though it may have been the selected one already. Tyler: "If I'm looking at the work
                         // for one session it should show I'm in that session on the main sidebar."
                         .onReceive(NotificationCenter.default.publisher(for: .revealSessionInSidebar)) { note in
                             guard let id = note.object as? String else { return }
-                            reveal(id)
+                            reveal(id, plan: plan)
                         }
                         // Scrolled in the update that draws the unfolded folder, so its row is there to scroll to.
                         .onChange(of: revealing) { _, request in
                             guard let request else { return }
-                            keepInView(scrollTarget(for: request.id), proxy, animated: true)
+                            keepInView(scrollTarget(for: request.id, plan: plan), proxy, plan: plan, animated: true)
                         }
                         .onChange(of: rowMessages) { previous, current in
                             // A new word on a row ("Closing cleanly…") brings that row into view, once: the
@@ -1127,12 +1132,19 @@ private struct SessionLedger: View {
                                 current[id] != previous[id] && current[id] != nil
                             }
                             guard undoDismissal == nil, let changedID else { return }
-                            keepInView(scrollTarget(for: changedID), proxy, animated: false)
+                            keepInView(scrollTarget(for: changedID, plan: plan), proxy, plan: plan, animated: false)
                         }
                     }
                 }
               }
             } else {
+              VStack(spacing: 0) {
+                if let state, state.chief != nil {
+                    let plan = arrangement
+                    PeriodicClock(every: 10) { now in pinnedChief(state, now: now, plan: plan) }
+                        .padding(.horizontal, 8)
+                        .padding(.top, 8)
+                }
                 ScrollView {
                     VStack {
                         DashboardEmptyState(hasSnapshot: state != nil)
@@ -1141,6 +1153,7 @@ private struct SessionLedger: View {
                         RemoteMacGroups(onSelect: onSelectRemote)
                     }
                 }
+              }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1182,6 +1195,7 @@ private struct SessionLedger: View {
         }
         // The published layout caught up with this list's own copy, or moved on without it.
         .onChange(of: state?.sidebarGroups) { _, _ in pendingLayout = nil }
+        .onChange(of: state?.chief?.sessionId) { _, _ in chiefStartFailure = nil }
     }
 
     /// A section header's menu, and its VoiceOver actions: a focus group's Priority, Rename and Delete, and New Focus
@@ -1260,11 +1274,10 @@ private struct SessionLedger: View {
     /// Every id the list draws right now, each a `.id` a scroll can land on: a session's own row (its
     /// sub-agents are drawn inside it), a named folder's header, and the Dismissed group's header and,
     /// while it is open, its rows. `ScrollViewProxy.scrollTo` is only ever asked for one of these.
-    private var scrollTargets: Set<String> {
+    private func scrollTargets(_ plan: ChiefSidebar.Arrangement) -> Set<String> {
         guard let state else { return [] }
         var targets: Set<String> = []
-        if !arrangement.chiefAgentIDs.isEmpty { targets.insert("chief-agents") }
-        for folder in sessionFolders {
+        for folder in plan.sections {
             if !folder.name.isEmpty { targets.insert("folder:\(folder.id)") }
             guard !collapsedFolders.contains(folder.id) else { continue }
             for row in rows(in: folder) where row.parentSessionId == nil {
@@ -1283,13 +1296,12 @@ private struct SessionLedger: View {
     /// Where the list shows a session, or nil when it is nowhere on it: its own row; for a sub-agent, its
     /// session's row, which draws it; its folder's header while the folder is folded; and for a
     /// dismissed session its row while the group is open, else the group's header.
-    private func scrollTarget(for sessionID: SessionRow.ID) -> String? {
+    private func scrollTarget(for sessionID: SessionRow.ID, plan: ChiefSidebar.Arrangement) -> String? {
         guard let state else { return nil }
-        if arrangement.chiefAgentIDs.contains(sessionID) { return "chief-agents" }
         let target: String?
         if let row = state.rows.first(where: { $0.id == sessionID }) {
             let shownID = row.parentSessionId ?? row.id
-            if let folder = sessionFolders.first(where: { $0.sessionIDs.contains(shownID) }),
+            if let folder = plan.sections.first(where: { $0.sessionIDs.contains(shownID) }),
                collapsedFolders.contains(folder.id) {
                 target = "folder:\(folder.id)"
             } else {
@@ -1300,18 +1312,18 @@ private struct SessionLedger: View {
         } else {
             target = nil
         }
-        return target.flatMap { scrollTargets.contains($0) ? $0 : nil }
+        return target.flatMap { scrollTargets(plan).contains($0) ? $0 : nil }
     }
 
     /// What the list keeps in view: the dismissed row an Undo is offered on, else the session being
     /// looked at. An undo for a row the daemon has not yet moved into the group points at the group's
     /// header rather than at a row that is not there.
-    private var keptInView: String? {
+    private func keptInView(_ plan: ChiefSidebar.Arrangement) -> String? {
         if let undoDismissal {
-            return scrollTarget(for: undoDismissal.id).flatMap { $0.hasPrefix("dismissed") ? $0 : nil }
-                ?? (scrollTargets.contains("dismissed-header") ? "dismissed-header" : nil)
+            return scrollTarget(for: undoDismissal.id, plan: plan).flatMap { $0.hasPrefix("dismissed") ? $0 : nil }
+                ?? (scrollTargets(plan).contains("dismissed-header") ? "dismissed-header" : nil)
         }
-        return focusID.flatMap(scrollTarget(for:))
+        return focusID.flatMap { scrollTarget(for: $0, plan: plan) }
     }
 
     /// What decides a row's height: whether it has a second line and why. Rows change it as agents
@@ -1337,17 +1349,17 @@ private struct SessionLedger: View {
 
     /// The folder holding a session's row unfolded, and the row brought into view: a sub-agent's is its session's row,
     /// which draws it. A dismissed session, or one the list doesn't hold, is left where it is.
-    private func reveal(_ sessionID: SessionRow.ID) {
+    private func reveal(_ sessionID: SessionRow.ID, plan: ChiefSidebar.Arrangement) {
         guard let row = state?.rows.first(where: { $0.id == sessionID }) else { return }
         let shownID = row.parentSessionId ?? row.id
-        if let folder = sessionFolders.first(where: { $0.sessionIDs.contains(shownID) }), collapsedFolders.contains(folder.id) {
+        if let folder = plan.sections.first(where: { $0.sessionIDs.contains(shownID) }), collapsedFolders.contains(folder.id) {
             collapsedFolders.remove(folder.id)
         }
         revealing = LedgerReveal(id: sessionID)
     }
 
-    private func keepInView(_ target: String?, _ proxy: ScrollViewProxy, animated: Bool) {
-        guard let target, scrollTargets.contains(target) else { return }
+    private func keepInView(_ target: String?, _ proxy: ScrollViewProxy, plan: ChiefSidebar.Arrangement, animated: Bool) {
+        guard let target, scrollTargets(plan).contains(target) else { return }
         scroller.request(target, animated: animated && !reduceMotion, proxy: proxy)
     }
 }
@@ -1373,10 +1385,14 @@ private struct GroupNaming: Equatable {
 /// A row's drag, for the rows that move: a subagent or a started session goes with the session above it, so has none.
 private struct SessionDrag: ViewModifier {
     let id: String?
+    let onBegin: () -> Void
 
     func body(content: Content) -> some View {
         if let id {
-            content.draggable(id)
+            content.onDrag {
+                onBegin()
+                return NSItemProvider(object: id as NSString)
+            }
         } else {
             content
         }
@@ -1464,6 +1480,8 @@ private struct FolderHeader: View {
     var accessibilityName: String? = nil
     /// A focus group's priority, said after its name when it isn't Working (`FocusPriorityLabel`); nil for a folder.
     var priority: FocusPriority? = nil
+    /// Open inbox items in a folded focus group, distinct across any shared windows.
+    var openItems = 0
     let onToggle: () -> Void
 
     @State private var hovering = false
@@ -1486,6 +1504,7 @@ private struct FolderHeader: View {
                     FocusPriorityLabel(priority, font: ConchTypography.font(size: 10, weight: .medium))
                 }
                 Spacer(minLength: 4)
+                if isCollapsed, openItems > 0 { SidebarInboxCount(openItems) }
                 if isCollapsed || alwaysCounts {
                     Text("\(count)")
                         .font(ConchTypography.font(size: 10, weight: .medium))
@@ -1508,7 +1527,8 @@ private struct FolderHeader: View {
         )
         .onHover { hovering = $0 }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityName ?? [name, priority?.headerLabel.map { "\($0) priority" }, isCollapsed ? "\(count) sessions, collapsed" : nil]
+        .accessibilityLabel(accessibilityName ?? [name, priority?.headerLabel.map { "\($0) priority" }, isCollapsed ? "\(count) sessions, collapsed" : nil,
+                                                   isCollapsed && openItems > 0 ? "\(openItems) open inbox \(openItems == 1 ? "item" : "items")" : nil]
             .compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(.isHeader)
     }
@@ -1519,6 +1539,7 @@ extension FolderHeader: Equatable {
     static func == (a: Self, b: Self) -> Bool {
         a.name == b.name && a.count == b.count && a.isCollapsed == b.isCollapsed && a.isDropTarget == b.isDropTarget
             && a.alwaysCounts == b.alwaysCounts && a.accessibilityName == b.accessibilityName && a.priority == b.priority
+            && a.openItems == b.openItems
     }
 }
 

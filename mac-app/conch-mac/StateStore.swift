@@ -779,7 +779,8 @@ final class StateStore: ObservableObject {
         cwd: String?,
         trustFolder: Bool = false,
         options: [String: ConchStartOptionValue] = [:],
-        prompt: String? = nil
+        prompt: String? = nil,
+        chief: Bool = false
     ) async -> StartOutcome {
         let resumed = Self.nonempty(resumeSessionId)
         let teleport = Self.nonempty(teleportSessionId)
@@ -796,11 +797,12 @@ final class StateStore: ObservableObject {
             cwd: workingDirectory,
             trustFolder: trustFolder ? true : nil,
             options: options.isEmpty ? nil : options,
-            prompt: Self.nonempty(prompt)
+            prompt: Self.nonempty(prompt),
+            chief: chief ? true : nil
         )
         let outcome = await socketClient.request(
             request,
-            timeout: claudeSourceAccountId == nil ? Self.sessionLifecycleTimeout : 25
+            timeout: chief ? 45 : claudeSourceAccountId == nil ? Self.sessionLifecycleTimeout : 25
         )
 
         switch outcome {
