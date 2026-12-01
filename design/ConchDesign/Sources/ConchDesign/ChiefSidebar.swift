@@ -156,15 +156,27 @@ public enum ChiefSidebar {
         teams: [SessionGrouping.Team] = [], chief: ChiefJournal? = nil
     ) -> Arrangement {
         let chiefRow = chief.flatMap { $0.live == false ? nil : uniqueRow(for: $0.sessionId, in: sessions) }
-        // Resolve a bare parent id only when it names one row. This keeps an ambiguous window from acquiring a family.
-        func parent(of session: SessionGrouping.Session) -> String? {
-            guard let id = session.parentSessionId ?? session.startedBySessionId else { return nil }
-            return uniqueRow(for: id, in: sessions)
+        // Resolve a bare parent id only when it names one row. Index once: walking a chief's whole family must not
+        // scan every session again for every descendant, each time the sidebar redraws.
+        let byBare = Dictionary(grouping: sessions.map(\.id), by: bare)
+        let ids = Set(sessions.map(\.id))
+        var under: [String: [SessionGrouping.Session]] = [:]
+        for session in sessions {
+            guard let id = session.parentSessionId ?? session.startedBySessionId else { continue }
+            let parent: String?
+            if bare(id) != id {
+                parent = ids.contains(id) ? id : nil
+            } else if let candidates = byBare[id], candidates.count == 1 {
+                parent = candidates[0]
+            } else {
+                parent = nil
+            }
+            if let parent { under[parent, default: []].append(session) }
         }
         var children: [Child] = []
         var pinned = Set(chiefRow.map { [$0] } ?? [])
         func visit(_ parentID: String, depth: Int) {
-            for child in sessions where parent(of: child) == parentID && pinned.insert(child.id).inserted {
+            for child in under[parentID] ?? [] where pinned.insert(child.id).inserted {
                 children.append(Child(id: child.id, depth: depth, isAgent: child.parentSessionId != nil))
                 visit(child.id, depth: depth + 1)
             }
