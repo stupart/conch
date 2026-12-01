@@ -1,0 +1,101 @@
+/** A tiny Claude-shaped process for chief-e2e.ts. It has no provider account and never leaves the sandbox. */
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const args = process.argv.slice(2);
+if (args[0] === "--version") { console.log("2.1.300 (Claude Code)"); process.exit(0); }
+if (args[0] === "auth") { console.log(JSON.stringify({ loggedIn: true, email: "sandbox@example.test" })); process.exit(0); }
+
+const root = process.env.CHIEF_E2E_ROOT!;
+const bun = process.env.CHIEF_E2E_BUN!;
+const cli = process.env.CHIEF_E2E_CLI!;
+const claude = process.env.CLAUDE_CONFIG_DIR!;
+const id = crypto.randomUUID();
+const cwd = process.cwd();
+const project = cwd.replace(/[^a-zA-Z0-9]/g, "-");
+const transcript = join(claude, "projects", project, `${id}.jsonl`);
+const registry = join(claude, "sessions", `${process.pid}.json`);
+const control = join(root, "control", id);
+const received = join(root, "received", `${id}.jsonl`);
+for (const dir of [join(claude, "sessions"), join(claude, "projects", project), control, join(root, "received")]) mkdirSync(dir, { recursive: true });
+writeFileSync(transcript, "");
+writeFileSync(registry, JSON.stringify({ pid: process.pid, sessionId: id, cwd, startedAt: Date.now(), kind: "interactive", entrypoint: "cli", status: "idle", name: `sandbox-${id.slice(0, 8)}` }));
+writeFileSync(join(control, "ready"), JSON.stringify({ id, pid: process.pid, cwd }));
+
+async function run(argv: string[], input?: string): Promise<{ code: number; stdout: string; stderr: string }> {
+  const child = Bun.spawn([bun, cli, ...argv], { cwd, env: process.env, stdin: input === undefined ? "ignore" : "pipe", stdout: "pipe", stderr: "pipe" });
+  if (input !== undefined && child.stdin && typeof child.stdin !== "number") { child.stdin.write(input); child.stdin.end(); }
+  const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  return { code, stdout, stderr };
+}
+
+const hook = (event: string, prompt?: string) => run(["hook"], JSON.stringify({
+  hook_event_name: event, session_id: id, cwd, transcript_path: transcript, ...(prompt !== undefined ? { prompt } : {}),
+}));
+
+let turns = Promise.resolve();
+function take(text: string): void {
+  if (!text) return;
+  appendFileSync(received, JSON.stringify(text) + "\n");
+  // A Claude Code typed-prompt record, written before its hook fires. Each submission has its own evidence id.
+  appendFileSync(transcript, JSON.stringify({ type: "user", uuid: crypto.randomUUID(), timestamp: new Date().toISOString(),
+    sessionId: id, cwd, promptSource: "typed", origin: { kind: "human" }, entrypoint: "cli", userType: "external",
+    message: { role: "user", content: text } }) + "\n");
+  turns = turns.then(async () => {
+    await hook("UserPromptSubmit", text);
+    appendFileSync(transcript, JSON.stringify({ type: "assistant", uuid: crypto.randomUUID(), timestamp: new Date().toISOString(),
+      sessionId: id, message: { role: "assistant", content: [{ type: "text", text: "Done." }], stop_reason: "end_turn" } }) + "\n");
+    await hook("Stop");
+  });
+}
+
+// tmux bracketed paste preserves newlines and trailing spaces; only the subsequent Return submits the prompt.
+process.stdin.setRawMode?.(true);
+process.stdout.write("\x1b[?2004h");
+let input = "";
+let text = "";
+let pasting = false;
+let endKeys = 0;
+const open = "\x1b[200~";
+const close = "\x1b[201~";
+process.stdin.on("data", (chunk: Buffer) => {
+  input += chunk.toString("utf8");
+  while (input.length) {
+    if (pasting) {
+      const at = input.indexOf(close);
+      if (at < 0) {
+        const n = Math.max(0, input.length - close.length + 1);
+        text += input.slice(0, n); input = input.slice(n); break;
+      }
+      text += input.slice(0, at); input = input.slice(at + close.length); pasting = false;
+    } else if (input.startsWith(open)) {
+      input = input.slice(open.length); pasting = true;
+    } else if (open.startsWith(input)) break;
+    else {
+      const char = input[0]!; input = input.slice(1);
+      if (char === "\r" || char === "\n") { const submitted = text; text = ""; take(submitted); }
+      else if (char === "\x04") { if (++endKeys >= 2) process.exit(0); }
+      else text += char;
+    }
+  }
+});
+
+// A test can ask this process to launch a real conch CLI child. The socket peer and process walk therefore see the
+// same ancestry they would see for a command run by Claude; the driver never supplies an identity to the CLI.
+setInterval(() => {
+  for (const file of readdirSync(control).filter((name) => name.endsWith(".request"))) {
+    const path = join(control, file);
+    let request: { argv?: string[]; claim?: string };
+    try { request = JSON.parse(readFileSync(path, "utf8")); rmSync(path); } catch { continue; }
+    void (async () => {
+      try {
+        const result = request.claim !== undefined ? await hook("UserPromptSubmit", request.claim) : await run(request.argv ?? []);
+        writeFileSync(join(control, `${file}.result`), JSON.stringify(result));
+      } catch (error) {
+        writeFileSync(join(control, `${file}.result`), JSON.stringify({ code: -1, stdout: "", stderr: String(error) }));
+      }
+    })();
+  }
+}, 50);
+
+process.on("exit", () => { if (existsSync(registry)) rmSync(registry, { force: true }); });
