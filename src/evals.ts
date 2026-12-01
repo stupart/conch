@@ -719,7 +719,8 @@ export function formatLatency(latency: Record<string, unknown>, baseline?: Recor
 
 export const EVALS_HELP = `usage: conch evals [--only tokens|compute|latency[,…]] [--json] [--compare [file]] [--write-baseline [--force]]
                    [--seconds N] [--sessions N] [--since 7d] [--transcripts [7d]] [--no-live] [--offline]
-       conch evals routing --cases <file> [--model sonnet] [--limit N] [--json] [--details <private-file>]
+       conch evals routing --cases <file> [--model sonnet] [--effort medium] [--limit 20] [--max-minutes 20] [--json]
+                           [--details <private-file>]
 
   tokens   what conch puts in every agent's context (instructions, skill, tool schemas), each tool's share, and
            this Mac's tool calls (mcp-usage.jsonl); --transcripts also reads Claude Code's transcripts for result sizes

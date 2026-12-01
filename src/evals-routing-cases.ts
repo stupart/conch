@@ -1,27 +1,32 @@
-import { basename, dirname } from "node:path";
+/** Text a program wrote rather than a person: framing (a routed item, a hook, a slash command's record), JSON or a pasted log. */
+export function machineText(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.includes("\0") || /^(?:<|\/|```|\{|\[\s*\{|\$\s|(?:error|exception|traceback|stdout|stderr):)/i.test(trimmed)) return true;
+  return (trimmed.match(/\n/g)?.length ?? 0) > 35 || /(?:^|\n)\s*(?:at\s+\S+\s*\(|traceback \(most recent call last\)|\d+\s+(?:pass|fail)\b)/im.test(trimmed);
+}
 
-/** A conservative prefilter. A long gap is only a proxy for a new topic, so candidates still need human review. */
-export function routingCandidate(input: { text: string; title: string | null; cwd: string | null; firstOfTopic: boolean }): boolean {
-  const text = input.text.trim();
-  if (text.length < 12 || text.length > 8_000 || text.includes("\0")) return false;
-  // Skip machine framing, command invocations, and typical pasted logs. A normal prose question may contain a code block.
-  if (/^(?:<|\/|```|\{|\[\s*\{|\$\s|(?:error|exception|traceback|stdout|stderr):)/i.test(text)) return false;
-  if ((text.match(/\n/g)?.length ?? 0) > 35 || /(?:^|\n)\s*(?:at\s+\S+\s*\(|traceback \(most recent call last\)|\d+\s+(?:pass|fail)\b)/im.test(text)) return false;
-  const skip = new Set(["worktree", "worktrees", "projects", "project", "documents", "desktop", "workspace", "session", "assistant", "working", "update", "changes", "using", "where", "which", "their", "about", "there", "should", "please", "could", "would", "these", "those", "implement", "design", "fixes", "files"]);
-  const folder = input.cwd ? basename(input.cwd) : "";
-  const parent = input.cwd ? basename(dirname(input.cwd)) : "";
-  const hints = `${input.title ?? ""} ${folder} ${parent}`.toLowerCase().match(/[a-z0-9]{4,}/g) ?? [];
-  const words = new Set(text.toLowerCase().match(/[a-z0-9]{4,}/g) ?? []);
-  const named = hints.some((hint) => !skip.has(hint) && words.has(hint));
-  // Longer requests with an action are plausible topic starts; review decides whether context is really sufficient.
-  const opening = input.firstOfTopic && text.length >= 60 && /\b(?:add|build|change|check|create|design|find|fix|help|implement|improve|investigate|make|move|review|start|update|write|work)\b/i.test(text);
-  return named || opening;
+/**
+ * A message that can be a case: at least 12 characters, not machine text, not a slash command. Nothing about its words
+ * is preferred, so a case that names its session's subject is no likelier than one that doesn't.
+ */
+export function humanAsk(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed.length >= 12 && trimmed.length <= 8_000 && !machineText(trimmed);
+}
+
+/** A roster label from a session's first message, roughly as conch's automatic ones are made: its first 60 characters. */
+export function derivedLabel(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length <= 60 ? flat : `${flat.slice(0, 59).trimEnd()}…`;
 }
 
 export interface RoutingSampleCandidate { at: number; session: string; project: string; digest: string }
 
-/** Round-robin weeks and folders, with bounded representation from any one session or folder. */
-export function chooseRoutingCandidates<T extends RoutingSampleCandidate>(candidates: readonly T[], limit: number): T[] {
+/**
+ * Round-robin weeks and folders, with bounded representation from any one session or folder. `accept` is asked only
+ * of a candidate that would otherwise be taken, so a costly check runs on few.
+ */
+export function chooseRoutingCandidates<T extends RoutingSampleCandidate>(candidates: readonly T[], limit: number, accept: (candidate: T) => boolean = () => true): T[] {
   const weeks = new Map<number, Map<string, T[]>>();
   for (const candidate of [...candidates].sort((a, b) => a.at - b.at || a.digest.localeCompare(b.digest))) {
     const week = Math.floor(candidate.at / (7 * 86_400_000));
@@ -47,7 +52,7 @@ export function chooseRoutingCandidates<T extends RoutingSampleCandidate>(candid
         week.cursor += 1;
         while (queue.length) {
           const next = queue.shift()!;
-          if (seen.has(next.digest) || (sessions.get(next.session) ?? 0) >= 3 || (projects.get(project) ?? 0) >= 20) continue;
+          if (seen.has(next.digest) || (sessions.get(next.session) ?? 0) >= 3 || (projects.get(project) ?? 0) >= 20 || !accept(next)) continue;
           selected.push(next);
           seen.add(next.digest);
           sessions.set(next.session, (sessions.get(next.session) ?? 0) + 1);
@@ -61,4 +66,19 @@ export function chooseRoutingCandidates<T extends RoutingSampleCandidate>(candid
     }
   }
   return selected;
+}
+
+/** The two lists as one, the shorter spread evenly through the longer, so any prefix keeps about the same mix. */
+export function interleave<T>(a: readonly T[], b: readonly T[]): T[] {
+  const [longer, shorter] = a.length >= b.length ? [a, b] : [b, a];
+  const total = longer.length + shorter.length;
+  const out: T[] = [];
+  let long = 0;
+  let short = 0;
+  for (let index = 0; index < total; index++) {
+    const due = Math.floor((index + 1) * shorter.length / total);
+    if (short < due || long >= longer.length) out.push(shorter[short++]!);
+    else out.push(longer[long++]!);
+  }
+  return out;
 }
