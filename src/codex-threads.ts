@@ -1291,7 +1291,10 @@ async function codexThreadsPass(
         if (!live && !spoke) return false;
         return live || Number(row.updated_at_ms ?? 0) >= cutoff;
       })
-      .slice(0, CODEX_ROW_LIMIT);
+      // The cap bounds the noise of threads merely written lately. One Codex has open is never noise: capped, four
+      // new sessions pushed two open ones idle for a week off the list, and conch could neither message nor close
+      // them, then took them for closed (2026-12-01).
+      .filter(((kept) => (row: Record<string, any>) => holders.has(String(row.id)) || (kept += 1) <= CODEX_ROW_LIMIT)(0));
     // Turn status lives in the OTHER database, and is asked only about the rows
     // this listing will show. Its absence is survivable: a thread with no known
     // turn is still a real session worth showing, just without a confident

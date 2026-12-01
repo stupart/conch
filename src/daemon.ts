@@ -3027,7 +3027,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     // Prune a latch only on a COMPLETE snapshot — a torn/unreadable file must not
     // delete a live session's latch (e.g. a pending "needs"), which never re-fires.
     if (snap?.complete) {
-      const liveIds = new Set(registryLive.map((s) => s.sessionId));
+      // Gone means the registries positively lack it: an id they still name (a session not shown as a row, a torn
+      // file's) is not forgotten because a listing left it out.
+      const liveIds = new Set([...registryLive.map((s) => s.sessionId), ...snap.liveIds]);
       // Said, since it is where a closed session's deliverables go: after a long spell of incomplete reads it is many at once.
       const forgotten = ledger.forgetGone(liveIds);
       if (forgotten.length) log(`forgot ${forgotten.length} closed session${forgotten.length === 1 ? "" : "s"} and their deliverables: ${forgotten.map((one) => `"${labelForSessionId(one.sessionId)}" (${one.sessionId}, ${one.deliverables})`).join(", ")}`);
