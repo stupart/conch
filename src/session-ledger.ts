@@ -689,7 +689,9 @@ export class SessionLedger {
     return sweepStore(held, this.deliverablesFolder);
   }
 
-  forgetGone(liveIds: ReadonlySet<string>): void {
+  /** Forgets every tracked session that isn't running; returns the ones forgotten that held deliverables, for the log. */
+  forgetGone(liveIds: ReadonlySet<string>): Array<{ sessionId: string; deliverables: number }> {
+    const withDeliverables: Array<{ sessionId: string; deliverables: number }> = [];
     const trackedIds = new Set([
       ...this.sessionStates.keys(),
       ...this.pausedSessionIds,
@@ -707,8 +709,12 @@ export class SessionLedger {
     ]);
     for (const id of trackedIds) {
       if (liveIds.has(id)) continue;
+      const saved = this.sessionStates.get(id);
+      const deliverables = saved?.versions?.length ?? (saved?.review ? 1 : 0);
+      if (deliverables) withDeliverables.push({ sessionId: id, deliverables });
       this.forget(id);
     }
     this.eventOrder.prune(liveIds);
+    return withDeliverables;
   }
 }
