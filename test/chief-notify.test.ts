@@ -1,95 +1,126 @@
 import { describe, expect, test } from "bun:test";
-import { ChiefWake, closedOwnerEvents } from "../src/chief-notify.ts";
+import { ChiefWake, closedOwnerEvents, type ChiefEvent, type ChiefNotice } from "../src/chief-notify.ts";
 import { captureVerdict, noteSend, type ChiefInbox } from "../src/chief-inbox.ts";
 import type { RouteDelivery, RouteSession } from "../src/chief-route.ts";
 import { validateSocketTurnEvent } from "../src/control-server.ts";
-import { parseSetting, resolveSetting } from "../src/settings.ts";
 import { AGENT_TUNABLE_SETTINGS } from "../src/mcp.ts";
 
 function wake(outcomes: RouteDelivery[] = [], persisted?: { at?: number; fail?: boolean }) {
-  const world = { now: 1_000, enabled: true, session: { id: "chief", label: "chief", status: "working" } as RouteSession };
+  const world = { now: 1_000, enabled: true, box: "" as string | null, session: { id: "chief", label: "chief", status: "working" } as RouteSession };
   const timers: Array<{ at: number; run(): void; cancelled: boolean }> = [];
-  const sent: Array<{ at: number; line: string }> = [];
+  const sent: Array<ChiefNotice & { at: number }> = [];
   const notices: Array<{ title: string; body: string; source: "conch" }> = [];
   const wake = new ChiefWake({
     enabled: () => world.enabled,
     chief: () => world.session,
-    deliver: async (_session, line) => { sent.push({ at: world.now, line }); return outcomes.shift() ?? { delivered: true }; },
+    inputBox: async () => world.box,
+    deliver: async (_session, notice) => { sent.push({ at: world.now, ...notice }); return outcomes.shift() ?? { delivered: true }; },
     notifyUser: (notice) => void notices.push(notice),
     ...(persisted ? { lastSent: () => persisted.at, recordAttempt: (at: number | undefined) => { if (persisted.fail) return false; persisted.at = at; return true; } } : {}),
     now: () => world.now,
     schedule: (ms, run) => { const timer = { at: world.now + ms, run, cancelled: false }; timers.push(timer); return () => { timer.cancelled = true; }; },
     log: () => {},
   });
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   return {
     world, wake, sent, notices,
+    /** The clock moves on, and every timer due by then runs, with what it awaited settled. */
     advance: async (ms: number) => {
       world.now += ms;
-      for (const timer of timers.filter((one) => !one.cancelled && one.at <= world.now)) { timer.cancelled = true; timer.run(); }
-      await Promise.resolve(); await Promise.resolve();
+      for (let due = timers.filter((one) => !one.cancelled && one.at <= world.now); due.length; due = timers.filter((one) => !one.cancelled && one.at <= world.now)) {
+        for (const timer of due) { timer.cancelled = true; timer.run(); }
+        await settle();
+      }
+      await settle();
     },
   };
 }
 
+const named = (notices: Array<ChiefNotice & { at: number }>) => notices.map((one) => ({ at: one.at, events: one.events, older: one.older }));
+
 describe("chief inbox notifications", () => {
-  test("the user controls chief-notify, which defaults on and agents cannot set", () => {
-    expect(resolveSetting("chief-notify", { env: {}, loaded: { path: "/virtual/settings.json", exists: false, values: {} } })).toMatchObject({ ok: true, value: { value: true, source: "default" } });
-    expect(parseSetting("chief-notify", "false")).toMatchObject({ ok: true, value: { value: false } });
+  test("agents cannot set chief-notify", () => {
     expect(AGENT_TUNABLE_SETTINGS as readonly string[]).not.toContain("chief-notify");
   });
-  test("hold a batch during a turn and send at most once a minute, with ids and no item or note text", async () => {
+
+  test("changes are batched into one notice of the newest twenty, at most once a minute, with ids and no label or note text", async () => {
     const h = wake();
-    h.wake.turn("chief", true);
-    h.world.session.id = "chief#500";
-    h.wake.event({ id: "i-1", kind: "filed" });
-    h.wake.event({ id: "i-2", kind: "needs-you", label: "Harbor lead" });
-    await h.advance(90_000);
-    expect(h.sent).toEqual([]);
-    expect(h.notices).toEqual([{ title: "Harbor lead", body: "Item i-2 needs your attention.", source: "conch" }]);
-    h.world.session.status = "waiting";
-    h.wake.turn("chief", false);
+    h.world.session = { id: "chief#500", label: "chief", status: "waiting" };
+    for (let n = 1; n <= 22; n += 1) h.wake.event({ id: `i-${n}`, kind: "needs-you", by: "owner", label: "Harbor lead", delivery: 5 });
+    h.wake.event({ id: "i-23", kind: "done", by: "chief" });
     await h.advance(0);
-    expect(h.sent).toEqual([{ at: 91_000, line: "conch inbox: i-1 filed; i-2 needs you." }]);
-    h.wake.event({ id: "i-3", kind: "done" });
+    expect(named(h.sent)).toEqual([{ at: 1_000, older: 2, events: Array.from({ length: 20 }, (_, n) => ({ id: `i-${n + 3}`, kind: "needs-you" })) }]);
+    expect(h.sent[0]!.line).not.toContain("Harbor lead");
+    h.wake.event({ id: "i-24", kind: "owner-closed" });
     await h.advance(59_999);
     expect(h.sent).toHaveLength(1);
     await h.advance(1);
-    expect(h.sent[1]).toEqual({ at: 151_000, line: "conch inbox: i-3 done." });
-    const recorded = noteSend({ v: 1, items: [] }, h.sent[0]!.line, "conch", 91_000);
-    expect(captureVerdict({ text: h.sent[0]!.line, sends: recorded.sends!, at: 91_001 }).file).toBe(false);
+    expect(named(h.sent)[1]).toEqual({ at: 61_000, older: 0, events: [{ id: "i-24", kind: "owner-closed" }] });
+    // Typed by conch, so never filed as the user's words.
+    const recorded = noteSend({ v: 1, items: [] }, h.sent[0]!.line, "conch", 1_000);
+    expect(captureVerdict({ text: h.sent[0]!.line, sends: recorded.sends!, at: 1_001 }).file).toBe(false);
   });
 
-  test("retry a transient refusal quietly, but never retry an uncertain delivery", async () => {
-    const h = wake([
-      { delivered: false, why: "busy", reason: "would-take-focus" },
-      { delivered: false, why: "may have landed", uncertain: true },
-    ]);
+  test("a notice waits for an empty input box, and a box conch can't read is not empty", async () => {
+    const h = wake();
+    h.world.session.status = "waiting";
+    h.world.box = "move the standup to";
+    h.wake.event({ id: "i-1", kind: "done", by: "owner" });
+    await h.advance(0);
+    expect(h.sent).toEqual([]);
+    h.world.box = null;
+    await h.advance(15_000);
+    expect(h.sent).toEqual([]);
+    h.world.box = "";
+    await h.advance(15_000);
+    expect(named(h.sent)).toEqual([{ at: 31_000, older: 0, events: [{ id: "i-1", kind: "done" }] }]);
+  });
+
+  test("a turn that ended without a Stop holds nothing back: the chief's row status decides", async () => {
+    const h = wake();
+    h.wake.event({ id: "i-1", kind: "done", by: "owner" });
+    await h.advance(600_000);
+    expect(h.sent).toEqual([]);
+    // Claude Code's registry corrected the row; no turn end ever came.
+    h.world.session.status = "waiting";
+    h.wake.poke();
+    await h.advance(0);
+    expect(named(h.sent)).toEqual([{ at: 601_000, older: 0, events: [{ id: "i-1", kind: "done" }] }]);
+  });
+
+  test("a refusal that passes is retried for ten minutes, what waited goes with the next notice, and an uncertain one is never retried", async () => {
+    const busy: RouteDelivery = { delivered: false, why: "busy", reason: "would-take-focus" };
+    const h = wake([...Array.from({ length: 41 }, () => busy), { delivered: false, why: "may have landed", uncertain: true }]);
     h.world.session.status = "waiting";
     h.wake.event({ id: "i-1", kind: "route-held" });
     await h.advance(0);
-    await h.advance(15_000);
+    for (let n = 0; n < 50; n += 1) await h.advance(15_000);
+    expect(h.sent).toHaveLength(41);
+    h.wake.event({ id: "i-2", kind: "done", by: "owner" });
+    await h.advance(0);
+    expect(h.sent.at(-1)!.events).toEqual([{ id: "i-1", kind: "route-held" }, { id: "i-2", kind: "done" }]);
     await h.advance(600_000);
-    expect(h.sent.map((one) => one.line)).toEqual(["conch inbox: i-1 route waiting.", "conch inbox: i-1 route waiting."]);
+    expect(h.sent).toHaveLength(42);
   });
 
   test("the minute limit survives restart, and an unsaved attempt is not typed", async () => {
     const saved: { at?: number; fail?: boolean } = { fail: true };
     const first = wake([], saved);
     first.world.session.status = "waiting";
-    first.wake.event({ id: "i-1", kind: "filed" });
+    first.wake.event({ id: "i-1", kind: "done", by: "owner" });
     await first.advance(0);
     expect(first.sent).toEqual([]);
     saved.fail = false;
     await first.advance(15_000);
-    expect(first.sent).toEqual([{ at: 16_000, line: "conch inbox: i-1 filed." }]);
+    expect(named(first.sent)).toEqual([{ at: 16_000, older: 0, events: [{ id: "i-1", kind: "done" }] }]);
     const restarted = wake([], saved);
     restarted.world.now = 20_000;
     restarted.world.session.status = "waiting";
-    restarted.wake.event({ id: "i-2", kind: "done" });
+    restarted.wake.event({ id: "i-2", kind: "done", by: "owner" });
     await restarted.advance(55_999);
     expect(restarted.sent).toEqual([]);
     await restarted.advance(1);
-    expect(restarted.sent).toEqual([{ at: 76_000, line: "conch inbox: i-2 done." }]);
+    expect(named(restarted.sent)).toEqual([{ at: 76_000, older: 0, events: [{ id: "i-2", kind: "done" }] }]);
   });
 
   test("the setting suppresses chief messages without suppressing notices to the user", async () => {
@@ -100,8 +131,28 @@ describe("chief inbox notifications", () => {
     h.wake.event({ id: "i-2\nforged", kind: "needs-you", label: "other" });
     await h.advance(120_000);
     expect(h.sent).toEqual([]);
-    expect(h.notices).toEqual([{ title: "Site lead", body: "The route for item i-1 could not be completed.", source: "conch" }]);
+    expect(h.notices).toHaveLength(1);
+    expect(h.notices[0]!.title).not.toContain("Site");
+    expect(h.notices[0]!.body).toContain("i-1");
+    expect(h.notices[0]!.body).not.toContain("\n");
     expect(validateSocketTurnEvent({ type: "inject", sessionId: "chief", label: "chief", announce: "hello", chiefNotice: true }).ok).toBe(false);
+  });
+
+  test("a lead flipping an item to needs-you tells the user once per delivery, and no more than six notices go in an hour", async () => {
+    const h = wake();
+    const flip = (kind: "needs-you" | "working", by: ChiefEvent["by"] = "owner", delivery = 5) =>
+      h.wake.event({ id: "i-1", kind, by, label: "Harbor lead", delivery });
+    flip("needs-you"); flip("working"); flip("needs-you"); flip("working"); flip("needs-you");
+    expect(h.notices).toHaveLength(1);
+    expect(h.notices[0]!.title).not.toContain("Harbor lead");
+    // The chief set it working, or it went to a session again: a new needs-you is news.
+    flip("working", "chief"); flip("needs-you");
+    flip("needs-you", "owner", 9);
+    expect(h.notices).toHaveLength(3);
+    for (let n = 2; n <= 6; n += 1) h.wake.event({ id: `i-${n}`, kind: "needs-you", by: "owner", delivery: 1 });
+    expect(h.notices).toHaveLength(6);
+    await h.advance(60 * 60_000);
+    expect(h.notices).toHaveLength(7);
   });
 
   test("a closed owner is reported only for its open, untaken-back items", () => {

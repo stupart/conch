@@ -1282,7 +1282,6 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       } catch (error) { log(`couldn't write which session the chief of staff is, so its prompts won't be filed: ${(error as Error).message}`); }
     },
     log,
-    filed: (id) => chiefWakeReady?.event({ id, kind: "filed" }),
   });
   // Known to this process alone: what marks an inject as one the phone bridge forwarded (control-server.ts `phoneStamped`).
   const phoneProof = crypto.randomUUID();
@@ -2405,7 +2404,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     promptSubmitted: (sessionId, since, words, pid) => promptSubmissions.submitted(parseWindowKey(sessionId).sessionId, since, words, pid),
     // What conch types into the chief of staff, and whose it was (chief-inbox.ts).
     typed: (sessionId, words, origin, unconfirmed) => chief.typed(sessionId, words, origin, unconfirmed),
-    chiefNoticeReady: (sessionId) => chiefWakeReady?.ready(sessionId) === true,
+    // A chief notice is typed only while the chief is free and, right before its first key, its input box is empty (chief-notify.ts).
+    chiefNoticeReady: (sessionId, box) => (!chiefWakeReady ? false : box ? chiefWakeReady.clear(sessionId) : chiefWakeReady.ready(sessionId)),
     // What is said to the chief is filed as the user's exact words, so none of them is swapped for an option's label.
     verbatim: (sessionId) => chief.isChief(sessionId),
     otherOutput: readOtherOutputRunning,
@@ -3435,7 +3435,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       if (snap?.complete && chiefRouterReady && inboxFile.inbox.routes?.length) {
         void chief.verify().then(() => chiefRouterReady?.resume());
       }
-      if (snap?.complete) chiefWakeReady?.poke();
+      // The chief's row may be free now: its status here is what a notice waits on (chief-notify.ts).
+      chiefWakeReady?.poke();
       // Each working row's line, through its throttle: a fresh build carries none until this puts them back.
       applyLiveActivity();
       publishedStateWriter.request();
@@ -4951,7 +4952,15 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       const id = chief.inbox.chief?.sessionId;
       return id && chief.met(id) ? routeSessions().find((row) => parseWindowKey(row.id).sessionId === id) : undefined;
     },
-    deliver: (session, text) => deliverChiefMessage(session, text, "conch"),
+    // The chief's screen as close and limit recovery read it (inject.ts `readSessionScreen`), and its agent's input box on it.
+    inputBox: async (target) => {
+      const session = panelSessions.get(target.id);
+      const boxOf = session ? adapterFor(session.backend).inputBoxText : null;
+      if (!session?.pid || !boxOf) return null;
+      const screen = await readSessionScreen(session.pid);
+      return screen === null ? null : boxOf(screen);
+    },
+    deliver: (session, notice) => deliverChiefMessage(session, notice.line, "conch"),
     notifyUser: (notice) => { void notifier.notify(notice).catch((error: unknown) => log(`chief notice: ${error}`)); },
     lastSent: () => inboxFile.inbox.chiefNoticeAt,
     recordAttempt: (at) => {
@@ -5212,9 +5221,6 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         // them. Before the dispatch, which turns a dismissed session's events away: what he says to a chief he
         // dismissed from conch's sidebar is still said to it.
         const { prompt: said, ...event } = socketSendOrigin(incoming, phoneProof);
-        if (chief.isChief(event.sessionId) && (event.type === "working" || event.type === "turn-end")) {
-          chiefWakeReady?.turn(event.sessionId, event.type === "working");
-        }
         if (event.type === "working" && (said !== undefined || event.promptDigest)) {
           void chief.claim({ sessionId: event.sessionId, ...(event.pid ? { pid: event.pid } : {}), ...(said !== undefined ? { prompt: said } : {}), ...(event.promptDigest ? { promptDigest: event.promptDigest } : {}) });
         }

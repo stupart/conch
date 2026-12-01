@@ -922,7 +922,7 @@ function renderInboxDigest(digest: Record<string, unknown>): string[] {
     const items = records(key);
     lines.push(`${heading}:`);
     if (!items.length) lines.push("  none");
-    for (const item of items) lines.push(`  ${String(item.id)}  ${String(item.status)}${item.ownerLabel ? `  ${String(item.ownerLabel)}` : ""}  ${String(item.excerpt ?? "")}`);
+    for (const item of items) lines.push(`  ${String(item.id)}  ${String(item.status)}${item.unconfirmed === true ? "  unconfirmed" : ""}${item.ownerLabel ? `  ${String(item.ownerLabel)}` : ""}  ${String(item.excerpt ?? "")}`);
   };
   finished("finished", "finished in the requested period");
   if (records("finishedUnknown").length) finished("finishedUnknown", "finished, date unknown");

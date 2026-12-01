@@ -476,8 +476,12 @@ export interface VoiceLoopDeps {
    * `SendOrigin`): what lets the daemon tell its own typing into the chief of staff from the user's keyboard.
    */
   typed?(sessionId: string, words: string, origin: SendOrigin, unconfirmed?: boolean): void;
-  /** The chief may have started another turn while a quiet notice was getting ready to type. */
-  chiefNoticeReady?(sessionId: string): boolean;
+  /**
+   * Whether a chief notice (chief-notify.ts) may be typed now: right before its first key (`box`: its input box is read
+   * again, and must be empty, so the notice never joins a message the user has started), and between keys, where the
+   * box holds the notice itself and only the session's state is asked.
+   */
+  chiefNoticeReady?(sessionId: string, box: boolean): boolean | Promise<boolean>;
   /**
    * A session whose prompts are kept as the user's exact words (the chief of staff's, chief-inbox.ts): what he said is
    * typed as he said it, and "the first one" is not swapped for the label of an option an agent wrote.
@@ -2499,7 +2503,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     };
     const say: typeof speak = quiet ? async () => {} : speak;
     const clip = (words: string): Promise<void> => (quiet ? Promise.resolve() : toClipboard(words));
-    const noticeReady = event.chiefNotice && deps.chiefNoticeReady ? () => deps.chiefNoticeReady!(event.sessionId) : undefined;
+    const noticeReady = event.chiefNotice && deps.chiefNoticeReady ? (box: boolean) => deps.chiefNoticeReady!(event.sessionId, box) : undefined;
+    const noticeKeys = noticeReady ? () => noticeReady(false) : undefined;
     let receiptCode = "delivery-unconfirmed";
     let uncertain = false;
     // Whether the words survived on the Mac's clipboard. Worth saying: it is the
@@ -2741,11 +2746,11 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
         // Tests supplying a fake terminal must never reach the real desktop.
         const send = deps.hostedSend ?? (deps.terminal ? undefined : sendCodexAppMessage);
         if (!send) return failedDelivery("hosted-app-unavailable");
-        if (noticeReady && !noticeReady()) return failedDelivery("session-awaiting-answer");
+        if (noticeReady && !(await noticeReady(true))) return failedDelivery("session-awaiting-answer");
         typing();
         const delivered = await send({
           codexHome: target.codexHome, threadId: target.agentSessionId ?? target.sessionId,
-          text, cwd: target.cwd, messageId: event.opId, beforeSend: noticeReady ?? beforeInject,
+          text, cwd: target.cwd, messageId: event.opId, beforeSend: noticeKeys ?? beforeInject,
         });
         if (!delivered.delivered) {
           uncertain = delivered.uncertain === true;
@@ -2770,12 +2775,12 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       }
       const injectStartedAt = Date.now();
       let result: inject.InjectTextResult;
-      if (noticeReady && !noticeReady()) return failedDelivery("session-awaiting-answer");
+      if (noticeReady && !(await noticeReady(true))) return failedDelivery("session-awaiting-answer");
       typing();
       try {
         // Another session's message never falls back to Tyler's clipboard, and raises a window only when he isn't using the Mac.
         result = quiet
-          ? await injectText(cfg, event.pid, text, noticeReady ?? beforeInject, {
+          ? await injectText(cfg, event.pid, text, noticeKeys ?? beforeInject, {
             steps, clipboardFallback: false, raiseWindow: ((await idleSeconds()) ?? 0) >= PEER_RAISE_IDLE_SECS,
           })
           : await injectText(cfg, event.pid, text, beforeInject, { steps });

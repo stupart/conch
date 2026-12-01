@@ -106,6 +106,11 @@ export interface ChiefInbox {
   chiefNoticeAt?: number;
 }
 
+/**
+ * A route on its way, as the file keeps it (chief-route.ts): to whom, for which chief, the delay it was made with, when
+ * it was made (`at`: one too old when conch is back is held, not sent), and its state. `sending`: the daemon stopped
+ * while typing it, so it may have gone in and is never typed again.
+ */
 export interface StoredRoute {
   id: string;
   to: string;
@@ -113,6 +118,7 @@ export interface StoredRoute {
   why: string;
   confidence?: number;
   delay: number;
+  at: number;
   state: "pending" | "waiting" | "sending";
   waiting?: { why: string; since: number; tries: number };
 }
@@ -201,13 +207,13 @@ export function decodeInbox(raw: unknown): ChiefInbox | null {
   const routes: StoredRoute[] = [];
   for (const one of Array.isArray(raw.routes) ? raw.routes : []) {
     if (!object(one) || !key(one.id) || !key(one.to) || !key(one.chief) || typeof one.why !== "string"
-      || one.why.length > INBOX_LIMITS.why || !Number.isInteger(one.delay) || (one.delay as number) < 3 || (one.delay as number) > 120
+      || one.why.length > INBOX_LIMITS.why || !Number.isInteger(one.delay) || (one.delay as number) < 3 || (one.delay as number) > 120 || !time(one.at)
       || !["pending", "waiting", "sending"].includes(one.state as string) || routes.some((route) => route.id === one.id)) continue;
     const waiting = one.state !== "pending" && object(one.waiting) && typeof one.waiting.why === "string" && one.waiting.why.length <= INBOX_LIMITS.why
       && time(one.waiting.since) && count(one.waiting.tries)
       ? { why: one.waiting.why, since: one.waiting.since, tries: one.waiting.tries as number } : undefined;
     if (one.state === "waiting" && !waiting) continue;
-    routes.push({ id: one.id, to: one.to, chief: one.chief, why: one.why, delay: one.delay as number,
+    routes.push({ id: one.id, to: one.to, chief: one.chief, why: one.why, delay: one.delay as number, at: one.at as number,
       state: one.state as StoredRoute["state"], ...(waiting ? { waiting } : {}),
       ...(typeof one.confidence === "number" && one.confidence >= 0 && one.confidence <= 1 ? { confidence: one.confidence } : {}) });
     if (routes.length >= INBOX_LIMITS.items) break;
@@ -529,8 +535,6 @@ export interface ChiefCaptureDeps {
   /** Tells the chief's hook which session it is (chief-session.ts `writeChiefHint`), or that there is none. */
   hint(sessionId: string | null): void;
   log(line: string): void;
-  /** A verified prompt became a new item; the callback receives no words. */
-  filed?(id: string): void;
   now?(): number;
   sleep?(ms: number): Promise<void>;
   newId?(): string;
@@ -600,11 +604,16 @@ export class ChiefCapture {
     return chief !== undefined && parseWindowKey(sessionId).sessionId === chief;
   }
 
-  /** A recorded chief has no restart authority until this daemon has met its live process. */
+  /**
+   * Whether this is the chief this daemon has met (`tend`), running now as the one window on its conversation, in the
+   * process it was met in. A recorded chief has no restart authority until then. Only reads: `tend` is what changes it.
+   */
   met(sessionId: string): boolean {
-    const held = this.tend();
+    const chief = this.inbox.chief;
     const id = parseWindowKey(sessionId).sessionId;
-    return "row" in held && parseWindowKey(held.row.sessionId).sessionId === id && this.#met?.sessionId === id && this.isChief(id);
+    if (!chief || chief.sessionId !== id || this.#met?.sessionId !== id) return false;
+    const held = chiefHolder(chief, this.#deps.live());
+    return "row" in held && (this.#met.pid === undefined || held.row.pid === undefined || this.#met.pid === held.row.pid);
   }
 
   /** The session conch just saw start as the chief (daemon.ts `startChief`). */
@@ -851,7 +860,6 @@ export class ChiefCapture {
     this.#verified.add(id);
     this.#save(fileItem(used, { id, text, at, source: verdict.source, ...(verdict.unconfirmed ? { unconfirmed: true as const } : {}), evidence: { session, record: written.id } }));
     this.#deps.log(`inbox: filed ${id} (${verdict.source}${verdict.unconfirmed ? ", unconfirmed" : ""}, ${text.length} chars)`);
-    this.#deps.filed?.(id);
   }
 }
 
@@ -951,8 +959,10 @@ export function answerChiefDigest(
   const status = (item: InboxItem) => pendingOf(item.id) ? "routing" as const : item.status;
   for (const item of inbox.items) counts[status(item)] += 1;
   const open = inbox.items.filter((item) => item.status !== "done" && item.status !== "dropped").sort((a, b) => a.at - b.at);
+  // His first 60 UTF-16 units on one line, never ending in half of a surrogate pair; an unconfirmed item says so.
+  const cut = (text: string) => text.slice(0, /[\uD800-\uDBFF]/.test(text[59] ?? "") ? 59 : 60);
   const summary = (item: InboxItem) => ({ id: item.id, status: status(item), at: item.at,
-    excerpt: item.text.slice(0, 60).replace(/\s+/g, " ").trim(),
+    excerpt: cut(item.text).replace(/\s+/g, " ").trim(), ...(item.unconfirmed ? { unconfirmed: true as const } : {}),
     ...(item.owner ? { owner: item.owner.sessionId, ...(labelOf(item.owner.sessionId) ? { ownerLabel: labelOf(item.owner.sessionId) } : {}) } : {}) });
   const finished = inbox.items.filter((item) => item.status === "done" && item.statusAt !== undefined && item.statusAt >= since && item.statusAt <= now)
     .sort((a, b) => b.statusAt! - a.statusAt!).map((item) => ({ id: item.id, at: item.statusAt, links: item.links }));
