@@ -31,13 +31,14 @@ const SESSIONS: RouteSession[] = [
 ];
 
 /** A daemon's router over a chief's inbox held in memory, with a clock, timers the test runs, and what was typed where. */
-function desk(items: InboxItem[], options: { stored?: ChiefInbox; unverified?: string[]; delay?: number; suffixes?: string[]; outcomes?: Array<RouteDelivery | Promise<RouteDelivery>> } = {}) {
+function desk(items: InboxItem[], options: { stored?: ChiefInbox; now?: number; notifying?: boolean; unverified?: string[]; delay?: number; suffixes?: string[]; outcomes?: Array<RouteDelivery | Promise<RouteDelivery>> } = {}) {
+  const world = { now: options.now ?? 10_000, chief: "chief", met: true, sessions: [...SESSIONS] };
   const state = { file: JSON.stringify(options.stored ?? { v: 1, chief: { sessionId: "chief", since: 1 }, items } satisfies ChiefInbox), fail: false };
-  const file = new InboxFile("/virtual/chief-inbox.json", { read: () => state.file, write: (_path, text) => { if (state.fail) throw new Error("disk unavailable"); state.file = text; }, log: () => {} });
+  const file = new InboxFile("/virtual/chief-inbox.json", { read: () => state.file, write: (_path, text) => { if (state.fail) throw new Error("disk unavailable"); state.file = text; }, log: () => {}, now: () => world.now });
   const typed: Array<[string, string]> = [];
   const events: ChiefEvent[] = [];
+  const resumed: string[][] = [];
   const timers: Array<{ ms: number; run(): void; cancelled: boolean }> = [];
-  const world = { now: 10_000, chief: "chief", met: true, sessions: [...SESSIONS] };
   const suffixes = [...(options.suffixes ?? [])];
   const outcomes = [...(options.outcomes ?? [])];
   const unverified = new Set(options.unverified ?? []);
@@ -50,6 +51,8 @@ function desk(items: InboxItem[], options: { stored?: ChiefInbox; unverified?: s
     isHelp: (session) => session.cwd === "/conch/help",
     groupOf: (sessionId) => (sessionId === "lead-a" ? "group:harbor" : undefined),
     delaySeconds: () => options.delay ?? 8,
+    notifying: () => options.notifying ?? true,
+    resumed: (ids) => void resumed.push(ids),
     deliver: async (session, text) => { typed.push([session.id, text]); return outcomes.shift() ?? { delivered: true }; },
     log: () => {},
     event: (event) => void events.push(event),
@@ -59,7 +62,7 @@ function desk(items: InboxItem[], options: { stored?: ChiefInbox; unverified?: s
   });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   return {
-    router, file, state, typed, events, timers, world, unverified, settle,
+    router, file, state, typed, events, resumed, timers, world, unverified, settle,
     held: (id: string) => file.inbox.items.find((one) => one.id === id)!,
     live: () => timers.filter((timer) => !timer.cancelled),
     /** The next timer is due: the clock moves on to it, every timer set runs, and what it typed has landed. */
@@ -82,7 +85,7 @@ function desk(items: InboxItem[], options: { stored?: ChiefInbox; unverified?: s
 const heldFor = (reason: string): RouteDelivery => ({ delivered: false, why: `held: ${reason}`, reason });
 
 describe("routes survive a daemon restart", () => {
-  test("a pending route waits its full original delay after both the chief and the item are verified", async () => {
+  test("a route read back waits for the chief and the item to be verified, then for its notice to land, then its full delay", async () => {
     const before = desk([item("i-1", "make the hero bigger")], { delay: 12 });
     before.route("i-1", "lead-a");
     const after = desk([], { stored: JSON.parse(before.state.file), unverified: ["i-1"] });
@@ -93,7 +96,12 @@ describe("routes survive a daemon restart", () => {
     after.router.resume();
     expect(after.live()).toHaveLength(0);
     after.unverified.delete("i-1");
+    after.world.now = 70_000;
     after.router.resume();
+    expect(after.resumed).toEqual([["i-1"]]);
+    // Only the hold at fifteen minutes old is waiting: nothing is typed before the chief has been told.
+    expect(after.live().map((timer) => timer.ms)).toEqual([840_000]);
+    after.router.noticeLanded("i-1");
     expect(after.live().map((timer) => timer.ms)).toEqual([12_000]);
     expect(after.typed).toEqual([]);
     await after.elapse();
@@ -106,22 +114,21 @@ describe("routes survive a daemon restart", () => {
     before.route("i-1", "lead-a");
     await before.elapse();
     const stored = JSON.parse(before.state.file) as ChiefInbox;
-    const after = desk([], { stored, outcomes: [heldFor("would-take-focus")] });
-    after.world.now = 18_000 + 590_000;
+    const after = desk([], { stored, now: 18_000 + 590_000, outcomes: [heldFor("would-take-focus")] });
     after.router.resume();
+    after.router.noticeLanded("i-1");
     expect(after.live().map((timer) => timer.ms)).toEqual([10_000]);
     await after.elapse();
     expect(after.typed).toHaveLength(1);
     expect(after.held("i-1")).toMatchObject({ status: "new", held: { to: "lead-a", tries: 2 } });
     expect(after.live()).toEqual([]);
-    const expired = desk([], { stored });
-    expired.world.now = 18_000 + 600_000;
+    const expired = desk([], { stored, now: 18_000 + 600_000 });
     expired.router.resume();
     expect(expired.typed).toEqual([]);
     expect(expired.held("i-1").held).toMatchObject({ to: "lead-a", tries: 1 });
-    const delayed = desk([], { stored });
-    delayed.world.now = 18_000 + 590_000;
+    const delayed = desk([], { stored, now: 18_000 + 590_000 });
     delayed.router.resume();
+    delayed.router.noticeLanded("i-1");
     delayed.world.now += 100_000;
     await delayed.elapse();
     expect(delayed.typed).toEqual([]);
@@ -179,13 +186,53 @@ describe("routes survive a daemon restart", () => {
     expect(after.router.cancel({ kind: "chief-inbox", action: "cancel", caller: "chief", id: "i-1" })).toMatchObject({ kind: "chief-inbox" });
     after.world.met = true;
     after.router.resume();
+    expect(after.resumed).toEqual([["i-2"]]);
+    after.router.noticeLanded("i-2");
     // Never sooner than today's delay, though it was made with a shorter one.
     expect(after.live().map((timer) => timer.ms)).toEqual([20_000]);
-    expect(after.events).toEqual([{ id: "i-2", kind: "route-resumed" }]);
     await after.elapse();
     expect(after.typed.map(([to]) => to)).toEqual(["lead-b"]);
     expect(after.held("i-1")).toMatchObject({ status: "new", deliveries: [] });
     expect(after.file.inbox.routes).toEqual([]);
+  });
+
+  test("a resumed route whose notice hasn't landed by the time it is fifteen minutes old is held, not sent", async () => {
+    const before = desk([item("i-1", "fix the sync")]);
+    before.route("i-1", "lead-a");
+    const after = desk([], { stored: JSON.parse(before.state.file) });
+    after.router.resume();
+    await after.elapse();
+    after.router.noticeLanded("i-1");
+    await after.elapse();
+    expect(after.typed).toEqual([]);
+    expect(after.held("i-1")).toMatchObject({ status: "new", held: { to: "lead-a" } });
+    expect(after.events).toEqual([{ id: "i-1", kind: "route-gave-up", label: "Harbor lead" }]);
+  });
+
+  test("with chief-notify off, a route read back is held as it is loaded", async () => {
+    const before = desk([item("i-1", "fix the sync")]);
+    before.route("i-1", "lead-a");
+    const after = desk([], { stored: JSON.parse(before.state.file), notifying: false });
+    expect(after.held("i-1").held).toMatchObject({ to: "lead-a" });
+    expect(after.router.pendingFor("i-1")).toBeUndefined();
+    after.router.resume();
+    await after.elapse();
+    expect(after.typed).toEqual([]);
+    expect(after.file.inbox.routes).toEqual([]);
+  });
+
+  test("a route dated in the future counts from when it was read, so fifteen minutes later it is held", async () => {
+    const before = desk([item("i-1", "fix the sync")]);
+    before.route("i-1", "lead-a");
+    const stored = JSON.parse(before.state.file) as ChiefInbox;
+    stored.routes = stored.routes!.map((route) => ({ ...route, at: 9_000_000_000_000_000 }));
+    const after = desk([], { stored });
+    after.world.now = 10_000 + 15 * 60_000 + 1;
+    after.router.resume();
+    after.router.noticeLanded("i-1");
+    await after.elapse();
+    expect(after.typed).toEqual([]);
+    expect(after.held("i-1").held).toMatchObject({ to: "lead-a" });
   });
 
   test("a route read back more than fifteen minutes after it was made is held, not sent", async () => {

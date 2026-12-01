@@ -4927,25 +4927,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     const reason = failure?.reason || "delivery-failed";
     return { delivered: false as const, why: peerDeliveryReason(reason, target.label), reason, ...(failure?.uncertain ? { uncertain: true as const } : {}) };
   };
-  const chiefRouter = new ChiefRouter({
-    file: inboxFile,
-    readable: () => chief.readable(),
-    isChief: (sessionId) => chief.isChief(sessionId),
-    metChief: (sessionId) => chief.met(sessionId),
-    sessions: routeSessions,
-    isHelp: isHelpSession,
-    groupOf: (sessionId) => {
-      const group = sidebarLayout.placements[familyHead(sessionId, sessionAbove)];
-      return sidebarLayout.groups.some((one) => one.id === group) ? group : undefined;
-    },
-    delaySeconds: () => cfg.chiefRouteDelaySecs,
-    // Through the inject `deliverFromUser` takes, as a route's (voice-loop: delivered quietly, exactly as framed).
-    deliver: (target, text) => deliverChiefMessage(target, text, "route"),
-    event: (event) => chiefWakeReady?.event(event),
-    log,
-    changed: () => void renderSessionPanel(),
-  });
-  chiefRouterReady = chiefRouter;
+  // Made before the router, which may hold the routes it reads back, and say so, as it is made.
   chiefWakeReady = new ChiefWake({
     enabled: () => cfg.chiefNotify,
     chief: () => {
@@ -4961,6 +4943,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       return screen === null ? null : boxOf(screen);
     },
     deliver: (session, notice) => deliverChiefMessage(session, notice.line, "conch"),
+    landed: (events) => { for (const event of events) if (event.kind === "route-resumed") chiefRouterReady?.noticeLanded(event.id); },
     notifyUser: (notice) => { void notifier.notify(notice).catch((error: unknown) => log(`chief notice: ${error}`)); },
     lastSent: () => inboxFile.inbox.chiefNoticeAt,
     recordAttempt: (at) => {
@@ -4969,6 +4952,28 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     },
     log,
   });
+  const chiefRouter = new ChiefRouter({
+    file: inboxFile,
+    readable: () => chief.readable(),
+    isChief: (sessionId) => chief.isChief(sessionId),
+    metChief: (sessionId) => chief.met(sessionId),
+    sessions: routeSessions,
+    isHelp: isHelpSession,
+    groupOf: (sessionId) => {
+      const group = sidebarLayout.placements[familyHead(sessionId, sessionAbove)];
+      return sidebarLayout.groups.some((one) => one.id === group) ? group : undefined;
+    },
+    delaySeconds: () => cfg.chiefRouteDelaySecs,
+    // A route read back after a restart is sent only once the chief has been told it resumed (chief-notify.ts).
+    notifying: () => cfg.chiefNotify,
+    resumed: (ids) => chiefWakeReady?.resumed(ids),
+    // Through the inject `deliverFromUser` takes, as a route's (voice-loop: delivered quietly, exactly as framed).
+    deliver: (target, text) => deliverChiefMessage(target, text, "route"),
+    event: (event) => chiefWakeReady?.event(event),
+    log,
+    changed: () => void renderSessionPanel(),
+  });
+  chiefRouterReady = chiefRouter;
   void chief.verify().then(() => chiefRouter.resume());
   // Device operations remain whole: the server decodes, the daemon owns effects.
   function deviceCommand(message: DeviceCommand): DeviceControlResponse {

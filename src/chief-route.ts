@@ -33,9 +33,11 @@ import { parseWindowKey } from "./window-key.ts";
  * route refused because it couldn't be saved is not kept, and a save that failed is tried again until one lands. A
  * daemon that starts shows the routes it read back as on their way at once, so the chief can cancel or take one back
  * before anything is sent. It sends none of them until it has met the chief that made them and found the item in the
- * chief's conversation again (`resume`); then each waits at least today's `chief-route-delay` again, and the chief is
- * told which resumed. One made more than `ROUTE_RESUME_MAX_AGE_MS` before is held instead, one whose item is gone or
- * closed is forgotten, and one the daemon stopped while typing may have gone in, so it is held and never typed again.
+ * chief's conversation again (`resume`), and then only once the chief has been told it resumed: the notice has landed
+ * in the chief (chief-notify.ts, `noticeLanded`), and from then it waits at least today's `chief-route-delay` again.
+ * One older than `ROUTE_RESUME_MAX_AGE_MS` before that happens is held instead, and so is every one read back while
+ * `chief-notify` is off, since the chief can't be told; one whose item is gone or closed is forgotten, and one the
+ * daemon stopped while typing may have gone in, so it is held and never typed again.
  */
 
 /** The tag's suffix: 8 hex digits from the system's CSPRNG. Not a secret; it only keeps his words from closing the frame. */
@@ -157,6 +159,10 @@ export interface ChiefRouterDeps {
   groupOf(sessionId: string): string | undefined;
   /** `chief-route-delay`, read at each route and each resume. */
   delaySeconds(): number;
+  /** `chief-notify`: off, a route read back can't be announced to the chief, so it is held. */
+  notifying?(): boolean;
+  /** These routes read back resumed, and wait for the chief to be told (chief-notify.ts `ChiefWake.resumed`). */
+  resumed?(ids: string[]): void;
   /** Types words into a row's prompt, as a route's (send origin `route`), and says whether they landed. */
   deliver(session: RouteSession, text: string): Promise<RouteDelivery>;
   log(line: string): void;
@@ -172,7 +178,8 @@ export interface ChiefRouterDeps {
 /**
  * A route on its way: to whom, for which chief, the delay it was made with and when (`at`), when it is tried next, and,
  * once a try was held for a reason that passes, why it waits and since when. `stored`: read back from the file at start
- * and not resumed yet, so nothing is scheduled; a cancel or a take-back still reaches it.
+ * and not resumed yet, so nothing is scheduled; a cancel or a take-back still reaches it. `announcing`: resumed, and
+ * waiting for the chief to have been told so before its delay starts.
  */
 interface Pending {
   to: RouteSession;
@@ -186,6 +193,7 @@ interface Pending {
   sending?: true;
   waiting?: { why: string; since: number; tries: number };
   stored?: true;
+  announcing?: true;
 }
 
 const storedRoute = (id: string, pending: Pending): StoredRoute => ({
@@ -241,6 +249,14 @@ export class ChiefRouter {
         due: 0, cancel: () => {}, stored: true,
       };
       this.#pending.set(route.id, pending);
+    }
+    // With chief-notify off nothing can tell the chief they resumed, so none of them will be sent.
+    if (deps.notifying && !deps.notifying()) {
+      for (const [id, pending] of [...this.#pending]) {
+        const item = deps.file.inbox.items.find((one) => one.id === id);
+        if (item && open(item)) this.#hold(id, pending, "chief-notify is off, so conch couldn't tell the chief of staff the route was resuming after a restart");
+        else this.#drop(id);
+      }
     }
   }
 
@@ -301,11 +317,22 @@ export class ChiefRouter {
     this.#pending.delete(id);
     this.#save(id, (item) => item);
   }
+  /** A route read back is held, not sent: the item says why, and the chief and Tyler are told. */
+  #hold(id: string, pending: Pending, why: string, tries?: number): void {
+    pending.cancel();
+    this.#pending.delete(id);
+    this.#save(id, (one) => ({ ...one, held: { to: bare(pending.to.id), why: why.slice(0, INBOX_LIMITS.why), at: this.#now(), ...(tries ? { tries } : {}) } }));
+    this.#deps.event?.({ id, kind: "route-gave-up", ...this.#noticeLabel(pending) });
+    this.#deps.log(`inbox: ${id}'s route from before the restart is held: ${why}`);
+  }
+  #tooOld(): string {
+    return `conch restarted, and the route was over ${ROUTE_RESUME_MAX_AGE_MS / 60_000} minutes old before the chief of staff was told it was resuming, too old to send without asking again`;
+  }
 
   /**
    * The routes read back at start, once this daemon has met the chief and checked the inbox against its conversation
-   * (`ChiefCapture.verify`): each is sent after its wait, held, or forgotten (the module's comment says which), and
-   * the chief is told of those that resumed and those held. Asked again on each complete read of the sessions.
+   * (`ChiefCapture.verify`): each is announced (and sent after its wait once the chief has been told, `noticeLanded`),
+   * held, or forgotten, as the module's comment says. Asked again on each complete read of the sessions.
    */
   resume(): void {
     const chief = this.#deps.file.inbox.chief?.sessionId;
@@ -334,31 +361,48 @@ export class ChiefRouter {
       // Not found in the chief's conversation yet: it waits, listed, until it is.
       const readable = this.#deps.readable().items.find((one) => one.id === id);
       if (!readable) continue;
-      const row = this.#row(pending.to.id);
-      const hold = (why: string, tries?: number): void => {
-        this.#pending.delete(id);
-        this.#save(id, (one) => ({ ...one, held: { to: bare(pending.to.id), why: why.slice(0, INBOX_LIMITS.why), at: now, ...(tries ? { tries } : {}) } }));
-        this.#deps.event?.({ id, kind: "route-gave-up", ...this.#noticeLabel(pending) });
-        this.#deps.log(`inbox: ${id}'s route from before the restart is held: ${why}`);
-      };
+      const hold = (why: string, tries?: number): void => this.#hold(id, pending, why, tries);
+      if (this.#deps.notifying && !this.#deps.notifying()) { hold("chief-notify is off, so conch couldn't tell the chief of staff the route was resuming after a restart"); continue; }
       if (pending.waiting && now - pending.waiting.since >= ROUTE_RETRY.forMs) { hold(`${pending.waiting.why}; conch tried for 10 minutes`, pending.waiting.tries); continue; }
-      if (now - pending.at > ROUTE_RESUME_MAX_AGE_MS) { hold(`conch restarted, and the route was over ${ROUTE_RESUME_MAX_AGE_MS / 60_000} minutes old, too old to send without asking again`); continue; }
+      if (now - pending.at > ROUTE_RESUME_MAX_AGE_MS) { hold(this.#tooOld()); continue; }
       const routable = this.#routable(id);
       if ("error" in routable) {
         if (!holding(readable) && PLAIN_ID.test(id)) hold(routable.error);
         else this.#drop(id);
         continue;
       }
-      const ms = this.#resumeMs(pending);
+      // Nothing is sent until the chief has been told; if that hasn't happened while the route is young enough, it is held.
+      const row = this.#row(pending.to.id);
       delete pending.stored;
+      pending.announcing = true;
       if (row) pending.to = row;
-      pending.due = now + ms;
-      pending.cancel = this.#schedule(ms, () => void this.#send(id));
+      pending.cancel = this.#schedule(Math.max(0, pending.at + ROUTE_RESUME_MAX_AGE_MS - now), () => {
+        if (this.#pending.get(id) === pending && pending.announcing) this.#hold(id, pending, this.#tooOld());
+      });
       resumed.push(id);
-      this.#deps.log(`inbox: ${id}'s route from before the restart goes to "${pending.to.label}" in ${Math.ceil(ms / 1_000)} s`);
+      this.#deps.log(`inbox: ${id}'s route from before the restart goes to "${pending.to.label}" once the chief of staff has been told`);
     }
-    for (const id of resumed) this.#deps.event?.({ id, kind: "route-resumed" });
-    if (resumed.length) this.#deps.changed?.();
+    if (resumed.length) {
+      this.#deps.resumed?.(resumed);
+      this.#deps.changed?.();
+    }
+  }
+
+  /**
+   * The notice that a route read back resumed has landed in the chief (chief-notify.ts): from now it waits its delay,
+   * at least today's `chief-route-delay`, and is sent.
+   */
+  noticeLanded(id: string): void {
+    const pending = this.#pending.get(id);
+    if (!pending?.announcing) return;
+    pending.cancel();
+    if (this.#now() - pending.at > ROUTE_RESUME_MAX_AGE_MS) return this.#hold(id, pending, this.#tooOld());
+    delete pending.announcing;
+    const ms = this.#resumeMs(pending);
+    pending.due = this.#now() + ms;
+    pending.cancel = this.#schedule(ms, () => void this.#send(id));
+    this.#deps.log(`inbox: the chief of staff was told ${id}'s route resumed; it goes to "${pending.to.label}" in ${Math.ceil(ms / 1_000)} s`);
+    this.#deps.changed?.();
   }
 
   /** `route`, `--cancel`, `--take-back` and `inbox update`. */
@@ -377,7 +421,7 @@ export class ChiefRouter {
     if (!pending) return undefined;
     const seconds = (at: number) => Math.max(0, Math.ceil((at - this.#now()) / 1_000));
     return {
-      to: bare(pending.to.id), toLabel: this.#toLabel(pending), inSeconds: seconds(pending.stored ? this.#now() + this.#resumeMs(pending) : pending.due),
+      to: bare(pending.to.id), toLabel: this.#toLabel(pending), inSeconds: seconds(pending.stored || pending.announcing ? this.#now() + this.#resumeMs(pending) : pending.due),
       ...(pending.waiting ? { waiting: { why: pending.waiting.why, tries: pending.waiting.tries, untilSeconds: seconds(pending.waiting.since + ROUTE_RETRY.forMs) } } : {}),
     };
   }
@@ -398,7 +442,7 @@ export class ChiefRouter {
   journal(inbox: ChiefInbox): { pending: Array<{ item: string; to: string; at: number }>; waiting: string[]; held: string[] } {
     const routes = [...this.#pending];
     return {
-      pending: routes.filter(([, one]) => !one.waiting).map(([item, one]) => ({ item, to: bare(one.to.id), at: one.stored ? this.#now() + this.#resumeMs(one) : one.due })),
+      pending: routes.filter(([, one]) => !one.waiting).map(([item, one]) => ({ item, to: bare(one.to.id), at: one.stored || one.announcing ? this.#now() + this.#resumeMs(one) : one.due })),
       waiting: routes.filter(([, one]) => one.waiting).map(([item]) => item),
       held: inbox.items.filter((item) => item.held && open(item) && !holding(item) && !this.#pending.has(item.id)).map((item) => item.id),
     };
@@ -474,7 +518,7 @@ export class ChiefRouter {
   /** A try: asked again, framed, typed, and the item says where it is now, or the route waits for the next try. */
   async #send(id: string): Promise<void> {
     const pending = this.#pending.get(id);
-    if (!pending || pending.sending || pending.stored) return;
+    if (!pending || pending.sending || pending.stored || pending.announcing) return;
     if (pending.waiting && this.#now() > pending.waiting.since + ROUTE_RETRY.forMs) {
       this.#pending.delete(id);
       const at = this.#now();

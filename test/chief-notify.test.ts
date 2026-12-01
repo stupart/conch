@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ChiefWake, closedOwnerEvents, type ChiefEvent, type ChiefNotice } from "../src/chief-notify.ts";
-import { captureVerdict, noteSend, type ChiefInbox } from "../src/chief-inbox.ts";
+import { captureVerdict, InboxFile, noteSend, type ChiefInbox } from "../src/chief-inbox.ts";
 import type { RouteDelivery, RouteSession } from "../src/chief-route.ts";
 import { validateSocketTurnEvent } from "../src/control-server.ts";
 import { AGENT_TUNABLE_SETTINGS } from "../src/mcp.ts";
@@ -9,12 +9,14 @@ function wake(outcomes: RouteDelivery[] = [], persisted?: { at?: number; fail?: 
   const world = { now: 1_000, enabled: true, box: "" as string | null, session: { id: "chief", label: "chief", status: "working" } as RouteSession };
   const timers: Array<{ at: number; run(): void; cancelled: boolean }> = [];
   const sent: Array<ChiefNotice & { at: number }> = [];
+  const landed: ChiefNotice["events"][] = [];
   const notices: Array<{ title: string; body: string; source: "conch" }> = [];
   const wake = new ChiefWake({
     enabled: () => world.enabled,
     chief: () => world.session,
     inputBox: async () => world.box,
     deliver: async (_session, notice) => { sent.push({ at: world.now, ...notice }); return outcomes.shift() ?? { delivered: true }; },
+    landed: (events) => void landed.push(events),
     notifyUser: (notice) => void notices.push(notice),
     ...(persisted ? { lastSent: () => persisted.at, recordAttempt: (at: number | undefined) => { if (persisted.fail) return false; persisted.at = at; return true; } } : {}),
     now: () => world.now,
@@ -23,7 +25,7 @@ function wake(outcomes: RouteDelivery[] = [], persisted?: { at?: number; fail?: 
   });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   return {
-    world, wake, sent, notices,
+    world, wake, sent, landed, notices,
     /** The clock moves on, and every timer due by then runs, with what it awaited settled. */
     advance: async (ms: number) => {
       world.now += ms;
@@ -121,6 +123,35 @@ describe("chief inbox notifications", () => {
     expect(restarted.sent).toEqual([]);
     await restarted.advance(1);
     expect(named(restarted.sent)).toEqual([{ at: 76_000, older: 0, events: [{ id: "i-2", kind: "done" }] }]);
+  });
+
+  test("a future notice time read back from the file doesn't hold notices back", async () => {
+    const file = new InboxFile("/virtual/chief-inbox.json", {
+      read: () => JSON.stringify({ v: 1, items: [], chiefNoticeAt: 9_000_000_000_000_000 }), write: () => {}, log: () => {}, now: () => 1_000,
+    });
+    const h = wake([], { at: file.inbox.chiefNoticeAt });
+    h.world.session.status = "waiting";
+    h.wake.event({ id: "i-1", kind: "done", by: "owner" });
+    await h.advance(60_000);
+    expect(named(h.sent)).toEqual([{ at: 61_000, older: 0, events: [{ id: "i-1", kind: "done" }] }]);
+  });
+
+  test("routes that resumed are told to the user once, and count as told to the chief only once a notice is delivered", async () => {
+    const h = wake([{ delivered: false, why: "may have landed", uncertain: true }]);
+    h.wake.resumed(["i-1", "i-2"]);
+    expect(h.notices).toHaveLength(1);
+    expect(h.notices[0]!.body).toContain("i-1");
+    expect(h.notices[0]!.body).toContain("i-2");
+    // Queued while the chief works: not told.
+    await h.advance(120_000);
+    expect(h.landed).toEqual([]);
+    h.world.session.status = "waiting";
+    h.wake.poke();
+    await h.advance(0);
+    expect(h.landed).toEqual([]);
+    h.wake.resumed(["i-3"]);
+    await h.advance(60_000);
+    expect(h.landed).toEqual([[{ id: "i-3", kind: "route-resumed" }]]);
   });
 
   test("the setting suppresses chief messages without suppressing notices to the user", async () => {

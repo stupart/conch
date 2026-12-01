@@ -16,9 +16,12 @@ import { parseWindowKey } from "./window-key.ts";
  * `ROUTE_RETRY.everyMs` for `ROUTE_RETRY.forMs`; after that it is tried again when a new change comes or the chief's
  * row next turns waiting, and goes with that notice.
  *
+ * A route read back after a restart is sent only once its "route resumed" line has landed (`ChiefWakeDeps.landed`,
+ * chief-route.ts `noticeLanded`): delivered, not queued or uncertain.
+ *
  * Tyler hears, on the Mac and the phone, of a needs-you (once per item and delivery: again only after the chief has
- * set it working or done, or it is routed again) and of a route that wasn't typed, in conch's words, with the
- * session's label at most quoted in the body. A lead can't make that a flood: `USER_NOTICES.perHour` an hour in all,
+ * set it working or done, or it is routed again), of a route that wasn't typed, and of routes that resumed after a
+ * restart, in conch's words, with the session's label at most quoted in the body. A lead can't make that a flood: `USER_NOTICES.perHour` an hour in all,
  * and the rest counted into the next.
  */
 
@@ -70,6 +73,8 @@ export interface ChiefWakeDeps {
   /** The words in the chief's input box now: "" when it is empty, null when conch can't read it. */
   inputBox(session: RouteSession): Promise<string | null>;
   deliver(session: RouteSession, notice: ChiefNotice): Promise<RouteDelivery>;
+  /** A notice was delivered: the changes it named have been told to the chief. */
+  landed?(events: ChiefNotice["events"]): void;
   notifyUser(notice: { title: string; body: string; source: "conch" }): void;
   /** Reserve the rate limit before typing; a crash cannot establish that no message landed. */
   lastSent?(): number | undefined;
@@ -123,7 +128,9 @@ export class ChiefWake {
     }
     if (event.kind === "route-gave-up") {
       this.#tellUser("Chief of staff: a route needs a look",
-        `The route for item ${event.id}${where} ${event.uncertain ? "may not have been delivered" : "could not be completed"}.`);
+        event.uncertain
+          ? `The route for item ${event.id}${where} may have gone in: check that session before sending it again.`
+          : `The route for item ${event.id}${where} could not be completed.`);
     }
     if (event.kind === "working" || event.by === "chief" || !this.#deps.enabled()) return;
     const key = `${event.kind}:${event.id}`;
@@ -136,6 +143,15 @@ export class ChiefWake {
     this.#parked = false;
     this.#failingSince = undefined;
     this.poke();
+  }
+
+  /** Routes read back after a restart that resumed: Tyler is told once, and the chief by name, before any is sent. */
+  resumed(ids: string[]): void {
+    const safe = ids.filter((id) => SAFE_ID.test(id));
+    if (!safe.length) return;
+    const shown = `${safe.slice(0, 10).join(", ")}${safe.length > 10 ? ` and ${safe.length - 10} more` : ""}`;
+    this.#tellUser("Chief of staff: routes resumed after a restart", `conch restarted; item${safe.length === 1 ? "" : "s"} ${shown} will be sent once the chief of staff has been told.`);
+    for (const id of safe) this.event({ id, kind: "route-resumed" });
   }
 
   /**
@@ -236,7 +252,8 @@ export class ChiefWake {
       this.#deps.recordAttempt?.(now);
       this.#retryAt = undefined;
       this.#failingSince = undefined;
-      if (!outcome.delivered) this.#deps.log("chief: a notification may not have been delivered");
+      if (outcome.delivered) this.#deps.landed?.(events);
+      else this.#deps.log("chief: a notice may have gone in, or not; it isn't typed again");
     } finally {
       this.#sending = false;
       this.poke();
