@@ -1,5 +1,6 @@
 import type { ChiefInbox } from "./chief-inbox.ts";
 import { ROUTE_RETRY, TRANSIENT_ROUTE_REASONS, routeJournal, type RouteDelivery, type RouteSession } from "./chief-route.ts";
+import { parseWindowKey } from "./window-key.ts";
 
 /** These events carry ids and conch's own descriptions, never a prompt or an agent's note. */
 export type ChiefEventKind = "filed" | "route-held" | "route-gave-up" | "not-told" | "needs-you" | "done" | "owner-closed";
@@ -28,6 +29,9 @@ export interface ChiefWakeDeps {
   chief(): RouteSession | undefined;
   deliver(session: RouteSession, line: string): Promise<RouteDelivery>;
   notifyUser(notice: { title: string; body: string; source: "conch" }): void;
+  /** Reserve the rate limit before typing; a crash cannot establish that no message landed. */
+  lastSent?(): number | undefined;
+  recordAttempt?(at: number | undefined): boolean;
   log(line: string): void;
   now?(): number;
   schedule?(ms: number, run: () => void): () => void;
@@ -43,7 +47,7 @@ export class ChiefWake {
   #cancel: (() => void) | undefined;
   #sending = false;
 
-  constructor(deps: ChiefWakeDeps) { this.#deps = deps; }
+  constructor(deps: ChiefWakeDeps) { this.#deps = deps; this.#lastSent = deps.lastSent?.(); }
   #now(): number { return (this.#deps.now ?? Date.now)(); }
   #schedule(ms: number, run: () => void): () => void {
     if (this.#deps.schedule) return this.#deps.schedule(ms, run);
@@ -63,8 +67,16 @@ export class ChiefWake {
   }
 
   turn(sessionId: string, working: boolean): void {
-    this.#working = { id: sessionId, value: working };
+    this.#working = { id: parseWindowKey(sessionId).sessionId, value: working };
     this.poke();
+  }
+
+  /** Rechecked immediately before a notice reaches the quiet injector. */
+  ready(sessionId: string): boolean {
+    const chief = this.#deps.chief();
+    const id = parseWindowKey(sessionId).sessionId;
+    return this.#deps.enabled() && chief !== undefined && parseWindowKey(chief.id).sessionId === id && chief.status === "waiting"
+      && !(this.#working?.id === id && this.#working.value);
   }
 
   /** Called on a complete session snapshot, a turn end, or a live setting change. */
@@ -74,7 +86,7 @@ export class ChiefWake {
     if (!this.#deps.enabled()) { this.#events.clear(); this.#retry = undefined; return; }
     if (this.#sending || (!this.#events.size && !this.#retry)) return;
     const chief = this.#deps.chief();
-    if (!chief || chief.status !== "waiting" || (this.#working?.id === chief.id && this.#working.value)) return;
+    if (!chief || chief.status !== "waiting" || (this.#working?.id === parseWindowKey(chief.id).sessionId && this.#working.value)) return;
     const now = this.#now();
     if (this.#retry && now >= this.#retry.since + ROUTE_RETRY.forMs) {
       this.#deps.log("chief: a notification could not be delivered after ten minutes");
@@ -87,7 +99,7 @@ export class ChiefWake {
 
   async #send(): Promise<void> {
     const chief = this.#deps.chief();
-    if (!this.#deps.enabled() || !chief || chief.status !== "waiting" || (this.#working?.id === chief.id && this.#working.value)) return this.poke();
+    if (!this.#deps.enabled() || !chief || chief.status !== "waiting" || (this.#working?.id === parseWindowKey(chief.id).sessionId && this.#working.value)) return this.poke();
     let events = this.#retry?.events;
     if (!events) {
       events = [];
@@ -102,19 +114,29 @@ export class ChiefWake {
     }
     if (!events.length) return;
     const line = `conch inbox: ${events.map((event) => `${event.id} ${WORDS[event.kind]}`).join("; ")}.`;
+    const previous = this.#lastSent;
+    const attempt = this.#now();
+    if (this.#deps.recordAttempt && !this.#deps.recordAttempt(attempt)) {
+      this.#retry = { events, since: this.#retry?.since ?? attempt, due: attempt + ROUTE_RETRY.everyMs };
+      this.#deps.log("chief: a notification could not be saved before sending");
+      return this.poke();
+    }
     this.#sending = true;
     const outcome = await this.#deps.deliver(chief, line).catch((): RouteDelivery => ({ delivered: false, why: "delivery threw", uncertain: true }));
     this.#sending = false;
     const now = this.#now();
     if (outcome.delivered) {
       this.#lastSent = now;
+      this.#deps.recordAttempt?.(now);
       this.#retry = undefined;
     } else if (!outcome.uncertain && outcome.reason && TRANSIENT_ROUTE_REASONS[outcome.reason]) {
+      this.#deps.recordAttempt?.(previous);
       const since = this.#retry?.since ?? now;
       this.#retry = { events, since, due: now + ROUTE_RETRY.everyMs };
     } else {
       // An unrecognized failure may have typed the line, too; neither it nor an uncertain send is repeated.
       this.#lastSent = now;
+      this.#deps.recordAttempt?.(now);
       this.#retry = undefined;
       this.#deps.log("chief: a notification was not delivered");
     }

@@ -2405,6 +2405,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     promptSubmitted: (sessionId, since, words, pid) => promptSubmissions.submitted(parseWindowKey(sessionId).sessionId, since, words, pid),
     // What conch types into the chief of staff, and whose it was (chief-inbox.ts).
     typed: (sessionId, words, origin, unconfirmed) => chief.typed(sessionId, words, origin, unconfirmed),
+    chiefNoticeReady: (sessionId) => chiefWakeReady?.ready(sessionId) === true,
     // What is said to the chief is filed as the user's exact words, so none of them is swapped for an option's label.
     verbatim: (sessionId) => chief.isChief(sessionId),
     otherOutput: readOtherOutputRunning,
@@ -4948,6 +4949,11 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     },
     deliver: (session, text) => deliverChiefMessage(session, text, "conch"),
     notifyUser: (notice) => { void notifier.notify(notice).catch((error: unknown) => log(`chief notice: ${error}`)); },
+    lastSent: () => inboxFile.inbox.chiefNoticeAt,
+    recordAttempt: (at) => {
+      const { chiefNoticeAt: _old, ...inbox } = inboxFile.inbox;
+      return inboxFile.save({ ...inbox, ...(at !== undefined ? { chiefNoticeAt: at } : {}) });
+    },
     log,
   });
   void chief.verify().then(() => chiefRouter.resume());

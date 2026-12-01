@@ -253,7 +253,13 @@ export class ChiefRouter {
       }
       if (route.chief !== chief) { this.#save(route.id, (item) => item); continue; }
       const routable = this.#routable(route.id);
-      if ("error" in routable) { this.#save(route.id, (item) => item); continue; }
+      if ("error" in routable) {
+        if (open(readable) && !holding(readable) && PLAIN_ID.test(route.id)) {
+          this.#save(route.id, (item) => ({ ...item, held: { to: bare(route.to), why: routable.error.slice(0, INBOX_LIMITS.why), at: this.#now() } }));
+          this.#deps.event?.({ id: route.id, kind: "route-gave-up", label: to.label });
+        } else this.#save(route.id, (item) => item);
+        continue;
+      }
       if (route.state === "waiting" && route.waiting && this.#now() - route.waiting.since >= ROUTE_RETRY.forMs) {
         this.#save(route.id, (item) => ({ ...item, held: { to: bare(route.to), why: `${route.waiting!.why}; conch tried for 10 minutes`.slice(0, INBOX_LIMITS.why), at: this.#now(), tries: route.waiting!.tries } }));
         this.#deps.event?.({ id: route.id, kind: "route-gave-up", label: to.label });
@@ -395,6 +401,7 @@ export class ChiefRouter {
     if (!this.#save(id, (item) => item)) {
       this.#pending.delete(id);
       this.#save(id, (item) => ({ ...item, held: { to: bare(pending.to.id), why: "conch couldn't save the route before sending", at: this.#now() } }));
+      this.#deps.event?.({ id, kind: "route-gave-up", label: pending.to.label });
       return;
     }
     const routable = this.#routable(id);

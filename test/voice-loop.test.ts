@@ -171,6 +171,7 @@ interface Options {
   promptSubmitted?: VoiceLoopDeps["promptSubmitted"];
   /** Told of each prompt as it is typed, with whose it was (chief-inbox.ts). */
   typed?: VoiceLoopDeps["typed"];
+  chiefNoticeReady?: VoiceLoopDeps["chiefNoticeReady"];
   /** Whether a speaker is playing while the mic listens; absent means nothing is asked. */
   otherOutput?: VoiceLoopDeps["otherOutput"];
   /** Where a session's transcript is now, looked up again. */
@@ -313,6 +314,7 @@ function harness(options: Options = {}) {
     ...(options.accessibilityTrusted === undefined ? {} : { accessibilityTrusted: () => options.accessibilityTrusted! }),
     ...(options.promptSubmitted ? { promptSubmitted: options.promptSubmitted } : {}),
     ...(options.typed ? { typed: options.typed } : {}),
+    ...(options.chiefNoticeReady ? { chiefNoticeReady: options.chiefNoticeReady } : {}),
     ...(options.otherOutput ? { otherOutput: options.otherOutput } : {}),
     ...(options.transcriptFor ? { transcriptFor: options.transcriptFor } : {}),
     ...(options.processConversation ? { processConversation: options.processConversation } : {}),
@@ -4835,5 +4837,8 @@ describe("the chief of staff's route of an item (chief-route.ts), delivered as f
     expect(h.texts).toEqual(["conch inbox: i-1 filed."]);
     expect(origins).toEqual(["conch"]);
     expect(h.said).toEqual([]);
+    const busy = harness({ chiefNoticeReady: () => false });
+    expect(await busy.voice.handle(inject("conch inbox: i-1 filed.", { sendOrigin: "conch", chiefNotice: true }))).toEqual({ delivered: false, reason: "session-awaiting-answer" });
+    expect(busy.texts).toEqual([]);
   });
 });

@@ -102,6 +102,8 @@ export interface ChiefInbox {
   conchs?: string[];
   /** Routes on their way; never authority for an item or for who the chief is. */
   routes?: StoredRoute[];
+  /** Latest chief notice that landed, or may have landed, for the one-minute limit across restarts. */
+  chiefNoticeAt?: number;
 }
 
 export interface StoredRoute {
@@ -201,7 +203,7 @@ export function decodeInbox(raw: unknown): ChiefInbox | null {
     if (!object(one) || !key(one.id) || !key(one.to) || !key(one.chief) || typeof one.why !== "string"
       || one.why.length > INBOX_LIMITS.why || !Number.isInteger(one.delay) || (one.delay as number) < 3 || (one.delay as number) > 120
       || !["pending", "waiting", "sending"].includes(one.state as string) || routes.some((route) => route.id === one.id)) continue;
-    const waiting = object(one.waiting) && typeof one.waiting.why === "string" && one.waiting.why.length <= INBOX_LIMITS.why
+    const waiting = one.state !== "pending" && object(one.waiting) && typeof one.waiting.why === "string" && one.waiting.why.length <= INBOX_LIMITS.why
       && time(one.waiting.since) && count(one.waiting.tries)
       ? { why: one.waiting.why, since: one.waiting.since, tries: one.waiting.tries as number } : undefined;
     if (one.state === "waiting" && !waiting) continue;
@@ -213,6 +215,7 @@ export function decodeInbox(raw: unknown): ChiefInbox | null {
   return {
     v: 1, ...(chief ? { chief: { ...chief, ...pid } } : {}), items: items.slice(-INBOX_LIMITS.items),
     ...(sends.length ? { sends } : {}), ...(unfiled.length ? { unfiled } : {}), ...(unproven.length ? { unproven } : {}), ...(evidence.length ? { evidence } : {}), ...(conchs.length ? { conchs } : {}), ...(routes.length ? { routes } : {}),
+    ...(time(raw.chiefNoticeAt) ? { chiefNoticeAt: raw.chiefNoticeAt } : {}),
   };
 }
 

@@ -145,9 +145,21 @@ describe("routes survive a daemon restart", () => {
     d.state.fail = true;
     await d.elapse();
     expect(d.typed).toEqual([]);
+    expect(d.events).toEqual([{ id: "i-1", kind: "route-gave-up", label: "Harbor lead" }]);
     const restarted = desk([], { stored: JSON.parse(d.state.file) });
     restarted.router.resume();
     expect(restarted.live().map((timer) => timer.ms)).toEqual([8_000]);
+  });
+
+  test("a voice item read back unconfirmed is held and reported instead of being silently resumed", () => {
+    const before = desk([item("i-1", "fix the sync")]);
+    before.file.save({ ...before.inbox(), items: [{ ...before.held("i-1"), source: "voice" }] });
+    before.route("i-1", "lead-a");
+    const after = desk([], { stored: JSON.parse(before.state.file) });
+    after.router.resume();
+    expect(after.live()).toEqual([]);
+    expect(after.held("i-1")).toMatchObject({ unconfirmed: true, held: { to: "lead-a" } });
+    expect(after.events).toEqual([{ id: "i-1", kind: "route-gave-up", label: "Harbor lead" }]);
   });
 
   test("a stored route for another chief has no authority", async () => {
