@@ -43,14 +43,17 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
         public let id: String
         public var name: String
         public var priority: FocusPriority
+        /// The session the daemon says leads this group. Only the chief can assign it.
+        public var lead: String?
 
-        public init(id: String, name: String, priority: FocusPriority = .working) {
+        public init(id: String, name: String, priority: FocusPriority = .working, lead: String? = nil) {
             self.id = id
             self.name = name
             self.priority = priority
+            self.lead = lead
         }
 
-        private enum CodingKeys: String, CodingKey { case id, name, priority }
+        private enum CodingKeys: String, CodingKey { case id, name, priority, lead }
 
         /// A priority this build doesn't know, or none (a daemon from before focus groups' priorities), is Working: the
         /// group still draws.
@@ -60,6 +63,7 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
             name = try container.decode(String.self, forKey: .name)
             let raw: String? = (try? container.decodeIfPresent(String.self, forKey: .priority)) ?? nil
             priority = raw.flatMap(FocusPriority.init(rawValue:)) ?? .working
+            lead = try? container.decodeIfPresent(String.self, forKey: .lead)
         }
 
         /// Working is left out, as the daemon saves it (src/sidebar-groups.ts): absent is the default.
@@ -68,6 +72,7 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
             try container.encode(id, forKey: .id)
             try container.encode(name, forKey: .name)
             if priority != .working { try container.encode(priority, forKey: .priority) }
+            // The Mac arranges the list, but never assigns a lead. The daemon retains its own on a save.
         }
     }
 
