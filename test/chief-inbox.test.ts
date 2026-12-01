@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { answerChiefDigest, answerChiefInbox, captureVerdict, ChiefCapture, chiefStartRefusal, decodeChiefInboxRequest, fileItem, InboxFile, itemFor, listFor, noteSend, voiceUnconfirmed, type ChiefInbox, type InboxFileIo, type LiveRow, type SendOrigin } from "../src/chief-inbox.ts";
+import { answerChiefDigest, answerChiefInbox, captureVerdict, ChiefCapture, chiefRunning, chiefStartRefusal, decodeChiefInboxRequest, fileItem, InboxFile, itemFor, listFor, noteSend, voiceUnconfirmed, type ChiefInbox, type InboxFileIo, type LiveRow, type SendOrigin } from "../src/chief-inbox.ts";
 import { socketSendOrigin, phoneStamped, validateSocketTurnEvent } from "../src/control-server.ts";
 import { promptDigest } from "../src/delivery-evidence.ts";
 import { anyOutputOnlyDeviceRunning } from "../src/mic-claim.ts";
@@ -19,6 +19,15 @@ const verdict = (text: string, sends = typed(), at = 10_000) => {
   const { sends: _left, ...said } = captureVerdict({ text, at, sends });
   return said;
 };
+
+test("the recorded chief is live only after a complete session read finds its session", () => {
+  expect(chiefRunning("chief", null)).toBeUndefined();
+  expect(chiefRunning("chief", [])).toBe(false);
+  expect(chiefRunning("chief", [{ sessionId: "other" }])).toBe(false);
+  expect(chiefRunning("chief", [{ sessionId: "chief#42" }])).toBe(true);
+  expect(chiefRunning("chief", [{ sessionId: "window", agentSessionId: "chief" }])).toBe(true);
+  expect(chiefRunning("chief", [{ sessionId: "chief#42" }, { sessionId: "chief#43" }])).toBe(true);
+});
 
 describe("only Tyler's own input to the chief is filed", () => {
   test("typed at the keyboard, or sent by his mic, the Mac's composer or the phone's", () => {
@@ -529,6 +538,8 @@ describe("starting the chief", () => {
     try {
       expect(validateRuntimeControlMessage({ kind: "session-start", backend: "claude", chief: true }))
         .toEqual({ ok: true, value: { kind: "session-start", backend: "claude", cwd: "/virtual/conch/chief", chief: true } });
+      expect(validateRuntimeControlMessage({ kind: "session-start", backend: "claude", host: "background", chief: true, trustFolder: true }))
+        .toEqual({ ok: true, value: { kind: "session-start", backend: "claude", host: "background", cwd: "/virtual/conch/chief", chief: true, trustFolder: true } });
       for (const chosen of [{ backend: "codex" }, { resumeSessionId: "5e5e5e08-0000-4000-8000-000000000001" }, { cwd: "/work" }, { prompt: "route this" }, { options: { model: "opus" } }]) {
         expect(validateRuntimeControlMessage({ kind: "session-start", backend: "claude", chief: true, ...chosen }).ok, JSON.stringify(chosen)).toBe(false);
       }

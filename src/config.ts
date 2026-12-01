@@ -157,6 +157,8 @@ export interface Config {
   /** Wake the chief about inbox changes (settings `chief-notify`). */
   chiefNotify: boolean;
   socketPath: string;
+  /** Override the Stop hook's trace when this conch runs separately from the user's. */
+  hookTracePath?: string;
   claudeDir: string;
   /** TTS engine: owned stdin/stdout worker (default) | legacy HTTP server | say */
   ttsEngine: "worker" | "server" | "say";
@@ -271,6 +273,7 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     chiefRouteDelaySecs: settings["chief-route-delay"].value as number,
     chiefNotify: settings["chief-notify"].value as boolean,
     socketPath: env.CONCH_SOCKET ?? DEFAULT_SOCKET_PATH,
+    ...(env.CONCH_HOOK_TRACE_PATH ? { hookTracePath: env.CONCH_HOOK_TRACE_PATH } : {}),
     claudeDir: env.CLAUDE_CONFIG_DIR ?? join(HOME, ".claude"),
     ttsEngine: parseTtsEngine(env.CONCH_TTS),
     ttsPort: zeroable(env.CONCH_TTS_PORT, 8880),

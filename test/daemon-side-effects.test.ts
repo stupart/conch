@@ -386,6 +386,16 @@ describe("4. meeting-autopause watches every input device", () => {
 });
 
 describe("6. files", () => {
+  test("a hook uses the trace path given to its process", () => {
+    const dir = mkdtempSync(join(tmpdir(), "conch-hook-path-"));
+    const path = join(dir, "hook.jsonl");
+    const config = loadConfig({ env: { CONCH_HOOK_TRACE_PATH: path }, settingsPath: join(dir, "settings.json") });
+    // Check first so a failing regression never writes the real shared hook log.
+    expect(config.hookTracePath).toBe(path);
+    appendHookTrace(config, { event: "Stop", head: "sandbox" });
+    expect(JSON.parse(readFileSync(path, "utf8")).head).toBe("sandbox");
+  });
+
   test("the hook log is 0600 and rolls over like the daemon log", () => {
     const path = join(mkdtempSync(join(tmpdir(), "conch-a17-hook-")), "conch-hook.log");
     appendHookTrace({ hookTracePath: path }, { event: "Stop", head: "secret" });

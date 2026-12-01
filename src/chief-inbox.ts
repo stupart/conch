@@ -485,6 +485,12 @@ export function listFor(inbox: ChiefInbox, caller: string, all = false): ShownIt
 /** A live session as capture reads it: a top-level row's key (`windowKey`), its process and its folder. */
 export interface LiveRow { sessionId: string; pid?: number; cwd?: string }
 
+/** Whether the recorded chief is among the last complete session read. Unknown before the first complete read. */
+export function chiefRunning(id: string | undefined, live: readonly { sessionId: string; agentSessionId?: string }[] | null): boolean | undefined {
+  if (live === null) return undefined;
+  return id !== undefined && live.some((row) => parseWindowKey(row.sessionId).sessionId === id || row.agentSessionId === id);
+}
+
 /**
  * The one process that holds the chief's conversation, or why there is none to file from. Two windows on its id (a
  * second `claude --resume` of it) is not two chiefs: nothing is filed while both are open, since conch can't say

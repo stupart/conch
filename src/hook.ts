@@ -336,7 +336,7 @@ const ACTIONABLE = new Set(["permission_prompt", "idle_prompt", "elicitation_dia
  * (which owns speak -> listen -> inject) or speaks the announcement itself.
  */
 /**
- * One line per Stop hook, appended next to the daemon's log.
+ * One line per Stop hook, in the shared log by default or the configured trace path for an isolated conch.
  *
  * The hook runs as its own short-lived process with nowhere to speak, so when
  * `conch:review` stopped producing rows there was no way to see what it read
