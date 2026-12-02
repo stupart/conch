@@ -248,7 +248,13 @@ settle() { # <check>   once its run has ended
   local name=$1 log="$LOGS/$1.log" rc elapsed detail=""
   read -r rc elapsed <"$LOGS/$name.rc" 2>/dev/null || { rc=1; elapsed="?"; }
   case "$name" in
-    test | harness) detail=$(sed "s/$ESC\[[0-9;]*m//g" "$log" | grep -oE '^ *[0-9]+ (pass|fail)$' | xargs) ;;   # bun colours even a log file
+    test)      detail=$(sed "s/$ESC\[[0-9;]*m//g" "$log" | grep -oE '^ *[0-9]+ (pass|fail)$' | xargs) ;;   # bun colours even a log file
+    harness)
+      detail=$(sed "s/$ESC\[[0-9;]*m//g" "$log" | grep -oE '^ *[0-9]+ (pass|fail|skip)$' | xargs)
+      case "$detail" in *" skip"*) ;; *) detail="$detail 0 skip" ;; esac
+      if [ "$(launchctl managername 2>/dev/null)" != Aqua ] && [[ "$detail" =~ [1-9][0-9]*\ skip ]]; then
+        detail="$detail — desktop tests skipped: no logged-in desktop session"
+      fi ;;
     swift)     detail=$(grep -oE 'Executed [0-9]+ tests?, with ([0-9]+ tests? skipped and )?[0-9]+ failures?' "$log" | tail -1) ;;
     mac | ios) detail=$(tail -1 "$log") ;;   # -quiet drops BUILD SUCCEEDED; the .app is the proof
     gap)       detail=$(head -1 "$log") ;;

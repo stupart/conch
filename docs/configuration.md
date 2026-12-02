@@ -59,7 +59,7 @@ The defaults below are read from `src/settings.ts`; `conch settings` prints the 
 | `meeting-autopause` | `CONCH_MEETING_AUTOPAUSE` | `false` | Pause while another app is using a microphone |
 | `working-mic` | `CONCH_WORKING_MIC` | `false` | Announce and open the mic even while a session's background work is still running |
 | `interrupt-on-manual-reply` | `CONCH_INTERRUPT_ON_MANUAL_REPLY` | `true` | Stop reading or listening when you reply to that session by typing |
-| `handoff-order` | `CONCH_HANDOFF_ORDER` | `oldest` | Which queued session is read next: `oldest`, `newest` or `urgency`, after its focus group's priority (Top, then Working, then Shelf) and its ★ |
+| `handoff-order` | `CONCH_HANDOFF_ORDER` | `oldest` | Which queued session is read next: `oldest`, `newest` or `urgency`, after its project team's priority (Top, then Working, then Shelf) and its ★ |
 
 **Sessions**
 
@@ -94,6 +94,8 @@ The defaults below are read from `src/settings.ts`; `conch settings` prints the 
 | `limit-auto-resume` | `CONCH_LIMIT_AUTO_RESUME` | `true` | Only while `claude-rotation` is on. When Default's sessions stop on Claude Code's usage-limit menu, switch to the account with the most room (never one at or near its limit, or one a `cswap run` session is on), choose "Stop and wait for limit to reset" in each, and tell each one to carry on and restart the background agents that stopped. Once per limit event, it says what it did as a notification on the Mac (and the phone, once push is set up); nothing is typed into a session in manual mode, and a Terminal window is raised only once the Mac has been left alone for a minute. Codex's "Goal hit usage limits" is reported, never typed into. |
 | `chief-model` | `CONCH_CHIEF_MODEL` | `sonnet` | The model conch's chief of staff starts on (`conch chief`): an alias or a full model name. A chief already running keeps the model it started with. |
 | `chief-route-delay` | `CONCH_CHIEF_ROUTE_DELAY` | `8` | Seconds a route the chief of staff makes waits before conch types it into the session, so you see where it is going and "no" stops it: 3 to 120. 0 is refused for now: sending at once needs conch's Mac app to hold the inbox's key, which comes in a later conch. Agents can't set it. |
+| `lead-model` | `CONCH_LEAD_MODEL` | `fable` | Claude model for a fresh project team lead. Agents can't set it. |
+| `chief-leads` | `CONCH_CHIEF_LEADS` | `false` | Allow the chief of staff to start fresh leads for project teams. Agents can't set it. |
 | `chief-notify` | `CONCH_CHIEF_NOTIFY` | `true` | Tell the chief of staff when inbox work needs attention: one line naming the items, typed only while its session is waiting and its input box is empty, at most once a minute. A route read back after conch restarts is sent only once the chief has been told it resumed, so with this off such routes are held instead. Your own notifications (an item needs you, a route that didn't go through; at most six an hour) don't depend on it. Agents can't set it. |
 
 ## Environment-only variables

@@ -135,7 +135,7 @@ export const PROVE_CALLER_MS = 2_000;
 export async function provenCaller(
   claimed: string,
   peerPid: number | null,
-  deps: { walk(pid: number): Promise<CallerBinding>; isChief(sessionId: string): boolean; chiefOnly: boolean; timeoutMs?: number },
+  deps: { walk(pid: number): Promise<CallerBinding>; isChief(sessionId: string): boolean; chiefOnly: boolean; timeoutMs?: number; chiefAction?: string },
 ): Promise<{ caller: string } | { error: string }> {
   const couldnt = (why: string) => ({ error: `conch couldn't tell which session is asking (${why}), so it changes none of the user's items for it: run this in your own session's shell` });
   if (peerPid === null) return couldnt("the connection didn't say which process opened it");
@@ -147,7 +147,7 @@ export async function provenCaller(
   if (peer === null) return couldnt(`looking took over ${ms / 1_000} s; try again`);
   if (peer.status === "unverified") return couldnt(peer.reason);
   const from = peer.session.sessionId;
-  if (deps.chiefOnly && !deps.isChief(from)) return { error: `only conch's chief of staff routes, cancels or takes back an item, and this came from session ${bare(from)}` };
+  if (deps.chiefOnly && !deps.isChief(from)) return { error: `only conch's chief of staff ${deps.chiefAction ?? "routes, cancels or takes back an item"}, and this came from session ${bare(from)}` };
   if (bare(claimed) !== bare(from)) return { error: `this says it is from ${claimed}, but it came from session ${bare(from)}: conch goes by the process that asked` };
   return { caller: from };
 }
@@ -163,7 +163,7 @@ export interface ChiefRouterDeps {
   sessions(): readonly RouteSession[];
   /** conch's help session, which takes no routed work. */
   isHelp(session: RouteSession): boolean;
-  /** The focus group a session is in, by its id. */
+  /** The project team a session is in, by its id. */
   groupOf(sessionId: string): string | undefined;
   /** `chief-route-delay`, read at each route and each resume. */
   delaySeconds(): number;
@@ -235,6 +235,17 @@ const holding = (item: InboxItem) => {
   const latest = item.deliveries.at(-1);
   return latest && latest.takenBack === undefined ? latest : undefined;
 };
+
+/** Change the matching proposal, leaving older or unrelated attempts alone. */
+function markRoute(item: InboxItem, to: string, field: "sentAt" | "cancelledAt" | "takenBackAt", at: number, sentAt?: number): InboxItem {
+  const history = [...(item.routeHistory ?? [])];
+  const index = history.findLastIndex((route) => route.to === to && (field === "takenBackAt"
+    ? route.sentAt === sentAt && route.takenBackAt === undefined
+    : route.sentAt === undefined && route.cancelledAt === undefined));
+  if (index < 0) return item; // A route made before this journal existed.
+  history[index] = { ...history[index]!, [field]: at };
+  return { ...item, routeHistory: history };
+}
 
 export class ChiefRouter {
   readonly #deps: ChiefRouterDeps;
@@ -320,10 +331,10 @@ export class ChiefRouter {
     this.#deps.changed?.();
     return saved;
   }
-  #drop(id: string): void {
+  #drop(id: string, change: (item: InboxItem) => InboxItem = (item) => item): void {
     this.#pending.get(id)?.cancel();
     this.#pending.delete(id);
-    this.#save(id, (item) => item);
+    this.#save(id, change);
   }
   /** A route read back is held, not sent: the item says why, and the chief and Tyler are told. */
   #hold(id: string, pending: Pending, why: string, tries?: number): void {
@@ -519,15 +530,22 @@ export class ChiefRouter {
     // status nobody has checked (chief-inbox.ts).
     const seconds = this.#delay();
     const { session } = target;
+    const history = routable.item.routeHistory;
+    const proposed = { at: this.#now(), to: bare(session.id), why: request.why,
+      ...(this.#deps.groupOf(bare(session.id)) ? { group: this.#deps.groupOf(bare(session.id))! } : {}),
+      ...(request.confidence !== undefined ? { confidence: request.confidence } : {}) };
     this.#pending.set(request.id, {
       to: session, chief: bare(request.caller), why: request.why, delay: seconds, at: this.#now(), ...(request.confidence !== undefined ? { confidence: request.confidence } : {}),
       due: this.#now() + seconds * 1_000,
       cancel: () => {},
     });
-    if (!this.#save(request.id, (item) => item)) {
+    if (!this.#save(request.id, (item) => ({ ...item, routeHistory: [...(item.routeHistory ?? []), proposed].slice(-INBOX_LIMITS.routeHistory) }))) {
       // Memory goes back to what it was, so nothing resumes the route he was told won't be sent.
       this.#pending.delete(request.id);
-      this.#save(request.id, (item) => item);
+      this.#save(request.id, (item) => {
+        const { routeHistory: _discarded, ...rest } = item;
+        return history ? { ...rest, routeHistory: history } : rest;
+      });
       return refused("conch couldn't save the route, so it won't send it");
     }
     this.#pending.get(request.id)!.cancel = this.#schedule(seconds * 1_000, () => void this.#send(request.id));
@@ -591,7 +609,7 @@ export class ChiefRouter {
         const last = item.deliveries.at(-1);
         const correctedFrom = last?.takenBack !== undefined ? last.to : undefined;
         return {
-          ...rest, status: "routed", statusAt: at, owner: { sessionId: to, ...(group ? { group } : {}) },
+          ...markRoute(rest, to, "sentAt", at), status: "routed", statusAt: at, owner: { sessionId: to, ...(group ? { group } : {}) },
           route: { why: pending.why, ...(pending.confidence !== undefined ? { confidence: pending.confidence } : {}), ...(correctedFrom ? { correctedFrom } : {}), ...(tries > 1 ? { tries } : {}) },
           deliveries: [...item.deliveries, { to, at, digest: promptDigest(framed!) }].slice(-INBOX_LIMITS.deliveries),
         };
@@ -631,9 +649,12 @@ export class ChiefRouter {
     if (!pending) return refused(`item ${request.id} has no route on its way${this.#holder(request.id) ? `: it is with "${this.#holder(request.id)}"; route ${request.id} --take-back takes it back` : ""}`);
     const label = this.#toLabel(pending);
     if (pending.sending) return refused(`too late to cancel: conch is typing ${request.id} into "${label}" now; route ${request.id} --take-back once it has gone`);
-    this.#drop(request.id);
-    // Its last try's hold goes with it: the chief stopped it, and knows why.
-    if (pending.waiting) this.#save(request.id, (item) => { const { held: _held, ...rest } = item; return rest; });
+    this.#drop(request.id, (item) => {
+      const marked = markRoute(item, bare(pending.to.id), "cancelledAt", this.#now());
+      // Its last try's hold goes with it: the chief stopped it, and knows why.
+      if (pending.waiting) { const { held: _held, ...rest } = marked; return rest; }
+      return marked;
+    });
     this.#deps.log(`inbox: the route of ${request.id} to "${label}" was cancelled`);
     this.#deps.changed?.();
     return { kind: "chief-inbox", done: `cancelled: ${request.id} won't go to "${label}"` };
@@ -667,7 +688,7 @@ export class ChiefRouter {
     this.#save(request.id, (one) => {
       const { owner: _owner, notTold: _notTold, ...rest } = one;
       return {
-        ...rest, status: "new", statusAt: at,
+        ...markRoute(rest, with_.to, "takenBackAt", at, with_.at), status: "new", statusAt: at,
         deliveries: one.deliveries.map((delivery, index) => (index === one.deliveries.length - 1 ? { ...delivery, takenBack: at } : delivery)),
         // The chief's reason is an agent's words, kept as a note: never typed into the session it was with.
         ...(request.why ? { notes: [...(one.notes ?? []), { at, by: bare(request.caller), text: request.why }].slice(-INBOX_LIMITS.notes) } : {}),
@@ -826,18 +847,19 @@ export class ChiefRouter {
 }
 
 /** One live session as the roster says it: a line, with how many open items of the inbox it has. */
-export interface RosterSession { id: string; label: string; status?: string; cwd?: string; open: number }
+export interface RosterSession { id: string; label: string; status?: string; cwd?: string; role?: string; open: number }
 
 export interface Roster {
-  groups: Array<{ id: string; name: string; priority: FocusPriority; lead: RosterSession | null; sessions: RosterSession[] }>;
-  /** The live sessions in no focus group, by folder. */
+  /** `startedBy`: the agent whose template start made the team, which then has no goal: an agent's team, not the user's. */
+  groups: Array<{ id: string; name: string; priority: FocusPriority; goal?: string; startedBy?: string; lead: RosterSession | null; sessions: RosterSession[] }>;
+  /** The live sessions in no project team, by folder. */
   ungrouped: Array<{ folder: string; sessions: RosterSession[] }>;
   /** The Claude sign-ins a session can start on, by label. */
   signIns: string[];
 }
 
 /**
- * What the chief routes from, read for every item, so small: each focus group in Tyler's order with its priority, its
+ * What the chief routes from, read for every item, so small: each project team in Tyler's order with its priority, its
  * lead and its other live sessions, then the sessions in no group by folder, then the sign-ins. No transcript, no
  * reply: a line a session. The chief itself and conch's help session are no one to route to, and aren't in it.
  */
@@ -846,6 +868,7 @@ export function buildRoster(world: {
   sessions: readonly RouteSession[];
   inbox: ChiefInbox;
   signIns: readonly string[];
+  teams?: ReadonlyArray<{ group?: string; members: ReadonlyArray<{ sessionId?: string; roleName: string }> }>;
   isChief(sessionId: string): boolean;
   isHelp(session: RouteSession): boolean;
 }): Roster {
@@ -854,20 +877,26 @@ export function buildRoster(world: {
   for (const item of world.inbox.items) {
     if (item.owner && open(item)) owned.set(item.owner.sessionId, (owned.get(item.owner.sessionId) ?? 0) + 1);
   }
-  const line = (row: RouteSession): RosterSession => ({
-    id: row.id, label: row.label, ...(row.status ? { status: row.status } : {}), ...(row.cwd ? { cwd: row.cwd } : {}), open: owned.get(bare(row.id)) ?? 0,
-  });
+  const line = (row: RouteSession, group?: string): RosterSession => {
+    const role = world.teams?.find((team) => team.group === group)?.members.find((member) => member.sessionId === bare(row.id))?.roleName;
+    return { id: row.id, label: row.label, ...(row.status ? { status: row.status } : {}), ...(row.cwd ? { cwd: row.cwd } : {}),
+      ...(role ? { role } : {}), open: owned.get(bare(row.id)) ?? 0 };
+  };
   const byId = new Map(live.map((row) => [row.id, row]));
   const listed = listFocusGroups(world.layout, live);
-  const groups = listed.groups.map((group) => ({
-    id: group.id, name: group.name, priority: group.priority,
-    lead: group.lead ? line(byId.get(group.lead.id)!) : null,
-    sessions: group.sessions.filter((session) => session.id !== group.lead?.id).map((session) => line(byId.get(session.id)!)),
-  }));
+  const groups = listed.groups.map((group) => {
+    const { goal, startedBy } = world.layout.groups.find((one) => one.id === group.id) ?? {};
+    return {
+      id: group.id, name: group.name, priority: group.priority, ...(goal ? { goal } : {}), ...(startedBy ? { startedBy } : {}),
+      lead: group.lead ? line(byId.get(group.lead.id)!, group.id) : null,
+      sessions: group.sessions.filter((session) => session.id !== group.lead?.id).map((session) => line(byId.get(session.id)!, group.id)),
+    };
+  });
   const grouped = new Set(world.layout.groups.map((group) => group.id));
+  const leads = new Set(groups.flatMap((group) => group.lead ? [group.lead.id] : []));
   const folders = new Map<string, RosterSession[]>();
   for (const row of live) {
-    if (grouped.has(world.layout.placements[row.id] ?? "")) continue;
+    if (leads.has(row.id) || grouped.has(world.layout.placements[row.id] ?? "")) continue;
     const folder = row.cwd ?? "(no folder)";
     folders.set(folder, [...(folders.get(folder) ?? []), line(row)]);
   }

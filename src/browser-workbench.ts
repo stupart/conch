@@ -55,9 +55,17 @@ export const BROWSER_REPLY_MS = 50_000;
 export const BROWSER_IN_FLIGHT = 6;
 export const BROWSER_TABS_PER_SESSION = 8;
 export const BROWSER_TABS_MAX = 32;
+/** An agent's tab must have been untouched this long before the app may reclaim it. */
+export const BROWSER_RECLAIM_IDLE_MS = 15 * 60_000;
+const BROWSER_RECLAIM_MS = 4_000;
 /** A tab of a session no longer live is dropped once nobody has used it for this long; any tab, after a week. */
 export const BROWSER_ENDED_TAB_MS = 24 * 60 * 60 * 1000;
 export const BROWSER_TAB_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
+/** Only a small, recent set of tab ids and closure reasons is kept, never their pages. */
+const CLOSED_PER_SESSION = 16;
+const CLOSED_MAX = 256;
+type TabClosure = "user" | "idle" | "agent" | "unavailable";
+interface ClosedTab { id: string; sessionId: string; closedAt: number; closedBy: TabClosure }
 export const BROWSER_URL_MAX = 4096;
 export const BROWSER_TEXT_MAX = 4000;
 export const BROWSER_TARGET_MAX = 500;
@@ -111,6 +119,11 @@ export interface BrowserTab {
   movedAt?: number;
   /** Its agent asked the user to act in it (`browser_ask`): waiting until answered, then kept for the agent to read. */
   ask?: BrowserAsk;
+  /**
+   * An agent typed in it since it last went anywhere (`browser type`): what it typed may be in a form nobody has sent,
+   * so conch never closes the tab to make room (`openAgent`). Cleared when the page moves to another address.
+   */
+  typed?: true;
 }
 
 /**
@@ -139,7 +152,7 @@ export interface BrowserAsk {
 export type BrowserAskAnswer = "user" | "sign-in";
 
 /** A tab as the sessions file carries it: its ask only while it waits, and only what the Mac app shows of it. */
-export type PublishedBrowserTab = Omit<BrowserTab, "ask"> & { ask?: { reason: string; at: number } };
+export type PublishedBrowserTab = Omit<BrowserTab, "ask" | "typed"> & { ask?: { reason: string; at: number } };
 
 /**
  * What the agent is told when the user has answered its ask: the composer's own send, as Approve's `Approved: …` is
@@ -157,7 +170,7 @@ export function askAnsweredMessage(tab: Pick<BrowserTab, "id">, ask: Pick<Browse
  * what to do. The Mac app refuses a command already on its way with the same words (ConchDesign `Workbench.pausedRefusal`).
  */
 export function pausedRefusal(tab: string): string {
-  return `the user has taken over this tab (${tab}): Pause agents is on there, so conch won't run your commands in it. Ask them to hand it back, or open a tab of your own with browser_open`;
+  return `the user has taken over this tab (${tab}): Pause agents is on there, so conch won't run your commands in it. Ask them to hand it back, or open a tab of your own with conch agent browser open <url>`;
 }
 
 /** What a click or a type is aimed at: a ref from `read`, a CSS selector, visible text, or any of them (`auto`). */
@@ -166,8 +179,16 @@ export type BrowserTarget = { ref: string } | { selector: string } | { text: str
 /** A command the Mac app is to run, on the sessions file. What an agent types is not on it (`BrowserWorkbench.answer`). */
 export interface BrowserAppRequest {
   id: string;
+  /**
+   * The tab it runs in; "" for a reclaim, which names none: an app from before reclaims, reading one, wakes the tab it
+   * names and shows an agent at work there before it refuses, and no tab is the app's to touch until it has agreed.
+   */
   tab: string;
-  op: BrowserAppOp;
+  op: BrowserAppOp | "reclaim";
+  /** Reclaim only these tabs, after the app checks what is shown, loading and recently used. */
+  candidates?: Array<{ id: string; touched: number }>;
+  /** Epoch-ms: the latest use an eligible tab may have had. */
+  reclaimBefore?: number;
   /** open: where to go. */
   url?: string;
   /** open: the tab was made for this request, so the address it already loads is this one. */
@@ -225,8 +246,11 @@ export interface BrowserTabView {
   profileName: string;
   /** The tab a command naming none runs in. */
   current?: true;
-  /** The user opened it themselves (to sign in, often): theirs to use, and yours to act in once they say so. */
-  openedBy?: "user";
+  /**
+   * Who opened it: "agent" for the session's agent's own (its to reuse or close), "user" for one the user opened in the
+   * Workdesk (to sign in, often): theirs, which an agent acts in once they say so, and never closes or sends elsewhere.
+   */
+  openedBy: "agent" | "user";
   /** The user paused agents in it: commands there are refused until they turn it off. */
   paused?: true;
   /**
@@ -242,7 +266,7 @@ export interface BrowserTabView {
 
 export type BrowserReply =
   | { kind: "browser-profiles"; profiles: BrowserProfile[]; created?: BrowserProfile }
-  | { kind: "browser-opened"; tabId: string; sessionId: string }
+  | { kind: "browser-opened"; tabId: string; sessionId: string; reclaimed?: string }
   | { kind: "browser-result"; op: BrowserOp; tab?: BrowserTabView; tabs?: BrowserTabView[]; result?: Record<string, unknown> }
   | { kind: "browser-ack"; text?: string }
   | { kind: "browser-error"; error: string };
@@ -504,6 +528,20 @@ function lastTouched(tab: Pick<BrowserTab, "usedAt" | "movedAt">): number {
   return Math.max(tab.usedAt, tab.movedAt ?? 0);
 }
 
+/** When a tab was last of use, for closing it to make room: as `lastTouched`, or its agent's ask, asked or answered. */
+function idleSince(tab: Pick<BrowserTab, "usedAt" | "movedAt" | "ask">): number {
+  return Math.max(lastTouched(tab), tab.ask?.at ?? 0, tab.ask?.done?.at ?? 0);
+}
+
+/** The host a tab is on, for a log line that names no more of where it was than that. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "";
+  }
+}
+
 const SITE = /^[a-z0-9_-]{1,63}(\.[a-z0-9_-]{1,63})+$/;
 
 /** An ask read back from disk, each field checked; undefined for anything that isn't one. */
@@ -540,7 +578,7 @@ export function browserTabsPath(): string {
 
 export interface BrowserTabStore {
   load(): unknown;
-  save(tabs: readonly BrowserTab[]): void;
+  save(tabs: readonly BrowserTab[], closed: readonly ClosedTab[]): void;
 }
 
 /** The tabs on disk, readable by their owner alone: a tab's address may carry what a page put in it. */
@@ -553,11 +591,12 @@ export function fileTabStore(file: string = browserTabsPath()): BrowserTabStore 
         return [];
       }
     },
-    save(tabs) {
+    save(tabs, closed) {
       mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
       const temp = `${file}.${crypto.randomUUID()}.tmp`;
       try {
-        writeFileSync(temp, JSON.stringify(tabs) + "\n", { mode: 0o600 });
+        // Old readers ignore these records: they have no URL or profile and are not open tabs.
+        writeFileSync(temp, JSON.stringify([...tabs, ...closed]) + "\n", { mode: 0o600 });
         renameSync(temp, file);
       } finally {
         if (existsSync(temp)) unlinkSync(temp);
@@ -591,7 +630,9 @@ export interface BrowserWorkbenchOptions {
 export class BrowserWorkbench {
   readonly #options: BrowserWorkbenchOptions;
   #tabs: BrowserTab[] = [];
+  readonly #closed = new Map<string, ClosedTab>();
   readonly #pending = new Map<string, PendingCommand>();
+  readonly #reclaiming = new Set<string>();
 
   constructor(options: BrowserWorkbenchOptions) {
     this.#options = options;
@@ -609,6 +650,14 @@ export class BrowserWorkbench {
     const epoch = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
     for (const entry of value) {
       if (!isRecord(entry) || !isBrowserTabId(entry.id) || tabs.some((tab) => tab.id === entry.id)) continue;
+      if (entry.closedBy === "user" || entry.closedBy === "idle" || entry.closedBy === "agent" || entry.closedBy === "unavailable") {
+        const sessionId = oneLine(entry.sessionId, 256);
+        const closedAt = epoch(entry.closedAt);
+        if (sessionId && closedAt !== undefined && closedAt <= now && now - closedAt < BROWSER_TAB_KEPT_MS) {
+          this.#remember({ id: entry.id, sessionId, closedAt, closedBy: entry.closedBy });
+        }
+        continue;
+      }
       const opener = entry.opener === "user" ? "user" as const : undefined;
       const url = webUrl(entry.url) ?? (opener && entry.url === "" ? "" : null);
       const sessionId = oneLine(entry.sessionId, 256);
@@ -628,18 +677,24 @@ export class BrowserWorkbench {
         ...(entry.paused === true ? { paused: true as const } : {}),
         ...(movedAt !== undefined ? { movedAt } : {}),
         ...(ask ? { ask } : {}),
+        ...(entry.typed === true ? { typed: true as const } : {}),
       };
-      if (url === null || !sessionId || !isBrowserProfileId(entry.profile) || now - lastTouched(tab) > BROWSER_TAB_KEPT_MS) continue;
+      if (url === null || !sessionId || !isBrowserProfileId(entry.profile)) continue;
+      if (now - lastTouched(tab) > BROWSER_TAB_KEPT_MS) {
+        const closedAt = lastTouched(tab) + BROWSER_TAB_KEPT_MS;
+        if (now - closedAt < BROWSER_TAB_KEPT_MS) this.#remember({ id: tab.id, sessionId, closedAt, closedBy: "idle" });
+        continue;
+      }
       if (tabs.filter((kept) => kept.sessionId === sessionId).length >= BROWSER_TABS_PER_SESSION) continue;
+      if (tabs.length >= BROWSER_TABS_MAX) continue;
       tabs.push(tab);
-      if (tabs.length >= BROWSER_TABS_MAX) break;
     }
     return tabs;
   }
 
   #changed(): void {
     try {
-      this.#options.store?.save(this.#tabs);
+      this.#options.store?.save(this.#tabs, [...this.#closed.values()]);
     } catch {
       // Keeping them across a restart is a convenience; the tabs still work.
     }
@@ -654,7 +709,7 @@ export class BrowserWorkbench {
     const requests = [...this.#pending.values()].map((pending) => pending.request);
     return {
       browserProfiles: this.#options.profiles(),
-      browserTabs: this.#tabs.map(({ ask, ...tab }) => ({ ...tab, ...(ask && !ask.done ? { ask: { reason: ask.reason, at: ask.at } } : {}) })),
+      browserTabs: this.#tabs.map(({ ask, typed: _typed, ...tab }) => ({ ...tab, ...(ask && !ask.done ? { ask: { reason: ask.reason, at: ask.at } } : {}) })),
       ...(requests.length ? { browserRequests: requests } : {}),
     };
   }
@@ -667,6 +722,23 @@ export class BrowserWorkbench {
     return this.#tabs.find((tab) => tab.id === id);
   }
 
+  #remember(closed: ClosedTab): void {
+    this.#closed.delete(closed.id);
+    this.#closed.set(closed.id, closed);
+    const own = [...this.#closed.values()].filter((one) => one.sessionId === closed.sessionId);
+    while (own.length > CLOSED_PER_SESSION) this.#closed.delete(own.shift()!.id);
+    while (this.#closed.size > CLOSED_MAX) this.#closed.delete(this.#closed.keys().next().value!);
+  }
+
+  /** A reason without exposing another session's identity or a closed tab's URL. */
+  missingTab(sessionId: string, id: string): TabClosure | "other-session" | "unknown" {
+    const open = this.tab(id);
+    if (open) return open.sessionId === sessionId ? "unknown" : "other-session";
+    const closed = this.#closed.get(id);
+    if (!closed || this.#options.now() - closed.closedAt >= BROWSER_TAB_KEPT_MS) return "unknown";
+    return closed.sessionId === sessionId ? closed.closedBy : "other-session";
+  }
+
   /** A session's tabs, oldest first. */
   tabsOf(sessionId: string): BrowserTab[] {
     return this.#tabs.filter((tab) => tab.sessionId === sessionId);
@@ -675,6 +747,72 @@ export class BrowserWorkbench {
   /** The tab a command naming none runs in: the one its session used last. */
   current(sessionId: string): BrowserTab | undefined {
     return this.tabsOf(sessionId).reduce<BrowserTab | undefined>((best, tab) => (!best || tab.usedAt >= best.usedAt ? tab : best), undefined);
+  }
+
+  reclaiming(sessionId: string): boolean { return this.#reclaiming.has(sessionId); }
+
+  /**
+   * Why an agent's `open --tab` won't take a tab elsewhere, or its `close` close it; undefined when it may. One the user
+   * opened is theirs, and one waiting on its agent's `browser ask` is held for the user's answer. (A tab they paused
+   * agents in refuses everything.)
+   */
+  static notReusable(tab: BrowserTab, doing: "open" | "close" = "open"): string | undefined {
+    if (tab.opener === "user") {
+      return doing === "close"
+        ? `tab ${tab.id} is one the user opened, so conch won't close it for you; leave it to them (conch agent browser tabs marks your own openedBy agent)`
+        : `tab ${tab.id} is one the user opened, so conch won't take its page elsewhere; act in it as they asked, or open a tab of your own with conch agent browser open <url>`;
+    }
+    if (tab.ask && !tab.ask.done) {
+      return doing === "close"
+        ? `tab ${tab.id} is waiting on the user for your browser ask ("${tab.ask.reason}"), so conch won't close it; wait for their answer`
+        : `tab ${tab.id} is waiting on the user for your browser ask ("${tab.ask.reason}"), so conch won't take it elsewhere; wait for their answer, or open another tab with conch agent browser open <url>`;
+    }
+    return undefined;
+  }
+
+  /** A session's tabs an agent's `open --tab` may take now: its own, not paused, not held for an ask, no command running. */
+  #reusable(sessionId: string): BrowserTab[] {
+    const busy = new Set([...this.#pending.values()].map((pending) => pending.request.tab));
+    return this.tabsOf(sessionId).filter((tab) => !tab.paused && !BrowserWorkbench.notReusable(tab) && !busy.has(tab.id));
+  }
+
+  /** An agent may reclaim only its own idle tabs, after the app checks and closes one atomically with its UI. */
+  async openAgent(sessionId: string, url: string, profile: string): Promise<
+    { ok: true; tab: BrowserTab; reclaimed?: { id: string; host: string } } | { ok: false; error: string }
+  > {
+    if (this.reclaiming(sessionId)) return { ok: false, error: "conch is checking this session's tabs; try again in a moment" };
+    if (!url) return { ok: false, error: "an agent's tab opens at an address" };
+    const own = this.tabsOf(sessionId);
+    if (own.length < BROWSER_TABS_PER_SESSION && this.#tabs.length < BROWSER_TABS_MAX) return this.open(sessionId, url, profile);
+    const full = own.length >= BROWSER_TABS_PER_SESSION ? `this session has ${BROWSER_TABS_PER_SESSION} browser tabs open` : `conch has ${BROWSER_TABS_MAX} browser tabs open`;
+    // The hint names only a tab `open --tab` would take: the agent's own, free now. Never the user's, nor one they hold.
+    const refusal = () => {
+      const oldest = this.#reusable(sessionId).sort((a, b) => idleSince(a) - idleSince(b))[0];
+      if (oldest) return `${full}, and none has been idle long enough for conch to close it; reuse your tab ${oldest.id} with conch agent browser open <url> --tab ${oldest.id}`;
+      return own.length
+        ? `${full}, and none of this session's can be reused now (the user's own, paused, waiting on your browser ask, or busy); close one of your own tabs (openedBy agent in conch agent browser tabs), or wait for one to be free`
+        : `${full}; close one, then try again`;
+    };
+    const now = this.#options.now();
+    // Idle a while, its ask (asked or answered) included, and nothing typed there that a form may still hold.
+    const candidates = this.#reusable(sessionId).filter((tab) => !tab.typed && now - idleSince(tab) >= BROWSER_RECLAIM_IDLE_MS)
+      .map((tab) => ({ id: tab.id, touched: idleSince(tab) }));
+    if (!candidates.length) return { ok: false, error: refusal() };
+    this.#reclaiming.add(sessionId);
+    try {
+      const decision = await this.ask({ id: "" }, { op: "reclaim", candidates, reclaimBefore: now - BROWSER_RECLAIM_IDLE_MS });
+      if (!decision.ok) return { ok: false, error: `${refusal()}; the app couldn't confirm a tab was closed (${decision.error})` };
+      const id = decision.result.reclaimed;
+      if (typeof id !== "string" || !candidates.some((candidate) => candidate.id === id)) return { ok: false, error: refusal() };
+      const tab = this.tab(id);
+      if (!tab || tab.sessionId !== sessionId || tab.opener) return { ok: false, error: `${refusal()}; the app closed ${id}` };
+      const reclaimed = { id, host: hostOf(tab.url) };
+      this.close(id, "idle");
+      const opened = this.open(sessionId, url, profile);
+      return opened.ok ? { ...opened, reclaimed } : { ok: false, error: `${opened.error}; the app closed ${id}` };
+    } finally {
+      this.#reclaiming.delete(sessionId);
+    }
   }
 
   /**
@@ -687,13 +825,13 @@ export class BrowserWorkbench {
         ok: false,
         error: opener
           ? `this session has ${BROWSER_TABS_PER_SESSION} tabs open; close one first`
-          : `this session has ${BROWSER_TABS_PER_SESSION} tabs open; close one (browser_close) first`,
+          : `this session has ${BROWSER_TABS_PER_SESSION} tabs open; close one with conch agent browser close <id> first`,
       };
     }
     if (this.#tabs.length >= BROWSER_TABS_MAX) return { ok: false, error: `conch has ${BROWSER_TABS_MAX} browser tabs open; close some first` };
     if (url === "" && opener !== "user") return { ok: false, error: "an agent's tab opens at an address" };
     let id: string;
-    do id = `tab-${crypto.randomUUID().slice(0, 8)}`; while (this.tab(id));
+    do id = `tab-${crypto.randomUUID().slice(0, 8)}`; while (this.tab(id) || this.#closed.has(id));
     const now = this.#options.now();
     const tab: BrowserTab = { id, sessionId, url, profile, openedAt: now, usedAt: now, ...(opener ? { opener, movedAt: now } : {}) };
     this.#tabs.push(tab);
@@ -767,10 +905,12 @@ export class BrowserWorkbench {
   }
 
   /** Take a tab away: the app closes its page when it is gone from the sessions file. */
-  close(id: string): boolean {
+  close(id: string, by: TabClosure = "agent"): boolean {
+    const tab = this.tab(id);
     const before = this.#tabs.length;
     this.#tabs = this.#tabs.filter((tab) => tab.id !== id);
     if (this.#tabs.length === before) return false;
+    if (tab) this.#remember({ id, sessionId: tab.sessionId, closedAt: this.#options.now(), closedBy: by });
     this.#changed();
     return true;
   }
@@ -782,6 +922,8 @@ export class BrowserWorkbench {
     const url = webUrl(page.url);
     const title = said(page.title, 300);
     const moved = (url && url !== tab.url) || (title !== undefined && title !== tab.title);
+    // Gone somewhere else: whatever was typed there went with the page it was typed in.
+    if (url && url !== tab.url) delete tab.typed;
     if (url) tab.url = url;
     if (title !== undefined) tab.title = title;
     if (moved) tab.movedAt = this.#options.now();
@@ -794,6 +936,7 @@ export class BrowserWorkbench {
     const now = this.#options.now();
     const kept = this.#tabs.filter((tab) => live.has(tab.sessionId) || now - lastTouched(tab) < BROWSER_ENDED_TAB_MS);
     if (kept.length === this.#tabs.length) return;
+    for (const tab of this.#tabs) if (!kept.includes(tab)) this.#remember({ id: tab.id, sessionId: tab.sessionId, closedAt: now, closedBy: "idle" });
     this.#tabs = kept;
     this.#changed();
   }
@@ -801,7 +944,7 @@ export class BrowserWorkbench {
   /** The Mac app's word that a tab moved, closed, or was paused under Tyler's own hand. A profile is the service's. */
   tabEvent(message: Extract<BrowserMessage, { kind: "browser-tab-event" }>): boolean {
     if (!this.tab(message.tab)) return false;
-    if (message.closed) return this.close(message.tab);
+    if (message.closed) return this.close(message.tab, "user");
     if (message.paused !== undefined) this.setPaused(message.tab, message.paused);
     this.update(message.tab, message);
     return true;
@@ -809,8 +952,8 @@ export class BrowserWorkbench {
 
   /** Ask the Mac app to run a command against a tab's page: what the page said, or why there is nothing. */
   ask(
-    tab: BrowserTab,
-    command: { op: BrowserAppOp; url?: string; fresh?: true; target?: BrowserTarget; text?: string; submit?: boolean },
+    tab: Pick<BrowserTab, "id">,
+    command: { op: BrowserAppOp | "reclaim"; url?: string; fresh?: true; target?: BrowserTarget; text?: string; submit?: boolean; candidates?: Array<{ id: string; touched: number }>; reclaimBefore?: number },
   ): Promise<BrowserOutcome> {
     if (this.#options.appRunning && !this.#options.appRunning()) return Promise.resolve({ ok: false, error: BROWSER_APP_DOWN });
     const limit = this.#options.limit ?? BROWSER_IN_FLIGHT;
@@ -827,11 +970,13 @@ export class BrowserWorkbench {
     }
     const now = this.#options.now();
     const id = `${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    const ms = BROWSER_OP_MS[command.op];
+    const ms = command.op === "reclaim" ? BROWSER_RECLAIM_MS : BROWSER_OP_MS[command.op];
     const request: BrowserAppRequest = {
       id,
       tab: tab.id,
       op: command.op,
+      ...(command.candidates ? { candidates: command.candidates } : {}),
+      ...(command.reclaimBefore !== undefined ? { reclaimBefore: command.reclaimBefore } : {}),
       ...(command.url ? { url: command.url } : {}),
       ...(command.fresh ? { fresh: true as const } : {}),
       ...(command.target ? { target: command.target } : {}),
@@ -839,7 +984,7 @@ export class BrowserWorkbench {
       ...(folder ? { folder } : {}),
       deadline: now + ms,
     };
-    const timeoutMs = this.#options.timeoutMs ?? ms + DAEMON_SLACK_MS;
+    const timeoutMs = this.#options.timeoutMs ?? ms + (command.op === "reclaim" ? 1_000 : DAEMON_SLACK_MS);
     return new Promise((resolve) => {
       const timer = setTimeout(() => finish({
         ok: false,
@@ -871,6 +1016,12 @@ export class BrowserWorkbench {
     if (message.ack) {
       waiting.started = true;
       clearTimeout(waiting.ackTimer);
+      // The typing starts now, whatever comes of it: from here the page may hold words nobody has sent.
+      const tab = request.op === "type" ? this.tab(request.tab) : undefined;
+      if (tab && !tab.typed) {
+        tab.typed = true;
+        this.#changed();
+      }
       return { ok: true, ...(waiting.text !== undefined ? { text: waiting.text } : {}) };
     }
     if (message.error !== undefined) {
@@ -904,11 +1055,19 @@ export class BrowserWorkbench {
           ...(result.submitted === true ? { submitted: true } : {}),
         };
         break;
-      case "open":
+      case "open": {
         outcome = pageAfter(result);
+        // Loaded again, even at the address it was at: a form it held is gone.
+        const tab = this.tab(request.tab);
+        if (tab?.typed) delete tab.typed;
+        break;
+      }
+      case "reclaim":
+        outcome = typeof result.reclaimed === "string" && request.candidates?.some((candidate) => candidate.id === result.reclaimed)
+          ? { reclaimed: result.reclaimed } : {};
         break;
     }
-    this.update(request.tab, result, true);
+    if (request.op !== "reclaim") this.update(request.tab, result, true);
     waiting.done({ ok: true, result: outcome });
     return { ok: true };
   }
@@ -963,7 +1122,7 @@ export function createBrowserService(deps: BrowserServiceDependencies): BrowserS
       profile: tab.profile,
       profileName: profile?.name ?? tab.profile,
       ...(current && current.id === tab.id ? { current: true as const } : {}),
-      ...(tab.opener === "user" ? { openedBy: "user" as const } : {}),
+      openedBy: tab.opener === "user" ? "user" : "agent",
       ...(tab.paused ? { paused: true as const } : {}),
       ...signedIn(tab),
       ...(tab.ask ? { ask: askView(tab.ask) } : {}),
@@ -1067,10 +1226,11 @@ export function createBrowserService(deps: BrowserServiceDependencies): BrowserS
           if (binding.status !== "verified") return fail(`conch can't tell which session opened it: ${binding.reason}`);
           const profile = profileFor(message.profile);
           if (typeof profile === "string") return fail(profile);
-          const opened = workbench.open(binding.session.sessionId, message.url, profile.id);
+          const opened = await workbench.openAgent(binding.session.sessionId, message.url, profile.id);
           if (!opened.ok) return fail(opened.error);
+          if (opened.reclaimed) logReclaimed(binding.session.sessionId, opened.reclaimed);
           deps.log?.(`browser: ${opened.tab.id} opened for ${binding.session.sessionId} by pid ${message.callerPid}`);
-          return { kind: "browser-opened", tabId: opened.tab.id, sessionId: binding.session.sessionId };
+          return { kind: "browser-opened", tabId: opened.tab.id, sessionId: binding.session.sessionId, ...(opened.reclaimed ? { reclaimed: opened.reclaimed.id } : {}) };
         }
         case "browser-command":
           return command(message);
@@ -1114,11 +1274,24 @@ export function createBrowserService(deps: BrowserServiceDependencies): BrowserS
     },
   };
 
+  /** A tab closed to make room, in the log by its id and host alone: where it was is the user's business. */
+  function logReclaimed(sessionId: string, tab: { id: string; host: string }): void {
+    deps.log?.(`browser: closed ${sessionId}'s idle tab ${tab.id}${tab.host ? ` (${tab.host})` : ""} to make room for a new one`);
+  }
+
   async function command(message: Extract<BrowserMessage, { kind: "browser-command" }>): Promise<BrowserReply> {
     const { sessionId, op } = message;
+    if (op !== "tabs" && workbench.reclaiming(sessionId)) return fail("conch is checking this session's tabs; try again in a moment");
     const own = message.tab === undefined ? undefined : workbench.tab(message.tab);
     if (message.tab !== undefined && own?.sessionId !== sessionId) {
-      return fail(`there's no tab ${message.tab} in this session; browser_tabs lists yours`);
+      const why = workbench.missingTab(sessionId, message.tab);
+      const explanation = why === "user" ? "the user closed it"
+        : why === "idle" ? "conch closed it after it was idle"
+        : why === "agent" ? "this session closed it"
+        : why === "unavailable" ? "conch couldn't open it"
+        : why === "other-session" ? "it belongs to another session"
+        : "there's no such tab";
+      return fail(`tab ${message.tab}: ${explanation}; conch agent browser tabs lists yours`);
     }
     if (op === "tabs") {
       const current = workbench.current(sessionId);
@@ -1127,7 +1300,7 @@ export function createBrowserService(deps: BrowserServiceDependencies): BrowserS
     if (op === "ask") {
       // A word to the user, not a command in the page: it reaches a tab they paused agents in too, since they hold it.
       const tab = own ?? workbench.current(sessionId);
-      if (!tab) return fail("this session has no browser tab yet; open one with browser_open, then ask in it");
+      if (!tab) return fail("this session has no browser tab yet; open one with conch agent browser open <url>, then ask in it");
       const site = siteOf(tab);
       const signedIn = site ? signedInTo(tab.profile, site) : undefined;
       workbench.askUser(tab.id, message.reason!, { ...(site ? { site } : {}), ...(signedIn !== undefined ? { signedIn } : {}) });
@@ -1147,6 +1320,9 @@ export function createBrowserService(deps: BrowserServiceDependencies): BrowserS
     // Tyler's hand on it: nothing an agent sends reaches a tab he paused agents in, closing it included.
     if (own?.paused) return fail(pausedRefusal(own.id));
     if (op === "close") {
+      // The user's own tab, and one held for their answer to an ask, are theirs to close.
+      const held = BrowserWorkbench.notReusable(own!, "close");
+      if (held) return fail(held);
       workbench.close(own!.id);
       return { kind: "browser-result", op, result: { closed: own!.id } };
     }
@@ -1154,23 +1330,29 @@ export function createBrowserService(deps: BrowserServiceDependencies): BrowserS
       const named = message.profile === undefined ? undefined : profileFor(message.profile);
       if (typeof named === "string") return fail(named);
       if (own) {
+        // Going elsewhere takes the page away: never the user's own tab's, nor one held for the user's answer to an ask.
+        const held = BrowserWorkbench.notReusable(own);
+        if (held) return fail(held);
         if (named && named.id !== own.profile) {
           return fail(`tab ${own.id} is on another profile; a tab keeps its profile, so open a new tab for ${named.name}`);
         }
-        workbench.withdrawAsk(own.id);
         return run(own, { op: "open", url: message.url! });
       }
       if (deps.appRunning && !deps.appRunning()) return fail(BROWSER_APP_DOWN);
       const profile = named ?? profileFor(undefined) as BrowserProfile;
-      const opened = workbench.open(sessionId, message.url!, profile.id);
+      const opened = await workbench.openAgent(sessionId, message.url!, profile.id);
       if (!opened.ok) return fail(opened.error);
+      if (opened.reclaimed) logReclaimed(sessionId, opened.reclaimed);
       const reply = await run(opened.tab, { op: "open", url: message.url!, fresh: true });
       // A tab nobody could show is no tab: the agent hears why, and nothing is left behind for later.
-      if (reply.kind === "browser-error" && reply.error === BROWSER_APP_DOWN) workbench.close(opened.tab.id);
-      return reply;
+      if (reply.kind === "browser-error" && reply.error === BROWSER_APP_DOWN) workbench.close(opened.tab.id, "unavailable");
+      if (!opened.reclaimed) return reply;
+      const reclaimed = opened.reclaimed.id;
+      return reply.kind === "browser-error" ? fail(`${reply.error}; conch closed idle tab ${reclaimed}`)
+        : reply.kind === "browser-result" ? { ...reply, result: { ...reply.result, reclaimed } } : reply;
     }
     const tab = own ?? workbench.current(sessionId);
-    if (!tab) return fail("this session has no browser tab yet; open one with browser_open");
+    if (!tab) return fail("this session has no browser tab yet; open one with conch agent browser open <url>");
     if (tab.paused) return fail(pausedRefusal(tab.id));
     // Acting in the tab again, it no longer waits on the user there. Reading it or looking at it isn't acting.
     if (op === "click" || op === "type") workbench.withdrawAsk(tab.id);
@@ -1182,7 +1364,7 @@ export function createBrowserService(deps: BrowserServiceDependencies): BrowserS
     });
   }
 
-  async function run(tab: BrowserTab, spec: Parameters<BrowserWorkbench["ask"]>[1]): Promise<BrowserReply> {
+  async function run(tab: BrowserTab, spec: Omit<Parameters<BrowserWorkbench["ask"]>[1], "op"> & { op: BrowserAppOp }): Promise<BrowserReply> {
     const outcome = await workbench.ask(tab, spec);
     if (!outcome.ok) return fail(outcome.error);
     const now = workbench.tab(tab.id) ?? tab;
@@ -1207,7 +1389,7 @@ export function readBrowserReply(value: unknown): BrowserReply | null {
       return typeof value.error === "string" ? { kind: "browser-error", error: value.error } : null;
     case "browser-opened":
       return typeof value.tabId === "string" && typeof value.sessionId === "string"
-        ? { kind: "browser-opened", tabId: value.tabId, sessionId: value.sessionId }
+        ? { kind: "browser-opened", tabId: value.tabId, sessionId: value.sessionId, ...(typeof value.reclaimed === "string" ? { reclaimed: value.reclaimed } : {}) }
         : null;
     case "browser-profiles":
       return Array.isArray(value.profiles) ? value as unknown as BrowserReply : null;
@@ -1306,7 +1488,7 @@ export async function runBrowserCli(
         ],
       };
     case "browser-opened":
-      return { code: 0, lines: [`[conch] opened ${reply.tabId} for session ${reply.sessionId}`] };
+      return { code: 0, lines: [`[conch] opened ${reply.tabId} for session ${reply.sessionId}${reply.reclaimed ? `; closed idle tab ${reply.reclaimed}` : ""}`] };
     default:
       return { code: 1, lines: ["[conch] the daemon's answer wasn't the browser's"] };
   }

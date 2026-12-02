@@ -23,7 +23,7 @@ import { chmodSync, existsSync, lstatSync, readFileSync, realpathSync, renameSyn
 import { basename, dirname, join, resolve } from "node:path";
 import { lockSocketPath, socketPeerPid, type SocketOwnership } from "./socket-ownership.ts";
 import { CODEX_TURN_ID, isSessionStartSource, type TurnEvent } from "./hook.ts";
-import type { SendFailure } from "./inject.ts";
+import { dialogFailureSentence, type SendFailure } from "./inject.ts";
 import { checkReviewScene, LINK_REFUSED_MAX, sanitizeReviewSummary } from "./snippet.ts";
 import { ARTIFACT_KEY_MAX, checkFocusShape, deliverableKindRefusal, isDeliverableKind } from "./deliverables.ts";
 import { checkApprovalRequest } from "./review-approval.ts";
@@ -222,7 +222,7 @@ function applySessionControlMessage(
         return {
           kind: "session-error",
           error: `nothing removed: "${target.label}" holds no deliverable with ${
-            "review" in which ? `id ${which.review}` : `artifact ${which.artifact}`}`,
+            "review" in which ? `id ${which.review}` : `artifact ${which.artifact}`}; conch agent deliverables lists what it holds`,
         };
       }
       return sessionCommandAck(message, true, target.label);
@@ -1151,7 +1151,7 @@ export function isSendFailure(value: unknown): value is SendFailure {
  * cause out to the client, which turns it into a sentence (ConchSendFailure); unnamed stays
  * unnamed, since an invented cause sends someone to fix the wrong thing.
  */
-export function injectDeliveryReceipt(outcome: unknown): {
+export function injectDeliveryReceipt(outcome: unknown, label?: string): {
   kind: "inject-done";
   delivered: boolean;
   staged?: true;
@@ -1162,10 +1162,13 @@ export function injectDeliveryReceipt(outcome: unknown): {
   if (outcome === "staged") return { kind: "inject-done", delivered: false, staged: true };
   if (typeof outcome === "boolean") return { kind: "inject-done", delivered: outcome };
   if (isSendFailure(outcome)) {
+    // Both apps already accept a written reason. Add the session and draft only on the presentation
+    // receipt; the delivery and its journal retain the existing codes for routing and triage.
+    const reason = label === undefined ? outcome.reason : dialogFailureSentence(outcome.reason, label) ?? outcome.reason;
     return {
       kind: "inject-done",
       delivered: false,
-      ...(outcome.reason ? { reason: outcome.reason } : {}),
+      ...(reason ? { reason } : {}),
       ...(outcome.onClipboard ? { onClipboard: true as const } : {}),
     };
   }
@@ -1533,7 +1536,7 @@ export interface ControlServerOptions {
    */
   resources?: { handle(request: ResourceRequest): Promise<ResourceReply> };
   /**
-   * Teams (team-desk.ts): Settings › Teams' types and running teams, and `conch team`'s starts, tasks and members. Absent:
+   * Teams (team-desk.ts): Settings › Team templates' types and running teams, and `conch team`'s starts, tasks and members. Absent:
    * the request is answered as unavailable.
    */
   teams?: Pick<TeamDesk, "handle">;
@@ -1543,10 +1546,10 @@ export interface ControlServerOptions {
    */
   elsewhere?: { act(request: ElsewhereRequest): Promise<Record<string, unknown>> };
   /**
-   * The Mac sidebar's focus groups and order (sidebar-groups.ts): saved whole and published. `edit` is an agent's list or
-   * one change (`conch agent groups`), applied to the layout the daemon holds.
+   * The Mac sidebar's project teams and order (sidebar-groups.ts): saved whole and published. `edit` is an agent's list or
+   * one change (`conch agent teams`), applied to the layout the daemon holds.
    */
-  sidebarGroups?: { save(layout: SidebarGroups): Record<string, unknown>; edit?(request: FocusGroupsRequest): Record<string, unknown> };
+  sidebarGroups?: { save(layout: SidebarGroups): Record<string, unknown>; edit?(request: FocusGroupsRequest, peerPid: () => number | null): Record<string, unknown> | Promise<Record<string, unknown>> };
   /** An agent's list of the sessions it started, or its close of some (agent-close.ts): the daemon checks whose they are. */
   agentSessions?(request: AgentSessionsRequest): Promise<Record<string, unknown>>;
   /**
@@ -1808,14 +1811,15 @@ export function createControlServer(options: ControlServerOptions): ControlServe
           sock.end(frame);
           return;
         }
-        // Teams (team-desk.ts) name no session: Settings › Teams and `conch team` ask for the types and the teams running,
+        // Teams (team-desk.ts) name no session: Settings › Team templates and `conch team` ask for the types and the teams running,
         // start one, pass it a task, ask for a member. The Mac app's and the CLI's, never a phone's (phone-bridge.ts
         // `MAC_APP_ONLY_DECODERS`): a start opens sessions on this Mac. A start a member waits on is answered when it runs.
         const team = decodeTeamRequest(body);
         if (team) {
           const reply = "error" in team
             ? { kind: "team-error", code: "invalid", error: team.error }
-            : options.teams ? await options.teams.handle(team) : { kind: "team-error", code: "failed", error: "This conch has no teams." };
+            // Who is asking is the process that opened this connection, never what the body says (team-desk.ts `origin`).
+            : options.teams ? await options.teams.handle(team, socketPeerPid(sock)) : { kind: "team-error", code: "failed", error: "This conch has no teams." };
           let frame: Buffer;
           try { frame = encodeControlFrame(JSON.stringify(reply)); }
           catch { frame = encodeControlFrame(JSON.stringify({ kind: "team-error", code: "failed", error: "That was too large to send." })); }
@@ -1845,15 +1849,15 @@ export function createControlServer(options: ControlServerOptions): ControlServe
           sock.end(encodeControlFrame(JSON.stringify(reply)));
           return;
         }
-        // An agent's `conch agent groups` (sidebar-groups.ts `editSidebarGroups`): from this Mac's shells, never a phone's
+        // An agent's `conch agent teams` (sidebar-groups.ts `editSidebarGroups`): from this Mac's shells, never a phone's
         // (phone-bridge.ts `MAC_APP_ONLY_DECODERS`), which shows the groups and arranges none.
         const focus = decodeFocusGroupsRequest(body);
         if (focus) {
           let reply: Record<string, unknown>;
           if ("error" in focus) reply = { kind: "focus-groups-error", error: focus.error };
-          else if (!options.sidebarGroups?.edit) reply = { kind: "focus-groups-error", error: "This conch keeps no focus groups." };
+          else if (!options.sidebarGroups?.edit) reply = { kind: "focus-groups-error", error: "This conch keeps no project teams." };
           else {
-            try { reply = options.sidebarGroups.edit(focus); }
+            try { reply = await options.sidebarGroups.edit(focus, () => socketPeerPid(sock)); }
             catch (error) { reply = { kind: "focus-groups-error", error: error instanceof Error ? error.message : String(error) }; }
           }
           let frame: Buffer;
@@ -1941,6 +1945,11 @@ export function createControlServer(options: ControlServerOptions): ControlServe
         // publication, when it asks for one, is filed as a socket `review-published` is below: the session resolved, the
         // event validated, handed to the turn path. Not awaited there either; the filing says what it will be.
         if (socketRecord(body) && body.kind === "page-capture") {
+          // The agent hanging up (its client never half-closes) drops a capture still waiting its turn.
+          const gone = new AbortController();
+          const hungUp = () => gone.abort();
+          sock.once("end", hungUp);
+          sock.once("close", hungUp);
           const reply = options.pageCapture
             ? await options.pageCapture.request(body, async (event) => {
               const turn = validateSocketTurnEvent(await sessions.resolve(event));
@@ -1952,8 +1961,10 @@ export function createControlServer(options: ControlServerOptions): ControlServe
                 log("a capture's publication failed to file");
               }), options.verdictWaitMs ?? REVIEW_FILING_WAIT_MS);
               return verdict?.kind === "review-refused" ? { ok: false, error: verdict.reason } : { ok: true };
-            })
+            }, gone.signal)
             : { kind: "page-capture-error" as const, error: "this conch can't capture pages; update it" };
+          sock.off("end", hungUp);
+          sock.off("close", hungUp);
           sock.end(encodeControlFrame(JSON.stringify(reply)));
           return;
         }
@@ -2095,13 +2106,14 @@ export function createControlServer(options: ControlServerOptions): ControlServe
                 // after nothing is listening on this socket.
                 const opId = turn.value.opId;
                 const deliverySessionId = turn.value.sessionId;
+                const deliveryLabel = turn.value.label;
                 const settle = (settled: unknown): void => {
                   if (!opId) return;
                   options.onDelivery?.({
                     opId,
                     sessionId: deliverySessionId,
                     at: Date.now(),
-                    ...injectDeliveryReceipt(settled),
+                    ...injectDeliveryReceipt(settled, deliveryLabel),
                   });
                 };
                 if (outcome === stillRunning) {
@@ -2110,7 +2122,7 @@ export function createControlServer(options: ControlServerOptions): ControlServe
                   response = { kind: "inject-accepted", ...(opId ? { opId } : {}) };
                 } else {
                   settle(outcome);
-                  response = { ...injectDeliveryReceipt(outcome), ...(opId ? { opId } : {}) };
+                  response = { ...injectDeliveryReceipt(outcome, deliveryLabel), ...(opId ? { opId } : {}) };
                 }
               }
             }

@@ -152,6 +152,8 @@ export interface Config {
   limitAutoResume: boolean;
   /** The model the chief of staff starts on (settings `chief-model`, chief-session.ts). Read at its start. */
   chiefModel: string;
+  leadModel: string;
+  chiefLeads: boolean;
   /** How long the chief's route waits before it is sent (settings `chief-route-delay`, chief-route.ts). Read live. */
   chiefRouteDelaySecs: number;
   /** Wake the chief about inbox changes (settings `chief-notify`). */
@@ -270,6 +272,8 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     agentAutoBackground: settings["agent-auto-background"].value as boolean,
     limitAutoResume: settings["limit-auto-resume"].value as boolean,
     chiefModel: settings["chief-model"].value as string,
+    leadModel: settings["lead-model"].value as string,
+    chiefLeads: settings["chief-leads"].value as boolean,
     chiefRouteDelaySecs: settings["chief-route-delay"].value as number,
     chiefNotify: settings["chief-notify"].value as boolean,
     socketPath: env.CONCH_SOCKET ?? DEFAULT_SOCKET_PATH,

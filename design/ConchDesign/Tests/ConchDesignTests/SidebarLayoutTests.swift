@@ -155,9 +155,9 @@ final class SidebarLayoutTests: XCTestCase {
         layout = layout.creatingGroup(named: "Site", id: "group:s", shown: shown(layout))
         let folders = SessionGrouping.homeFolders(sessions, home: home)
         let placed = SidebarMove.moves(for: "a", layout: layout, shown: shown(layout), topLevel: top, folder: folders["a"])
-        XCTAssertEqual(placed.map(\.title), ["Site", "Back to conch", "New Focus Group…"])
+        XCTAssertEqual(placed.map(\.kind), [.group("group:s"), .folder(conch), .newGroup])
         let unplaced = SidebarMove.moves(for: "c", layout: layout, shown: shown(layout), topLevel: top, folder: folders["c"])
-        XCTAssertEqual(unplaced.map(\.title), ["Harbor", "Site", "New Focus Group…"])
+        XCTAssertEqual(unplaced.map(\.kind), [.group("group:d"), .group("group:s"), .newGroup])
         let first = SidebarMove.moves(for: "b", layout: layout, shown: shown(layout), topLevel: top, folder: folders["b"])
         XCTAssertEqual(first.map(\.kind).suffix(1), [.down])
         // A subagent moves with its session and has no menu of its own.

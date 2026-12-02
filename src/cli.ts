@@ -997,8 +997,8 @@ switch (command) {
   }
   case "browse": {
     // What `open` and $BROWSER call in the sessions conch starts (browser-open.ts). Its parent is the shim, under the
-    // agent the daemon finds the session by. Silent when the link is open; otherwise one line and a failing exit, and
-    // the shim opens the link in the default browser.
+    // agent the daemon finds the session by. A successful open says only a tab it reclaimed; a failure exits nonzero,
+    // and the shim opens the link in the default browser.
     const { browseRequest, requestBrowserOpen } = await import("./browser-open.ts");
     const request = browseRequest(rest, process.ppid);
     if ("error" in request) {
@@ -1010,6 +1010,7 @@ switch (command) {
       console.error(`[conch] ${opened.error}`);
       process.exit(1);
     }
+    if (opened.reclaimed) console.log(`[conch] closed idle tab ${opened.reclaimed}`);
     break;
   }
   case "help-session": {

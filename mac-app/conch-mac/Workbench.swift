@@ -64,6 +64,9 @@ final class WorkbenchStore: ObservableObject {
     @Published private(set) var agentActivity: AgentActivity?
     /// A tab whose address field takes the keyboard when it is shown: the one Tyler just opened.
     @Published var focusAddress: String?
+    /// Per session, the host of the idle agent tab conch last closed there to make room (`reclaim`): said under its tabs'
+    /// bars (`WorkbenchNotice.reclaimed`) until Tyler dismisses it.
+    @Published private(set) var reclaimed: [String: String] = [:]
 
     /// The browser tab the Workdesk shows now, as its pane says.
     private(set) var shown: String?
@@ -128,7 +131,9 @@ final class WorkbenchStore: ObservableObject {
         if event.type == .keyDown { lastTyped = Date() }
         for page in pages.values where page.isShown && page.webView.window === window {
             if event.type == .keyDown {
-                guard let responder = window.firstResponder as? NSView, responder.isDescendant(of: page.webView) else { continue }
+                // The page, or a window it opened over itself (a sign-in's), whose fields are the page's to lose.
+                guard let responder = window.firstResponder as? NSView,
+                      responder.isDescendant(of: page.webView) || responder.isDescendant(of: page.front) else { continue }
             } else {
                 let point = page.webView.convert(event.locationInWindow, from: nil)
                 guard page.webView.bounds.contains(point) else { continue }
@@ -137,6 +142,7 @@ final class WorkbenchStore: ObservableObject {
             lastUse[page.id] = Date()
             // His hand in this page: an agent's real click or keys there wait for it to leave (`WorkbenchInput.handQuiet`).
             page.lastHand = Date()
+            if event.type != .scrollWheel { page.handledSinceLoad = true }
             return
         }
         // Anywhere else in the Workdesk: a deliverable he is reading or scrolling, the files, the shell he types in, the
@@ -237,7 +243,7 @@ final class WorkbenchStore: ObservableObject {
         let open = all.filter { !closed.contains($0.id) }
         if open != tabs { tabs = open }
         // Before any page is made, so a tab idle since before the app opened is never made only to sleep.
-        rest(busy: Set(snapshot.browserRequests.map(\.tab)))
+        rest(busy: Set(snapshot.browserRequests.filter { $0.op != "reclaim" }.map(\.tab)))
         var made = false
         for tab in open where pages[tab.id] == nil && !asleep.contains(tab.id) { made = makePage(for: tab) != nil || made }
         // A page made for a tab already listed (the launch's wait over, `pagesWait`) changes nothing published, yet the pane
@@ -306,6 +312,12 @@ final class WorkbenchStore: ObservableObject {
         tabs = tabs.map { $0.id == tab.id ? $0.with(ask: nil) : $0 }
         let socket = socket
         Task { _ = await socket.request(WorkbenchTabEvent(tab: tab.id, askDone: true), timeout: 2) }
+    }
+
+    /// The closed-tab line's ×.
+    func dismissReclaimed(_ sessionId: String) {
+        touched()
+        reclaimed[sessionId] = nil
     }
 
     /// A blank tab's profile, picked: the daemon moves it, and its page is made again on that profile's store.
@@ -421,6 +433,10 @@ final class WorkbenchStore: ObservableObject {
         handled.formIntersection(requests.map(\.id))
         for request in requests where !handled.contains(request.id) {
             handled.insert(request.id)
+            if request.op == "reclaim" {
+                Task { @MainActor in await self.reclaim(request) }
+                continue
+            }
             // In hand until answered: its tab stays awake under it. One asleep was woken for it already (`rest`).
             inHand[request.tab, default: 0] += 1
             let socket = socket
@@ -450,6 +466,46 @@ final class WorkbenchStore: ObservableObject {
             }
         }
     }
+
+    /// A reclaim is decided and the page closed on the main actor, together with the live view and load state. The
+    /// daemon refuses commands in this session while it waits, so an agent can't start work in a candidate meanwhile.
+    /// The request names no tab (`request.tab` is ""): its candidates say which session's tabs it is about.
+    private func reclaim(_ request: PublishedState.BrowserRequest) async {
+        guard case let .reply(data) = await socket.request(WorkbenchAnswer(request: request.id, ack: true), timeout: 5),
+              let ack = try? JSONDecoder().decode(WorkbenchAck.self, from: data), ack.kind == "browser-ack" else { return }
+        guard Date().timeIntervalSince1970 * 1000 < request.deadline,
+              let before = request.reclaimBefore, let candidates = request.candidates,
+              let session = tabs.first(where: { tab in candidates.contains { $0.id == tab.id } })?.sessionId else {
+            _ = await socket.request(WorkbenchAnswer(request: request.id, result: [:]), timeout: 5)
+            return
+        }
+        let own = tabs.filter { $0.sessionId == session }
+        let loading = Set(own.compactMap { tab -> String? in
+            if let page = pages[tab.id] { return page.loadingForReclaim || page.isShown ? tab.id : nil }
+            return asleep.contains(tab.id) ? nil : tab.id
+        })
+        let offered = candidates.map { Workbench.ReclaimCandidate(id: $0.id, touched: $0.touched) }
+        let handled = Set(own.compactMap { pages[$0.id]?.handledSinceLoad == true ? $0.id : nil })
+        guard let id = Workbench.reclaimCandidate(offered, tabs: own, shown: shown, lastUse: lastUse,
+                                                   busy: Set(inHand.keys), loading: loading, handled: handled, before: before) else {
+            _ = await socket.request(WorkbenchAnswer(request: request.id, result: [:]), timeout: 5)
+            return
+        }
+        let gone = tabs.first { $0.id == id }
+        closed.insert(id)
+        asleep.remove(id)
+        pages[id]?.close()
+        pages[id] = nil
+        tabs.removeAll { $0.id == id }
+        let answer = await socket.request(WorkbenchAnswer(request: request.id, result: ["reclaimed": .string(id)]), timeout: 5)
+        // If the daemon didn't acknowledge it, let its next snapshot restore the page rather than hiding it forever.
+        if case let .reply(data) = answer, let ack = try? JSONDecoder().decode(WorkbenchAck.self, from: data), ack.kind == "browser-ack" {
+            // A tab gone without a word would look lost: a quiet line under the session's tabs says what conch did.
+            if let gone { reclaimed[gone.sessionId] = URL(string: gone.url)?.host ?? "" }
+            return
+        }
+        closed.remove(id)
+    }
 }
 
 /// One tab's page: the web view, the windows it opened over itself, and where it is parked when it isn't shown.
@@ -473,6 +529,9 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
     /// When Tyler last clicked, typed or scrolled in this page (`WorkbenchStore.noteTouch`): an agent's real input waits
     /// until his hand has left it.
     var lastHand: Date?
+    /// Tyler typed or clicked in this page since it last loaded a document: a form there may hold what he hasn't sent, so
+    /// conch never closes the tab to make room (`WorkbenchStore.reclaim`). Cleared when the page loads another document.
+    var handledSinceLoad = false
     /// Where an agent's pointer last was in the page in front, in its view's points: its next click starts from there.
     private var pointer: CGPoint?
     /// Where an agent's command is landing now, marked over the page (`WorkbenchMarks`).
@@ -508,6 +567,8 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
     /// The page in front: what a command runs against and the bar describes.
     var front: WKWebView { popups.last ?? webView }
+    /// Check WebKit itself, including a background window, rather than a debounced published loading flag.
+    var loadingForReclaim: Bool { ([webView] + popups).contains { $0.isLoading } }
 
     init(tab: Workbench.Tab, store: WKWebsiteDataStore, report: @escaping (WorkbenchTabEvent) -> Void) {
         id = tab.id
@@ -1111,6 +1172,11 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
         if webView === front { failure = nil }
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        // Another document: whatever was typed into the last went with it.
+        if webView === self.webView { handledSinceLoad = false }
+    }
+
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         record(error, in: webView)
     }
@@ -1433,10 +1499,17 @@ struct WorkbenchPane: View {
                 .fill(ConchPalette.divider)
                 .frame(height: 1)
 
-            // Under the bar, a line the tab says to Tyler: its agent needs him here, with Done; the page offers a passkey
-            // this browser can't use yet, with Open in Browser, where his passkeys work, and its ×.
+            // Under the bar, a line the tab says to Tyler: its agent needs him here, with Done; conch closed an idle tab of
+            // the session's agent to make room, with its ×; the page offers a passkey this browser can't use yet, with
+            // Open in Browser, where his passkeys work, and its ×.
             if let ask = tab.ask {
                 WorkbenchNotice(.needsYou(agent: agent, reason: ask.reason)) { store.answer(tab) }
+                Rectangle()
+                    .fill(ConchPalette.divider)
+                    .frame(height: 1)
+            }
+            if let host = store.reclaimed[tab.sessionId] {
+                WorkbenchNotice(.reclaimed(host: host)) { store.dismissReclaimed(tab.sessionId) }
                 Rectangle()
                     .fill(ConchPalette.divider)
                     .frame(height: 1)

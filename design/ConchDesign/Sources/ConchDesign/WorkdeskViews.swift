@@ -727,8 +727,9 @@ public struct WorkbenchBar: View {
 
 // MARK: - Under the address bar
 
-/// A strip under a tab's address bar, a line the tab says to the user: its agent needs them there (with Done), or the page
-/// asked for a passkey conch's browser can't give (with its ×). Its mark starts on the pane's left axis, 15 in, where the
+/// A strip under a tab's address bar, a line the tab says to the user: its agent needs them there (with Done), the page
+/// asked for a passkey conch's browser can't give (with its ×), or conch closed an idle tab of the agent's to make room
+/// (with its ×). Its mark starts on the pane's left axis, 15 in, where the
 /// strip's first mark and the bar's back arrow start, and its control ends on the bar's last column, 14 from the right,
 /// where the close × ends; so the strip reads as the bar's own, a line further down.
 public struct WorkbenchNotice: View {
@@ -737,6 +738,8 @@ public struct WorkbenchNotice: View {
         case needsYou(agent: String, reason: String)
         /// The page offers a passkey this browser can't use yet (`WorkbenchPasskeys`).
         case passkeys
+        /// conch closed an idle tab of the session's agent, which was on `host`, to make room for a new one.
+        case reclaimed(host: String)
     }
 
     let kind: Kind
@@ -761,7 +764,7 @@ public struct WorkbenchNotice: View {
     private var markInset: CGFloat {
         switch kind {
         case .needsYou: 14
-        case .passkeys: 13.5
+        case .passkeys, .reclaimed: 13.5
         }
     }
 
@@ -807,13 +810,14 @@ public struct WorkbenchNotice: View {
         switch kind {
         case .needsYou: "exclamationmark.circle.fill"
         case .passkeys: "person.badge.key"
+        case .reclaimed: "xmark.rectangle"
         }
     }
 
     private var markStyle: AnyShapeStyle {
         switch kind {
         case .needsYou: AnyShapeStyle(ConchColor.attention)
-        case .passkeys: AnyShapeStyle(ConchColor.textSecondary)
+        case .passkeys, .reclaimed: AnyShapeStyle(ConchColor.textSecondary)
         }
     }
 
@@ -828,6 +832,10 @@ public struct WorkbenchNotice: View {
             let parts = Workbench.passkeyWords.components(separatedBy: " · ")
             (Text(verbatim: parts[0]).fontWeight(.semibold) + Text(verbatim: parts.count > 1 ? " · " + parts[1...].joined(separator: " · ") : ""))
                 .accessibilityLabel(Workbench.passkeyWords)
+        case let .reclaimed(host):
+            // Quiet: said, not asked of anyone, so nothing in it is bold.
+            Text(verbatim: Workbench.reclaimedWords(host: host))
+                .foregroundStyle(ConchColor.textSecondary)
         }
     }
 
@@ -852,7 +860,7 @@ public struct WorkbenchNotice: View {
             .help("Done: tell the agent, and clear this")
             .accessibilityLabel("Done")
             .accessibilityHint("Tells the agent you've done it")
-        case .passkeys:
+        case .passkeys, .reclaimed:
             if let open {
                 Button(action: open) {
                     Text("Open in Browser")

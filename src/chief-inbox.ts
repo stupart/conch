@@ -7,6 +7,7 @@ import { unwrapPastedContent } from "./conversation.ts";
 import { claudeTypedPrompts, claudeTypedPromptsSince, promptDigest, sentWords } from "./delivery-evidence.ts";
 import { conchHome } from "./home.ts";
 import { parseSince } from "./mcp-usage.ts";
+import { oneLine } from "./one-line.ts";
 import { noticeLinkError } from "./notice-wire.ts";
 import { parseWindowKey } from "./window-key.ts";
 
@@ -48,6 +49,18 @@ export interface ItemDelivery { to: string; at: number; digest: string; takenBac
 /** What an agent wrote on an item (`conch agent inbox update --note`): an agent's words, never his, and never in `text`. */
 export interface ItemNote { at: number; by: string; text: string }
 
+/** One proposed route and what happened to it; why is the chief's, never the user's words. */
+export interface ItemRouteHistory {
+  at: number;
+  to: string;
+  group?: string;
+  why: string;
+  confidence?: number;
+  sentAt?: number;
+  cancelledAt?: number;
+  takenBackAt?: number;
+}
+
 export interface InboxItem {
   id: string;
   /** His words, as they arrived. */
@@ -57,12 +70,14 @@ export interface InboxItem {
   status: ItemStatus;
   /** When the current status was set; older items may predate this field. */
   statusAt?: number;
-  /** The session that has it now, and the focus group it was routed through. */
+  /** The session that has it now, and the project team it was routed through. */
   owner?: { sessionId: string; group?: string };
   /** The chief's reason, how sure it was, whom it was taken back from, and how many tries it took to type. */
   route?: { why: string; confidence?: number; correctedFrom?: string; tries?: number };
   links: Array<{ kind: LinkKind; ref: string }>;
   deliveries: ItemDelivery[];
+  /** Each route proposed for it, oldest first (`INBOX_LIMITS.routeHistory`). */
+  routeHistory?: ItemRouteHistory[];
   /** Agents' notes on how it is going, oldest first (`INBOX_LIMITS.notes`). */
   notes?: ItemNote[];
   /**
@@ -107,6 +122,10 @@ export interface ChiefInbox {
   routes?: StoredRoute[];
   /** Latest chief notice that landed, or may have landed, for the one-minute limit across restarts. */
   chiefNoticeAt?: number;
+  /** Fresh lead launch reservations, persisted so a restart cannot reset the rolling limit. */
+  leadStarts?: number[];
+  /** A launch whose session has not yet been recorded; it may have started if the daemon stopped. */
+  leadPending?: Array<{ group: string; item: string; at: number }>;
 }
 
 /**
@@ -127,7 +146,7 @@ export interface StoredRoute {
 }
 
 export const EMPTY_INBOX: ChiefInbox = { v: 1, items: [] };
-export const INBOX_LIMITS = { items: 2_000, text: 32_000, id: 200, why: 600, links: 16, link: 2_000, deliveries: 16, notes: 20, note: 600, sends: 512, unfiled: 50, unproven: 8, evidence: 400 } as const;
+export const INBOX_LIMITS = { items: 2_000, text: 32_000, id: 200, why: 600, links: 16, link: 2_000, deliveries: 16, routeHistory: 32, notes: 20, note: 600, sends: 512, unfiled: 50, unproven: 8, evidence: 400 } as const;
 
 export const LINK_KINDS = ["pr", "atlas", "deliverable", "session", "url"] as const;
 export type LinkKind = (typeof LINK_KINDS)[number];
@@ -170,6 +189,17 @@ function checkItem(raw: unknown, now: number): InboxItem | null {
   const deliveries = (Array.isArray(raw.deliveries) ? raw.deliveries : []).filter((one): one is ItemDelivery =>
     object(one) && key(one.to) && time(one.at) && typeof one.digest === "string" && (one.takenBack === undefined || time(one.takenBack))).slice(-INBOX_LIMITS.deliveries)
     .map((one) => ({ to: one.to, at: stamp(one.at), digest: one.digest, ...(one.takenBack !== undefined ? { takenBack: stamp(one.takenBack) } : {}) }));
+  const routeHistory: ItemRouteHistory[] = (Array.isArray(raw.routeHistory) ? raw.routeHistory : []).flatMap((one): ItemRouteHistory[] => {
+    if (!object(one) || !time(one.at) || !key(one.to) || !oneLine(one.why, INBOX_LIMITS.why)) return [];
+    if (one.group !== undefined && !key(one.group)) return [];
+    if (one.confidence !== undefined && (typeof one.confidence !== "number" || !(one.confidence >= 0 && one.confidence <= 1))) return [];
+    if ([one.sentAt, one.cancelledAt, one.takenBackAt].some((value) => value !== undefined && !time(value))) return [];
+    return [{ at: stamp(one.at), to: one.to, why: one.why, ...(typeof one.group === "string" ? { group: one.group } : {}),
+      ...(typeof one.confidence === "number" ? { confidence: one.confidence } : {}),
+      ...(typeof one.sentAt === "number" ? { sentAt: stamp(one.sentAt) } : {}),
+      ...(typeof one.cancelledAt === "number" ? { cancelledAt: stamp(one.cancelledAt) } : {}),
+      ...(typeof one.takenBackAt === "number" ? { takenBackAt: stamp(one.takenBackAt) } : {}) }];
+  }).slice(-INBOX_LIMITS.routeHistory);
   // What the mic heard and nobody has been given yet is read as unconfirmed, whatever the file says: the flag is one
   // deleted line away from gone, and nothing has acted on the item that would be undone.
   const unconfirmed = raw.unconfirmed === true || (raw.source === "voice" && deliveries.length === 0);
@@ -177,7 +207,7 @@ function checkItem(raw: unknown, now: number): InboxItem | null {
     id: raw.id, text: raw.text, at: stamp(raw.at), source: raw.source as ItemSource, status: raw.status as ItemStatus,
     ...(time(raw.statusAt) ? { statusAt: stamp(raw.statusAt) } : {}),
     ...(owner ? { owner } : {}), ...(route ? { route } : {}), links, deliveries,
-    ...(notes.length ? { notes } : {}), ...(held ? { held } : {}), ...(notTold ? { notTold } : {}),
+    ...(notes.length ? { notes } : {}), ...(routeHistory.length ? { routeHistory } : {}), ...(held ? { held } : {}), ...(notTold ? { notTold } : {}),
     ...(unconfirmed ? { unconfirmed: true as const } : {}),
     ...(object(raw.evidence) && key(raw.evidence.session) && key(raw.evidence.record) ? { evidence: { session: raw.evidence.session, record: raw.evidence.record } } : {}),
   };
@@ -216,6 +246,10 @@ export function decodeInbox(raw: unknown, now = Date.now()): ChiefInbox | null {
     object(one) && typeof one.why === "string" && one.why.length <= INBOX_LIMITS.why && typeof one.count === "number" && time(one.last))
     .map((one) => ({ why: one.why, count: one.count, last: stamp(one.last) })).slice(-INBOX_LIMITS.unproven);
   const routes: StoredRoute[] = [];
+  const leadStarts = (Array.isArray(raw.leadStarts) ? raw.leadStarts : []).filter(time).map(stamp).filter((at) => now - at < 24 * 60 * 60_000).slice(-2);
+  const leadPending = (Array.isArray(raw.leadPending) ? raw.leadPending : []).filter((one): one is { group: string; item: string; at: number } =>
+    object(one) && typeof one.group === "string" && /^group:[A-Za-z0-9-]{1,64}$/.test(one.group) && key(one.item) && time(one.at))
+    .map((one) => ({ ...one, at: stamp(one.at) })).slice(-64);
   for (const one of Array.isArray(raw.routes) ? raw.routes : []) {
     if (!object(one) || !key(one.id) || !key(one.to) || !key(one.chief) || typeof one.why !== "string"
       || one.why.length > INBOX_LIMITS.why || !Number.isInteger(one.delay) || (one.delay as number) < 3 || (one.delay as number) > 120 || !time(one.at)
@@ -233,6 +267,8 @@ export function decodeInbox(raw: unknown, now = Date.now()): ChiefInbox | null {
     v: 1, ...(chief ? { chief: { ...chief, ...pid } } : {}), items: items.slice(-INBOX_LIMITS.items),
     ...(sends.length ? { sends } : {}), ...(unfiled.length ? { unfiled } : {}), ...(unproven.length ? { unproven } : {}), ...(evidence.length ? { evidence } : {}), ...(conchs.length ? { conchs } : {}), ...(routes.length ? { routes } : {}),
     ...(time(raw.chiefNoticeAt) ? { chiefNoticeAt: stamp(raw.chiefNoticeAt) } : {}),
+    ...(leadStarts.length ? { leadStarts } : {}),
+    ...(leadPending.length ? { leadPending } : {}),
   };
 }
 
@@ -906,11 +942,6 @@ export type ChiefInboxRequest =
   | { kind: "chief-inbox"; action: "roster" };
 
 const ACTIONS = "list, digest, show, update, route, cancel, take-back or roster";
-// U+2028 and U+2029 end a line wherever the text is drawn, as a newline does; the bidi controls (U+202A–202E,
-// U+2066–2069) reorder what is drawn after them, so a note could show as other words than it holds.
-const oneLine = (value: unknown, max: number): value is string =>
-  typeof value === "string" && value.trim().length > 0 && value.length <= max && !CONTROL.test(value) && !/[\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(value);
-
 // A session's id as conch keys it (a shared one's window adds `#pid`); a filing's id is the journal's
 // (records-receipts.ts `reviewIdentity`) and an artifact's the 16 hex digits deliverables.ts `artifactIdentity` makes.
 const SESSION_REF = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}(?:#[1-9][0-9]{0,9})?$/;
@@ -1020,10 +1051,9 @@ export function answerChiefDigest(
   const status = (item: InboxItem) => pendingOf(item.id) ? "routing" as const : item.status;
   for (const item of inbox.items) counts[status(item)] += 1;
   const open = inbox.items.filter((item) => item.status !== "done" && item.status !== "dropped").sort((a, b) => a.at - b.at);
-  // His first 60 UTF-16 units on one line, never ending in half of a surrogate pair; an unconfirmed item says so.
-  const cut = (text: string) => text.slice(0, /[\uD800-\uDBFF]/.test(text[59] ?? "") ? 59 : 60);
+  // A digest is counts and item metadata, never the user's message text.
   const summary = (item: InboxItem) => ({ id: item.id, status: status(item), at: item.at,
-    excerpt: cut(item.text).replace(/\s+/g, " ").trim(), ...(item.unconfirmed ? { unconfirmed: true as const } : {}),
+    ...(item.unconfirmed ? { unconfirmed: true as const } : {}),
     ...(item.owner ? { owner: item.owner.sessionId, ...(labelOf(item.owner.sessionId) ? { ownerLabel: labelOf(item.owner.sessionId) } : {}) } : {}) });
   const finished = inbox.items.filter((item) => item.status === "done" && item.statusAt !== undefined && item.statusAt >= since && item.statusAt <= now)
     .sort((a, b) => b.statusAt! - a.statusAt!).map((item) => ({ id: item.id, at: item.statusAt, links: item.links }));
@@ -1044,8 +1074,22 @@ export function answerChiefDigest(
   const waiting = limit(open.filter((item) => status(item) === "needs-you").map(summary), 12_000);
   const longest = limit(open.slice(0, 10).map(summary), 8_000);
   const omitted = { finished: recent.omitted, finishedUnknown: undated.omitted, waiting: waiting.omitted, longestOpen: longest.omitted };
+  // A send is in the cohort by when it landed, and stands if that delivery has not since been taken back. Older
+  // deliveries predate the proposal journal and are included without inventing a proposal or cancellation for them.
+  const between = (at: number | undefined) => at !== undefined && at >= since && at <= now;
+  const history = inbox.items.flatMap((item) => item.routeHistory ?? []);
+  const old = inbox.items.flatMap((item) => item.deliveries.filter((delivery) =>
+    !(item.routeHistory ?? []).some((route) => route.to === delivery.to && route.sentAt === delivery.at)));
+  const sent = history.filter((route) => between(route.sentAt));
+  const oldSent = old.filter((delivery) => between(delivery.at));
+  const totalSent = sent.length + oldSent.length;
+  const stood = sent.filter((route) => route.takenBackAt === undefined).length + oldSent.filter((delivery) => delivery.takenBack === undefined).length;
+  const routes = { proposed: history.filter((route) => between(route.at)).length, sent: totalSent,
+    cancelled: history.filter((route) => between(route.cancelledAt)).length,
+    takenBack: history.filter((route) => between(route.takenBackAt)).length + old.filter((delivery) => between(delivery.takenBack)).length,
+    stood, shareStood: totalSent ? stood / totalSent : null };
   return { kind: "chief-inbox", digest: { since, until: now, counts, finished: recent.kept, finishedUnknown: undated.kept,
-    waiting: waiting.kept, longestOpen: longest.kept, ...(Object.values(omitted).some(Boolean) ? { omitted } : {}) } };
+    waiting: waiting.kept, longestOpen: longest.kept, routes, ...(Object.values(omitted).some(Boolean) ? { omitted } : {}) } };
 }
 
 /**

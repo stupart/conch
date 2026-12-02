@@ -1183,7 +1183,7 @@ struct ConchSettingsPage: View {
     }
 }
 
-/// Teams' way to the daemon (ConchDesign/Teams.swift, src/team-desk.ts), for Settings › Teams and the sidebar's team
+/// Teams' way to the daemon (ConchDesign/Teams.swift, src/team-desk.ts), for Settings › Team templates and the sidebar's team
 /// headers alike, and the folder a start is in.
 enum TeamsSocket {
     /// A start waits on the lead's own start (up to 45 s, as conch_start does), so every request gets 60.

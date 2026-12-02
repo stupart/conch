@@ -270,9 +270,11 @@ describe.skipIf(!drawable)("conch_capture draws a real page and boxes the target
     expect(line.seconds).toBeLessThan(15);
   });
 
-  test("what was nearly there is said: an element that isn't drawn, words in another case", () => {
+  test("a hidden element is said, while a quote in another case and spacing is captured", () => {
     expect(lines.get("hidden")).toMatchObject({ ok: false, error: 'the selector "#folded" matches an element, none of them drawn (hidden, or with no size)' });
-    expect(lines.get("nearly")).toMatchObject({ ok: false, error: 'the words "pick the  PRO plan" aren\'t on the page as written; it has "Pick the Pro plan"' });
+    const line = lines.get("nearly")!;
+    expect(line.ok, line.error).toBe(true);
+    expect(near(line.below, BLUE)).toBe(true);
   });
 
   test("a sign-in screen is captured, and said to be one", () => {
