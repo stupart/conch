@@ -282,17 +282,23 @@ final class ConchSettingsStore: ObservableObject {
         }
     }
 
+    /// A change waits as long as a layout save does: the daemon makes sure a Mac-only setting's change came from this app
+    /// (its code signature, src/app-peer.ts) and answers within 2 s, so the row never says "Daemon did not reply" for a
+    /// change the daemon then made.
+    private static let mutationTimeout: TimeInterval = 3
+
     func setValue(_ value: ConchSettingValue, for key: String) async {
         guard canMutate(key) else { return }
         let outcome = await socketClient.request(
-            ConchSetConfigRequest(key: key, value: value)
+            ConchSetConfigRequest(key: key, value: value),
+            timeout: Self.mutationTimeout
         )
         finishMutation(key: key, expectedAction: "set", outcome: outcome)
     }
 
     func reset(_ key: String) async {
         guard canMutate(key) else { return }
-        let outcome = await socketClient.request(ConchUnsetConfigRequest(key: key))
+        let outcome = await socketClient.request(ConchUnsetConfigRequest(key: key), timeout: Self.mutationTimeout)
         finishMutation(key: key, expectedAction: "unset", outcome: outcome)
     }
 
