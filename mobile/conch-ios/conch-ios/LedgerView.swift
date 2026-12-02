@@ -77,7 +77,7 @@ struct LedgerView: View {
             home: "", order: [], layout: state.sidebarGroups ?? .empty
         )
         // An empty group is the Mac's place to drop a session into; the phone doesn't drag.
-        .filter { !($0.isGroup && $0.sessionIDs.isEmpty) }
+        .filter { !($0.isGroup && $0.sessionIDs.isEmpty && state.sidebarGroups?.group($0.id)?.paused != true) }
     }
 
     private func rows(of folder: SessionFolder, in state: PublishedState) -> [PublishedState.Row] {
@@ -93,7 +93,7 @@ struct LedgerView: View {
         NavigationStack(path: $path) {
             Group {
                 if let state = bridge.state,
-                   !state.rows.isEmpty || !state.dismissedRows.isEmpty {
+                   !state.rows.isEmpty || !state.dismissedRows.isEmpty || (state.sidebarGroups?.groups.contains { $0.paused } ?? false) {
                     List {
                         // A dead connection must be LEGIBLE, not a private 8px
                         // dot: these rows are a snapshot, and their ages keep
@@ -198,6 +198,9 @@ struct LedgerView: View {
                                             Text(folder.name)
                                                 .lineLimit(1)
                                                 .truncationMode(.middle)
+                                            if let summary = state.sidebarGroups?.pausedSummary(of: folder.id) {
+                                                Text(summary).lineLimit(1)
+                                            }
                                             // A project team's Top or Shelf, as the Mac's header says it (2026-11-23);
                                             // set on the Mac, read here.
                                             if let priority = state.sidebarGroups?.priority(of: folder.id) {

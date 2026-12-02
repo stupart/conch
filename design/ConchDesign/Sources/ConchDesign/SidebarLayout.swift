@@ -43,15 +43,28 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
         public var priority: FocusPriority
         /// The session the daemon says leads this group. Only the chief can assign it.
         public var lead: String?
+        /// The daemon alone changes a team's pause and supplies the snapshot count with its published layout.
+        public var paused: Bool
+        public var pausedCount: Int?
+        public var pausePending: Bool
 
-        public init(id: String, name: String, priority: FocusPriority = .working, lead: String? = nil) {
+        public init(id: String, name: String, priority: FocusPriority = .working, lead: String? = nil, paused: Bool = false, pausedCount: Int? = nil) {
             self.id = id
             self.name = name
             self.priority = priority
             self.lead = lead
+            self.paused = paused
+            self.pausedCount = pausedCount
+            self.pausePending = false
         }
 
-        private enum CodingKeys: String, CodingKey { case id, name, priority, lead }
+        private enum CodingKeys: String, CodingKey { case id, name, priority, lead, paused, pausedCount, pausePending }
+
+        public var pausedSummary: String? {
+            guard paused else { return nil }
+            guard let count = pausedCount, count >= 0 else { return "Paused" }
+            return "Paused · \(count) \(count == 1 ? "member" : "members")"
+        }
 
         /// A priority this build doesn't know, or none (a daemon from before project teams' priorities), is Working: the
         /// group still draws.
@@ -62,6 +75,9 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
             let raw: String? = (try? container.decodeIfPresent(String.self, forKey: .priority)) ?? nil
             priority = raw.flatMap(FocusPriority.init(rawValue:)) ?? .working
             lead = try? container.decodeIfPresent(String.self, forKey: .lead)
+            paused = (try? container.decodeIfPresent(Bool.self, forKey: .paused)) ?? false
+            pausedCount = try? container.decodeIfPresent(Int.self, forKey: .pausedCount)
+            pausePending = (try? container.decodeIfPresent(Bool.self, forKey: .pausePending)) ?? false
         }
 
         /// Working is left out, as the daemon saves it (src/sidebar-groups.ts): absent is the default.
@@ -116,6 +132,8 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
     public func priority(of sectionID: String) -> FocusPriority? {
         group(sectionID)?.priority
     }
+
+    public func pausedSummary(of sectionID: String) -> String? { group(sectionID)?.pausedSummary }
 
     /// What is wrong with a name for a group, or nil: something to call it, short enough, and no other group's
     /// (`renaming` passes its own id, so a group can keep its name).
@@ -181,7 +199,7 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
     /// Whether `session` may be dropped into `section`: any group, or the folder it runs in (out of a group, or to a new
     /// place in its folder). Another folder would say it runs somewhere it doesn't.
     public func accepts(_ session: String, into section: String, folder: String?) -> Bool {
-        Self.isGroup(section) ? group(section) != nil : section == folder
+        Self.isGroup(section) ? (group(section).map { !$0.paused && !$0.pausePending } ?? false) : section == folder
     }
 
     /// `session` into `section`, just before the session `before` (at the end when nil or not there). `shown` is the
@@ -198,7 +216,7 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
     ) -> SidebarLayout {
         var next = self
         if Self.isGroup(section) {
-            guard group(section) != nil else { return self }
+            guard let target = group(section), !target.paused, !target.pausePending else { return self }
             next.placements[session] = section
         } else {
             next.placements[session] = nil
@@ -337,7 +355,7 @@ public struct SidebarMove: Equatable, Sendable, Identifiable {
         // A running team's member stays under its team while the team runs: nothing to move it to.
         guard shown.first(where: { $0.sessionIDs.contains(session) })?.team == nil else { return [] }
         let current = shown.first { $0.sessionIDs.contains(session) }?.id
-        var moves = layout.groups.filter { $0.id != current }.map { SidebarMove(kind: .group($0.id), title: $0.name) }
+        var moves = layout.groups.filter { $0.id != current && !$0.paused && !$0.pausePending }.map { SidebarMove(kind: .group($0.id), title: $0.name) }
         if let current, SidebarLayout.isGroup(current), let folder, !folder.id.isEmpty {
             moves.append(SidebarMove(kind: .folder(folder.id), title: "Back to \(folder.name)"))
         }
@@ -385,7 +403,7 @@ extension SessionGrouping {
             }
             if !kept.isEmpty { folders.append(SessionFolder(id: folder.id, name: folder.name, sessionIDs: kept)) }
         }
-        let groups = layout.groups.map { SessionFolder(id: $0.id, name: $0.name, sessionIDs: members[$0.id] ?? []) }
+        let groups = layout.groups.map { SessionFolder(id: $0.id, name: $0.name, sessionIDs: $0.paused ? [] : (members[$0.id] ?? [])) }
         let sections = (groups + folders).map { $0.team != nil ? $0 : ranked($0, by: layout.rows[$0.id], root: root) }
         return ordered(sections, by: layout.sections.isEmpty ? order : layout.sections)
     }

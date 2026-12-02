@@ -920,6 +920,21 @@ final class StateStore: ObservableObject {
         return failure
     }
 
+    func changeTeamPause(_ action: String, group: String, whenIdle: Bool = false, name: String? = nil, newWorktrees: Bool = false, host: String? = nil) async -> String {
+        switch await socketClient.request(ConchTeamPauseRequest(action: action, group: group, whenIdle: whenIdle ? true : nil,
+                                                               name: name, newWorktrees: newWorktrees ? true : nil, host: host), timeout: 2_800) {
+        case let .reply(data):
+            guard let reply = try? JSONDecoder().decode(ConchTeamPauseReply.self, from: data) else { return "Unexpected reply from daemon." }
+            if let error = reply.error { return error }
+            let waiting = (reply.waiting ?? []).map { "\($0.label): \($0.why)" }
+            let reported = (reply.reported ?? []).map { "\($0.label): \($0.error)" }
+            let invalid = reply.invalidMembers.map { "\($0) saved members couldn't be read." }
+            return ([reply.done ?? "Team updated."] + waiting + reported + [invalid].compactMap { $0 }).joined(separator: "\n")
+        case .connectFailed: return "Daemon not running."
+        case .timeout: return "The daemon did not finish in time; check the team's sessions before trying again."
+        }
+    }
+
     func forkSession(_ row: SessionRow) {
         rowMessages[row.id] = "Forking…"
         let socketClient = socketClient

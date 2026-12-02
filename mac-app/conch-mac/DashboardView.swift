@@ -123,6 +123,9 @@ struct DashboardView: View {
                         chiefInboxOpen: state?.chiefInbox == nil ? nil : chiefInboxOpen,
                         onToggleChiefInbox: { chiefInboxOpen.toggle() },
                         onSaveLayout: { await store.saveSidebarGroups($0) },
+                        onTeamPause: { action, group, whenIdle, name, worktrees, host in
+                            await store.changeTeamPause(action, group: group, whenIdle: whenIdle, name: name, newWorktrees: worktrees, host: host)
+                        },
                         onElsewhere: { await store.actOnElsewhere($0, action: $1, host: $2) },
                         onStartChief: { host in
                             switch await store.startSession(backend: .claude, host: host, resumeSessionId: nil,
@@ -687,6 +690,7 @@ private struct SessionLedger: View {
     var onToggleChiefInbox: () -> Void = {}
     /// Saves the sidebar's layout (StateStore `saveSidebarGroups`): nil when it was saved, else why not.
     var onSaveLayout: (SidebarLayout) async -> String? = { _ in "Not connected to conch" }
+    var onTeamPause: (String, String, Bool, String?, Bool, String?) async -> String = { _, _, _, _, _, _ in "Not connected to conch" }
     /// Not in conch's action on an agent, once asked (StateStore `actOnElsewhere`): nil when done, else why not.
     var onElsewhere: (ElsewhereAgent, ElsewhereAgent.Action, String) async -> String? = { _, _, _ in "Not connected to conch" }
     /// Start the stopped chief through the same daemon request as the New Session sheet.
@@ -725,6 +729,11 @@ private struct SessionLedger: View {
     @State private var pendingLayout: SidebarLayout?
     /// Why the last change to the layout was undone, said under the list's top until the next change or a few seconds.
     @State private var layoutFailure: String?
+    @State private var pausingTeam: SessionFolder?
+    @State private var resumingTeam: SessionFolder?
+    @State private var teamPauseResult: String?
+    @State private var forkingTeam: SessionFolder?
+    @State private var forkTeamName = ""
     /// The row a dragged session is over: it lands just above it, where the drop line is drawn.
     @State private var dropTargetRowID: String?
     @State private var draggingSessionID: String?
@@ -978,7 +987,7 @@ private struct SessionLedger: View {
 
     var body: some View {
         Group {
-            if let state, !state.rows.isEmpty || !state.dismissedRows.isEmpty || !(state.resources?.items.isEmpty ?? true) {
+            if let state, !state.rows.isEmpty || !state.dismissedRows.isEmpty || !(state.resources?.items.isEmpty ?? true) || (state.sidebarGroups?.groups.contains { $0.paused } ?? false) {
               let plan = arrangement
               VStack(spacing: 0) {
                 if state.chief != nil {
@@ -1079,6 +1088,7 @@ private struct SessionLedger: View {
                                             isDropTarget: dropTargetFolderID == folder.id,
                                             // A project team's Top or Shelf, quietly (2026-11-23); a folder has none.
                                             priority: layout.priority(of: folder.id),
+                                            pausedSummary: layout.pausedSummary(of: folder.id),
                                             openItems: folder.isGroup ? ChiefSidebar.openItems(in: folder, itemsBySession: inboxBySession) : 0,
                                             onToggle: { toggleFolder(folder.id) }
                                         )
@@ -1286,6 +1296,33 @@ private struct SessionLedger: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(ConchPalette.bg)
+        .confirmationDialog(pausingTeam.map { "Pause \($0.name)?" } ?? "", isPresented: Binding(
+            get: { pausingTeam != nil }, set: { if !$0 { pausingTeam = nil } }
+        ), presenting: pausingTeam) { team in
+            Button("Pause idle members") { Task { teamPauseResult = await onTeamPause("pause", team.id, false, nil, false, nil) } }
+            Button("Pause when idle") { Task { teamPauseResult = await onTeamPause("pause", team.id, true, nil, false, nil) } }
+        } message: { team in
+            let names = state?.rows.filter { team.sessionIDs.contains($0.id) }.map(\.label).joined(separator: ", ") ?? ""
+            Text("Members: \(names.isEmpty ? "none" : names). Working members and those waiting for you stay open.")
+        }
+        .confirmationDialog(resumingTeam.map { "Resume \($0.name)?" } ?? "", isPresented: Binding(
+            get: { resumingTeam != nil }, set: { if !$0 { resumingTeam = nil } }
+        ), presenting: resumingTeam) { team in
+            Button("Resume team") { Task { teamPauseResult = await onTeamPause("resume", team.id, false, nil, false, sessionHost) } }
+        } message: { team in
+            Text("\(layout.group(team.id)?.pausedCount ?? 0) saved members will be checked and started one at a time.")
+        }
+        .alert("Team", isPresented: Binding(get: { teamPauseResult != nil }, set: { if !$0 { teamPauseResult = nil } })) {
+            Button("OK") { teamPauseResult = nil }
+        } message: { Text(teamPauseResult ?? "") }
+        .alert("Fork team", isPresented: Binding(get: { forkingTeam != nil }, set: { if !$0 { forkingTeam = nil } })) {
+            TextField("New team name", text: $forkTeamName)
+            Button("Fork") { forkTeam(newWorktrees: false) }
+            Button("Fork in new worktrees") { forkTeam(newWorktrees: true) }
+            Button("Cancel", role: .cancel) { forkingTeam = nil }
+        } message: {
+            Text("A copy of each conversation starts in a new team with no lead. New worktrees start at the original commit; uncommitted changes stay in the original.")
+        }
         // A team header's Pass task…: the next task, into its lead's prompt as Tyler's message (src/team-desk.ts).
         .sheet(item: $passingTaskTo) { team in
             TeamTaskSheet(team: team, send: { task in
@@ -1331,6 +1368,14 @@ private struct SessionLedger: View {
     @ViewBuilder
     private func sectionMenu(_ folder: SessionFolder, divided: Bool = true) -> some View {
         if folder.isGroup {
+            if layout.group(folder.id)?.paused == true || layout.group(folder.id)?.pausePending == true {
+                Button("Resume team…") { resumingTeam = folder }
+            }
+            if layout.group(folder.id)?.paused != true {
+                Button("Pause team…") { pausingTeam = folder }
+            }
+            Button("Fork team…") { forkTeamName = "\(folder.name) copy"; forkingTeam = folder }
+            if divided { Divider() }
             if let run = state?.teams.first(where: { $0.group == folder.id && $0.endedAt == nil }) {
                 Button("Pass task…") { passingTaskTo = run }
                 Button("End the team's run…") { endingTeam = run }
@@ -1360,6 +1405,13 @@ private struct SessionLedger: View {
             groupName = ""
             naming = GroupNaming(renaming: nil, placing: nil)
         }
+    }
+
+    private func forkTeam(newWorktrees: Bool) {
+        guard let team = forkingTeam else { return }
+        let name = forkTeamName
+        forkingTeam = nil
+        Task { teamPauseResult = await onTeamPause("fork", team.id, false, name, newWorktrees, sessionHost) }
     }
 
     /// Top, Working and Shelf, with a check on the group's own.
@@ -1614,6 +1666,7 @@ private struct FolderHeader: View {
     var accessibilityName: String? = nil
     /// A project team's priority, said after its name when it isn't Working (`FocusPriorityLabel`); nil for a folder.
     var priority: FocusPriority? = nil
+    var pausedSummary: String? = nil
     /// Open inbox items in a folded project team, distinct across any shared windows.
     var openItems = 0
     let onToggle: () -> Void
@@ -1636,6 +1689,9 @@ private struct FolderHeader: View {
                     .truncationMode(.middle)
                 if let priority {
                     FocusPriorityLabel(priority, font: ConchTypography.font(size: 10, weight: .medium))
+                }
+                if let pausedSummary {
+                    Text(pausedSummary).font(ConchTypography.font(size: 10, weight: .medium)).lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 if isCollapsed, openItems > 0 { SidebarInboxCount(openItems) }

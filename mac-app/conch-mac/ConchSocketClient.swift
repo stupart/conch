@@ -362,6 +362,27 @@ struct ConchSidebarGroupsRequest: Encodable, Sendable {
     let layout: SidebarLayout
 }
 
+struct ConchTeamPauseRequest: Encodable, Sendable {
+    let kind = "focus-groups"
+    let action: String
+    let group: String
+    var whenIdle: Bool? = nil
+    var name: String? = nil
+    var newWorktrees: Bool? = nil
+    var host: String? = nil
+}
+
+struct ConchTeamPauseReply: Decodable, Sendable {
+    struct Waiting: Decodable, Sendable { let id: String; let label: String; let why: String }
+    struct Reported: Decodable, Sendable { let id: String; let label: String; let error: String }
+    let kind: String
+    let done: String?
+    let error: String?
+    let waiting: [Waiting]?
+    let reported: [Reported]?
+    let invalidMembers: Int?
+}
+
 /// The daemon's answer to either: `elsewhere-done` / `sidebar-groups`, or an error naming what was wrong.
 struct ConchSidebarReply: Decodable, Sendable {
     let kind: String
