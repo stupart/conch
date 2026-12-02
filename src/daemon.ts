@@ -320,7 +320,7 @@ import { helpSessionDir } from "./help-session.ts";
 import { CHIEF_SESSION_LABEL, chiefSessionDir, clearChiefHint, readChiefHint, writeChiefHint } from "./chief-session.ts";
 import { answerChiefDigest, answerChiefInbox, ChiefCapture, chiefInboxPath, chiefRunning, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
 import { publishedChiefInbox } from "./chief-inbox-summary.ts";
-import { ChiefWake, closedOwnerEvents } from "./chief-notify.ts";
+import { ChiefWake, closedOwnerEvents, OwnersLive } from "./chief-notify.ts";
 import { buildRoster, ChiefRouter, provenCaller, routeJournal, type RouteSession } from "./chief-route.ts";
 import { peerDeliveryReason } from "./peer-message-send.ts";
 import {
@@ -1184,6 +1184,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   let panelOrder: string[] = [];
   let panelLabels = new Map<string, string>();
   let panelSessions = new Map<string, SessionInfo>();
+  /** What runs, as the chief's "owner closed" reads it: a session one read misses counted in for the grace. */
+  const ownersLive = new OwnersLive();
   /** The live sessions as the resource ledger reads them, from the last registry read (`reconcileSessionSnapshot`). */
   let resourceSessions: { sessions: LedgerSession[]; complete: boolean } | null = null;
   /**
@@ -3467,11 +3469,12 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       // numbered terminal actions remain derived from the filtered `live` list.
       // An incomplete registry is uncertainty, so merge what it proved instead
       // of discarding labels that only a later complete snapshot may prune.
+      const ownerIds = registryLive.map((session) => parseWindowKey(session.sessionId).sessionId);
       if (snap?.complete) {
+        // An owner one read misses hasn't closed until it has been missing for the grace (chief-notify.ts `OwnersLive`).
+        const owners = ownersLive.read(new Set(ownerIds), Date.now());
         if (sessionsRead && chiefWakeReady) {
-          const next = new Set(registryLive.map((session) => parseWindowKey(session.sessionId).sessionId));
-          const before = new Set([...panelSessions.keys()].map((id) => parseWindowKey(id).sessionId));
-          for (const event of closedOwnerEvents(before, next, chief.readable())) chiefWakeReady.event(event);
+          for (const event of closedOwnerEvents(owners.before, owners.after, chief.readable())) chiefWakeReady.event(event);
         }
         panelSessions = new Map(registryLive.map((session) => [session.sessionId, session]));
         // Who the chief of staff is follows what is running, from the first complete read on (chief-inbox.ts `tend`).
@@ -3479,6 +3482,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         chief.tend();
         sessionSignIns.prune(snap.liveIds);
       } else {
+        ownersLive.named(ownerIds);
         for (const session of registryLive) panelSessions.set(session.sessionId, session);
       }
       panelAgents = new Map(nested.map((agent) => [agent.sessionId, agent]));

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { ChiefWake, closedOwnerEvents, type ChiefEvent, type ChiefNotice } from "../src/chief-notify.ts";
+import { ChiefWake, closedOwnerEvents, OwnersLive, type ChiefEvent, type ChiefNotice } from "../src/chief-notify.ts";
+import { MISSING_GRACE_MS } from "../src/session-ledger.ts";
 import { captureVerdict, InboxFile, noteSend, type ChiefInbox } from "../src/chief-inbox.ts";
 import type { RouteDelivery, RouteSession } from "../src/chief-route.ts";
 import { validateSocketTurnEvent } from "../src/control-server.ts";
@@ -194,5 +195,26 @@ describe("chief inbox notifications", () => {
       { id: "i-4", text: "private", at: 1, source: "terminal", status: "working", links: [], deliveries: [{ to: "b", at: 2, digest: "d" }] },
     ] };
     expect(closedOwnerEvents(new Set(["a", "b"]), new Set(["b"]), inbox)).toEqual([{ id: "i-1", kind: "owner-closed" }]);
+  });
+
+  test("an owner one complete read misses has not closed; one missing from reads for the grace has", () => {
+    // A host restarting lets go of its sessions for a moment: told then, the chief re-routes an item its owner works on.
+    const inbox: ChiefInbox = { v: 1, items: [
+      { id: "i-1", text: "private", at: 1, source: "terminal", status: "working", links: [], deliveries: [{ to: "a", at: 2, digest: "d" }] },
+    ] };
+    const owners = new OwnersLive();
+    const events: ChiefEvent[] = [];
+    const read = (named: string[], now: number) => {
+      const { before, after } = owners.read(new Set(named), now);
+      events.push(...closedOwnerEvents(before, after, inbox));
+    };
+    read(["a"], 0);
+    read([], 10_000);
+    read(["a"], 20_000);
+    read([], 30_000);
+    read([], 30_000 + MISSING_GRACE_MS - 1);
+    expect(events).toEqual([]);
+    read([], 30_000 + MISSING_GRACE_MS);
+    expect(events).toEqual([{ id: "i-1", kind: "owner-closed" }]);
   });
 });
