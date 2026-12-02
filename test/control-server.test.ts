@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { connect, type Socket } from "node:net";
-import { existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync, renameSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { injectTimeoutFor, runDaemon } from "../src/daemon.ts";
+import { createConfigController, injectTimeoutFor, runDaemon } from "../src/daemon.ts";
+import { loadConfig } from "../src/config.ts";
 import {
   INJECT_DELIVERY_WAIT_MS,
   createControlServer,
+  applyConfigControlMessage,
+  phoneStamped,
   acquireControlOwnership,
   type ControlApplication,
   type ControlEnvelope,
@@ -14,9 +17,9 @@ import {
   type LocalControlSessions,
   type RoutingRefusal,
 } from "../src/control-server.ts";
-import type { SessionControlResponse } from "../src/settings.ts";
+import { unsetSetting, writeSetting, type SessionControlResponse } from "../src/settings.ts";
 import { loadDeviceId } from "../src/device-identity.ts";
-import { forwardToDaemonSocket } from "../src/phone-bridge.ts";
+import { createPhoneBridgeApplication, forwardToDaemonSocket } from "../src/phone-bridge.ts";
 import { AppPeers } from "../src/app-peer.ts";
 import { appLayoutSave, type SidebarGroups } from "../src/sidebar-groups.ts";
 
@@ -57,6 +60,7 @@ async function fixture(overrides: {
   deliveryWaitMs?: number;
   onDelivery?: ControlServerOptions["onDelivery"];
   sidebarGroups?: ControlServerOptions["sidebarGroups"];
+  configAuthority?: ControlServerOptions["configAuthority"];
 } = {}) {
   // A short /tmp path also fits Darwin's sockaddr_un limit.
   const root = mkdtempSync("/tmp/conch-control-");
@@ -101,6 +105,7 @@ async function fixture(overrides: {
     ...(overrides.deliveryWaitMs === undefined ? {} : { deliveryWaitMs: overrides.deliveryWaitMs }),
     ...(overrides.onDelivery === undefined ? {} : { onDelivery: overrides.onDelivery }),
     ...(overrides.sidebarGroups === undefined ? {} : { sidebarGroups: overrides.sidebarGroups }),
+    ...(overrides.configAuthority === undefined ? {} : { configAuthority: overrides.configAuthority }),
   };
   if (overrides.stale) writeFileSync(socketPath, "leftover");
   const server = createControlServer(options);
@@ -139,6 +144,57 @@ const inject = {
 };
 
 describe("control server over a real Unix socket", () => {
+  test("only a proved Mac app can change authority settings; a phone can change an ordinary setting", async () => {
+    const values = [
+      ["chief-leads", true], ["chief-route-delay", 10], ["lead-model", "opus"], ["chief-model", "opus"],
+      ["bypass-permissions", true], ["failure-autofix", true], ["app-signing-team", "ABCDE12345"],
+    ] as const;
+    const root = mkdtempSync("/tmp/conch-config-auth-");
+    try {
+      const settingsPath = join(root, "settings.json");
+      const cfg = loadConfig({ env: {}, settingsPath });
+      const controller = createConfigController(cfg, { env: {}, settingsPath });
+      const application = { configuration: (message: Parameters<typeof controller.handle>[0]) => applyConfigControlMessage(message, controller, { settingsPath, set: writeSetting, unset: unsetSetting }) };
+      // This process is the signed app in the test. Another process, even one running this same binary, is not.
+      const appPeers = new AppPeers({ app: async () => ({ executable: realpathSync(process.execPath) }),
+        signature: async (pid) => pid === process.pid ? { ok: true } : { ok: false, why: "not the app", settled: true } });
+      const app = await fixture({ configAuthority: appPeers, application });
+      const other = await fixture({ configAuthority: new AppPeers({ app: async () => undefined }), application });
+      const phone = createPhoneBridgeApplication({
+        getState: () => null, replyFor: async () => "", acceptUpload: async () => ({ error: "unavailable" }), log: () => {},
+        forwardControl: (line) => forwardToDaemonSocket(other.socketPath, phoneStamped(line, "phone-proof")),
+      }, { token: "test-token" });
+      const fromPhone = async (body: unknown) => {
+        const reply = await phone.handle(new Request("https://conch.invalid/control", {
+          method: "POST", headers: { authorization: "Bearer test-token", "content-type": "application/json" }, body: JSON.stringify(body),
+        }))!;
+        expect(reply.status).toBe(200);
+        return reply.json();
+      };
+      for (const [key, value] of values) {
+        expect(JSON.parse(await app.request({ kind: "set-config", key, value })).kind).toBe("config-ack");
+        const before = readFileSync(settingsPath, "utf8");
+        for (const body of [{ kind: "set-config", key, value }, { kind: "unset-config", key }]) {
+          expect(JSON.parse(await other.request(body))).toMatchObject({ kind: "config-error", code: "mac-only-setting" });
+          expect(await fromPhone({ kind: "control-envelope", body })).toMatchObject({ kind: "config-error", code: "mac-only-setting" });
+        }
+        expect(readFileSync(settingsPath, "utf8")).toBe(before);
+        expect(JSON.parse(await app.request({ kind: "unset-config", key })).kind).toBe("config-ack");
+      }
+      expect(JSON.parse(await other.request({ kind: "set-config", key: "chief-route-delay-phone", value: 15 }))).toMatchObject({ kind: "config-error", code: "mac-only-setting" });
+      expect(await fromPhone({ kind: "set-config", key: "read-full", value: false })).toMatchObject({ kind: "config-ack" });
+      expect(cfg.readFull).toBe(false);
+      const shell = Bun.spawn([process.execPath, "-e", `import { connect } from "node:net"; const socket = connect(process.argv[1]); socket.on("connect", () => socket.write(JSON.stringify({kind:"set-config",key:"chief-leads",value:true}) + "\\n")); socket.on("data", b => process.stdout.write(b));`, app.socketPath], { stdout: "pipe", stderr: "pipe" });
+      const [answer, exit] = await Promise.all([new Response(shell.stdout).text(), shell.exited]);
+      expect(exit).toBe(0);
+      expect(JSON.parse(answer)).toMatchObject({ kind: "config-error", code: "mac-only-setting" });
+      expect(cfg.chiefLeads).toBe(false);
+      const snapshot = JSON.parse(await other.request({ kind: "get-config" }));
+      expect(snapshot.macOnlySettings).toEqual(["chief-leads", "chief-route-delay", "chief-route-delay-phone", "lead-model", "chief-model", "bypass-permissions", "failure-autofix", "app-signing-team"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   test("the daemon's layout save refuses a connection that isn't conch's signed Mac app, and saves the app's", async () => {
     const held: SidebarGroups = { v: 1, groups: [{ id: "group:one", name: "One" }], placements: {}, rows: {}, sections: [] };
     let layout = held;

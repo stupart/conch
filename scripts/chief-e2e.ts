@@ -67,7 +67,7 @@ const env: Record<string, string> = {
   CONCH_APP_BUNDLE: join(root, "no-app"), CONCH_SEASHELL_ROOT: join(root, "no-seashell"), CONCH_WHISPER_CLI: join(root, "no-whisper"),
   CONCH_WHISPER_SERVER: join(root, "no-whisper-server"), CONCH_WHISPER_MODEL: join(root, "no-model"),
   CONCH_VAD_MODEL: join(root, "no-vad"), CONCH_SOX: join(root, "no-sox"), CONCH_TTS: "say", CONCH_SPEAK: "0", CONCH_BELL: "0",
-  // The route delay is the sandbox's settings.json (three seconds), so the restart scenario can lengthen it over the socket.
+  // The route delay comes from the sandbox's settings.json and cannot be changed over this driver's socket.
   CONCH_MIC_CUES: "0", CONCH_PHONE: "0", CONCH_RECORDS_ENABLED: "0", CONCH_CHIEF_LEADS: "1", CONCH_AUTO_SUBMIT: "1",
   // A delivery that finds no tmux pane never asks Terminal for a window (inject.ts), and no agent update is checked.
   CONCH_KEYSTROKE_FALLBACK: "0", CONCH_AGENT_AUTO_UPDATE: "0",
@@ -323,11 +323,6 @@ function frame(text: string): { id: string; words: string } | null {
 }
 const unprovenTotal = (entries: any[] | undefined) => (entries ?? []).reduce((sum: number, entry: any) => sum + (entry.count ?? 0), 0);
 const framesOf = (id: string, since = 0) => received(id).slice(since).flatMap((text) => frame(text) ?? []);
-async function routeDelay(seconds: number): Promise<void> {
-  const answer = await ask({ kind: "set-config", key: "chief-route-delay", value: seconds });
-  if (answer?.kind !== "config-ack") throw new Error(`the sandbox route delay: ${JSON.stringify(answer)}`);
-}
-
 // MARK: the run
 
 async function main(): Promise<void> {
@@ -348,7 +343,7 @@ async function main(): Promise<void> {
   writeFileSync(join(home, ".claude.json"), JSON.stringify({ projects: Object.fromEntries([work, childWork, chiefWork].map((dir) => [dir, { hasTrustDialogAccepted: true }])) }));
   // An absent reviews file makes the daemon read its old shared /tmp location; seed an empty sandbox ledger instead.
   writeFileSync(join(root, "reviews.json"), "{}");
-  writeFileSync(join(config, "settings.json"), JSON.stringify({ "chief-route-delay": 3 }));
+  writeFileSync(join(config, "settings.json"), JSON.stringify({ "chief-route-delay": 8 }));
   // `claude` on the sandbox PATH starts the stand-in under a name of its own: a live conch lists any process named
   // `claude` with a terminal that it has no row for as "Not in conch" (elsewhere.ts), and these are no one's. The file
   // it runs is still `claude-…`, which is what the sandbox daemon checks before it binds or closes one (process-identity.ts).
@@ -458,7 +453,7 @@ async function main(): Promise<void> {
     "a different session's route is refused, and the item is untouched", { outsiderRoute, afterOutsider });
 
   const routed = await agent(chief, "route", first.id, target, "--why", "synthetic test");
-  check(routed.inSeconds === 3, "the chief's route waits the three-second minimum", routed);
+  check(routed.inSeconds === 8, "the chief's route waits the configured delay", routed);
   const delivery = await until("the target receiving the frame", () => received(target).find((text) => /^<from-user-[0-9a-f]{8} /.test(text)), 22_000);
   const match = /^<(?<tag>from-user-[0-9a-f]{8}) item="[^"]+" via="conch chief of staff">\n/.exec(delivery);
   const close = match?.groups?.tag ? `\n</${match.groups.tag}>\n\n` : "";
@@ -495,7 +490,7 @@ async function main(): Promise<void> {
   const beforeCancel = received(target).length;
   await agent(chief, "route", cancelItem.id, target, "--why", "synthetic cancellation");
   await agent(chief, "route", cancelItem.id, "--cancel");
-  await Bun.sleep(4_000);
+  await Bun.sleep(9_000);
   check(received(target).length === beforeCancel, "cancelling within the delay delivers nothing", received(target));
 
   // MARK: volume. Fifteen prompts typed in quick succession, three of them holding a machine frame: each is filed once,
@@ -582,7 +577,11 @@ async function main(): Promise<void> {
   const restartItems = burst.slice(8, 10);
   const restartTo = [outsider, spare];
   const beforeRestart = { [outsider]: received(outsider).length, [spare]: received(spare).length, [chief]: received(chief).length };
-  await routeDelay(8);
+  const refusedDelay = await ask({ kind: "set-config", key: "chief-route-delay", value: 3 });
+  const stillConfigured = await ask({ kind: "get-config" });
+  check(refusedDelay?.kind === "config-error" && refusedDelay.code === "mac-only-setting"
+    && stillConfigured?.snapshot?.["chief-route-delay"]?.value === 8,
+    "the sandbox driver's socket cannot shorten the route delay", { refusedDelay });
   await Promise.all(restartItems.map((item, index) => agent(chief, "route", item.id, restartTo[index]!, "--why", "synthetic restart")));
   const storedRoutes = await until("both routes stored as pending", () => {
     const routes = inbox()?.routes ?? [];

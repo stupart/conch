@@ -13,8 +13,8 @@ Values are saved in `~/.config/conch/settings.json`. `set` says whether the valu
 environment variable, waits for the next hook, or was saved for the next daemon start. `get` and `settings` ask the
 running daemon and fall back to reading the file when it is down.
 
-Every setting also has an environment variable, which wins over the saved value. A daemon started by the Mac app does
-not read your shell profile, so prefer `conch set`.
+Most settings also have an environment variable, which wins over the saved value. A daemon started by the Mac app does
+not read your shell profile, so use Settings or `conch set` as appropriate. `app-signing-team` has no environment variable.
 
 ## Settings
 
@@ -63,9 +63,13 @@ The defaults below are read from `src/settings.ts`; `conch settings` prints the 
 
 **Sessions**
 
+Settings marked **Mac app only** can be changed or reset only in conch's signed Mac app Settings, not by a phone,
+`conch set`, `conch unset`, an agent, or another socket client. Reading them is unchanged. File edits take effect on
+the next daemon start; an explicit change in the Mac app applies live unless the setting says otherwise.
+
 | Setting | Variable | Default | What it does |
 |---|---|---|---|
-| `bypass-permissions` | `CONCH_BYPASS_PERMISSIONS` | `false` | Start sessions with every permission prompt skipped (`claude --dangerously-skip-permissions`, `codex --dangerously-bypass-approvals-and-sandbox`) |
+| `bypass-permissions` | `CONCH_BYPASS_PERMISSIONS` | `false` | **Mac app only.** Start sessions with every permission prompt skipped (`claude --dangerously-skip-permissions`, `codex --dangerously-bypass-approvals-and-sandbox`) |
 | `keystroke-fallback` | `CONCH_KEYSTROKE_FALLBACK` | `true` | For a session outside tmux, bring its Terminal window forward and type your words there; `false` puts them on the clipboard instead |
 | `reveal-on-turn` | `CONCH_REVEAL_ON_TURN` | `false` | Raise a session's Terminal window on every finished turn |
 | `reveal-typing-grace` | `CONCH_REVEAL_TYPING_GRACE_SECS` | `2` | Don't raise a window if you touched the keyboard or mouse this recently |
@@ -86,16 +90,16 @@ The defaults below are read from `src/settings.ts`; `conch settings` prints the 
 |---|---|---|---|
 | `screen-log` | `CONCH_SCREEN_LOG` | `true` | Keep a local log of which session's work was on screen, and for how long, in `~/.config/conch/screen`. Never sent anywhere ([screen-context.md](screen-context.md)) |
 | `records` | `CONCH_RECORDS_ENABLED` | `false` | Index local agent history and record observed outcomes |
-| `failure-autofix` | `CONCH_FAILURE_AUTOFIX` | `false` | When one of conch's own failure tickets opens (not an agent's tool call), start a background Claude session in conch's checkout to fix it and open a PR, never merged: one at a time, at most 3 a day ([failure-tickets.md](failure-tickets.md)) |
+| `failure-autofix` | `CONCH_FAILURE_AUTOFIX` | `false` | **Mac app only.** When one of conch's own failure tickets opens (not an agent's tool call), start a background Claude session in conch's checkout to fix it and open a PR, never merged: one at a time, at most 3 a day ([failure-tickets.md](failure-tickets.md)) |
 | `agent-auto-update` | `CONCH_AGENT_AUTO_UPDATE` | `true` | Keep Claude Code and Codex up to date when they're installed as Homebrew casks: checks every few hours and runs `brew upgrade --cask` for that cask alone. Anything else (native installer, npm, an app bundle) is left alone. Off stops the next check and upgrade at once; never restarts a session. |
 | `agent-budget-cpu` | `CONCH_AGENT_BUDGET_CPU` | `75%` | The load budget: the CPU agents may keep busy, averaged over 5 minutes, as a share of this Mac's cores (`75%`) or a number of cores (`14`, `14 cores`) (their sessions, what those run, and what they left running). Over it, Settings › Resources and `conch resources` say which sessions are over |
 | `agent-budget-memory` | `CONCH_AGENT_BUDGET_MEMORY` | `60%` | The memory agents may hold, as Activity Monitor counts it: a share of this Mac's memory (`60%`) or an amount (`100GB`, `100 GB`, `100G`; GiB). Either setting refuses zero and more than the Mac has, and shows in the unit it was set in, the other beside it: "14 cores (78% of 18)" |
 | `agent-auto-background` | `CONCH_AGENT_AUTO_BACKGROUND` | `false` | While agents are over their CPU budget, lower the priority (`taskpolicy -b`) of what they left running that has kept a core busy for 5 minutes. Never stops or pauses anything; Restore priority takes it back |
 | `limit-auto-resume` | `CONCH_LIMIT_AUTO_RESUME` | `true` | Only while `claude-rotation` is on. When Default's sessions stop on Claude Code's usage-limit menu, switch to the account with the most room (never one at or near its limit, or one a `cswap run` session is on), choose "Stop and wait for limit to reset" in each, and tell each one to carry on and restart the background agents that stopped. Once per limit event, it says what it did as a notification on the Mac (and the phone, once push is set up); nothing is typed into a session in manual mode, and a Terminal window is raised only once the Mac has been left alone for a minute. Codex's "Goal hit usage limits" is reported, never typed into. |
-| `chief-model` | `CONCH_CHIEF_MODEL` | `sonnet` | The model conch's chief of staff starts on (`conch chief`): an alias or a full model name. A chief already running keeps the model it started with. |
-| `chief-route-delay` | `CONCH_CHIEF_ROUTE_DELAY` | `8` | Seconds a route the chief of staff makes waits before conch types it into the session, so you see where it is going and "no" stops it: 3 to 120. 0 is refused: a route sent at once would act on an item's owner and status before you saw it, and those are only as safe as your own files ([threat model](chief-of-staff.md#threat-model)). Agents can't set it. |
-| `lead-model` | `CONCH_LEAD_MODEL` | `fable` | Claude model for a fresh project team lead. Agents can't set it. |
-| `chief-leads` | `CONCH_CHIEF_LEADS` | `false` | Allow the chief of staff to start fresh leads for project teams. Agents can't set it. |
+| `chief-model` | `CONCH_CHIEF_MODEL` | `sonnet` | **Mac app only.** The model conch's chief of staff starts on (`conch chief`): an alias or a full model name. A chief already running keeps the model it started with. |
+| `chief-route-delay` | `CONCH_CHIEF_ROUTE_DELAY` | `8` | **Mac app only.** Seconds a route the chief of staff makes waits before conch types it into the session, so you see where it is going and "no" stops it: 3 to 120. 0 is refused: a route sent at once would act on an item's owner and status before you saw it, and those are only as safe as your own files ([threat model](chief-of-staff.md#threat-model)). |
+| `lead-model` | `CONCH_LEAD_MODEL` | `fable` | **Mac app only.** Claude model for a fresh project team lead. |
+| `chief-leads` | `CONCH_CHIEF_LEADS` | `false` | **Mac app only.** Allow the chief of staff to start fresh leads for project teams. |
 | `chief-notify` | `CONCH_CHIEF_NOTIFY` | `true` | Tell the chief of staff when inbox work needs attention: one line naming the items, typed only while its session is waiting and its input box is empty, at most once a minute. A route read back after conch restarts is sent only once the chief has been told it resumed, so with this off such routes are held instead. Your own notifications (an item needs you, a route that didn't go through; at most six an hour) don't depend on it. Agents can't set it. |
 
 ## A Mac app you build yourself
@@ -117,8 +121,10 @@ name your team in `~/.config/conch/settings.json` and restart the daemon (`build
 ```
 
 It is a 10-character team ID (`codesign -dv /Applications/conch.app` prints it as `TeamIdentifier`), and conch's own
-team is still accepted beside it. It has no `conch set` key and no environment variable, agents can't set it through
-conch, and the daemon reads it only as it starts.
+team is still accepted beside it. `app-signing-team` is **Mac app only** and has no environment variable. Set or reset
+it in Settings › General when the current app is trusted; to bootstrap your own app, edit the file as above. The daemon
+uses the team it read at start until it restarts. `chief-route-delay-phone` is reserved as Mac app only if added later;
+this version has no setting or control for it.
 
 ## Environment-only variables
 

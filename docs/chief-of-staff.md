@@ -18,8 +18,18 @@ mistaken yes, a chief steered by a page or a message cannot forge the user's wor
 
 **Leads and workers have shells, by design.** Anything with a shell that sets out to forge the user's words can. It can
 edit conch's files (the inbox, the project-team layout, the paused-teams snapshot) and restart the daemon, edit the
-checkout the daemon runs from, or drive the keyboard. Measured in the sandbox, an inbox file (`chief-inbox.json`) edited
-while the daemon is down can do this across a restart:
+checkout the daemon runs from, or drive the keyboard.
+
+The phone's `phone-token` and `relay-pairing.json` files are also readable by any shell running as the user. Anything
+the paired phone may do, a session with a shell may do too. The phone cannot change the Mac-only authority settings:
+`chief-leads`, `chief-route-delay`, `chief-route-delay-phone` (reserved), `lead-model`, `chief-model`,
+`bypass-permissions`, `failure-autofix`, or `app-signing-team`. It also cannot save the Mac's sidebar layout, start the
+chief, edit team templates, use the Workbench, manage single-session sign-ins, run setup or updates, or handle failure tickets and
+notices. These restrictions do not prevent a shell from editing files and restarting the daemon.
+The phone's ordinary session-start request still accepts a per-session `bypass-permissions` option: restricting the
+global default does not prevent a phone or another socket caller from starting a non-chief session with prompts bypassed.
+
+Measured in the sandbox, an inbox file (`chief-inbox.json`) edited while the daemon is down can do this across a restart:
 
 - change a verified item's owner, status, deliveries, links, notes, held and not-told marks, and its route's reason;
 - change where a stored route goes, which the next daemon sends there once the chief is told the route resumed;

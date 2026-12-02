@@ -50,6 +50,12 @@ import type { SessionAppOpenReply } from "./session-app-open.ts";
 export const DEFAULT_CONCH_CONFIG_DIR = join(conchHome(), ".config", "conch");
 export const SETTINGS_FILE = "settings.json";
 
+/** Settings that change authority, including names reserved for a future daemon. */
+export const MAC_ONLY_SETTINGS: ReadonlySet<string> = new Set([
+  "chief-leads", "chief-route-delay", "chief-route-delay-phone", "lead-model", "chief-model",
+  "bypass-permissions", "failure-autofix", "app-signing-team",
+]);
+
 export const SETTING_KEYS = [
   "end-silence",
   "mic-gain",
@@ -99,6 +105,7 @@ export const SETTING_KEYS = [
   "chief-leads",
   "chief-route-delay",
   "chief-notify",
+  "app-signing-team",
 ] as const;
 
 export type SettingKey = typeof SETTING_KEYS[number];
@@ -150,11 +157,12 @@ export type SettingField =
   | "leadModel"
   | "chiefLeads"
   | "chiefRouteDelaySecs"
+  | "appSigningTeam"
   | "chiefNotify";
 export type HandoffOrder = "newest" | "oldest" | "urgency";
 export type PhoneLanMode = "auto" | "on" | "off";
 export type SettingValue = number | boolean | string;
-export type SettingApply = "live" | "hook";
+export type SettingApply = "live" | "hook" | "restart";
 export type SettingSource = "env" | "file" | "default";
 
 export type ParseResult<T> = { ok: true; value: T } | { ok: false; err: string };
@@ -247,6 +255,12 @@ function parseModelName(raw: unknown): ParseResult<string> {
   const value = typeof raw === "string" ? raw.trim() : "";
   if (!/^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$/.test(value)) return { ok: false, err: "expected a model alias or name, like sonnet or opus" };
   return { ok: true, value };
+}
+
+function parseAppSigningTeam(raw: unknown): ParseResult<string> {
+  const value = typeof raw === "string" ? raw.trim() : "!";
+  return value === "" || /^[A-Z0-9]{10}$/.test(value)
+    ? { ok: true, value } : { ok: false, err: "expected an Apple team ID of 10 letters or digits" };
 }
 
 /**
@@ -909,6 +923,17 @@ export const SETTING_DESCRIPTORS = [
     apply: "live",
     help: "tell the chief of staff when inbox work needs its attention",
   },
+  {
+    key: "app-signing-team",
+    field: "appSigningTeam",
+    env: "",
+    kind: "string",
+    default: "",
+    parse: parseAppSigningTeam,
+    bounds: null,
+    apply: "restart",
+    help: "Apple developer team ID for a conch app you sign yourself; restart conch for it to take effect",
+  },
 ] as const satisfies readonly SettingDescriptor[];
 
 export const SETTING_REGISTRY: ReadonlyMap<string, SettingDescriptor> = new Map(
@@ -919,6 +944,12 @@ export const SETTING_REGISTRY: ReadonlyMap<string, SettingDescriptor> = new Map(
 const SETTING_ALIASES: ReadonlyMap<string, SettingKey> = new Map([
   ["kokoro-speed", "voice-speed"],
 ]);
+
+/** Include future aliases as well as the reserved names, before a request is parsed. */
+export function isMacOnlySetting(key: unknown): boolean {
+  if (typeof key !== "string") return false;
+  return MAC_ONLY_SETTINGS.has(key) || MAC_ONLY_SETTINGS.has(SETTING_ALIASES.get(key) ?? "");
+}
 
 const FILE_ALIASES: Partial<Record<SettingKey, readonly string[]>> = {
   "voice-speed": ["kokoro-speed"],
@@ -1065,7 +1096,7 @@ export function resolveSettingFromLoaded(
   includeFile = true,
 ): SettingResolution {
   const diagnostics: string[] = [];
-  if (includeEnv && env[descriptor.env] !== undefined) {
+  if (includeEnv && descriptor.env && env[descriptor.env] !== undefined) {
     const parsed = descriptor.parse(env[descriptor.env]);
     if (parsed.ok) return { value: parsed.value, source: "env" };
     diagnostics.push(`invalid ${descriptor.env}: ${parsed.err}`);
@@ -1344,7 +1375,7 @@ export type ConfigAck = {
   kind: "config-ack";
   key: SettingKey;
   action: "set" | "unset";
-  status: "applied" | "masked" | "hook-next";
+  status: "applied" | "masked" | "hook-next" | "restart-next";
   effective: SettingValue;
   source: SettingSource;
   env?: string;
@@ -1353,8 +1384,8 @@ export type ConfigAck = {
 
 export type ConfigControlResponse =
   | ConfigAck
-  | { kind: "config-snapshot"; snapshot: ConfigSnapshot; diagnostic?: undefined }
-  | { kind: "config-error"; error: string; diagnostic?: undefined };
+  | { kind: "config-snapshot"; snapshot: ConfigSnapshot; macOnlySettings?: readonly string[]; diagnostic?: undefined }
+  | { kind: "config-error"; error: string; code?: "mac-only-setting"; diagnostic?: undefined };
 
 export type SessionAck = {
   kind: "session-ack";
@@ -2428,14 +2459,14 @@ export function validateControlResponse(value: unknown): ParseResult<ControlResp
   }
   if (value.kind === "config-error") {
     return typeof value.error === "string"
-      ? { ok: true, value: { kind: "config-error", error: value.error } }
+      ? { ok: true, value: { kind: "config-error", error: value.error, ...(value.code === "mac-only-setting" ? { code: value.code } : {}) } }
       : { ok: false, err: "invalid config error response" };
   }
   if (value.kind === "config-ack") {
     const found = getSettingDescriptor(value.key);
     if (!found.ok) return found;
     if (value.action !== "set" && value.action !== "unset") return { ok: false, err: "invalid config ack action" };
-    if (value.status !== "applied" && value.status !== "masked" && value.status !== "hook-next") {
+    if (value.status !== "applied" && value.status !== "masked" && value.status !== "hook-next" && value.status !== "restart-next") {
       return { ok: false, err: "invalid config ack status" };
     }
     if (value.source !== "env" && value.source !== "file" && value.source !== "default") {
@@ -2464,9 +2495,17 @@ export function validateControlResponse(value: unknown): ParseResult<ControlResp
   if (value.kind !== "config-snapshot" || !record(value.snapshot)) {
     return { ok: false, err: "invalid config snapshot response" };
   }
+  if (value.macOnlySettings !== undefined && (!Array.isArray(value.macOnlySettings) || !value.macOnlySettings.every((key) => typeof key === "string"))) {
+    return { ok: false, err: "invalid Mac-only settings list" };
+  }
   const snapshot = Object.create(null) as ConfigSnapshot;
   for (const descriptor of SETTING_DESCRIPTORS) {
     if (!Object.hasOwn(value.snapshot, descriptor.key)) {
+      // Older daemons have no registry entry for the signing team, but their other settings remain readable.
+      if (descriptor.key === "app-signing-team") {
+        snapshot[descriptor.key] = configSnapshotEntry(descriptor, { value: "", source: "default", diagnostic: "the running daemon does not publish this setting" });
+        continue;
+      }
       return { ok: false, err: `config snapshot is missing ${descriptor.key}` };
     }
     const entry = value.snapshot[descriptor.key];
@@ -2519,7 +2558,7 @@ export function validateControlResponse(value: unknown): ParseResult<ControlResp
       help,
     };
   }
-  return { ok: true, value: { kind: "config-snapshot", snapshot } };
+  return { ok: true, value: { kind: "config-snapshot", snapshot, ...(value.macOnlySettings === undefined ? {} : { macOnlySettings: value.macOnlySettings as string[] }) } };
 }
 
 export type ConfigControlResult =

@@ -118,6 +118,15 @@ afterEach(() => {
 });
 
 describe("settings CLI without a daemon", () => {
+  test("protected settings cannot be set or reset from a shell, even while the daemon is down", async () => {
+    const f = fixture({ "chief-leads": false, "read-full": false });
+    for (const args of [["set", "chief-leads", "true"], ["unset", "chief-leads"]]) {
+      const result = await runCli(f, args);
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr.toLowerCase()).toContain("mac");
+      expect(JSON.parse(readFileSync(f.settingsPath, "utf8"))).toEqual({ "chief-leads": false, "read-full": false });
+    }
+  });
   test("set persists a native value and honestly reports daemon-down", async () => {
     const f = fixture();
     const result = await runCli(f, ["set", "end-silence", "4.75"]);

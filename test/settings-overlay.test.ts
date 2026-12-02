@@ -61,6 +61,16 @@ function moveTo(overlay: SettingsOverlay, key: SettingKey): void {
 }
 
 describe("SettingsOverlay", () => {
+  test("the terminal overlay cannot persist or apply an authority setting", () => {
+    const controller = new FakeController();
+    const writes: unknown[] = [];
+    const overlay = new SettingsOverlay({ controller, settingsPath: "/tmp/settings.json", persist: (...args) => writes.push(args), onChange() {} });
+    overlay.open();
+    moveTo(overlay, "chief-leads");
+    overlay.handleKey(" ");
+    expect(writes).toEqual([]);
+    expect(controller.requests).toEqual([{ kind: "get-config" }]);
+  });
   test("fires lifecycle hooks once per open and close transition", () => {
     const controller = new FakeController();
     const lifecycle: string[] = [];

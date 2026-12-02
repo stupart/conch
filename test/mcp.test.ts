@@ -1670,7 +1670,6 @@ describe("C5: what conch refuses an agent, and what it still allows", () => {
 
     const set = await refusal(() => handlers.conch_config({ key: "bypass-permissions", value: true }));
     expect(set).toContain('"bypass-permissions" is not a setting an agent may change');
-    expect(set).toContain("conch set bypass-permissions <value>");
     for (const key of AGENT_TUNABLE_SETTINGS) expect(set).toContain(key);
 
     const unset = await refusal(() => handlers.conch_config({ key: "phone", unset: true }));

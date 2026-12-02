@@ -416,6 +416,7 @@ import {
   readOtherOutputRunning,
 } from "./mic-claim.ts";
 import {
+  MAC_ONLY_SETTINGS,
   SETTING_DESCRIPTORS,
   SETTING_REGISTRY,
   configSnapshotEntry,
@@ -501,7 +502,7 @@ export function createConfigController(cfg: Config, options: ConfigControllerOpt
   const live = new Map<SettingKey, SettingResolution>();
 
   for (const descriptor of SETTING_DESCRIPTORS) {
-    if (descriptor.apply !== "live") continue;
+    if (descriptor.apply === "hook") continue;
     live.set(descriptor.key, {
       ...initial[descriptor.key],
       value: cfg[descriptor.field] as SettingValue,
@@ -542,7 +543,7 @@ export function createConfigController(cfg: Config, options: ConfigControllerOpt
             : live.get(descriptor.key)!;
           snapshot[descriptor.key] = configSnapshotEntry(descriptor, resolution);
         }
-        return { kind: "config-snapshot", snapshot };
+        return { kind: "config-snapshot", snapshot, macOnlySettings: [...MAC_ONLY_SETTINGS] };
       }
 
       const descriptor = SETTING_REGISTRY.get(message.key);
@@ -577,8 +578,9 @@ export function createConfigController(cfg: Config, options: ConfigControllerOpt
         ? { path: settingsPath, exists: true, values: { [descriptor.key]: message.value } }
         : { path: settingsPath, exists: false, values: Object.create(null) as Record<string, unknown> };
       const resolution = resolveSettingFromLoaded(descriptor, env, loaded, true, true);
-      Object.assign(cfg, { [descriptor.field]: resolution.value });
+      if (descriptor.apply !== "restart") Object.assign(cfg, { [descriptor.field]: resolution.value });
       live.set(descriptor.key, resolution);
+      if (descriptor.apply === "restart") return ack(message, resolution, "restart-next");
       options.onLiveChange?.(descriptor.key, resolution.value);
       return ack(message, resolution, message.kind === "set-config" && resolution.source === "env" ? "masked" : "applied");
     },
@@ -5948,6 +5950,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   });
   const controlServer = createControlServer({
     ownership,
+    configAuthority: appPeers,
     socketPath: cfg.socketPath,
     ownerDeviceId,
     log,

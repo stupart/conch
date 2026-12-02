@@ -1242,8 +1242,14 @@ final class BridgeClient: ObservableObject {
     }
 
     enum SettingsResult {
-        case loaded([ConchSetting])
+        case loaded([ConchSetting], macOnly: [String])
         case failed(String)
+    }
+
+    enum SettingMutationResult {
+        case applied
+        case refused(code: String?, message: String)
+        case unavailable
     }
 
     /// The daemon's own settings registry, over the control channel the Mac
@@ -1255,10 +1261,10 @@ final class BridgeClient: ObservableObject {
         guard let snapshot = reply["snapshot"] as? [String: Any] else {
             return .failed((reply["error"] as? String) ?? "The Mac sent something unexpected.")
         }
-        return .loaded(snapshot.compactMap(ConchSetting.init(key:raw:)))
+        return .loaded(snapshot.compactMap(ConchSetting.init(key:raw:)), macOnly: reply["macOnlySettings"] as? [String] ?? [])
     }
 
-    func setSetting(key: String, value: ConchSettingValue) async -> Bool {
+    func setSetting(key: String, value: ConchSettingValue) async -> SettingMutationResult {
         let wire: Any
         switch value {
         case let .bool(on): wire = on
@@ -1267,7 +1273,7 @@ final class BridgeClient: ObservableObject {
         }
         let reply = await postControlRaw(["kind": "set-config", "key": key, "value": wire])
         // The daemon acks with the resolved setting; an error carries `error`.
-        return reply != nil && reply?["error"] == nil
+        return settingMutationResult(reply)
     }
 
     /// Back to the default: the saved value is removed, as the Mac's reset arrow does.
@@ -1281,9 +1287,17 @@ final class BridgeClient: ObservableObject {
         await post(control: ["kind": "restore-dismissed"])
     }
 
-    func resetSetting(key: String) async -> Bool {
+    func resetSetting(key: String) async -> SettingMutationResult {
         let reply = await postControlRaw(["kind": "unset-config", "key": key])
-        return reply != nil && reply?["error"] == nil
+        return settingMutationResult(reply)
+    }
+
+    private func settingMutationResult(_ reply: [String: Any]?) -> SettingMutationResult {
+        guard let reply else { return .unavailable }
+        if let error = reply["error"] as? String {
+            return .refused(code: reply["code"] as? String, message: error)
+        }
+        return reply["kind"] as? String == "config-ack" ? .applied : .unavailable
     }
 
     func accountTools(_ request: AccountToolsRequest) async throws -> Data {

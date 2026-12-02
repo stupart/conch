@@ -641,6 +641,22 @@ describe("daemon config controller", () => {
     expect(reply.snapshot["announce-sentences"].diagnostic).toContain("CONCH_SPEAK_SENTENCES");
   });
 
+  test("authority settings ignore file edits during a run; a signing team saved by the app takes effect on restart", () => {
+    const { path } = fixture({ "chief-leads": false, "chief-route-delay": 8, "app-signing-team": "ABCDE12345" });
+    const cfg = loadConfig({ env: { CONCH_APP_SIGNING_TEAM: "ZZZZZ99999" }, settingsPath: path });
+    const controller = createConfigController(cfg, { env: {}, settingsPath: path });
+    writeFileSync(path, JSON.stringify({ "chief-leads": true, "chief-route-delay": 3, "app-signing-team": "FGHIJ67890" }));
+    const snapshot = controller.handle({ kind: "get-config" });
+    if (snapshot.kind !== "config-snapshot") throw new Error("expected snapshot");
+    expect([snapshot.snapshot["chief-leads"].value, snapshot.snapshot["chief-route-delay"].value, snapshot.snapshot["app-signing-team"].value])
+      .toEqual([false, 8, "ABCDE12345"]);
+    expect([cfg.chiefLeads, cfg.chiefRouteDelaySecs, cfg.appSigningTeam]).toEqual([false, 8, "ABCDE12345"]);
+    const saved = controller.handle({ kind: "set-config", key: "app-signing-team", value: "FGHIJ67890" });
+    expect(saved).toMatchObject({ kind: "config-ack", status: "restart-next", effective: "FGHIJ67890" });
+    expect(cfg.appSigningTeam).toBe("ABCDE12345");
+    expect(loadConfig({ env: {}, settingsPath: path }).appSigningTeam).toBe("FGHIJ67890");
+  });
+
   test("socket-boundary dispatch handles control candidates before TurnEvent traffic", () => {
     const { path } = fixture();
     const cfg = loadConfig({ env: {}, settingsPath: path });

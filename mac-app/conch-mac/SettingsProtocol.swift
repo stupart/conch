@@ -367,6 +367,9 @@ final class ConchSettingsStore: ObservableObject {
         case "hook-next":
             status = "takes effect on the next hook"
             tone = .success
+        case "restart-next":
+            status = "takes effect when conch restarts"
+            tone = .success
         case "masked":
             let source = acknowledgement.env.map { " by \($0)" } ?? " by the environment"
             status = "saved, but masked\(source)"

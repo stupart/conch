@@ -54,6 +54,7 @@ import { decodeBrowserOpenRequest } from "./browser-open.ts";
 import { refusedVerdict, REVIEW_FILING_WAIT_MS, REVIEW_VERDICT_WAIT_MS, verdictWithin, type ReviewPending, type ReviewVerdict } from "./review-verdict.ts";
 import { isMacAppPing } from "./surfaces.ts";
 import {
+  isMacOnlySetting,
   isControlMessageCandidate,
   validateControlMessage,
   validateRuntimeControlMessage,
@@ -1500,6 +1501,8 @@ export interface ControlServerOptions {
   log(message: string): void;
   sessions: LocalControlSessions;
   application: ControlApplication;
+  /** Only a peer proved to be the signed Mac app may change authority settings. */
+  configAuthority?: { refusal(peer: ConnectionPeer | null): Promise<string | undefined> };
   /** How long an `awaitDelivery` inject is held open. Tests shorten it. */
   deliveryWaitMs?: number;
   /** How long an `awaitVerdict` publication is held open for its filing (`REVIEW_VERDICT_WAIT_MS`). Tests shorten it. */
@@ -2046,6 +2049,21 @@ export function createControlServer(options: ControlServerOptions): ControlServe
           const device = decodeDeviceCommand(value);
           if (device) response = application.device(device);
           else if (isControlMessageCandidate(value)) {
+            if (socketRecord(value) && (value.kind === "set-config" || value.kind === "unset-config")
+              && isMacOnlySetting(value.key)) {
+              const peer = asking();
+              let timer: ReturnType<typeof setTimeout> | undefined;
+              const late = new Promise<string>((resolve) => { timer = setTimeout(() => resolve("app check timed out"), 2_000); });
+              const refusal = await Promise.race([
+                options.configAuthority?.refusal(peer && "pid" in peer ? peer : null).catch(() => "app check failed")
+                  ?? Promise.resolve("app check unavailable"),
+                late,
+              ]).finally(() => clearTimeout(timer));
+              if (refusal) {
+                sock.end(JSON.stringify({ kind: "config-error", code: "mac-only-setting", error: `Change this on your Mac. ${refusal}` }) + "\n");
+                return;
+              }
+            }
             const control = validateControlMessage(value);
             if (!control.ok) {
               response = {
