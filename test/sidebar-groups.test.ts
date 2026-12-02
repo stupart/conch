@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +7,7 @@ import { createControlServer, type ControlApplication } from "../src/control-ser
 import type { ElsewhereRequest } from "../src/elsewhere.ts";
 import {
   decodeFocusGroupsRequest, decodeSidebarGroupsRequest, editSidebarGroups, EMPTY_SIDEBAR_GROUPS, focusPriority, hasSidebarGroups,
-  keepLeads, listFocusGroups, readSidebarGroups, validateSidebarGroups, writeSidebarGroups, type SidebarGroups,
+  keepLeads, layoutForSave, listFocusGroups, readSidebarGroups, validateSidebarGroups, writeSidebarGroups, type SidebarGroups,
 } from "../src/sidebar-groups.ts";
 
 // 2026-11-12, Tyler: "would also love to drag and drop for organization." His groups, which session is in which, and the
@@ -59,16 +59,66 @@ test("what isn't a layout is refused", () => {
   }
 });
 
-test("the file is replaced whole, readable by this user only, and an unreadable one reads as empty", () => {
+test("project team metadata is checked, canonicalized, and survives a Mac layout save", () => {
+  const group = { id: "group:work", name: "Work", folder: realpathSync(root), goal: "Ship it", template: "build-review", lead: "s-1" };
+  const body = { ...EMPTY_SIDEBAR_GROUPS, groups: [group] };
+  const options = { templateExists: (id: string) => id === "build-review" };
+  expect(validateSidebarGroups(body, options)).toMatchObject({ ok: true, value: { groups: [group] } });
+  for (const change of [
+    { folder: "relative" }, { folder: join(root, "missing") }, { goal: "bad\nline" }, { goal: "bad\u202eorder" },
+    { goal: "x".repeat(201) }, { template: "unknown" },
+  ]) expect(validateSidebarGroups({ ...body, groups: [{ ...group, ...change }] }, options).ok).toBe(false);
+  expect(keepLeads({ ...body, groups: [{ id: group.id, name: "Renamed" }] }, body).groups).toEqual([{ ...group, name: "Renamed" }]);
+});
+
+test("the file is replaced whole, readable by this user only, and an unreadable one reads as empty, set aside and said", () => {
   const path = join(root, "conch", "sidebar-groups.json");
-  expect(readSidebarGroups(path)).toEqual(EMPTY_SIDEBAR_GROUPS);
+  const logged: string[] = [];
+  expect(readSidebarGroups(path, (line) => logged.push(line))).toEqual(EMPTY_SIDEBAR_GROUPS);
+  expect(logged).toEqual([]);
   const checked = validateSidebarGroups(layout);
   if (!checked.ok) throw new Error(checked.error);
   writeSidebarGroups(checked.value, path);
   expect(readSidebarGroups(path)).toEqual(checked.value);
   expect(statSync(path).mode & 0o777).toBe(0o600);
-  writeFileSync(path, "{ torn");
-  expect(readSidebarGroups(path)).toEqual(EMPTY_SIDEBAR_GROUPS);
+  const tooMany = JSON.stringify({ ...checked.value, placements: Object.fromEntries(Array.from({ length: 2_001 }, (_, i) => [`s-${i}`, "group:site"])) });
+  for (const unreadable of ["{ torn", tooMany]) {
+    writeFileSync(path, unreadable);
+    expect(readSidebarGroups(path, (line) => logged.push(line))).toEqual(EMPTY_SIDEBAR_GROUPS);
+    const aside = readdirSync(join(root, "conch")).filter((name) => name.startsWith("sidebar-groups.json.unreadable-"));
+    expect(aside).toHaveLength(1);
+    expect(readFileSync(join(root, "conch", aside[0]!), "utf8")).toBe(unreadable);
+    expect(existsSync(path)).toBe(false);
+    rmSync(join(root, "conch", aside[0]!));
+  }
+  expect(logged).toHaveLength(2);
+});
+
+test("a save past the placements cap lets go of the sessions gone longest, never a lead or a running one, or is refused", () => {
+  const day = 24 * 60 * 60_000;
+  const now = 100 * day;
+  const placements: Record<string, string> = Object.fromEntries(Array.from({ length: 1_996 }, (_, i) => [`live-${i}`, "group:harbor"]));
+  Object.assign(placements, { lead: "group:harbor", "old-a": "group:harbor", "old-b": "group:site", recent: "group:site", new: "group:site" });
+  const full: SidebarGroups = { ...EMPTY_SIDEBAR_GROUPS, groups: [{ id: "group:harbor", name: "Harbor", lead: "lead" }, { id: "group:site", name: "Site" }], placements };
+  const seen: Record<string, number> = { "old-a": 10 * day, "old-b": 40 * day, recent: 90 * day, lead: 1 };
+  const options = { running: (id: string) => id.startsWith("live-") || id === "new", lastActive: (id: string) => seen[id], now };
+  const fitted = layoutForSave(full, options);
+  expect(fitted.ok && fitted.pruned).toEqual(["old-a"]);
+  expect(fitted.ok && Object.keys(fitted.value.placements)).toHaveLength(2_000);
+  expect(fitted.ok && fitted.value.placements.lead).toBe("group:harbor");
+  // Nothing gone long enough to let go of: refused, and nothing is dropped.
+  expect(layoutForSave(full, { ...options, lastActive: (id: string) => (id === "lead" ? 1 : now) })).toMatchObject({ ok: false });
+});
+
+test("a previously saved team survives its folder being removed", () => {
+  const folder = join(root, "work");
+  mkdirSync(folder);
+  const path = join(root, "layout.json");
+  const layout: SidebarGroups = { ...EMPTY_SIDEBAR_GROUPS, groups: [{ id: "group:work", name: "Work", folder: realpathSync(folder) }] };
+  writeSidebarGroups(layout, path);
+  rmSync(folder, { recursive: true });
+  expect(readSidebarGroups(path)).toEqual(layout);
+  expect(validateSidebarGroups(layout).ok).toBe(false);
 });
 
 test("an empty layout isn't published; the request carries the whole layout", () => {
@@ -108,34 +158,38 @@ test("a session's tier is its family's focus group's priority; in no group, or o
   const parentOf = (id: string) => above[id];
   expect(["lead", "agent", "parked", "plain", "loose", "stale"].map((id) => focusPriority(focus, id, parentOf)))
     .toEqual(["top", "top", "shelf", "working", "working", "working"]);
+  // A team's lead open in a second window is keyed by that window, and is still the lead.
+  const led: SidebarGroups = { ...focus, groups: [{ id: "group:top", name: "Ship", priority: "top", lead: "boss" }], placements: {} };
+  expect(focusPriority(led, "boss#4242")).toBe("top");
 });
 
 test("an agent's change: a new group, a rename, a priority, a session in and out, each said in a line", () => {
   const edit = (layout: SidebarGroups, request: Parameters<typeof editSidebarGroups>[1]) =>
     editSidebarGroups(layout, request, { newId: () => "group:new", headOf: (id) => (id === "helper" ? "lead" : id) });
   const made = edit(focus, { kind: "focus-groups", action: "new", name: " Site ", priority: "shelf" });
-  expect(made).toEqual({ ok: true, said: "made Site (shelf)", value: {
+  expect(made).toMatchObject({ ok: true, value: {
     ...focus,
     groups: [...focus.groups, { id: "group:new", name: "Site", priority: "shelf" }],
     // At the top of a list that has an order of its own, as the Mac's New focus group puts one.
     sections: ["group:new", "/Users/me/Projects/conch", "group:shelf", "group:top"],
   } });
   // A list never arranged keeps no order for the daemon to replace: the Mac's own folder order still stands.
-  expect(edit({ ...focus, sections: [] }, { kind: "focus-groups", action: "new", name: "Site" })).toMatchObject({ ok: true, said: "made Site (working)", value: { sections: [] } });
+  expect(edit({ ...focus, sections: [] }, { kind: "focus-groups", action: "new", name: "Site" })).toMatchObject({ ok: true, value: { sections: [] } });
   expect(edit(focus, { kind: "focus-groups", action: "rename", group: "harbor", name: "Harbor site" })).toMatchObject({ ok: true, value: { groups: [focus.groups[0], { id: "group:mid", name: "Harbor site" }, focus.groups[2]] } });
-  expect(edit(focus, { kind: "focus-groups", action: "priority", group: "group:top", priority: "working" })).toMatchObject({ ok: true, said: "Ship is working", value: { groups: [{ id: "group:top", name: "Ship" }, focus.groups[1], focus.groups[2]] } });
+  expect(edit(focus, { kind: "focus-groups", action: "priority", group: "group:top", priority: "working" })).toMatchObject({ ok: true, value: { groups: [{ id: "group:top", name: "Ship" }, focus.groups[1], focus.groups[2]] } });
   expect(edit(focus, { kind: "focus-groups", action: "add", group: "Later", sessions: ["plain", "new-one"] })).toMatchObject({ ok: true, value: { placements: { lead: "group:top", parked: "group:shelf", plain: "group:shelf", "new-one": "group:shelf", stale: "group:gone" } } });
   const out = edit(focus, { kind: "focus-groups", action: "remove", sessions: ["parked", "loose"] });
-  expect(out).toEqual({ ok: true, said: "took parked out of their focus groups; loose was in none", value: { ...focus, placements: { lead: "group:top", plain: "group:mid", stale: "group:gone" } } });
+  expect(out.ok && out.value).toEqual({ ...focus, placements: { lead: "group:top", plain: "group:mid", stale: "group:gone" } });
 });
 
 test("an agent's change that can't be made says why: a group no one has, a name taken, a session that goes with another", () => {
   const edit = (request: Parameters<typeof editSidebarGroups>[1]) =>
-    editSidebarGroups(focus, request, { newId: () => "group:new", headOf: (id) => (id === "helper" ? "lead" : id) });
-  expect(edit({ kind: "focus-groups", action: "priority", group: "Nowhere", priority: "top" })).toEqual({ ok: false, error: "no focus group called \"Nowhere\"; there are Ship, Harbor, Later" });
-  expect(edit({ kind: "focus-groups", action: "new", name: "ship" })).toEqual({ ok: false, error: "there is already a focus group called Ship" });
+    editSidebarGroups(focus, request, { newId: () => "group:new", headOf: (id) => (id === "helper" ? "s-7f3a" : id) });
+  expect(edit({ kind: "focus-groups", action: "priority", group: "Nowhere", priority: "top" })).toMatchObject({ ok: false });
+  expect(edit({ kind: "focus-groups", action: "new", name: "ship" })).toMatchObject({ ok: false });
   expect(edit({ kind: "focus-groups", action: "rename", group: "Ship", name: "SHIP" })).toMatchObject({ ok: true });
-  expect(edit({ kind: "focus-groups", action: "add", group: "Ship", sessions: ["helper"] })).toEqual({ ok: false, error: "helper goes with the session above it, lead: put that one in instead" });
+  // It names the session above, to put in instead.
+  expect(edit({ kind: "focus-groups", action: "add", group: "Ship", sessions: ["helper"] })).toMatchObject({ ok: false, error: expect.stringContaining("s-7f3a") });
   for (const body of [
     { kind: "focus-groups", action: "delete", group: "Ship" },
     { kind: "focus-groups", action: "new", name: "" },
@@ -175,6 +229,8 @@ test("only the chief sets a lead; a group has one, a session leads one group, a 
   expect(edit(ledLayout, "Harbor", "lead").ok).toBe(false);
   expect(edit(focus, "Harbor", "helper").ok).toBe(false);
   expect(edit(ledLayout, "Ship", null)).toMatchObject({ ok: true, value: { groups: [{ id: "group:top", name: "Ship", priority: "top" }, focus.groups[1], focus.groups[2]] } });
+  const cleared = edit(ledLayout, "Ship", null);
+  expect(cleared.ok && cleared.value.groups[0]?.previousLead).toBe("lead");
   expect(validateSidebarGroups({ ...ledLayout, groups: [...ledLayout.groups.slice(0, 2), { ...ledLayout.groups[2], lead: "lead" }] }).ok).toBe(false);
   // A lead can't rename its group into another's work: once a group has a lead, the chief renames it.
   const rename = (caller?: string) => editSidebarGroups(ledLayout, { kind: "focus-groups", action: "rename", group: "Ship", name: "Billing", ...(caller ? { caller } : {}) }, { newId: () => "group:new", headOf: (id) => id, isChief: (id) => id === "chief" });

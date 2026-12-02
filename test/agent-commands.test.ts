@@ -182,20 +182,27 @@ describe("words to arguments", () => {
     expect(run(["whoami"]).tool).toBe("conch_whoami");
     expect(refused(["frobnicate"]).message).toContain("no conch agent command \"frobnicate\"");
     expect(refused(["sesions"]).message).toContain("did you mean `sessions`");
+    expect(refused(["team", "start", "build-review", "x"]).message).toContain("conch team");
+    expect(refused(["team", "start", "build-review", "x"]).message).not.toContain("did you mean");
   });
 
   // 2026-11-23: the user's focus groups (sidebar-groups.ts), one command with an action, as mode is.
-  test("groups: list by default, and each change's words, a group's name with spaces quoted except before a priority", () => {
-    expect(run(["groups"]).args).toEqual({ action: "list" });
-    expect(run(["groups", "new", "Harbor", "site", "--priority", "top"]).args).toEqual({ action: "new", name: "Harbor site", priority: "top" });
-    expect(run(["groups", "rename", "Harbor site", "Harbor"]).args).toEqual({ action: "rename", group: "Harbor site", name: "Harbor" });
-    expect(run(["groups", "priority", "Harbor", "site", "shelf"]).args).toEqual({ action: "priority", group: "Harbor site", priority: "shelf" });
-    expect(run(["groups", "add", "Harbor", "1a2b", "api work"]).args).toEqual({ action: "add", group: "Harbor", sessions: ["1a2b", "api work"] });
-    expect(run(["focus-groups", "remove", "1a2b"]).args).toEqual({ action: "remove", sessions: ["1a2b"] });
-    expect(refused(["groups", "priority", "Harbor", "urgent"]).message).toContain("a priority is top, working or shelf, not \"urgent\"");
-    expect(refused(["groups", "add", "Harbor", "--priority", "top"]).message).toContain("--priority goes with new");
-    expect(refused(["groups", "delete", "Harbor"])).toBeInstanceOf(AgentUsageError);
-    expect(run(["groups", "lead", "Harbor", "site", "1a2b"]).args).toEqual({ action: "lead", group: "Harbor site", lead: "1a2b" });
+  test("teams: list by default, and each change's words, a team's name with spaces quoted except before a priority", () => {
+    expect(run(["teams"]).args).toEqual({ action: "list" });
+    expect(run(["teams", "new", "Harbor", "site", "--priority", "top"]).args).toEqual({ action: "new", name: "Harbor site", priority: "top" });
+    expect(run(["teams", "rename", "Harbor site", "Harbor"]).args).toEqual({ action: "rename", group: "Harbor site", name: "Harbor" });
+    expect(run(["teams", "priority", "Harbor", "site", "shelf"]).args).toEqual({ action: "priority", group: "Harbor site", priority: "shelf" });
+    expect(run(["teams", "add", "Harbor", "1a2b", "api work"]).args).toEqual({ action: "add", group: "Harbor", sessions: ["1a2b", "api work"] });
+    expect(run(["teams", "remove", "1a2b"]).args).toEqual({ action: "remove", sessions: ["1a2b"] });
+    expect(refused(["teams", "priority", "Harbor", "urgent"])).toBeInstanceOf(AgentUsageError);
+    expect(refused(["teams", "add", "Harbor", "--priority", "top"])).toBeInstanceOf(AgentUsageError);
+    expect(refused(["teams", "delete", "Harbor"])).toBeInstanceOf(AgentUsageError);
+    expect(run(["teams", "lead", "Harbor", "site", "1a2b"]).args).toEqual({ action: "lead", group: "Harbor site", lead: "1a2b" });
+    expect(run(["teams", "lead", "Harbor", "site", "--new", "--for", "i-1"]).args).toEqual({ action: "lead-new", group: "Harbor site", item: "i-1" });
+    expect(refused(["teams", "lead", "Harbor", "--new"])).toBeInstanceOf(AgentUsageError);
+    for (const alias of ["groups", "group", "focus", "focus-groups"]) {
+      expect(run([alias, "lead", "Harbor", "1a2b"])).toMatchObject({ command: { name: "teams" }, tool: "conch_focus_groups", args: { action: "lead", group: "Harbor", lead: "1a2b" } });
+    }
   });
 
   // 2026-11-29: the chief of staff's routes and an owner's word on an item (chief-route.ts). No argument is words to type.

@@ -52,6 +52,20 @@ function cli(answer: (request: Record<string, unknown>) => unknown, extra: Parti
 }
 
 describe("conch team", () => {
+  test("templates lists the saved structures, and the old types name still lists them", async () => {
+    for (const name of ["templates", "types"]) {
+      const c = cli(() => teamsReply());
+      expect(await c.run(name, "--json")).toBe(0);
+      expect(JSON.parse(c.out[0]!)).toMatchObject([
+        { id: "build-review", name: "Build + review" },
+        { id: "research-spec-build", name: "Research → spec → build" },
+        { id: "design-crit", name: "Design crit loop" },
+        { id: "lead", name: "Lead" },
+      ]);
+      expect(c.sent[0]!.request).toEqual({ kind: "teams", callerPid: 4242 });
+    }
+  });
+
   test("start: the team, then the lead once it runs, by its session id", async () => {
     let looks = 0;
     const c = cli((request) => request.kind === "team-start"
@@ -60,6 +74,9 @@ describe("conch team", () => {
     expect(await c.run("start", "build-review", "Add a dark mode to Settings", "--cwd", "sub")).toBe(0);
     expect(c.sent[0]!.request).toEqual({ kind: "team-start", type: "build-review", task: "Add a dark mode to Settings", cwd: "/work/app/sub", callerPid: 4242 });
     expect(c.out.at(-1)).toContain("session s-1");
+    const into = cli(() => ({ kind: "team-started", team: TEAM }));
+    expect(await into.run("start", "build-review", "Ship it", "--team", "group:project", "--no-wait")).toBe(0);
+    expect(into.sent[0]!.request).toMatchObject({ kind: "team-start", team: "group:project", task: "Ship it" });
   });
 
   test("start in a folder an agent won't trust yet: nothing started, and how to say yes; refusals exit 3", async () => {

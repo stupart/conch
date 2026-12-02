@@ -747,7 +747,7 @@ private struct SessionLedger: View {
     /// folding the group the instant you dismiss would take the undo with it.
     private var showsDismissedRows: Bool { showsDismissed || undoDismissal != nil }
 
-    /// The rows grouped by the folder they run in, Tyler's focus groups and running teams on top (`SessionGrouping.sidebar`),
+    /// The rows grouped by the folder they run in, Tyler's project teams and running teams on top (`SessionGrouping.sidebar`),
     /// with the chief pinned above them and each group's lead first in it (ConchDesign/ChiefSidebar.swift). The lagoon's
     /// `folders`, agreed with the brand repo as folders, stay folders: it groups by `SessionGrouping.sidebar` alone.
     /// Read once per body; event handlers may read it again.
@@ -886,7 +886,7 @@ private struct SessionLedger: View {
     static let decideResource = ResourceRequests.decide
 
     private func dashboardRow(_ row: SessionRow, state: PublishedState, now: Date, asks: [String: String],
-                              plan: ChiefSidebar.Arrangement, isChief: Bool = false, isLead: Bool = false) -> some View {
+                              plan: ChiefSidebar.Arrangement, isChief: Bool = false, isLead: Bool = false, projectGroup: String? = nil) -> some View {
         DashboardRow(
             row: row.needingYou(in: asks[row.id]), now: now,
             isSelected: selectedSessionID == row.id,
@@ -899,7 +899,8 @@ private struct SessionLedger: View {
             onDismiss: { actions.onDismiss(row) }, onFork: row.canFork ? { actions.onFork(row) } : nil,
             startedByLabel: row.startedBySessionId.flatMap { id in state.rows.first(where: { $0.id == id })?.label },
             moves: isChief ? [] : plan.moves(for: row.id), onMove: { perform($0, on: row.id) },
-            isChief: isChief, isLead: isLead, chiefJournal: isChief ? state.chief : nil,
+            isChief: isChief, isLead: isLead, role: projectGroup.flatMap { Teams.role(for: row.id, in: $0, running: state.teams) },
+            chiefJournal: isChief ? state.chief : nil,
             chiefInboxOpen: isChief ? chiefInboxOpen : nil, onToggleChiefInbox: onToggleChiefInbox
         )
         .equatable()
@@ -1038,9 +1039,9 @@ private struct SessionLedger: View {
                                         )
                                         .contextMenu {
                                             Button("Pass task…") { passingTaskTo = self.team(team.id) }
-                                            Button("Open Settings › Teams") { SettingsRouter.shared.open(.teams) }
+                                            Button("Open Settings › Team templates") { SettingsRouter.shared.open(.teams) }
                                             Divider()
-                                            Button("End team…") { endingTeam = self.team(team.id) }
+                                            Button("End the team's run…") { endingTeam = self.team(team.id) }
                                         }
                                         .onDrag {
                                             draggingSessionID = nil
@@ -1063,7 +1064,7 @@ private struct SessionLedger: View {
                                             count: folder.sessionIDs.count,
                                             isCollapsed: collapsedFolders.contains(folder.id),
                                             isDropTarget: dropTargetFolderID == folder.id,
-                                            // A focus group's Top or Shelf, quietly (2026-11-23); a folder has none.
+                                            // A project team's Top or Shelf, quietly (2026-11-23); a folder has none.
                                             priority: layout.priority(of: folder.id),
                                             openItems: folder.isGroup ? ChiefSidebar.openItems(in: folder, itemsBySession: inboxBySession) : 0,
                                             onToggle: { toggleFolder(folder.id) }
@@ -1109,9 +1110,9 @@ private struct SessionLedger: View {
                                         ForEach(folderRows.filter { $0.parentSessionId == nil }, id: \.id) { row in
                                           VStack(alignment: .leading, spacing: 0) {
                                             dashboardRow(row, state: state, now: now, asks: browserAsks, plan: plan,
-                                                         isLead: plan.leads[folder.id] == row.id)
+                                                         isLead: plan.leads[folder.id] == row.id, projectGroup: folder.isGroup ? folder.id : nil)
                                             // A started session sits under its starter (C15).
-                                            .padding(.leading, row.startedBySessionId == nil ? 0 : 30)
+                                            .padding(.leading, row.startedBySessionId == nil || plan.leads[folder.id] == row.id ? 0 : 30)
                                             let agents = folderRows.filter { $0.parentSessionId == row.id }
                                             if !agents.isEmpty {
                                                 AgentGroup(
@@ -1282,19 +1283,19 @@ private struct SessionLedger: View {
         .confirmationDialog(endingTeam.map { "End \($0.name)?" } ?? "",
                             isPresented: Binding(get: { endingTeam != nil }, set: { if !$0 { endingTeam = nil } }),
                             presenting: endingTeam) { team in
-            Button("End team") { Task { _ = await TeamsStore.end(team: team.id, transport: TeamsSocket.send) } }
-        } message: { _ in
-            Text("Its sessions keep running; they just stop being grouped as a team.")
+            Button("End the team's run") { Task { _ = await TeamsStore.end(team: team.id, transport: TeamsSocket.send) } }
+        } message: { team in
+            Text(team.group == nil ? "Its sessions keep running and return to their folders." : "Its sessions keep running. The project team and its sidebar section remain.")
         }
-        // Naming a focus group, new or renamed: one field, and what was wrong with the last try said under it.
-        .alert(naming?.renaming == nil ? "New Focus Group" : "Rename Focus Group", isPresented: Binding(
+        // Naming a project team, new or renamed: one field, and what was wrong with the last try said under it.
+        .alert(naming?.renaming == nil ? "New Project Team" : "Rename Project Team", isPresented: Binding(
             get: { naming != nil }, set: { if !$0 { naming = nil } }
         )) {
             TextField("Name", text: $groupName)
             Button(naming?.renaming == nil ? "Create" : "Rename", action: commitNaming)
             Button("Cancel", role: .cancel) { naming = nil }
         } message: {
-            Text(naming?.problem ?? (naming?.placing == nil ? "A group of your own in the sidebar. Drag sessions into it; they keep running where they are." : "A group of your own, with this session in it."))
+            Text(naming?.problem ?? (naming?.placing == nil ? "A project team in the sidebar. Drag sessions into it; they keep running where they are." : "A project team with this session in it."))
         }
         // Not in conch's Resume and Add, asked first: what happens, and that the original is never stopped.
         .alert(
@@ -1312,11 +1313,16 @@ private struct SessionLedger: View {
         .onChange(of: state?.chief?.sessionId) { _, _ in chiefStartFailure = nil }
     }
 
-    /// A section header's menu, and its VoiceOver actions: a focus group's Priority, Rename and Delete, and New Focus
-    /// Group on any.
+    /// A section header's menu, and its VoiceOver actions: a project team's Priority, Rename and Delete, and New Project
+    /// Team on any.
     @ViewBuilder
     private func sectionMenu(_ folder: SessionFolder, divided: Bool = true) -> some View {
         if folder.isGroup {
+            if let run = state?.teams.first(where: { $0.group == folder.id && $0.endedAt == nil }) {
+                Button("Pass task…") { passingTaskTo = run }
+                Button("End the team's run…") { endingTeam = run }
+                if divided { Divider() }
+            }
             // 2026-11-23, Tyler: "it would always return me to any top ones first and then working if all top is busy".
             // The hand-off's order (src/event-queue.ts), never the list's: the group stays where he put it.
             if divided {
@@ -1329,15 +1335,15 @@ private struct SessionLedger: View {
                     }
                 }
             }
-            Button("Rename Focus Group…") {
+            Button("Rename Project Team…") {
                 groupName = folder.name
                 naming = GroupNaming(renaming: folder.id, placing: nil)
             }
             // Its sessions go back under their folders; nothing else is lost, so it isn't asked about.
-            Button("Delete Focus Group") { apply(layout.deletingGroup(folder.id)) }
+            Button("Delete Project Team") { apply(layout.deletingGroup(folder.id)) }
             if divided { Divider() }
         }
-        Button("New Focus Group…") {
+        Button("New Project Team…") {
             groupName = ""
             naming = GroupNaming(renaming: nil, placing: nil)
         }
@@ -1593,9 +1599,9 @@ private struct FolderHeader: View {
     var alwaysCounts = false
     /// What VoiceOver reads in place of the name and count.
     var accessibilityName: String? = nil
-    /// A focus group's priority, said after its name when it isn't Working (`FocusPriorityLabel`); nil for a folder.
+    /// A project team's priority, said after its name when it isn't Working (`FocusPriorityLabel`); nil for a folder.
     var priority: FocusPriority? = nil
-    /// Open inbox items in a folded focus group, distinct across any shared windows.
+    /// Open inbox items in a folded project team, distinct across any shared windows.
     var openItems = 0
     let onToggle: () -> Void
 
@@ -1706,6 +1712,7 @@ private struct DashboardRow: View {
     var onMove: (SidebarMove) -> Void = { _ in }
     var isChief = false
     var isLead = false
+    var role: String? = nil
     var chiefJournal: ChiefJournal? = nil
     /// The chief's row only, when the daemon publishes an inbox: whether it is open, and its control (`ChiefInboxToggle`).
     var chiefInboxOpen: Bool? = nil
@@ -1808,7 +1815,8 @@ private struct DashboardRow: View {
         )
         var parts = [name]
         if isChief { parts.append("chief of staff") }
-        if isLead { parts.append("focus group lead") }
+        if isLead { parts.append("project team lead") }
+        if let role, !(isLead && role.lowercased() == "lead") { parts.append(role) }
         if !row.inboxItems.isEmpty { parts.append("\(row.inboxItems.count) open inbox \(row.inboxItems.count == 1 ? "item" : "items")") }
         if let summary = chiefJournal?.routeSummary { parts.append("routes: \(summary)") }
         return parts.joined(separator: ", ")
@@ -2036,6 +2044,7 @@ private struct DashboardRow: View {
                             ChiefInboxToggle(open: open, compact: true, action: onToggleChiefInbox)
                         }
                         if isLead { SidebarRoleLabel("Lead") }
+                        if let role, !(isLead && role.lowercased() == "lead") { SidebarRoleLabel(role) }
                         SidebarInboxCount(row.inboxItems.count)
                         if row.prioritized {
                             Image(systemName: "diamond.fill")
@@ -2146,7 +2155,7 @@ extension DashboardRow: Equatable {
         a.row == b.row && a.age == b.age && a.isSelected == b.isSelected && a.isFollowing == b.isFollowing
             && a.isRenaming == b.isRenaming && a.rowMessage == b.rowMessage && a.everythingQuiet == b.everythingQuiet
             && (a.onFork == nil) == (b.onFork == nil) && a.startedByLabel == b.startedByLabel && a.moves == b.moves
-            && a.isChief == b.isChief && a.isLead == b.isLead && a.chiefJournal == b.chiefJournal
+            && a.isChief == b.isChief && a.isLead == b.isLead && a.role == b.role && a.chiefJournal == b.chiefJournal
             && a.chiefInboxOpen == b.chiefInboxOpen
     }
 }

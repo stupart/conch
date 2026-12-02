@@ -95,6 +95,8 @@ export const SETTING_KEYS = [
   "agent-auto-background",
   "limit-auto-resume",
   "chief-model",
+  "lead-model",
+  "chief-leads",
   "chief-route-delay",
   "chief-notify",
 ] as const;
@@ -145,6 +147,8 @@ export type SettingField =
   | "agentAutoBackground"
   | "limitAutoResume"
   | "chiefModel"
+  | "leadModel"
+  | "chiefLeads"
   | "chiefRouteDelaySecs"
   | "chiefNotify";
 export type HandoffOrder = "newest" | "oldest" | "urgency";
@@ -858,6 +862,28 @@ export const SETTING_DESCRIPTORS = [
     bounds: null,
     apply: "live",
     help: "the model conch's chief of staff starts on (conch chief); a running one keeps its own",
+  },
+  {
+    key: "lead-model",
+    field: "leadModel",
+    env: "CONCH_LEAD_MODEL",
+    kind: "string",
+    default: "fable",
+    parse: parseModelName,
+    bounds: null,
+    apply: "live",
+    help: "the Claude model a fresh project team lead starts on",
+  },
+  {
+    key: "chief-leads",
+    field: "chiefLeads",
+    env: "CONCH_CHIEF_LEADS",
+    kind: "boolean",
+    default: false,
+    parse: parseBoolean,
+    bounds: null,
+    apply: "live",
+    help: "allow the chief of staff to start fresh project team leads",
   },
   {
     // How long the chief of staff's route is shown before it is sent (chief-route.ts), so "no" can stop it. Not one

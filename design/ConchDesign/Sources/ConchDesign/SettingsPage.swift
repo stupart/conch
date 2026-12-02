@@ -33,7 +33,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .providers: "Providers"
         case .environments: "Environments"
-        case .teams: "Teams"
+        case .teams: "Team templates"
         case .tools: "Plugins & MCP"
         case .skills: "Skills"
         case .workflows: "Workflows"

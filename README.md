@@ -37,7 +37,7 @@ there is no app. It is safe to run again. Then:
 ## What it does
 
 **Every session in one place.** The sidebar lists every Claude Code and Codex session on your Mac, grouped by folder,
-including the ones you started yourself in a terminal. Drag sessions into focus groups of your own, by project say, and
+including the ones you started yourself in a terminal. Drag sessions into project teams of your own, by project say, and
 give each a priority (Top, Working or Shelf): conch hands you a Top session's turn first and a Shelf one's last. Each row says what that session needs from you (an answer, a
 permission, work to look at) or what it is doing right now, with its subagents underneath. Start a new session or
 resume an old one from the app, choose its model, effort and account, and restart or close it from there. Several
@@ -64,11 +64,12 @@ keeps quiet while you're typing, away or in a meeting: [docs/voice.md](docs/voic
 listening to, a session that needs you, how many are working. Click it to open what needs you; hover for Talk and
 Auto | Manual. Drag it to any edge of any display, or turn it off from the menu bar.
 
-**Teams of agents.** In Settings › Teams, set up team types: roles (each with its agent, model, effort, account,
+**Teams of agents.** In Settings › Team templates, set up team templates: roles (each with its agent, model, effort, account,
 permissions, prompt and skills, how many may work at once, and whom it reports to) and the rules for how they work
-together. Start a team on a task and its members show up together in the sidebar under the team; pass it the next task
-from there. A team's lead asks conch for members (`conch team add`) instead of starting subagents you can't see. conch
-ships three to start from: build + review, research → spec → build, and a design crit loop.
+together. Start a project team from a template and its members show up together in the sidebar; pass it the next task
+from there. A template can also fill an existing project team with no lead. A team's lead asks conch for members
+(`conch team add`) instead of starting subagents you can't see. conch ships build + review, research → spec → build,
+and a design crit loop, plus the chief's gated fresh-lead template.
 
 **Help with conch.** Stuck, or not sure how something works? The New session sheet's **Help with conch** (or
 `conch help-session`) opens a Claude Code session that knows where conch keeps its settings, errors and logs on your
@@ -159,7 +160,7 @@ conch is local-first. It has no server and no account of its own.
 | `conch` | Open the dashboard, or say where it is (see below) |
 | `conch sessions` / `conch resumable [query]` | List live sessions / past sessions you can resume |
 | `conch start [claude \| codex] [options]` | Open a new session in Terminal (`conch start --help`) |
-| `conch team [start <type> "<task>" \| task <team> "<task>" \| add <role> "<task>" \| members \| brief]` | Teams of agents: start one on a task, give it another, ask for a member, see who is on it (`conch team --help`) |
+| `conch team [templates \| start <template> "<task>" \| task <team> "<task>" \| add <role> "<task>" \| members \| brief]` | Project teams: start one from a template, give it another task, ask for a member, or see who is on it (`conch team --help`) |
 | `conch wake [name]` / `conch recite [name]` | Open the mic for a session / read its latest reply aloud |
 | `conch pause` / `conch resume` | Manual (hold finished turns quietly) / auto |
 | `conch rename <session> <name>` | Give a session a name in conch |

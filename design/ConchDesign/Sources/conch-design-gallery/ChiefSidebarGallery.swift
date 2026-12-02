@@ -38,7 +38,7 @@ func renderChiefSidebar() throws {
                                placements: ["builder": "group:harbor"], rows: ["group:harbor": ["builder", "lead"]])
     let arranged = ChiefSidebar.arrange(sessions, home: "/home", order: [], layout: layout)
     try render("chief-sidebar-lead", width: 400) {
-        Heading(title: "A focus group lead", note: "The lead comes first")
+        Heading(title: "A project team lead", note: "The lead comes first")
         SidebarColumn(title: "The group's other rows keep their order") {
             VStack(spacing: 2) {
                 ForEach(arranged.sections) { section in
@@ -111,7 +111,7 @@ func renderChiefSidebar() throws {
     }
 
     try render("chief-sidebar-folded", width: 400) {
-        Heading(title: "A folded focus group", note: "Its open items remain visible")
+        Heading(title: "A folded project team", note: "Its open items remain visible")
         SidebarColumn(title: "Two open items across three sessions") {
             VStack(spacing: 2) {
                 GalleryFolderHeader(name: "Harbor", count: 3, isGroup: true, isCollapsed: true, openItems: 2)

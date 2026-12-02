@@ -149,7 +149,7 @@ describe("who an item is shown to", () => {
   });
 });
 
-test("the chief's digest counts current states, dates completions and limits open excerpts", () => {
+test("the chief's digest counts current states and dates completions without message text", () => {
   const inbox: ChiefInbox = { v: 1, chief: { sessionId: "chief", since: 1 }, items: [
     { id: "i-1", text: "12345678901234567890123456789012345678901234567890123456789\u{1F680}SECRET", at: 100, source: "terminal", status: "new", unconfirmed: true, links: [], deliveries: [] },
     { id: "i-2", text: "Please choose", at: 200, source: "terminal", status: "needs-you", owner: { sessionId: "lead" }, links: [], deliveries: [] },
@@ -163,15 +163,17 @@ test("the chief's digest counts current states, dates completions and limits ope
     kind: "chief-inbox", digest: {
       since: 13_600_000, until: 100_000_000,
       counts: { new: 1, routing: 0, routed: 0, working: 0, "needs-you": 1, done: 3, dropped: 1 },
+      routes: { proposed: 0, sent: 0, cancelled: 0, takenBack: 0, stood: 0, shareStood: null },
       finished: [{ id: "i-3", at: 99_000_000, links: [{ kind: "pr", ref: "https://example.com/pr/1" }] }],
       finishedUnknown: [{ id: "i-5", links: [{ kind: "url", ref: "https://example.com" }] }],
-      waiting: [{ id: "i-2", status: "needs-you", at: 200, excerpt: "Please choose", owner: "lead", ownerLabel: "Lead" }],
+      waiting: [{ id: "i-2", status: "needs-you", at: 200, owner: "lead", ownerLabel: "Lead" }],
       longestOpen: [
-        { id: "i-1", status: "new", at: 100, excerpt: "12345678901234567890123456789012345678901234567890123456789", unconfirmed: true },
-        { id: "i-2", status: "needs-you", at: 200, excerpt: "Please choose", owner: "lead", ownerLabel: "Lead" },
+        { id: "i-1", status: "new", at: 100, unconfirmed: true },
+        { id: "i-2", status: "needs-you", at: 200, owner: "lead", ownerLabel: "Lead" },
       ],
     },
   });
+  expect(JSON.stringify(answerChiefDigest(inbox, request, 100_000_000))).not.toContain("Please choose");
   const routing = answerChiefDigest(inbox, request, 100_000_000, () => undefined, (id) => id === "i-1" ? { to: "lead", inSeconds: 8 } : undefined);
   expect(routing).toMatchObject({ digest: { counts: { new: 0, routing: 1 } } });
   expect((routing.digest as { longestOpen: unknown[] }).longestOpen[0]).toMatchObject({ id: "i-1", status: "routing" });

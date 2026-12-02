@@ -1,6 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
 import { AGENT_COMMANDS, AGENT_INSTRUCTIONS, renderAgentCommandHelp, renderAgentHelp, type AgentCommandText } from "./agent-instructions.ts";
 import { moreHint } from "./browser-read.ts";
+import { UNPLACED_STARTER } from "./project-teams.ts";
 import { isFocusPriority } from "./sidebar-groups.ts";
 
 /**
@@ -407,42 +408,53 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
       return defined({ id, session, why, confidence });
     },
   },
-  groups: {
-    flags: { priority: "value" },
-    build(parsed, _context, command) {
+  teams: {
+    flags: { priority: "value", new: "bool", for: "value" },
+    build(parsed, context, command) {
       const [action = "list", ...rest] = parsed.words;
       const priority = parsed.values.get("priority");
-      if (priority !== undefined && action !== "new") fail(command, "--priority goes with new; for a group there already: groups priority <group> top|working|shelf");
+      const fresh = parsed.bools.has("new");
+      const item = parsed.values.get("for");
+      if (priority !== undefined && action !== "new") fail(command, "--priority goes with new; for a project team there already: teams priority <team> top|working|shelf");
+      if ((fresh || item !== undefined) && action !== "lead") fail(command, "--new and --for go with teams lead");
       const tier = (value: string | undefined): string => {
         if (!isFocusPriority(value)) fail(command, `a priority is top, working or shelf, not ${JSON.stringify(value ?? "")}`);
         return value;
       };
       switch (action) {
         case "list":
-          if (rest.length) fail(command, `unexpected ${JSON.stringify(rest[0])}: groups list takes nothing`);
+          if (rest.length) fail(command, `unexpected ${JSON.stringify(rest[0])}: teams list takes nothing`);
           return { action };
         case "new":
-          if (!rest.length) fail(command, "the new group's name is missing");
+          if (!rest.length) fail(command, "the new team's name is missing");
           return defined({ action, name: rest.join(" "), priority: priority === undefined ? undefined : tier(priority) });
         case "rename":
-          if (rest.length < 2) fail(command, "the group and its new name are missing (quote a group's name that has spaces in it)");
+          if (rest.length < 2) fail(command, "the team and its new name are missing (quote a team's name that has spaces in it)");
           return { action, group: rest[0], name: rest.slice(1).join(" ") };
         case "priority":
           // The priority is the last word, so a group's name with spaces in it needs no quotes here.
-          if (rest.length < 2) fail(command, "the group and its priority (top, working or shelf) are missing");
+          if (rest.length < 2) fail(command, "the team and its priority (top, working or shelf) are missing");
           return { action, group: rest.slice(0, -1).join(" "), priority: tier(rest[rest.length - 1]) };
         case "add":
-          if (rest.length < 2) fail(command, "the group and the sessions to put in it are missing (quote a group's name that has spaces in it)");
+          if (rest.length < 2) fail(command, "the team and the sessions to put in it are missing (quote a team's name that has spaces in it)");
           return { action, group: rest[0], sessions: rest.slice(1) };
         case "remove":
-          if (!rest.length) fail(command, "the sessions to take out of their groups are missing");
+          if (!rest.length) fail(command, "the sessions to take out of their teams are missing");
           return { action, sessions: rest };
         case "lead":
+          if (fresh || item !== undefined) {
+            if (!fresh || !item || !rest.length) fail(command, "teams lead <team> --new --for <inbox item>");
+            return { action: "lead-new", group: rest.join(" "), item };
+          }
           // The session is the last word, as priority's is, so a group's name with spaces in it needs no quotes here.
-          if (rest.length < 2) fail(command, "the group and its lead (a session, or none) are missing");
+          if (rest.length < 2) fail(command, "the team and its lead (a session, or none) are missing");
           return { action, group: rest.slice(0, -1).join(" "), lead: rest[rest.length - 1] };
+        case "folder":
+          // The folder is the last word, as a lead is; one relative to here is made absolute.
+          if (rest.length < 2) fail(command, "the team and its folder are missing");
+          return { action, group: rest.slice(0, -1).join(" "), folder: pathArg(rest[rest.length - 1]!, context) };
         default:
-          return fail(command, `groups is list, new, rename, priority, add, remove or lead, not ${JSON.stringify(action)}`);
+          return fail(command, `teams is list, new, rename, priority, add, remove, lead or folder, not ${JSON.stringify(action)}`);
       }
     },
   },
@@ -512,9 +524,10 @@ export const AGENT_COMMAND_ALIASES: Readonly<Record<string, string>> = {
   remove: "unpublish",
   pause: "mode pause",
   resume: "mode resume",
-  group: "groups",
-  focus: "groups",
-  "focus-groups": "groups",
+  groups: "teams",
+  group: "teams",
+  focus: "teams",
+  "focus-groups": "teams",
 };
 
 /** The command the first words name: the longest name that fits, an alias's, or none. */
@@ -605,6 +618,7 @@ export function parseAgentCommand(argv: readonly string[], context: BuildContext
   if (first === undefined || first === "help" || first === "--help" || first === "-h") {
     const asked = argv.slice(1).filter((word) => word !== "--json");
     if (!asked.length) return { kind: "help", text: renderAgentHelp() };
+    if (asked[0] === "team") throw new AgentUsageError("team templates are started with `conch team start`, outside `conch agent`; `conch team --help` lists its commands");
     const found = findCommand(asked);
     if (!found) throw new AgentUsageError(`no conch agent command ${JSON.stringify(asked.join(" "))}${nearHint(asked[0]!)}`);
     return { kind: "help", text: renderAgentCommandHelp(found.command) };
@@ -612,6 +626,7 @@ export function parseAgentCommand(argv: readonly string[], context: BuildContext
   const found = findCommand(argv);
   if (!found) {
     // `conch agent browser` alone, or a command it doesn't have: the group's commands, or the near ones.
+    if (first === "team") throw new AgentUsageError("team templates are started with `conch team start`, outside `conch agent`; `conch team --help` lists its commands");
     if (first === "browser" || first === "tab") {
       throw new AgentUsageError(`browser takes a command: ${AGENT_COMMANDS.filter((command) => command.name.startsWith("browser ")).map((command) => command.name.slice(8)).join(", ")}`);
     }
@@ -834,8 +849,8 @@ function renderFocusGroups(value: Record<string, unknown>): string[] {
     const lead = isRecord(group.lead) ? `, lead ${String(group.lead.id)} "${String(group.lead.label ?? "")}"` : "";
     lines.push(`${String(group.name)} (${String(group.priority)}) ${String(group.id)}${lead}: ${[running.join(", ") || "none running", others].filter(Boolean).join("; ")}`);
   }
-  if (!groups.length) lines.push("no focus groups yet: groups new <name> makes one");
-  if (typeof value.ungrouped === "number") lines.push(`in no focus group, handed off as working: ${value.ungrouped} running`);
+  if (!groups.length) lines.push("no project teams yet: teams new <name> makes one");
+  if (typeof value.ungrouped === "number") lines.push(`in no arranged project team, handed off as working: ${value.ungrouped} running`);
   return lines;
 }
 
@@ -912,11 +927,16 @@ function renderInbox(value: Record<string, unknown>, now: number): string[] {
   return lines;
 }
 
-/** A digest contains only brief open-item excerpts, and no completed item's text. */
+/** A digest names items and counts without their message text. */
 function renderInboxDigest(digest: Record<string, unknown>): string[] {
   const records = (key: string) => Array.isArray(digest[key]) ? (digest[key] as unknown[]).filter(isRecord) : [];
   const counts = isRecord(digest.counts) ? digest.counts : {};
   const lines = [`current: ${Object.entries(counts).map(([status, count]) => `${status} ${String(count)}`).join(", ")}`];
+  if (isRecord(digest.routes)) {
+    const routes = digest.routes;
+    const share = typeof routes.shareStood === "number" ? `${Math.round(routes.shareStood * 100)}%` : "none sent";
+    lines.push(`routes: ${String(routes.proposed)} proposed, ${String(routes.sent)} sent, ${String(routes.cancelled)} cancelled, ${String(routes.takenBack)} taken back; ${share} stood`);
+  }
   const finished = (key: string, heading: string) => {
     const items = records(key);
     lines.push(`${heading}:`);
@@ -930,7 +950,7 @@ function renderInboxDigest(digest: Record<string, unknown>): string[] {
     const items = records(key);
     lines.push(`${heading}:`);
     if (!items.length) lines.push("  none");
-    for (const item of items) lines.push(`  ${String(item.id)}  ${String(item.status)}${item.unconfirmed === true ? "  unconfirmed" : ""}${item.ownerLabel ? `  ${String(item.ownerLabel)}` : ""}  ${String(item.excerpt ?? "")}`);
+    for (const item of items) lines.push(`  ${String(item.id)}  ${String(item.status)}${item.unconfirmed === true ? "  unconfirmed" : ""}${item.ownerLabel ? `  ${String(item.ownerLabel)}` : ""}`);
   };
   finished("finished", "finished in the requested period");
   if (records("finishedUnknown").length) finished("finishedUnknown", "finished, date unknown");
@@ -940,20 +960,23 @@ function renderInboxDigest(digest: Record<string, unknown>): string[] {
   return lines;
 }
 
-/** `roster`: a focus group a line with its lead, its other sessions a line each under it, then the rest by folder. */
+/** `roster`: a project team a line with its lead, its other sessions a line each under it, then the rest by folder. */
 function renderRoster(value: Record<string, unknown>): string[] {
   const records = (list: unknown) => (Array.isArray(list) ? list.filter(isRecord) : []);
   const session = (one: Record<string, unknown>, folder = true) => [
     String(one.id), String(one.status ?? "-"), `"${String(one.label ?? "")}"`, folder && typeof one.cwd === "string" ? one.cwd : "",
+    typeof one.role === "string" ? one.role : "",
     typeof one.open === "number" && one.open ? `${one.open} open` : "",
   ].filter(Boolean).join("  ");
   const lines: string[] = [];
   for (const group of records(value.groups)) {
     lines.push(`${String(group.name)} (${String(group.priority)}) ${String(group.id)}  lead: ${isRecord(group.lead) ? session(group.lead) : "none"}`);
+    if (typeof group.goal === "string") lines.push(`  goal: ${group.goal}`);
+    if (typeof group.startedBy === "string") lines.push(`  made by ${group.startedBy === UNPLACED_STARTER ? "a process in no session" : `agent ${group.startedBy}`}, not the user`);
     for (const one of records(group.sessions)) lines.push(`  ${session(one)}`);
   }
   const ungrouped = records(value.ungrouped);
-  if (ungrouped.length) lines.push("in no focus group:");
+  if (ungrouped.length) lines.push("in no arranged project team:");
   for (const folder of ungrouped) {
     lines.push(`  ${String(folder.folder)}`);
     for (const one of records(folder.sessions)) lines.push(`    ${session(one, false)}`);
@@ -977,7 +1000,7 @@ export function renderAgentAnswer(command: AgentCommandText, value: unknown, jso
   if (typeof worded === "string") return worded;
   if (isRecord(worded) && command.name === "sessions" && Array.isArray(worded.sessions)) return renderSessions(worded, now).join("\n");
   if (isRecord(worded) && command.name === "browser read") return renderPage(worded).join("\n");
-  if (isRecord(worded) && command.name === "groups" && Array.isArray(worded.groups)) return renderFocusGroups(worded).join("\n");
+  if (isRecord(worded) && command.name === "teams" && Array.isArray(worded.groups)) return renderFocusGroups(worded).join("\n");
   if (isRecord(worded) && (command.name === "started" || command.name === "close") && Array.isArray(worded.sessions)) return renderStarted(worded).join("\n");
   if (isRecord(worded) && command.name === "inbox" && (Array.isArray(worded.items) || isRecord(worded.item))) return renderInbox(worded, now).join("\n");
   if (isRecord(worded) && command.name === "inbox" && isRecord(worded.digest)) return renderInboxDigest(worded.digest).join("\n");

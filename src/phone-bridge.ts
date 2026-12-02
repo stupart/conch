@@ -230,7 +230,7 @@ export const MAC_APP_ONLY_DECODERS: Readonly<Record<string, (value: unknown) => 
   // are arranged on the Mac and only shown on the phone (sidebar-groups.ts).
   decodeElsewhereRequest,
   decodeSidebarGroupsRequest,
-  // An agent's focus-group edit (`conch agent groups`) comes from a shell on this Mac; the phone shows the groups only.
+  // An agent's project-team edit (`conch agent teams`) comes from a shell on this Mac; the phone shows the groups only.
   decodeFocusGroupsRequest,
   // An agent's list of the sessions it started, and its close of one (`conch agent close`): from a shell on this Mac.
   decodeAgentSessionsRequest,

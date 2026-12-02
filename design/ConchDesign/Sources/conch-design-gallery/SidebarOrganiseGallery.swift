@@ -32,7 +32,7 @@ func renderSidebarOrganise() throws {
                            shown: SessionGrouping.sidebar(sessions, home: home, order: [], layout: layout))
     layout = layout.creatingGroup(named: "Later", id: "group:later",
                                   shown: SessionGrouping.sidebar(sessions, home: home, order: [], layout: layout))
-    // Focus groups' priorities (2026-11-23): Harbor first in the hand-off, Later last; the list keeps his order.
+    // Project teams' priorities (2026-11-23): Harbor first in the hand-off, Later last; the list keeps his order.
     layout = layout.settingPriority(.top, of: "group:harbor").settingPriority(.shelf, of: "group:later")
     let sections = SessionGrouping.sidebar(sessions, home: home, order: [], layout: layout)
     let rows: [String: (SidebarMark, String)] = [
@@ -95,8 +95,8 @@ func renderSidebarOrganise() throws {
                 ], submenu: SidebarMove.moves(for: "sidebar", layout: layout, shown: sections, topLevel: SessionGrouping.topLevel(sessions),
                                               folder: SessionGrouping.homeFolders(sessions, home: home)["sidebar"]).filter { $0.kind != .up && $0.kind != .down }.map(\.title))
             }
-            SidebarColumn(title: "A focus group's header menu: Priority") {
-                GalleryMenu(items: [("Priority ▸", true), ("Rename Focus Group…", false), ("Delete Focus Group", false), ("—", false), ("New Focus Group…", false)],
+            SidebarColumn(title: "A project team's header menu: Priority") {
+                GalleryMenu(items: [("Priority ▸", true), ("Rename Project Team…", false), ("Delete Project Team", false), ("—", false), ("New Project Team…", false)],
                             submenu: FocusPriority.allCases.map { layout.priority(of: "group:harbor") == $0 ? "✓ \($0.title)" : "    \($0.title)" },
                             submenuTop: 0)
             }
@@ -161,7 +161,7 @@ struct GalleryFolderHeader: View {
     var isCollapsed = false
     var alwaysCounts = false
     var isDropTarget = false
-    /// A focus group's Top or Shelf, after its name (`FocusPriorityLabel`).
+    /// A project team's Top or Shelf, after its name (`FocusPriorityLabel`).
     var priority: FocusPriority? = nil
     var openItems = 0
 
@@ -214,7 +214,7 @@ struct GalleryMenu: View {
             if !submenu.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(submenu.enumerated()), id: \.offset) { index, title in
-                        if title == "New Focus Group…", index > 0 { Rectangle().fill(Color.black.opacity(0.1)).frame(height: 1).padding(.vertical, 4) }
+                        if title == "New Project Team…", index > 0 { Rectangle().fill(Color.black.opacity(0.1)).frame(height: 1).padding(.vertical, 4) }
                         Text(title).font(.system(size: 13)).foregroundStyle(ConchColor.textPrimary.light.color)
                             .padding(.horizontal, 10).padding(.vertical, 3).frame(width: 172, alignment: .leading)
                     }

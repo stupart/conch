@@ -1536,7 +1536,7 @@ export interface ControlServerOptions {
    */
   resources?: { handle(request: ResourceRequest): Promise<ResourceReply> };
   /**
-   * Teams (team-desk.ts): Settings › Teams' types and running teams, and `conch team`'s starts, tasks and members. Absent:
+   * Teams (team-desk.ts): Settings › Team templates' types and running teams, and `conch team`'s starts, tasks and members. Absent:
    * the request is answered as unavailable.
    */
   teams?: Pick<TeamDesk, "handle">;
@@ -1546,10 +1546,10 @@ export interface ControlServerOptions {
    */
   elsewhere?: { act(request: ElsewhereRequest): Promise<Record<string, unknown>> };
   /**
-   * The Mac sidebar's focus groups and order (sidebar-groups.ts): saved whole and published. `edit` is an agent's list or
-   * one change (`conch agent groups`), applied to the layout the daemon holds.
+   * The Mac sidebar's project teams and order (sidebar-groups.ts): saved whole and published. `edit` is an agent's list or
+   * one change (`conch agent teams`), applied to the layout the daemon holds.
    */
-  sidebarGroups?: { save(layout: SidebarGroups): Record<string, unknown>; edit?(request: FocusGroupsRequest): Record<string, unknown> };
+  sidebarGroups?: { save(layout: SidebarGroups): Record<string, unknown>; edit?(request: FocusGroupsRequest, peerPid: () => number | null): Record<string, unknown> | Promise<Record<string, unknown>> };
   /** An agent's list of the sessions it started, or its close of some (agent-close.ts): the daemon checks whose they are. */
   agentSessions?(request: AgentSessionsRequest): Promise<Record<string, unknown>>;
   /**
@@ -1811,14 +1811,15 @@ export function createControlServer(options: ControlServerOptions): ControlServe
           sock.end(frame);
           return;
         }
-        // Teams (team-desk.ts) name no session: Settings › Teams and `conch team` ask for the types and the teams running,
+        // Teams (team-desk.ts) name no session: Settings › Team templates and `conch team` ask for the types and the teams running,
         // start one, pass it a task, ask for a member. The Mac app's and the CLI's, never a phone's (phone-bridge.ts
         // `MAC_APP_ONLY_DECODERS`): a start opens sessions on this Mac. A start a member waits on is answered when it runs.
         const team = decodeTeamRequest(body);
         if (team) {
           const reply = "error" in team
             ? { kind: "team-error", code: "invalid", error: team.error }
-            : options.teams ? await options.teams.handle(team) : { kind: "team-error", code: "failed", error: "This conch has no teams." };
+            // Who is asking is the process that opened this connection, never what the body says (team-desk.ts `origin`).
+            : options.teams ? await options.teams.handle(team, socketPeerPid(sock)) : { kind: "team-error", code: "failed", error: "This conch has no teams." };
           let frame: Buffer;
           try { frame = encodeControlFrame(JSON.stringify(reply)); }
           catch { frame = encodeControlFrame(JSON.stringify({ kind: "team-error", code: "failed", error: "That was too large to send." })); }
@@ -1848,15 +1849,15 @@ export function createControlServer(options: ControlServerOptions): ControlServe
           sock.end(encodeControlFrame(JSON.stringify(reply)));
           return;
         }
-        // An agent's `conch agent groups` (sidebar-groups.ts `editSidebarGroups`): from this Mac's shells, never a phone's
+        // An agent's `conch agent teams` (sidebar-groups.ts `editSidebarGroups`): from this Mac's shells, never a phone's
         // (phone-bridge.ts `MAC_APP_ONLY_DECODERS`), which shows the groups and arranges none.
         const focus = decodeFocusGroupsRequest(body);
         if (focus) {
           let reply: Record<string, unknown>;
           if ("error" in focus) reply = { kind: "focus-groups-error", error: focus.error };
-          else if (!options.sidebarGroups?.edit) reply = { kind: "focus-groups-error", error: "This conch keeps no focus groups." };
+          else if (!options.sidebarGroups?.edit) reply = { kind: "focus-groups-error", error: "This conch keeps no project teams." };
           else {
-            try { reply = options.sidebarGroups.edit(focus); }
+            try { reply = await options.sidebarGroups.edit(focus, () => socketPeerPid(sock)); }
             catch (error) { reply = { kind: "focus-groups-error", error: error instanceof Error ? error.message : String(error) }; }
           }
           let frame: Buffer;

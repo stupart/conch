@@ -87,7 +87,7 @@ public enum ChiefSidebar {
         public let sections: [SessionFolder]
         /// The actual arrangement before the chief and leads are projected; used to save moves.
         public let underlyingSections: [SessionFolder]
-        /// Only leads actually drawn in their focus group, by section id.
+        /// Only leads actually drawn in their project team, by section id.
         public let leads: [String: String]
         public let topLevel: Set<String>
         public let homes: [String: SessionFolder]
@@ -158,12 +158,19 @@ public enum ChiefSidebar {
         teams: [SessionGrouping.Team] = [], chief: ChiefJournal? = nil
     ) -> Arrangement {
         let chiefRow = chief.flatMap { $0.live == false ? nil : uniqueRow(for: $0.sessionId, in: sessions) }
+        // A project lead remains owned by its starter for closing, but heads its own visible family in the sidebar.
+        let leadRows = Set(layout.groups.compactMap { $0.lead.flatMap { uniqueRow(for: $0, in: sessions) } })
+        let projected = sessions.map { session -> SessionGrouping.Session in
+            var copy = session
+            if leadRows.contains(copy.id) { copy.startedBySessionId = nil }
+            return copy
+        }
         // Resolve a bare parent id only when it names one row. Index once: walking a chief's whole family must not
         // scan every session again for every descendant, each time the sidebar redraws.
-        let byBare = Dictionary(grouping: sessions.map(\.id), by: bare)
-        let ids = Set(sessions.map(\.id))
+        let byBare = Dictionary(grouping: projected.map(\.id), by: bare)
+        let ids = Set(projected.map(\.id))
         var under: [String: [SessionGrouping.Session]] = [:]
-        for session in sessions {
+        for session in projected {
             guard let id = session.parentSessionId ?? session.startedBySessionId else { continue }
             let parent: String?
             if bare(id) != id {
@@ -184,9 +191,9 @@ public enum ChiefSidebar {
             }
         }
         if let chiefRow { visit(chiefRow, depth: 1) }
-        let grouped = sessions.filter { !pinned.contains($0.id) }
+        let grouped = projected.filter { !pinned.contains($0.id) }
         let roots = SessionGrouping.topLevel(grouped)
-        let underlying = SessionGrouping.sidebar(sessions, home: home, order: order, layout: layout, teams: teams)
+        let underlying = SessionGrouping.sidebar(projected, home: home, order: order, layout: layout, teams: teams)
         var drawing = layout
         var proposed: [String: String] = [:]
         for group in layout.groups {
@@ -201,7 +208,7 @@ public enum ChiefSidebar {
         let leads = proposed.filter { group, row in sections.contains { $0.id == group && $0.sessionIDs.contains(row) } }
         return Arrangement(chiefRowID: chiefRow, chiefChildren: children, sessions: grouped, sections: sections,
                            underlyingSections: underlying, leads: leads, topLevel: roots,
-                           homes: SessionGrouping.homeFolders(grouped, home: home), originalTopLevel: SessionGrouping.topLevel(sessions),
+                           homes: SessionGrouping.homeFolders(grouped, home: home), originalTopLevel: SessionGrouping.topLevel(projected),
                            layout: layout, order: order)
     }
 
