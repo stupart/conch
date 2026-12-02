@@ -1,11 +1,11 @@
 import Foundation
 
 // Whether the installed conch.app is reviewed code (2026-12-02). scripts/build-app.sh installs a clean checkout at
-// origin/main, and anything else only when the commit's short sha is typed at a terminal, which a program can forge
-// with a pty of its own. So each build it makes carries a stamp in its Info.plist (scripts/embed-provenance.sh), and
-// an unreviewed one says so in the window for as long as it is installed: one quiet line with nothing to dismiss, gone
-// when a reviewed build replaces it. The stamp is only as honest as the checkout that wrote it: an agent that rewrites
-// build-app.sh can stamp "reviewed" too (build-app.sh `provenance_stamp`).
+// origin/main, and anything else only when the commit's short sha is typed at a terminal. Each build it makes carries a
+// stamp in its Info.plist (scripts/embed-provenance.sh), and an unreviewed one says so in the window for as long as it
+// is installed: one quiet line with nothing to dismiss, gone when a reviewed build replaces it. That catches honest
+// mistakes and an unreviewed build made by an unmodified script, not deliberate forgery: a rewritten build-app.sh can
+// stamp "reviewed", and an unreviewed branch can delete this line (build-app.sh `provenance_stamp`).
 
 /// The window's line for an unreviewed build.
 public struct UnreviewedBuild: Equatable, Sendable {
