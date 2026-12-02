@@ -70,8 +70,14 @@ export const APP_UNAVAILABLE = "this conch daemon wasn't started by conch's Mac 
 /** Said when it has one, and the process that asked isn't it. */
 export const APP_UNVERIFIED = `conch can't tell this came from conch's Mac app: the process that sent it isn't the app, signed as conch's (the daemon's log says why; an app you sign yourself is named in settings.json's ${APP_TEAM_SETTING})`;
 
-/** Whether the running process `pid` meets the app's requirement; `settled` when that is its answer for good. */
-export type SignatureVerdict = { ok: true } | { ok: false; why: string; settled: boolean };
+/** Said when the app's running process no longer matches its bundle on disk: an update installed under it. */
+export const APP_UPDATED = "conch's Mac app was updated on disk: reopen it";
+
+/**
+ * Whether the running process `pid` meets the app's requirement; `settled` when that is its answer for good, `updated`
+ * when its bundle was replaced on disk while it runs (which a reopen mends).
+ */
+export type SignatureVerdict = { ok: true } | { ok: false; why: string; settled: boolean; updated?: true };
 export type SignatureProbe = (pid: number) => Promise<SignatureVerdict>;
 
 /** How long `codesign` may take before the process is taken for not the app, this time. */
@@ -92,6 +98,9 @@ export function codesignProbe(requirement: string, timeoutMs = SIGNATURE_TIMEOUT
     }
     if (code === 0) return { ok: true };
     const said = (await new Response(child.stderr).text().catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 300);
+    // errSecCSStaticCodeChanged, as codesign words it: the bundle was replaced under the running app (measured
+    // 2026-12-02 on a copied, running bun). The process is still what it was; a reopen runs what is on disk now.
+    if (/code on disk does not match what is running/i.test(said)) return { ok: false, why: said, settled: false, updated: true };
     return { ok: false, why: said || `codesign exited ${code}`, settled: true };
   };
 }
@@ -171,6 +180,9 @@ export interface AppPeerOptions {
   log?: (line: string) => void;
 }
 
+/** A process's signature, as `AppPeers` keeps it: `keep` when that is its answer for good. */
+interface Signed { ok: boolean; keep: boolean; updated?: true }
+
 /** The most app processes whose answer is kept: the app is one process at a time, and each relaunch is a new one. */
 const KEPT_VERDICTS = 32;
 
@@ -185,7 +197,7 @@ export class AppPeers {
    * Each process's answer, by its pid and pid version (socket-ownership.ts `ConnectionPeer`): an exec, or a pid that
    * comes round again, is another version and is asked afresh.
    */
-  private readonly verdicts = new Map<string, Promise<{ ok: boolean; keep: boolean }>>();
+  private readonly verdicts = new Map<string, Promise<Signed>>();
 
   constructor(options: AppPeerOptions = {}) {
     this.signature = options.signature ?? codesignProbe(appRequirement(options.teams ?? [CONCH_APP_TEAM]));
@@ -222,11 +234,12 @@ export class AppPeers {
     if (!(app.parent !== undefined && peer.pid === app.parent)) {
       try { if (realpathSync(now.executable) !== app.executable) return APP_UNVERIFIED; } catch { return APP_UNVERIFIED; }
     }
-    return await this.signed(peer, now.executable) ? undefined : APP_UNVERIFIED;
+    const signed = await this.signed(peer, now.executable);
+    return signed.ok ? undefined : signed.updated ? APP_UPDATED : APP_UNVERIFIED;
   }
 
   /** Asked once for each process image; an answer that may change (codesign slow or not run) is asked again next time. */
-  private async signed(peer: ConnectionPeer, executable: string): Promise<boolean> {
+  private async signed(peer: ConnectionPeer, executable: string): Promise<Signed> {
     const key = `${peer.pid}@${peer.version}`;
     let verdict = this.verdicts.get(key);
     if (!verdict) {
@@ -234,18 +247,22 @@ export class AppPeers {
       this.verdicts.set(key, verdict);
       while (this.verdicts.size > KEPT_VERDICTS) this.verdicts.delete(this.verdicts.keys().next().value!);
     }
-    const { ok, keep } = await verdict;
-    if (!keep && this.verdicts.get(key) === verdict) this.verdicts.delete(key);
-    return ok;
+    const signed = await verdict;
+    if (!signed.keep && this.verdicts.get(key) === verdict) this.verdicts.delete(key);
+    return signed;
   }
 
-  private async check(peer: ConnectionPeer, executable: string): Promise<{ ok: boolean; keep: boolean }> {
+  private async check(peer: ConnectionPeer, executable: string): Promise<Signed> {
     // `codesign` can only name a pid: the pid ran the program that connected just before it asked and just after, so
     // what it checked was that program.
     if (!sameProgram(peer, this.image)) return { ok: false, keep: false };
     const verdict = await this.signature(peer.pid);
     if (!sameProgram(peer, this.image)) return { ok: false, keep: false };
     if (verdict.ok) return { ok: true, keep: true };
+    if (verdict.updated) {
+      this.log(`conch's Mac app (pid ${peer.pid}, ${executable}) was replaced on disk while it runs, so it isn't taken for the app until it is reopened: ${verdict.why}`);
+      return { ok: false, keep: false, updated: true };
+    }
     this.log(`pid ${peer.pid} (${executable}) would be conch's Mac app, but it isn't signed as the app, so it isn't taken for it: ${verdict.why}`
       + `${verdict.settled ? "" : "; asked again next time"}. An app you build yourself must be signed by your team, named in settings.json's ${APP_TEAM_SETTING}`);
     return { ok: false, keep: verdict.settled };

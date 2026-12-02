@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  APP_TEAM_SETTING, AppPeers, appRequirement, appSigningTeams, CONCH_APP_TEAM, codesignProbe, conchAppOf,
-  type ConchApp, type SignatureProbe,
+  APP_TEAM_SETTING, APP_UPDATED, AppPeers, appRequirement, appSigningTeams, CONCH_APP_TEAM, codesignProbe, conchAppOf,
+  type ConchApp, type SignatureProbe, type SignatureVerdict,
 } from "../src/app-peer.ts";
 import type { ProcessIdentityProbe } from "../src/process-identity.ts";
 import { PEER_CHANGED, type ConnectionPeer, type ProcessImageProbe } from "../src/socket-ownership.ts";
@@ -89,6 +89,29 @@ test("a process's signature is asked once for as long as it runs that program; a
   expect(await app.isApp(on(77, version))).toBe(true);
   version = 2;
   expect(await app.isApp(on(77, version))).toBe(false);
+});
+
+test("an app replaced on disk while it runs is told to reopen, and asked again, not refused for good", async () => {
+  const b = bundle();
+  let answer: SignatureVerdict = { ok: false, why: "the code on disk does not match what is running", settled: false, updated: true };
+  const app = peers({ executable: b.main }, running(b.main), async () => answer);
+  expect(await app.refusal(on(77))).toBe(APP_UPDATED);
+  answer = { ok: true };
+  expect(await app.refusal(on(77))).toBeUndefined();
+});
+
+test("codesign says so when a running program's file was replaced under it", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "conch-replaced-")));
+  roots.push(root);
+  const program = join(root, "bun");
+  copyFileSync(process.execPath, program, constants.COPYFILE_FICLONE);
+  const child = Bun.spawn([program, "-e", "setTimeout(() => {}, 20_000)"], { stdout: "ignore", stderr: "ignore" });
+  try {
+    for (const end = Date.now() + 3_000; Date.now() < end && !(await codesignProbe("anchor apple generic")(child.pid)).ok;) await Bun.sleep(50);
+    copyFileSync("/bin/cat", join(root, "next"));
+    renameSync(join(root, "next"), program);
+    expect(await codesignProbe("anchor apple generic")(child.pid)).toMatchObject({ ok: false, settled: false, updated: true });
+  } finally { child.kill(); }
 });
 
 test("a terminal or launchd daemon asks about the installed app only for its own checkout", async () => {

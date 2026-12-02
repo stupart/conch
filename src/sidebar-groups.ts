@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
-import type { AppPeers } from "./app-peer.ts";
+import { APP_UPDATED, type AppPeers } from "./app-peer.ts";
 import type { ConnectionPeer } from "./socket-ownership.ts";
 import { ControlFrameReader, encodeControlFrame } from "./control-framing.ts";
 import { conchHome } from "./home.ts";
@@ -231,7 +231,8 @@ export function appLayoutSave(deps: {
 }): (saved: SidebarGroups, peer: ConnectionPeer | null) => Promise<Record<string, unknown>> {
   return async (saved, peer) => {
     const refused = await deps.peers.refusal(peer);
-    if (refused) return { kind: "sidebar-groups-error", error: `${refused}. Agents change one project team at a time with conch agent teams.` };
+    // Said to the Mac app as much as to an agent; an app updated under itself only needs reopening.
+    if (refused) return { kind: "sidebar-groups-error", error: refused === APP_UPDATED ? refused : `${refused}. Agents change one project team at a time with conch agent teams.` };
     const result = deps.save(keepLeads(saved, deps.held()));
     return result.ok ? { kind: "sidebar-groups", layout: result.value } : { kind: "sidebar-groups-error", error: result.error };
   };
