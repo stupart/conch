@@ -258,10 +258,10 @@ export interface TeamDeskDependencies {
   sessionStatus(sessionId: string): "working" | "waiting" | "needs" | undefined;
   /** How long `callerOf` may take to say who is asking (`ORIGIN_PROOF_MS`). */
   originProofMs?: number;
-  /** Whether a process is conch's own Mac app (app-peer.ts `isConchApp`): the only one that speaks for the user. */
-  isApp(pid: number): boolean;
+  /** Whether a process is conch's own Mac app (app-peer.ts `AppPeers.isApp`): the only one that speaks for the user. */
+  isApp(pid: number): Promise<boolean> | boolean;
   /** Whether this daemon has an app identity against which a connection can be checked. */
-  appAvailable(): boolean;
+  appAvailable(): Promise<boolean> | boolean;
   /**
    * The session a process belongs to (caller-session.ts): verified, null when it isn't any session's (the Mac app, a
    * Terminal, or a process detached from its session), or why conch can't tell.
@@ -461,13 +461,13 @@ export class TeamDesk {
       if (request.kind === "teams") return await this.list(peer);
       const templateEdit = request.kind === "team-type-save" || request.kind === "team-type-delete"
         || request.kind === "team-type-duplicate" || request.kind === "team-types-restore";
-      if (templateEdit && !this.deps.appAvailable()) return refused(APP_UNAVAILABLE);
+      if (templateEdit && !await this.deps.appAvailable()) return refused(APP_UNAVAILABLE);
       const origin = await this.origin("callerPid" in request || "fromAgent" in request ? request : {}, peer);
-      if ("error" in origin) return !this.deps.appAvailable() && !("fromAgent" in request && request.fromAgent)
+      if ("error" in origin) return !await this.deps.appAvailable() && !("fromAgent" in request && request.fromAgent)
         ? refused(APP_UNAVAILABLE) : origin;
       // An unplaced CLI and an unrecognized Mac are indistinguishable. Starting as the CLI would silently create a
       // leadless agent team when the Mac asked for a user team, so stop before any side effect until the app is known.
-      if (origin.kind === "unplaced" && !this.deps.appAvailable()) return refused(APP_UNAVAILABLE);
+      if (origin.kind === "unplaced" && !await this.deps.appAvailable()) return refused(APP_UNAVAILABLE);
       switch (request.kind) {
         // A template's roles become its members' briefs, a lead's included: the user's to write, in Settings › Team templates.
         case "team-type-save":
@@ -516,7 +516,7 @@ export class TeamDesk {
     }
     if (found) return { kind: "session", caller: found };
     if (request.fromAgent) return cant();
-    return this.deps.isApp(peer) ? { kind: "app" } : { kind: "unplaced" };
+    return await this.deps.isApp(peer) ? { kind: "app" } : { kind: "unplaced" };
   }
 
   /** The session a process is under (`callerOf`), or "late" past `ORIGIN_PROOF_MS`. */

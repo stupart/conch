@@ -17,7 +17,7 @@ import {
 import type { SessionControlResponse } from "../src/settings.ts";
 import { loadDeviceId } from "../src/device-identity.ts";
 import { forwardToDaemonSocket } from "../src/phone-bridge.ts";
-import { isConchApp } from "../src/app-peer.ts";
+import { AppPeers } from "../src/app-peer.ts";
 import { saveSidebarGroupsFromApp, type SidebarGroups } from "../src/sidebar-groups.ts";
 
 function deferred<T>() {
@@ -143,11 +143,10 @@ describe("control server over a real Unix socket", () => {
     let layout: SidebarGroups = { v: 1, groups: [{ id: "group:one", name: "One", lead: "lead" }], placements: { lead: "group:one" }, rows: {}, sections: [] };
     const app = { executable: realpathSync(process.execPath) };
     let recognized = true;
-    let executable = "/usr/bin/false";
+    let signed = false;
     const f = await fixture({ sidebarGroups: { save: (next, peer) => saveSidebarGroupsFromApp(next, peer, {
-      app: recognized ? app : undefined,
-      held: layout,
-      isApp: (pid, expected) => isConchApp(pid, expected, () => ({ pid, birth: "1.000000", birthTimeMs: 1_000, executable, ttyDevice: null })),
+      peers: new AppPeers({ app: async () => recognized ? app : undefined, signature: async () => signed ? { ok: true } : { ok: false, why: "unsigned", settled: true } }),
+      held: () => layout,
       save: (checked) => { layout = checked; return { ok: true, value: checked }; },
     }) } });
     const erased: SidebarGroups = { v: 1, groups: [], placements: {}, rows: {}, sections: [] };
@@ -157,7 +156,7 @@ describe("control server over a real Unix socket", () => {
     expect(JSON.parse(await f.request({ kind: "sidebar-groups", layout: erased }))).toMatchObject({ kind: "sidebar-groups-error", error: expect.any(String) });
     expect(layout.groups).toEqual([{ id: "group:one", name: "One", lead: "lead" }]);
     recognized = true;
-    executable = app.executable;
+    signed = true;
     const next = { ...layout, groups: [{ id: "group:one", name: "Renamed", lead: "impostor" }] };
     const expected = { ...layout, groups: [{ id: "group:one", name: "Renamed", lead: "lead" }] };
     expect(JSON.parse(await f.request({ kind: "sidebar-groups", layout: next, pid: 1 }))).toEqual({ kind: "sidebar-groups", layout: expected });

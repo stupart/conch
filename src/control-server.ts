@@ -1552,7 +1552,7 @@ export interface ControlServerOptions {
    * The Mac sidebar's project teams and order (sidebar-groups.ts): saved whole and published. `edit` is an agent's list or
    * one change (`conch agent teams`), applied to the layout the daemon holds.
    */
-  sidebarGroups?: { save(layout: SidebarGroups, peerPid: number | null): Record<string, unknown>; edit?(request: FocusGroupsRequest, peerPid: () => number | null): Record<string, unknown> | Promise<Record<string, unknown>> };
+  sidebarGroups?: { save(layout: SidebarGroups, peerPid: number | null): Record<string, unknown> | Promise<Record<string, unknown>>; edit?(request: FocusGroupsRequest, peerPid: () => number | null): Record<string, unknown> | Promise<Record<string, unknown>> };
   /** An agent's list of the sessions it started, or its close of some (agent-close.ts): the daemon checks whose they are. */
   agentSessions?(request: AgentSessionsRequest): Promise<Record<string, unknown>>;
   /**
@@ -1846,7 +1846,7 @@ export function createControlServer(options: ControlServerOptions): ControlServe
           if ("error" in groups) reply = { kind: "sidebar-groups-error", error: groups.error };
           else if (!options.sidebarGroups) reply = { kind: "sidebar-groups-error", error: "This conch keeps no sidebar groups." };
           else {
-            try { reply = options.sidebarGroups.save(groups.layout, socketPeerPid(sock)); }
+            try { reply = await options.sidebarGroups.save(groups.layout, socketPeerPid(sock)); }
             catch (error) { reply = { kind: "sidebar-groups-error", error: error instanceof Error ? error.message : String(error) }; }
           }
           sock.end(encodeControlFrame(JSON.stringify(reply)));

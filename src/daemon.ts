@@ -176,7 +176,7 @@ import { awaitForkStart, FORK_ADOPT_WITHIN_MS, forkRequest, inheritedState, pend
 import { startedSessionFor } from "./session-start-wait.ts";
 import { TeamDesk, teamDeskPaths, teamFolderExists } from "./team-desk.ts";
 import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACED_STARTER } from "./project-teams.ts";
-import { APP_UNAVAILABLE, conchAppOf, isConchApp } from "./app-peer.ts";
+import { APP_UNAVAILABLE, AppPeers, appSigningTeams } from "./app-peer.ts";
 import { authorizeProjectEdit, FreshLeads, NotLaunched, type LeadStart } from "./chief-leads.ts";
 import { lastTabLines, tabAgentState, terminalTabCommands } from "./agent-alive.ts";
 import { MCP_TOOL_NAMES } from "./mcp-toolset.ts";
@@ -1024,7 +1024,10 @@ export async function runDaemon(cfg: Config, runOwned = runOwnedDaemon): Promise
 
 async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership.ts").SocketOwnership): Promise<void> {
   prepareLogFile();
-  if (!conchAppOf()) log(APP_UNAVAILABLE);
+  // Whether a connection is conch's Mac app (app-peer.ts): its signature, by conch's team or the one settings.json names,
+  // read now and not again.
+  const appPeers = new AppPeers({ teams: appSigningTeams(loadSettingsFile().values, log), log });
+  void appPeers.app().then((app) => { if (!app) log(APP_UNAVAILABLE); });
   // A thread that notices when this one stops, and says in the log what it was running (loop-watchdog.ts). Left
   // running through shutdown, so a shutdown that hangs is named too; process.exit ends it.
   if (loopWatchdogEnabled()) startLoopWatchdog({ logPath: LOG_FILE });
@@ -5093,9 +5096,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     // A team's folder is asked as its members' starts ask it, a worktree of a trusted checkout included.
     folderTrusted: async (backend, cwd) => (await startFolderTrust(runtimeControlDispatchOptions, backend, cwd)).trusted,
     isFolder: teamFolderExists,
-    // The user is conch's Mac app, known by its process (app-peer.ts); asked each time, as its pid or this daemon's parent may change.
-    isApp: (pid) => isConchApp(pid, conchAppOf()),
-    appAvailable: () => conchAppOf() !== undefined,
+    // The user is conch's Mac app, known by its signature (app-peer.ts); asked each time, as its pid or this daemon's parent may change.
+    isApp: (pid) => appPeers.isApp(pid),
+    appAvailable: async () => (await appPeers.app()) !== undefined,
     projectTeams: {
       // Anyone but the app is told the folder only of a team it may fill (project-teams.ts `agentMayFill`).
       folder: (ref, by) => {
@@ -5568,7 +5571,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     elsewhere: { act: actOnElsewhere },
     sidebarGroups: {
       save: (saved, peer) => saveSidebarGroupsFromApp(saved, peer, {
-        app: conchAppOf(), held: sidebarLayout, save: (layout) => saveLayout(layout, "the Mac's change"),
+        peers: appPeers, held: () => sidebarLayout, save: (layout) => saveLayout(layout, "the Mac's change"),
       }),
       edit: (request, peerPid) => authorizeProjectEdit(request, peerPid(), {
         isChief: (id) => chief.met(id),

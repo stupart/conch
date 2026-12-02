@@ -3,16 +3,29 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { startedByFromEnv } from "./daemon-identity.ts";
 import { INSTALLED_APP_PATH } from "./installed-app.ts";
-import { readProcessIdentity, type ProcessIdentityProbe } from "./process-identity.ts";
+import { readProcessIdentity, type ProcessIdentity, type ProcessIdentityProbe } from "./process-identity.ts";
 
 /**
- * Whether a process talking to the daemon is conch's own Mac app (2026-12-02 security review). Only the app speaks for
- * the user in a team request (team-desk.ts `origin`): "no session above it" is no proof, since an agent's shell can
- * detach a process from its session in one line (a subshell, nohup, at, launchctl, osascript). So the app is known by
- * what it is, never by what it isn't.
+ * Whether a process talking to the daemon is conch's own Mac app (2026-12-02 security reviews). Only the app speaks for
+ * the user: it alone saves the sidebar's whole layout, makes a project team's lead with a template start, edits
+ * templates and passes a task as the user's words. "No session above it" is no proof, since an agent's shell can detach
+ * a process from its session in one line (a subshell, nohup, at, launchctl, osascript). So the app is known by what it
+ * is, never by what it isn't.
+ *
+ * What it is, is its code signature, checked on the running process (`codesign -v -R=<requirement> <pid>`: the
+ * identity the kernel validated as it ran, not a file on disk): conch's bundle identifier, signed through Apple by
+ * conch's team (`appRequirement`). A path proves nothing. /Applications is writable by an admin user without sudo, so
+ * an agent can put any bundle there, a symlink to one, or another program in place of the app's binary; the same goes
+ * for the bundle the daemon was handed. The paths below only choose which processes are worth asking about: the main
+ * binary of the bundle this daemon runs for, or the daemon's own parent when the app started it. Each must still carry
+ * the signature, and one that doesn't isn't the app, whichever way it came.
+ *
+ * There is no development mode: an unsigned or ad-hoc build is never the app, and the daemon's log says why, once for
+ * each such process. Someone who builds and signs the app with their own team names that team in settings.json
+ * (`APP_TEAM_SETTING`, docs/configuration.md), read once as the daemon starts: never from the environment or a request.
  *
  * The app this daemon runs for is the bundle it was handed (`CONCH_APP_BUNDLE`, which DaemonHost.swift sets), else the
- * one its own executable is inside. A terminal or launchd daemon may also recognize the installed app when its build
+ * one its own executable is inside. A terminal or launchd daemon also asks about the installed app when that build
  * declares the checkout source and that source is this daemon's own checkout (DaemonHost.swift `checkoutDaemon`).
  */
 export interface ConchApp {
@@ -22,18 +35,61 @@ export interface ConchApp {
   parent?: number;
 }
 
-/** Said when even the Mac app cannot prove itself to this daemon. */
-export const APP_UNAVAILABLE = "this conch daemon wasn't started by conch's Mac app, so it can't tell the app from other programs: stop the daemon and open conch.app; for launchd, choose ‘Let the app own it’ in conch Settings";
+/** conch's Mac app as it is signed: mac-app/conch-mac.xcodeproj's PRODUCT_BUNDLE_IDENTIFIER and DEVELOPMENT_TEAM. */
+export const CONCH_APP_IDENTIFIER = "ai.blueprintstudio.conch";
+export const CONCH_APP_TEAM = "5DRS8F56M2";
+/** The settings.json key naming the team that signs an app you build yourself (docs/configuration.md). */
+export const APP_TEAM_SETTING = "app-signing-team";
 
-/** A refusal for an app-only action, or none when the connection is from the app. */
-export function appOnlyRefusal(
-  peer: number | null,
-  app: ConchApp | undefined,
-  otherwise: string,
-  isApp: (pid: number, app: ConchApp) => boolean = isConchApp,
-): string | undefined {
-  if (!app) return APP_UNAVAILABLE;
-  return peer !== null && isApp(peer, app) ? undefined : otherwise;
+/**
+ * The code requirement the app's running process must meet: conch's identifier, with a certificate chain Apple
+ * issued (`anchor apple generic`: Developer ID or Apple Development, never ad-hoc or self-signed) to one of `teams`.
+ * Team IDs are checked before they get here (`appSigningTeams`), so nothing in them is read as requirement language.
+ */
+export function appRequirement(teams: readonly string[]): string {
+  const signedBy = teams.map((team) => `certificate leaf[subject.OU] = "${team}"`).join(" or ");
+  return `anchor apple generic and identifier "${CONCH_APP_IDENTIFIER}" and (${signedBy})`;
+}
+
+/** The teams whose signature makes a process the app: conch's, and the one settings.json names, if it is a team ID. */
+export function appSigningTeams(settings: Readonly<Record<string, unknown>>, log: (line: string) => void = () => {}): string[] {
+  const named = settings[APP_TEAM_SETTING];
+  if (named === undefined) return [CONCH_APP_TEAM];
+  const team = typeof named === "string" ? named.trim() : "";
+  if (/^[A-Z0-9]{10}$/.test(team)) return team === CONCH_APP_TEAM ? [CONCH_APP_TEAM] : [CONCH_APP_TEAM, team];
+  log(`settings.json's ${APP_TEAM_SETTING} isn't a 10-character Apple team ID, so only conch's own signed app is taken for the app`);
+  return [CONCH_APP_TEAM];
+}
+
+/** Said when this daemon has no app to check a connection against. */
+export const APP_UNAVAILABLE = "this conch daemon wasn't started by conch's Mac app, so it can't tell the app from other programs: stop the daemon and open conch.app; for launchd, choose ‘Let the app own it’ in conch Settings";
+/** Said when it has one, and the process that asked isn't it. */
+export const APP_UNVERIFIED = `conch can't tell this came from conch's Mac app: the process that sent it isn't the app, signed as conch's (the daemon's log says why; an app you sign yourself is named in settings.json's ${APP_TEAM_SETTING})`;
+
+/** Whether the running process `pid` meets the app's requirement; `settled` when that is its answer for good. */
+export type SignatureVerdict = { ok: true } | { ok: false; why: string; settled: boolean };
+export type SignatureProbe = (pid: number) => Promise<SignatureVerdict>;
+
+/** How long `codesign` may take before the process is taken for not the app, this time. */
+const SIGNATURE_TIMEOUT_MS = 5_000;
+
+/** `codesign -v -R=<requirement> <pid>`, off the loop and on a leash: exit 0 is the app; anything else, or slow, is not. */
+export function codesignProbe(requirement: string, timeoutMs = SIGNATURE_TIMEOUT_MS, codesign = "/usr/bin/codesign"): SignatureProbe {
+  return async (pid) => {
+    let child: Bun.Subprocess<"ignore", "ignore", "pipe">;
+    try { child = Bun.spawn([codesign, "-v", `-R=${requirement}`, String(pid)], { stdin: "ignore", stdout: "ignore", stderr: "pipe" }); }
+    catch (error) { return { ok: false, why: `codesign didn't run (${error instanceof Error ? error.message : String(error)})`, settled: false }; }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), timeoutMs); });
+    const code = await Promise.race([child.exited, late]).finally(() => clearTimeout(timer));
+    if (code === "late") {
+      try { child.kill("SIGKILL"); } catch { /* gone already */ }
+      return { ok: false, why: `codesign took more than ${timeoutMs / 1000}s`, settled: false };
+    }
+    if (code === 0) return { ok: true };
+    const said = (await new Response(child.stderr).text().catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 300);
+    return { ok: false, why: said || `codesign exited ${code}`, settled: true };
+  };
 }
 
 /** Read the source with macOS's plist parser, and the executable as before (using the parser for binary plists). */
@@ -52,12 +108,12 @@ function plistString(bundle: string, key: "ConchDaemonSource" | "CFBundleExecuta
 export interface AppPaths { installedAppPath: string; checkoutRoot: string; sourceRoot: string }
 
 /** The app this daemon runs for, or none. */
-export function conchAppOf(
+export async function conchAppOf(
   env: Readonly<Record<string, string | undefined>> = process.env,
   execPath = process.execPath,
   parent = process.ppid,
   paths?: AppPaths,
-): ConchApp | undefined {
+): Promise<ConchApp | undefined> {
   let bundle = env.CONCH_APP_BUNDLE?.trim() || /^(\/.*\.app)\/Contents\/Helpers\/[^/]+$/.exec(execPath)?.[1];
   let installed = false;
   if (!bundle) {
@@ -71,24 +127,90 @@ export function conchAppOf(
       installed = true;
     } catch { return undefined; }
   }
-  // Its main binary, as its Info.plist names it; conch-mac when it can't be read or this is the installed fallback.
-  let name = "conch-mac";
-  const named = installed ? undefined : plistString(bundle, "CFBundleExecutable");
-  if (named && !named.includes("/")) name = named;
+  // Its main binary, as its Info.plist names it; conch-mac when it names none. Only which process to ask about: what
+  // makes that process the app is its signature (`AppPeers.isApp`).
+  const named = plistString(bundle, "CFBundleExecutable");
+  const name = named && !named.includes("/") ? named : "conch-mac";
   let executable: string;
-  try {
-    executable = realpathSync(join(bundle, "Contents", "MacOS", name));
-    // The installed fallback never lets a plist or a symlink name some other program as the app.
-    if (installed && (executable !== join(realpathSync(bundle), "Contents", "MacOS", "conch-mac") || !statSync(executable).isFile())) return undefined;
-  } catch { return undefined; }
+  try { executable = realpathSync(join(bundle, "Contents", "MacOS", name)); } catch { return undefined; }
   return { executable, ...(!installed && startedByFromEnv(env) === "app" && parent > 1 ? { parent } : {}) };
 }
 
-/** Whether `pid` is the app: the daemon's own parent when the app started it, or a process running the app's main binary. */
-export function isConchApp(pid: number, app: ConchApp | undefined, identify: ProcessIdentityProbe = readProcessIdentity): boolean {
-  if (!app || !Number.isSafeInteger(pid) || pid <= 1) return false;
-  if (app.parent !== undefined && pid === app.parent) return true;
-  const executable = identify(pid)?.executable;
-  if (!executable) return false;
-  try { return realpathSync(executable) === app.executable; } catch { return false; }
+export interface AppPeerOptions {
+  /** The teams that may sign the app (`appSigningTeams`), read once as the daemon starts. */
+  teams?: readonly string[];
+  /** Checks a running process's signature; `codesign` against `appRequirement(teams)` unless a test says otherwise. */
+  signature?: SignatureProbe;
+  identify?: ProcessIdentityProbe;
+  /** The app this daemon runs for, asked each time: its bundle's plist may change, and this daemon's parent. */
+  app?: () => Promise<ConchApp | undefined>;
+  log?: (line: string) => void;
+}
+
+/** The most app processes whose answer is kept: the app is one process at a time, and each relaunch is a new one. */
+const KEPT_VERDICTS = 32;
+
+/** Whether the process at the other end of a connection is conch's Mac app, for the daemon (one per daemon). */
+export class AppPeers {
+  private readonly signature: SignatureProbe;
+  private readonly identify: ProcessIdentityProbe;
+  private readonly appOf: () => Promise<ConchApp | undefined>;
+  private readonly log: (line: string) => void;
+  /** Each process's answer, by its pid and kernel start time: a pid that comes round again is another process. */
+  private readonly verdicts = new Map<string, Promise<{ ok: boolean; keep: boolean }>>();
+
+  constructor(options: AppPeerOptions = {}) {
+    this.signature = options.signature ?? codesignProbe(appRequirement(options.teams ?? [CONCH_APP_TEAM]));
+    this.identify = options.identify ?? readProcessIdentity;
+    this.appOf = options.app ?? (() => conchAppOf());
+    this.log = options.log ?? (() => {});
+  }
+
+  app(): Promise<ConchApp | undefined> { return this.appOf(); }
+
+  /**
+   * Whether `pid` is the app: the main binary of the bundle this daemon runs for, or this daemon's parent when the app
+   * started it, and in either case signed as the app.
+   */
+  async isApp(pid: number, app?: ConchApp): Promise<boolean> {
+    app ??= await this.appOf();
+    if (!app || !Number.isSafeInteger(pid) || pid <= 1) return false;
+    const now = this.identify(pid);
+    if (!now) return false;
+    if (!(app.parent !== undefined && pid === app.parent)) {
+      try { if (realpathSync(now.executable) !== app.executable) return false; } catch { return false; }
+    }
+    return this.signed(now);
+  }
+
+  /** Why `peer` may not do what only the app does, or nothing when it is the app. */
+  async refusal(peer: number | null): Promise<string | undefined> {
+    const app = await this.appOf();
+    if (!app) return APP_UNAVAILABLE;
+    return peer !== null && await this.isApp(peer, app) ? undefined : APP_UNVERIFIED;
+  }
+
+  /** Asked once for each process; an answer that may change (codesign slow or not run) is asked again next time. */
+  private async signed(peer: ProcessIdentity): Promise<boolean> {
+    const key = `${peer.pid}@${peer.birth}`;
+    let verdict = this.verdicts.get(key);
+    if (!verdict) {
+      verdict = this.check(peer);
+      this.verdicts.set(key, verdict);
+      while (this.verdicts.size > KEPT_VERDICTS) this.verdicts.delete(this.verdicts.keys().next().value!);
+    }
+    const { ok, keep } = await verdict;
+    if (!keep && this.verdicts.get(key) === verdict) this.verdicts.delete(key);
+    return ok;
+  }
+
+  private async check(peer: ProcessIdentity): Promise<{ ok: boolean; keep: boolean }> {
+    const verdict = await this.signature(peer.pid);
+    // The pid named the same process throughout: `codesign` looked the pid up for itself.
+    if (this.identify(peer.pid)?.birth !== peer.birth) return { ok: false, keep: false };
+    if (verdict.ok) return { ok: true, keep: true };
+    this.log(`pid ${peer.pid} (${peer.executable}) would be conch's Mac app, but it isn't signed as the app, so it isn't taken for it: ${verdict.why}`
+      + `${verdict.settled ? "" : "; asked again next time"}. An app you build yourself must be signed by your team, named in settings.json's ${APP_TEAM_SETTING}`);
+    return { ok: false, keep: verdict.settled };
+  }
 }
