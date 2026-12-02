@@ -41,6 +41,32 @@ test("a burst of filesystem events re-renders the panel once", async () => {
   stop();
 });
 
+test("with a ceiling, a change runs at once and a steady stream of changes can't hold it off past the ceiling", async () => {
+  const { watchFn, listeners } = fakeWatch();
+  let runs = 0;
+  const stop = watchSessionSources(["/chief"], () => runs++, { debounceMs: 50, maxWaitMs: 100, watchFn });
+  // A file touched every 5 ms for 300 ms: a debounce alone never fires while it lasts.
+  const spam = setInterval(() => listeners[0]!(), 5);
+  await Bun.sleep(300);
+  clearInterval(spam);
+  expect(runs).toBeGreaterThanOrEqual(2);
+  stop();
+});
+
+test("with a filter, a change to a file it doesn't name in a watched folder runs nothing", async () => {
+  const listeners: Array<(event: string, filename: string | null) => void> = [];
+  const watchFn = ((_dir: string, listener: (event: string, filename: string | null) => void) => { listeners.push(listener); return { close() {}, on() {}, unref() {} }; }) as never;
+  let runs = 0;
+  const stop = watchSessionSources(["/config"], () => runs++, { debounceMs: 5, watchFn, only: (_dir, filename) => filename === "chief-session.json" });
+  listeners[0]!("change", "mcp-usage.jsonl");
+  await Bun.sleep(25);
+  expect(runs).toBe(0);
+  listeners[0]!("rename", "chief-session.json");
+  await Bun.sleep(25);
+  expect(runs).toBe(1);
+  stop();
+});
+
 test("both backends are watched, and either one alone triggers a render", async () => {
   const { watchFn, listeners } = fakeWatch();
   let renders = 0;

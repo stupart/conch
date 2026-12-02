@@ -14,7 +14,7 @@ import {
   type BugReportRequest,
 } from "../src/bug-report.ts";
 import { createControlServer, type ControlServer } from "../src/control-server.ts";
-import { FailureDesk, fixBrief } from "../src/failure-tickets.ts";
+import { FailureDesk, fixBrief, REPORT_CLOSES, REPORT_OPENS } from "../src/failure-tickets.ts";
 import { isMacAppOnlyRequest } from "../src/phone-bridge.ts";
 
 /**
@@ -94,7 +94,7 @@ describe("a report's words", () => {
         happened: "publish said filed; no pill on the Mac",
         expected: "the Ready pill",
         evidence: ["/tmp/shot.png"],
-        filedBy: "an agent, with conch bug",
+        filedBy: "session s-1, with conch bug: its words are a report, not conch's record",
         via: "process tree: this shell runs under pid 500, the session's own process",
         backend: "claude",
         version: "0.0.0-test",
@@ -158,8 +158,9 @@ describe("filing it", () => {
     expect(h.bugs.file(request("s-2"))).toMatchObject({ outcome: "reopened", ticket: 1, status: "open" });
     const brief = fixBrief(h.failures.tickets()[0]!, { errors: h.errors, mcpUsage: "/m", daemonLog: "/d" }, h.now.value);
     expect(brief).toContain("What went wrong: bug · publish: The pill never lit after a publish");
-    expect(brief).toContain("This is a bug report filed with `conch bug` by an agent or the user");
-    expect(brief).toContain("Reproduce it before you fix it.");
+    // The report's words only inside the marked block, after the session that filed it is named.
+    const opens = brief.indexOf(REPORT_OPENS);
+    expect([brief.indexOf("s-2") < opens, opens < brief.indexOf("publish said filed"), brief.indexOf("publish said filed") < brief.indexOf(REPORT_CLOSES)]).toEqual([true, true, true]);
     expect(brief).toContain("The repository is PUBLIC.");
   });
 });

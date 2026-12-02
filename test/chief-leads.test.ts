@@ -167,7 +167,7 @@ test("a fresh lead needs a folder the chief set, proved at the socket and kept c
     isChief: (id: string) => id === "chief",
     walk: async (pid: number) => ({ status: "verified" as const, session: { sessionId: pid === 1 ? "chief" : "other" } as SessionInfo }),
     edit: (request: FocusGroupsRequest) => {
-      const edited = editSidebarGroups(w.layout(), request as Parameters<typeof editSidebarGroups>[1], { newId: () => "group:new", headOf: (id) => id, isChief: (id) => id === "chief" });
+      const edited = editSidebarGroups(w.layout(), request as Parameters<typeof editSidebarGroups>[1], { newId: () => "group:new", headOf: (id) => id, isChief: (id) => id === "chief", folderRefusal: () => undefined });
       edits.push(edited);
       if (edited.ok) w.setLayout(edited.value);
       return edited.ok ? { kind: "focus-groups" } : { kind: "focus-groups-error", error: edited.error };

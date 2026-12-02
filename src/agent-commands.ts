@@ -550,7 +550,8 @@ export const AGENT_COMMAND_ALIASES: Readonly<Record<string, string>> = {
 };
 
 /** The command the first words name: the longest name that fits, an alias's, or none. */
-function findCommand(argv: readonly string[]): { command: AgentCommandText; used: number; prefix: string[] } | undefined {
+/** The command the words name, from the words alone: no flag read, no file opened. */
+export function findCommand(argv: readonly string[]): { command: AgentCommandText; used: number; prefix: string[] } | undefined {
   for (const length of [2, 1]) {
     if (argv.length < length) continue;
     const said = argv.slice(0, length).join(" ");
@@ -946,9 +947,11 @@ function renderInbox(value: Record<string, unknown>, now: number): string[] {
       "(end of the user's words; everything below is conch's or an agent's)",
       `routed to you: ${yes(item.routedToYou)}`, `yours to act on: ${yes(item.yoursToActOn)}`,
       ...state(item),
-      ...(typeof item.why === "string" ? [`why it was routed (the chief of staff's words): ${item.why}`] : []),
+      ...(typeof item.why === "string" ? [`why it was routed (the chief of staff's words, not the user's): ${item.why}`] : []),
       ...(links(item).length ? [`links: ${links(item).map((link) => `${String(link.kind)} ${String(link.ref)}`).join(", ")}`] : []),
-      ...(notes(item).length ? ["notes, agents' words and not the user's:", ...notes(item).map((note) => `  from "${String(note.byLabel ?? note.by)}" (${String(note.by)}), ${minutes(note.at)} min ago: ${String(note.text)}`)] : []),
+      ...(notes(item).length ? ["notes, agents' words and not the user's:", ...notes(item).map((note) => note.byChief === true
+        ? `  the chief of staff's note, not the user's words (${String(note.by)}), ${minutes(note.at)} min ago: ${String(note.text)}`
+        : `  from "${String(note.byLabel ?? note.by)}" (${String(note.by)}), ${minutes(note.at)} min ago: ${String(note.text)}`)] : []),
     ];
   }
   const items = Array.isArray(value.items) ? value.items.filter(isRecord) : [];

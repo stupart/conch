@@ -27,17 +27,47 @@ import { breadcrumb } from "./loop-watchdog.ts";
 export function watchSessionSources(
   dirs: string[],
   onChange: () => void,
-  options: { debounceMs?: number; watchFn?: typeof watch } = {},
+  options: {
+    debounceMs?: number; maxWaitMs?: number; watchFn?: typeof watch;
+    /** Only a change to a name this says yes to (a folder's event names the entry that changed; none, and it counts). */
+    only?: (dir: string, filename: string | null) => boolean;
+  } = {},
 ): () => void {
   const debounceMs = options.debounceMs ?? 150;
   const watchFn = options.watchFn ?? watch;
   const watchers: FSWatcher[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let leading: ReturnType<typeof setTimeout> | undefined;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let dirty = false;
+  const unref = (handle: ReturnType<typeof setTimeout>) => { handle.unref?.(); return handle; };
+  const settle = (): void => {
+    if (timer) clearTimeout(timer);
+    if (deadline) clearTimeout(deadline);
+    timer = deadline = undefined;
+    if (dirty) { dirty = false; onChange(); }
+  };
 
   // One transition is several filesystem events — a start writes the file then
   // updates it, and macOS coalesces on its own schedule. Without this, a single
   // session opening would re-render the panel three or four times.
+  //
+  // With `maxWaitMs` (the chief's guard, daemon.ts), a quiet watch runs on the first event, and events that keep coming
+  // run it again at most `maxWaitMs` after the first: a file touched every 50 ms would otherwise hold a debounce off
+  // for as long as it liked, and whatever was written meanwhile would stand unchecked.
   const fire = (): void => {
+    if (options.maxWaitMs !== undefined) {
+      if (deadline) {
+        dirty = true;
+        if (timer) clearTimeout(timer);
+        timer = unref(setTimeout(settle, debounceMs));
+        return;
+      }
+      leading = unref(setTimeout(() => { leading = undefined; onChange(); }, 0));
+      deadline = unref(setTimeout(settle, options.maxWaitMs));
+      timer = unref(setTimeout(settle, debounceMs));
+      return;
+    }
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = undefined;
@@ -48,7 +78,8 @@ export function watchSessionSources(
 
   for (const dir of dirs) {
     try {
-      const watcher = watchFn(dir, fire);
+      const only = options.only;
+      const watcher = only ? watchFn(dir, (_event, filename) => { if (only(dir, filename === null ? null : String(filename))) fire(); }) : watchFn(dir, fire);
       // A directory that is removed while watched raises on the watcher, and an
       // unhandled 'error' on an EventEmitter takes the daemon down with it.
       watcher.on?.("error", () => {});
@@ -61,8 +92,8 @@ export function watchSessionSources(
   }
 
   return () => {
-    if (timer) clearTimeout(timer);
-    timer = undefined;
+    for (const handle of [timer, leading, deadline]) if (handle) clearTimeout(handle);
+    timer = leading = deadline = undefined;
     for (const watcher of watchers) watcher.close();
   };
 }

@@ -21,6 +21,13 @@ final class ChiefInboxTests: XCTestCase {
             notTold: .init(to: "old", why: "Not running"))])
     }
 
+    func testNotesChangeMetadataIsDecodedWithoutItemText() throws {
+        let json = #"{"items":[],"more":0,"notesChanges":[{"version":"2026-01-01T00:00:00.000Z","at":1000,"refused":true}]}"#
+        let inbox = try JSONDecoder().decode(PublishedChiefInbox.self, from: Data(json.utf8))
+        XCTAssertEqual(inbox.notesChanges, [.init(version: "2026-01-01T00:00:00.000Z", at: 1000, refused: true)])
+        XCTAssertEqual(inbox.items, [])
+    }
+
     func testUrgentItemsComeFirstThenOpenThenRecentlyClosed() {
         let items = [ChiefInboxItem(id: "done-old", at: 90, statusAt: 100, status: "done"),
                      ChiefInboxItem(id: "open", at: 80, status: "working"),

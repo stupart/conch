@@ -4,7 +4,7 @@ import type { PublishedChiefPending } from "./chief-inbox-summary.ts";
 import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
 import { unverified, type CallerBinding } from "./caller-session.ts";
 import {
-  INBOX_LIMITS, itemFor, showItem, type ChiefInbox, type ChiefInboxRequest, type InboxFile, type InboxItem, type PendingShown, type StoredRoute,
+  ADDRESS_IN_TEXT, CHIEF_LINK_KINDS, INBOX_LIMITS, itemFor, showItem, type ChiefInbox, type ChiefInboxRequest, type InboxFile, type InboxItem, type PendingShown, type StoredRoute,
   type TellingShown,
 } from "./chief-inbox.ts";
 import { CHIEF_ROUTE_DELAY } from "./chief-session.ts";
@@ -518,6 +518,7 @@ export class ChiefRouter {
 
   route(request: Extract<ChiefInboxRequest, { action: "route" }>): Answer {
     if (!this.#deps.isChief(request.caller)) return refused("only conch's chief of staff routes an item");
+    if (ADDRESS_IN_TEXT.test(request.why)) return refused("a route's why is your words to a lead: no web address in it");
     const waiting = this.#pending.get(request.id);
     if (waiting) return refused(`item ${request.id} is already going to "${this.#toLabel(waiting)}": route ${request.id} --cancel first`);
     if (this.#interrupted.has(request.id)) return refused(`item ${request.id}'s last route was being typed when conch's daemon stopped, so it may have gone in; conch holds it once it has met the chief of staff`);
@@ -682,6 +683,7 @@ export class ChiefRouter {
     if (!PLAIN_ID.test(request.id)) return refused(`item ${request.id}'s id isn't one conch makes, so it is never typed into a session`);
     if (!open(item)) return refused(`item ${request.id} is ${item.status}: there is nothing to take back`);
     const pending = this.#pending.get(request.id);
+    if (request.why && ADDRESS_IN_TEXT.test(request.why)) return refused("a take-back's why is your words: no web address in it");
     if (pending?.sending) return refused(`conch is typing ${request.id} into "${pending.to.label}" now: take it back once it has gone`);
     // Not gone yet, waiting or tried and held: taking it back is stopping it.
     if (pending) return this.cancel({ kind: "chief-inbox", action: "cancel", caller: request.caller, id: request.id });
@@ -822,6 +824,11 @@ export class ChiefRouter {
     if (!chief && !showItem(item, caller).routedToYou) return refused(`item ${request.id} isn't yours now: only the session it is with, or the chief of staff, updates it`);
     if (!chief && !open(item)) return refused(`item ${request.id} is ${item.status}: only the chief of staff changes it now`);
     if (!chief && request.status === "dropped") return refused("only the chief of staff drops an item, at the user's word: say why with needs-you, or done with a link");
+    // The chief's links and notes reach a lead and the user's taps: only conch's own links, and no web address in a note.
+    if (chief && request.links?.some((link) => !CHIEF_LINK_KINDS.has(link.kind))) {
+      return refused("the chief of staff attaches only a deliverable or a session (links conch made); the lead attaches its own pr, url or atlas link when it reports");
+    }
+    if (chief && request.note && ADDRESS_IN_TEXT.test(request.note)) return refused("your note is your words to a lead: no web address in it");
     const pending = this.#pending.get(request.id);
     if (pending?.sending) return refused(`conch is typing ${request.id} into "${pending.to.label}" now: try again in a moment`);
     const links = [...item.links];

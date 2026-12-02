@@ -248,7 +248,7 @@ describe("starting a team on a task", () => {
     const started = await w.desk.handle({ kind: "team-start", type: "build-review", task: "Ship the site\nDetails", cwd: folder });
     await w.desk.settled();
     expect(started).toMatchObject({ kind: "team-started", team: { group: "group:new-1" } });
-    expect(layout.groups).toEqual([{ id: "group:new-1", name: "Ship the site", goal: "Ship the site", folder, template: "build-review", lead: "s-1" }]);
+    expect(layout.groups).toEqual([{ id: "group:new-1", name: "Ship the site", goal: "Ship the site", folder, folderSetBy: "user", template: "build-review", lead: "s-1" }]);
     expect(layout.placements).toEqual({ "s-1": "group:new-1", "s-2": "group:new-1" });
     layout = { ...layout, groups: [...layout.groups, { id: "group:existing", name: "Existing", folder }], placements: { ...layout.placements, old: "group:existing" } };
     const filled = await w.desk.handle({ kind: "team-start", type: "build-review", task: "Second task", cwd: "/ignored", team: "Existing" });
@@ -670,7 +670,7 @@ describe("a process in no session is not the user unless it is conch's Mac app",
     expect(w.delivered).toEqual([]);
     expect(layout.groups).toEqual([
       { id: "group:payments", name: "Payments", folder },
-      { id: "group:new-1", name: "Payments 2", folder, goal: "Payments", template: "build-review", lead: "s-1" },
+      { id: "group:new-1", name: "Payments 2", folder, folderSetBy: "user", goal: "Payments", template: "build-review", lead: "s-1" },
       { id: "group:new-3", name: "Build + review", template: "build-review", startedBy: "unplaced" },
     ]);
   });

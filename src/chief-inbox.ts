@@ -149,6 +149,16 @@ export const EMPTY_INBOX: ChiefInbox = { v: 1, items: [] };
 export const INBOX_LIMITS = { items: 2_000, text: 32_000, id: 200, why: 600, links: 16, link: 2_000, deliveries: 16, routeHistory: 32, notes: 20, note: 600, sends: 512, unfiled: 50, unproven: 8, evidence: 400 } as const;
 
 export const LINK_KINDS = ["pr", "atlas", "deliverable", "session", "url"] as const;
+
+/**
+ * The chief's own words a lead reads (a route's or take-back's why, its notes): bounded short, and with no web address in
+ * them, which a lead (running with conch's bypass setting) or the user's one tap would follow off this Mac. A lead's
+ * notes and links are its own report, and keep theirs.
+ */
+export const CHIEF_WHY_MAX = 200;
+export const ADDRESS_IN_TEXT = /[a-z][a-z0-9+.-]*:\/\/|\bwww\.|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\/\S/i;
+/** The links the chief may attach: ones conch made, which the apps open only as a row or filing conch holds. */
+export const CHIEF_LINK_KINDS: ReadonlySet<string> = new Set(["deliverable", "session"]);
 export type LinkKind = (typeof LINK_KINDS)[number];
 const SOURCES: ReadonlySet<string> = new Set(["voice", "composer", "phone", "terminal"]);
 const STATUSES: ReadonlySet<string> = new Set(["new", "routed", "working", "needs-you", "done", "dropped"]);
@@ -383,7 +393,7 @@ const ORIGINS: ReadonlySet<string> = new Set(["mic", "mac-composer", "phone-comp
 export interface DaemonSend { origin: SendOrigin; at: number; sha: string; text?: string; unconfirmed?: true }
 
 /** A frame some machine wrote, not a person, anywhere in the words: another session's message, a notice, a routed message. */
-const MACHINE_FRAMES = /<\/?(cross-session-message|teammate-message|task-notification|system-reminder|from-user|local-command-|command-name|command-message|command-args|bash-input|bash-stdout|bash-stderr)\b/i;
+export const MACHINE_FRAMES = /<\/?(cross-session-message|teammate-message|task-notification|system-reminder|from-user|local-command-|command-name|command-message|command-args|bash-input|bash-stdout|bash-stderr)\b/i;
 
 /** How long before a prompt's submission a send of Tyler's can have been typed and still be that prompt. */
 export const SEND_MATCH_MS = 10 * 60_000;
@@ -589,6 +599,11 @@ export interface ChiefCaptureDeps {
   holders?(sessionId: string): number | null;
   /** Whether another session started this one, by the process tree or conch's own record (agent-close.ts). */
   startedByAnother?(sessionId: string): boolean;
+  /**
+   * Whether this process was checked as running the way conch launches the chief (daemon.ts: its command line is
+   * chief-launch.ts's profile). Until it has been, it is not met and nothing said there is filed. Absent: every process.
+   */
+  checked?(pid: number | undefined): boolean;
   /** Tells the chief's hook which session it is (chief-session.ts `writeChiefHint`), or that there is none. */
   hint(sessionId: string | null): void;
   log(line: string): void;
@@ -649,6 +664,8 @@ export class ChiefCapture {
   get inbox(): ChiefInbox { return this.#deps.file.inbox; }
   /** The inbox as anyone may be shown it, or act on it: an item not yet found in the chief's transcript is left out. */
   readable(): ChiefInbox { return { ...this.inbox, items: this.inbox.items.filter((item) => this.#verified.has(item.id)) }; }
+  /** Items in the file not yet found again in the chief's transcript: neither shown nor dropped, until `verify` can say. */
+  unverified(): ReadonlySet<string> { return new Set(this.inbox.items.filter((item) => !this.#verified.has(item.id)).map((item) => item.id)); }
   #now(): number { return (this.#deps.now ?? Date.now)(); }
   #save(next: ChiefInbox): void { this.#deps.file.save(next); }
   #same(a: string | undefined, b: string): boolean {
@@ -670,7 +687,8 @@ export class ChiefCapture {
     const id = parseWindowKey(sessionId).sessionId;
     if (!chief || chief.sessionId !== id || this.#met?.sessionId !== id) return false;
     const held = chiefHolder(chief, this.#deps.live());
-    return "row" in held && (this.#met.pid === undefined || held.row.pid === undefined || this.#met.pid === held.row.pid);
+    return "row" in held && (this.#met.pid === undefined || held.row.pid === undefined || this.#met.pid === held.row.pid)
+      && (this.#deps.checked?.(held.row.pid ?? this.#met.pid) ?? true);
   }
 
   /** The session conch just saw start as the chief (daemon.ts `startChief`). */
@@ -679,6 +697,21 @@ export class ChiefCapture {
     this.#save({ ...this.inbox, chief: { sessionId: id, since: this.#now(), ...(pid ? { pid } : {}) } });
     this.#met = { sessionId: id, ...(pid ? { pid } : {}) };
     this.#deps.hint(id);
+  }
+
+  /**
+   * The recorded chief is not the chief after all (daemon.ts: it runs without the wiring conch launched it with): the
+   * record is dropped, so nothing said there is filed as the user's and nothing it routes is sent.
+   */
+  forget(sessionId: string, why: string): boolean {
+    const id = parseWindowKey(sessionId).sessionId;
+    if (this.inbox.chief?.sessionId !== id) return false;
+    const { chief: _dropped, ...rest } = this.inbox;
+    this.#save(rest);
+    this.#met = undefined;
+    this.#deps.hint(null);
+    this.#deps.log(`the session recorded as the chief of staff (${id}) is not the chief: ${why}`);
+    return true;
   }
 
   /** What conch is about to type into a session, noted when that session is the chief. */
@@ -903,6 +936,7 @@ export class ChiefCapture {
     const written = await this.#evidence(sentWords(text), came, session);
     if (!written) return this.#unproven("the chief of staff's conversation never recorded a reported prompt as one typed into it");
     this.#handed.delete(written.id);
+    if (this.#deps.checked && !this.#deps.checked(held.row.pid)) return this.#unproven("the chief of staff's process isn't one conch has checked as its own launch");
     // From here to the save nothing waits: the sends are read and used up in one step.
     const at = this.#now();
     const verdict = captureVerdict({ text, at, sends: this.inbox.sends ?? [] });
@@ -979,6 +1013,12 @@ export function inboxLinkRefusal(kind: LinkKind, ref: string): string | undefine
 }
 
 /** Not this request at all (null), what was wrong with it, or the request. */
+/**
+ * An agent's line another agent reads (a route's why, an item's note): one visible line, and nothing in it a reader can't
+ * see, since a model reads zero-width and Unicode tag characters the user never would.
+ */
+const visibleLine = (value: unknown, max: number): value is string => oneLine(value, max) && !/[\p{Cf}\p{Co}\p{Cn}]/u.test(value);
+
 export function decodeChiefInboxRequest(body: unknown): ChiefInboxRequest | { error: string } | null {
   if (!object(body) || body.kind !== "chief-inbox") return null;
   // Anyone may read who is on what.
@@ -1002,17 +1042,17 @@ export function decodeChiefInboxRequest(body: unknown): ChiefInboxRequest | { er
     case "show": return { kind: "chief-inbox", action: "show", caller, id };
     case "cancel": return { kind: "chief-inbox", action: "cancel", caller, id };
     case "take-back":
-      if (body.why !== undefined && !oneLine(body.why, INBOX_LIMITS.why)) return { error: `why is one line of at most ${INBOX_LIMITS.why} characters` };
+      if (body.why !== undefined && !visibleLine(body.why, CHIEF_WHY_MAX)) return { error: `why is one visible line of at most ${CHIEF_WHY_MAX} characters` };
       return { kind: "chief-inbox", action: "take-back", caller, id, ...(body.why !== undefined ? { why: body.why as string } : {}) };
     case "route":
       if (!key(body.to)) return { error: "to is the session to route it to" };
-      if (!oneLine(body.why, INBOX_LIMITS.why)) return { error: `why is one line of at most ${INBOX_LIMITS.why} characters: why this session` };
+      if (!visibleLine(body.why, CHIEF_WHY_MAX)) return { error: `why is one visible line of at most ${CHIEF_WHY_MAX} characters: why this session` };
       if (body.confidence !== undefined && (typeof body.confidence !== "number" || !(body.confidence >= 0 && body.confidence <= 1))) return { error: "confidence is a number from 0 to 1" };
       return { kind: "chief-inbox", action: "route", caller, id, to: body.to, why: body.why, ...(body.confidence !== undefined ? { confidence: body.confidence as number } : {}) };
   }
   if (!(UPDATE_STATUSES as readonly unknown[]).includes(body.status)) return { error: `status is ${UPDATE_STATUSES.join(", ")}` };
   // One line, as a why is: a note is shown under his words, and lines of its own could pass for more of them.
-  if (body.note !== undefined && !oneLine(body.note, INBOX_LIMITS.note)) return { error: `a note is one line of at most ${INBOX_LIMITS.note} characters` };
+  if (body.note !== undefined && !visibleLine(body.note, INBOX_LIMITS.note)) return { error: `a note is one visible line of at most ${INBOX_LIMITS.note} characters` };
   const links = body.links;
   if (links !== undefined && (!Array.isArray(links) || links.length > INBOX_LIMITS.links
     || !links.every((one) => object(one) && KINDS.has(one.kind as string) && oneLine(one.ref, INBOX_LIMITS.link)))) {
@@ -1113,7 +1153,9 @@ export function answerChiefInbox(
     const trying = item.notTold && mine ? tellingOf(item.id) : undefined;
     // A route waiting out its delay is the chief's to see, and stop.
     const pending = mine ? pendingOf(item.id) : undefined;
-    const notes = item.notes?.map((note) => ({ ...note, ...(labelOf(note.by) ? { byLabel: labelOf(note.by) } : {}) }));
+    // Each note says whose it is; the chief's says so plainly, as it is the one a lead might take for an instruction.
+    const notes = item.notes?.map((note) => ({ ...note, ...(labelOf(note.by) ? { byLabel: labelOf(note.by) } : {}),
+      ...(inbox.chief && parseWindowKey(note.by).sessionId === inbox.chief.sessionId ? { byChief: true as const } : {}) }));
     // On its way, it is routing, not new: a hold from an earlier try is the route's waiting now.
     const { held: _held, ...rest } = item;
     return {

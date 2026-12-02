@@ -6,13 +6,16 @@ public struct PublishedChiefInbox: Decodable, Equatable, Sendable {
     public let items: [ChiefInboxItem]
     /// The open items the daemon left out to keep the state small. Closed ones past the most recent are never counted.
     public let more: Int
+    /// Change metadata only; neither the notes nor the user's words are published here.
+    public let notesChanges: [ChiefNotesChange]
 
-    public init(items: [ChiefInboxItem], more: Int = 0) {
+    public init(items: [ChiefInboxItem], more: Int = 0, notesChanges: [ChiefNotesChange] = []) {
         self.items = items
         self.more = max(0, more)
+        self.notesChanges = notesChanges
     }
 
-    private enum Keys: String, CodingKey { case items, more }
+    private enum Keys: String, CodingKey { case items, more, notesChanges }
     private struct Lossy<Value: Decodable>: Decodable {
         let value: Value?
         init(from decoder: Decoder) throws { value = try? Value(from: decoder) }
@@ -21,6 +24,17 @@ public struct PublishedChiefInbox: Decodable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: Keys.self)
         items = (try container.decode([Lossy<ChiefInboxItem>].self, forKey: .items)).compactMap(\.value)
         more = max(0, (try? container.decode(Int.self, forKey: .more)) ?? 0)
+        notesChanges = ((try? container.decode([Lossy<ChiefNotesChange>].self, forKey: .notesChanges)) ?? []).compactMap(\.value)
+    }
+}
+
+public struct ChiefNotesChange: Decodable, Equatable, Sendable, Identifiable {
+    public let version: String
+    public let at: Double
+    public let refused: Bool
+    public var id: String { version }
+    public init(version: String, at: Double, refused: Bool) {
+        self.version = version; self.at = at; self.refused = refused
     }
 }
 
@@ -303,7 +317,7 @@ public struct ChiefInboxPane: View {
             }
             .padding(16)
             Rectangle().fill(ConchColor.hairline).frame(height: 1)
-            if inbox.items.isEmpty && inbox.more == 0 {
+            if inbox.items.isEmpty && inbox.more == 0 && inbox.notesChanges.isEmpty {
                 Text("The inbox tracks what you say to the chief. Say something to the chief to make the first item.")
                     .font(ConchType.secondary).foregroundStyle(ConchColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true).padding(16)
@@ -324,6 +338,17 @@ public struct ChiefInboxPane: View {
 
     private var itemList: some View {
         VStack(alignment: .leading, spacing: 0) {
+            ForEach(inbox.notesChanges.reversed()) { change in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(change.refused ? "Chief's notes changed · refused" : "Chief's notes changed")
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(ConchColor.textPrimary)
+                    Text(change.version).font(ConchType.meta).foregroundStyle(ConchColor.textTertiary)
+                    Text("Review with conch chief notes diff \(change.version)")
+                        .font(ConchType.meta).foregroundStyle(ConchColor.textSecondary).textSelection(.enabled)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                Rectangle().fill(ConchColor.hairline).frame(height: 1)
+            }
             ForEach(ChiefInboxPresentation.sorted(inbox.items)) { item in
                 itemRow(item)
                 Rectangle().fill(ConchColor.hairline).frame(height: 1)
