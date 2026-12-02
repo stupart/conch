@@ -1978,7 +1978,7 @@ export function createMcpToolHandlers(
     // so the Mac and the phone redraw at once. A session is named as rename names one: an id, or a label that fits one.
     async conch_focus_groups(argumentsValue, meta) {
       const args = toolArguments(argumentsValue);
-      allowOnly(args, ["action", "name", "group", "priority", "sessions", "lead", "item"], { session: "sessions (a list)", tier: "priority" });
+      allowOnly(args, ["action", "name", "group", "priority", "sessions", "lead", "item", "folder"], { session: "sessions (a list)", tier: "priority" });
       // A group's lead: a session named as add names one, or none.
       let lead: string | null | undefined;
       if (args.lead !== undefined) {
@@ -1993,8 +1993,8 @@ export function createMcpToolHandlers(
         sessions = [];
         for (const query of args.sessions as string[]) sessions.push((await resolveSession(query, config, dependencies)).sessionId);
       }
-      // A lead is the chief of staff's to set (sidebar-groups.ts): the daemon checks who is asking.
-      const caller = args.action === "lead" || args.action === "lead-new" ? (await verifiedCaller("set a project team's lead", config, dependencies, meta)).sessionId
+      // A lead, and the folder a fresh one starts in, are the chief of staff's to set (sidebar-groups.ts): the daemon checks who is asking.
+      const caller = args.action === "lead" || args.action === "lead-new" || args.action === "folder" ? (await verifiedCaller(args.action === "folder" ? "set a project team's folder" : "set a project team's lead", config, dependencies, meta)).sessionId
         : args.action === "rename" ? await callerBinding(config, dependencies, meta).then((binding) => binding.status === "verified" ? binding.session.sessionId : undefined, () => undefined)
         : undefined;
       const { lead: _lead, ...rest } = args;

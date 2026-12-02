@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { authorizeProjectEdit, FreshLeads, type FreshLeadDeps } from "../src/chief-leads.ts";
@@ -9,7 +9,7 @@ import { placeProjectMember } from "../src/project-teams.ts";
 import { AGENT_TUNABLE_SETTINGS } from "../src/mcp.ts";
 import { parseSetting, validateRuntimeControlMessage } from "../src/settings.ts";
 import type { SessionInfo } from "../src/sessions.ts";
-import type { SidebarGroups } from "../src/sidebar-groups.ts";
+import { decodeFocusGroupsRequest, editSidebarGroups, type FocusGroupsRequest, type SidebarGroups } from "../src/sidebar-groups.ts";
 import { startPromptError } from "../src/session-lifecycle.ts";
 
 const folders: string[] = [];
@@ -31,14 +31,14 @@ function world() {
   const records: string[] = [];
   const deps: FreshLeadDeps = {
     file, readable: () => file.inbox, isChief: (caller) => caller === "chief", enabled: () => held.enabled, model: () => "fable",
-    layout: () => layout, previousLeadRunning: () => false, reserve: (id) => { if (reserved.has(id)) return false; reserved.add(id); return true; },
+    layout: () => layout, memberFolders: () => [], previousLeadRunning: () => false, reserve: (id) => { if (reserved.has(id)) return false; reserved.add(id); return true; },
     release: (id) => { reserved.delete(id); },
     start: async (request) => { starts.push(request); return { sessionId: `s-${starts.length}` }; },
     place: (group, session) => { const next = placeProjectMember(layout, group, session, true); if (!next) return false; layout = next; return true; },
     record: (group, session) => { records.push(`${group}:${session}`); },
     notify: async (body) => { notices.push(body); }, log: () => {}, now: () => clock.now,
   };
-  return { folder, clock, held, file, deps, starts, notices, records, layout: () => layout, desk: new FreshLeads(deps) };
+  return { folder, clock, held, file, deps, starts, notices, records, layout: () => layout, setLayout: (next: SidebarGroups) => { layout = next; }, desk: new FreshLeads(deps) };
 }
 
 test("fresh leads require the chief, the opt-in, a leadless team and a verified open item", async () => {
@@ -130,4 +130,44 @@ test("a lead that may have started blocks another start for that team across a r
   const next = new FreshLeads({ ...w.deps, file: restarted, readable: () => restarted.inbox });
   expect(await next.start({ caller: "chief", group: "a", item: "i-1" })).toMatchObject({ kind: "focus-groups-error", error: expect.stringContaining("previous lead start") });
   expect(restarted.inbox.leadPending).toEqual([{ group: "group:a", item: "i-1", at: 100_000_000 }]);
+});
+
+test("a team with no folder gets the chief's folder, or the one checkout its running sessions share, and else says how to set one", async () => {
+  const w = world();
+  const repo = join(w.folder, "repo");
+  mkdirSync(join(repo, ".git"), { recursive: true });
+  mkdirSync(join(repo, "app"));
+  const elsewhere = join(w.folder, "elsewhere");
+  mkdirSync(elsewhere);
+  w.setLayout({ ...w.layout(), groups: w.layout().groups.map(({ folder: _folder, ...group }) => group) });
+  w.deps.memberFolders = () => [join(repo, "app"), elsewhere];
+  expect(await w.desk.start({ caller: "chief", group: "a", item: "i-1" })).toMatchObject({ kind: "focus-groups-error", error: expect.stringContaining("teams folder") });
+  expect(w.starts).toEqual([]);
+  expect(w.file.inbox.leadStarts).toBeUndefined();
+  w.deps.memberFolders = () => [join(repo, "app"), repo];
+  expect(await w.desk.start({ caller: "chief", group: "a", item: "i-1" })).toMatchObject({ kind: "focus-groups", session: "s-1", folder: repo, done: expect.stringContaining(repo) });
+  expect(w.starts[0]?.cwd).toBe(repo);
+
+  // Set by the chief alone, proved at the socket as a lead is, and kept canonical.
+  const link = join(w.folder, "link");
+  symlinkSync(elsewhere, link);
+  const edits: unknown[] = [];
+  const deps = {
+    isChief: (id: string) => id === "chief",
+    walk: async (pid: number) => ({ status: "verified" as const, session: { sessionId: pid === 1 ? "chief" : "other" } as SessionInfo }),
+    edit: (request: FocusGroupsRequest) => {
+      const edited = editSidebarGroups(w.layout(), request as Parameters<typeof editSidebarGroups>[1], { newId: () => "group:new", headOf: (id) => id, isChief: (id) => id === "chief" });
+      edits.push(edited);
+      if (edited.ok) w.setLayout(edited.value);
+      return edited.ok ? { kind: "focus-groups" } : { kind: "focus-groups-error", error: edited.error };
+    },
+    fresh: async () => ({ kind: "focus-groups" }),
+  };
+  const ask = (folder: string) => decodeFocusGroupsRequest({ kind: "focus-groups", action: "folder", group: "b", folder, caller: "chief" }) as FocusGroupsRequest;
+  expect(await authorizeProjectEdit(ask(link), 2, deps)).toMatchObject({ kind: "focus-groups-error" });
+  expect(edits).toEqual([]);
+  expect(await authorizeProjectEdit(ask(join(w.folder, "missing")), 1, deps)).toMatchObject({ kind: "focus-groups-error" });
+  expect(decodeFocusGroupsRequest({ kind: "focus-groups", action: "folder", group: "b", folder: "relative", caller: "chief" })).toHaveProperty("error");
+  expect(await authorizeProjectEdit(ask(link), 1, deps)).toEqual({ kind: "focus-groups" });
+  expect(w.layout().groups.find((group) => group.id === "group:b")?.folder).toBe(elsewhere);
 });

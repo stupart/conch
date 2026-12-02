@@ -2001,7 +2001,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       .map((id) => ({ id, label: labelForSessionId(id) })));
     if (request.action === "list") return { kind: "focus-groups", ...listed() };
     if (request.action === "lead-new") return { kind: "focus-groups-error", error: "a fresh lead must be started through the chief's verified connection" };
-    if ((request.action === "lead" || request.action === "rename") && projectStarts.has(projectTeam(sidebarLayout, request.group)?.id ?? "")) {
+    if ((request.action === "lead" || request.action === "rename" || request.action === "folder") && projectStarts.has(projectTeam(sidebarLayout, request.group)?.id ?? "")) {
       return { kind: "focus-groups-error", error: "a lead is starting for that project team; wait for it to finish" };
     }
     if (request.action === "lead") {
@@ -5072,6 +5072,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     enabled: () => cfg.chiefLeads,
     model: () => cfg.leadModel,
     layout: () => sidebarLayout,
+    // The team's own sessions, as its list names them: those at the top of their families, not what they started.
+    memberFolders: (group) => [...panelSessions.entries()]
+      .filter(([id]) => !dismissedSessionIds.has(id) && projectAbove(id) === undefined && projectOf(id) === group)
+      .map(([, session]) => session.cwd),
     previousLeadRunning: (group) => {
       const previous = sidebarLayout.groups.find((one) => one.id === group)?.previousLead;
       return teamDesk.hasLiveLead(group) || Boolean(previous && [...panelSessions.keys()].some((id) => parseWindowKey(id).sessionId === previous));

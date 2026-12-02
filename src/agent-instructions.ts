@@ -340,9 +340,9 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     name: "teams",
     tool: "conch_focus_groups",
     group: "Sessions",
-    usage: "teams [list] | teams new <name> [--priority top|working|shelf] | teams rename <team> <name> | teams priority <team> top|working|shelf | teams add <team> <session>... | teams remove <session>... | teams lead <team> <session>|none | teams lead <team> --new --for <item>",
+    usage: "teams [list] | teams new <name> [--priority top|working|shelf] | teams rename <team> <name> | teams priority <team> top|working|shelf | teams add <team> <session>... | teams remove <session>... | teams lead <team> <session>|none | teams lead <team> --new --for <item> | teams folder <team> <dir>",
     summary: "the user's project teams in the sidebar, and their hand-off priority",
-    help: "Project teams organize the sidebar; team templates save roles and start or fill one (conch team). Priority orders the hand-off: top, working (default), shelf. Change teams at the user's request. new makes one; add and remove arrange sessions. lead names or clears its lead, the chief's alone. The chief can start a fresh lead with --new --for <item> when chief-leads is on, the team has no lead and has a folder; two per day. Name a team by name or id, a session by id or label. Both apps update. groups, group, focus and focus-groups also work.",
+    help: "Project teams organize the sidebar; team templates save roles and start or fill one (conch team). Priority orders the hand-off: top, working (default), shelf. Change teams at the user's request. new makes one; add and remove arrange sessions. lead names or clears its lead, folder sets where a fresh one starts; both the chief's alone. The chief can start a fresh lead with --new --for <item> when chief-leads is on and the team has no lead; two per day. With no folder set, --new uses the checkout all its running sessions share. Name a team by name or id, a session by id or label. Both apps update. groups, group, focus and focus-groups also work.",
   },
   // 2026-11-10, Tyler: "we should also add a way for me to let sessions send me messages on my phone via conch that
   // ping and show notification". When to use it comes first: a ping is for what he asked to hear, never chatter.

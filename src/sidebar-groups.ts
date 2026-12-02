@@ -232,15 +232,17 @@ export type FocusGroupsRequest = { kind: "focus-groups" } & (
   /** `session` null: the group has no lead now. `caller`, the session the CLI verified: only the chief of staff's is taken. */
   | { action: "lead"; group: string; session: string | null; caller: string }
   | { action: "lead-new"; group: string; item: string; caller: string }
+  /** Where a fresh lead starts (chief-leads.ts): an absolute folder that exists, set by the chief of staff alone, as `lead`. */
+  | { action: "folder"; group: string; folder: string; caller: string }
 );
 
-const FOCUS_ACTIONS = new Set(["list", "new", "rename", "priority", "add", "remove", "lead", "lead-new"]);
+const FOCUS_ACTIONS = new Set(["list", "new", "rename", "priority", "add", "remove", "lead", "lead-new", "folder"]);
 
 /** An agent's project-team request, checked field by field. Null for any other body. */
 export function decodeFocusGroupsRequest(body: unknown): FocusGroupsRequest | { error: string } | null {
   if (!object(body) || body.kind !== "focus-groups") return null;
   const { action } = body;
-  if (typeof action !== "string" || !FOCUS_ACTIONS.has(action)) return { error: "action is list, new, rename, priority, add, remove or lead" };
+  if (typeof action !== "string" || !FOCUS_ACTIONS.has(action)) return { error: "action is list, new, rename, priority, add, remove, lead or folder" };
   const text = (value: unknown, max: number) => typeof value === "string" && value.trim().length > 0 && value.length <= max && !CONTROL.test(value);
   const sessions = Array.isArray(body.sessions) && body.sessions.length > 0 && body.sessions.length <= SIDEBAR_LIMITS.rowsPerSection
     && body.sessions.every(sessionKey) ? [...new Set(body.sessions as string[])] : undefined;
@@ -256,6 +258,11 @@ export function decodeFocusGroupsRequest(body: unknown): FocusGroupsRequest | { 
     if (!sessionKey(body.item)) return { error: "item is the inbox item's id" };
     if (!sessionKey(body.caller)) return { error: "caller is the calling session's id" };
     return { kind: "focus-groups", action, group: body.group as string, item: body.item, caller: body.caller };
+  }
+  if (action === "folder") {
+    if (typeof body.folder !== "string" || !body.folder.startsWith("/") || body.folder.length > SIDEBAR_LIMITS.path || CONTROL.test(body.folder)) return { error: "folder is an absolute folder that exists" };
+    if (!sessionKey(body.caller)) return { error: "caller is the calling session's id: only the chief of staff sets a project team's folder" };
+    return { kind: "focus-groups", action, group: body.group as string, folder: body.folder, caller: body.caller };
   }
   if (action === "lead") {
     if (body.session !== null && !sessionKey(body.session)) return { error: "session is the lead's session id, or null for none" };
@@ -295,6 +302,8 @@ function noSuchGroup(layout: SidebarGroups, ref: string): { ok: false; error: st
  * - **remove**: back under its folder; one in no group is left as it is.
  * - **lead**: set or cleared by the chief of staff alone (`isChief`), since the chief routes the user's words to a lead:
  *   a session that could name itself one would be sent them. A session at the top of its family, leading no other group.
+ * - **folder**: where a fresh lead starts, set by the chief alone, as a lead is: canonical, so a link moved later doesn't
+ *   move the lead.
  */
 export function editSidebarGroups(
   layout: SidebarGroups,
@@ -377,6 +386,16 @@ export function editSidebarGroups(
       group.lead = request.session;
       delete group.previousLead;
       return { ok: true, value: next, said: `${request.session} leads ${group.name}` };
+    }
+    case "folder": {
+      if (!options.isChief?.(request.caller)) return { ok: false, error: "only conch's chief of staff sets a project team's folder, at the user's word: ask the user to tell it" };
+      const group = findGroup(next, request.group);
+      if (!group) return noSuchGroup(layout, request.group);
+      let folder: string;
+      try { folder = realpathSync(request.folder); if (!statSync(folder).isDirectory()) throw new Error(); }
+      catch { return { ok: false, error: `${request.folder} is not a folder that exists` }; }
+      group.folder = folder;
+      return { ok: true, value: next, said: `${group.name}'s folder is ${folder}` };
     }
   }
 }

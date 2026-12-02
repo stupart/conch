@@ -405,7 +405,7 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
   },
   teams: {
     flags: { priority: "value", new: "bool", for: "value" },
-    build(parsed, _context, command) {
+    build(parsed, context, command) {
       const [action = "list", ...rest] = parsed.words;
       const priority = parsed.values.get("priority");
       const fresh = parsed.bools.has("new");
@@ -444,8 +444,12 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
           // The session is the last word, as priority's is, so a group's name with spaces in it needs no quotes here.
           if (rest.length < 2) fail(command, "the team and its lead (a session, or none) are missing");
           return { action, group: rest.slice(0, -1).join(" "), lead: rest[rest.length - 1] };
+        case "folder":
+          // The folder is the last word, as a lead is; one relative to here is made absolute.
+          if (rest.length < 2) fail(command, "the team and its folder are missing");
+          return { action, group: rest.slice(0, -1).join(" "), folder: pathArg(rest[rest.length - 1]!, context) };
         default:
-          return fail(command, `teams is list, new, rename, priority, add, remove or lead, not ${JSON.stringify(action)}`);
+          return fail(command, `teams is list, new, rename, priority, add, remove, lead or folder, not ${JSON.stringify(action)}`);
       }
     },
   },
