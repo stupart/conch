@@ -240,14 +240,19 @@ const holding = (item: InboxItem) => {
 };
 
 /** Change the matching proposal, leaving older or unrelated attempts alone. */
-function markRoute(item: InboxItem, to: string, field: "sentAt" | "cancelledAt" | "takenBackAt", at: number, sentAt?: number): InboxItem {
+function markRoute(item: InboxItem, to: string, field: "sentAt" | "cancelledAt" | "takenBackAt", at: number, sentAt?: number,
+  user?: { at: number; why: string }): InboxItem {
   const history = [...(item.routeHistory ?? [])];
   const index = history.findLastIndex((route) => route.to === to && (field === "takenBackAt"
     ? route.sentAt === sentAt && route.takenBackAt === undefined
     : route.sentAt === undefined && route.cancelledAt === undefined));
-  if (index < 0) return item; // A route made before this journal existed.
-  history[index] = { ...history[index]!, [field]: at };
-  return { ...item, routeHistory: history };
+  if (index < 0) {
+    if (!user || field !== "cancelledAt") return item; // Older deliveries remain deliveries, not invented proposals.
+    history.push({ at: user.at, to, why: user.why, cancelledAt: at, cancelledBy: "user" });
+  } else history[index] = { ...history[index]!, [field]: at,
+    ...(user && field === "cancelledAt" ? { cancelledBy: "user" as const } : {}),
+    ...(user && field === "takenBackAt" ? { takenBackBy: "user" as const } : {}) };
+  return { ...item, routeHistory: history.slice(-INBOX_LIMITS.routeHistory) };
 }
 
 export class ChiefRouter {
@@ -649,19 +654,38 @@ export class ChiefRouter {
 
   cancel(request: Extract<ChiefInboxRequest, { action: "cancel" }>): Answer {
     if (!this.#deps.isChief(request.caller)) return refused("only conch's chief of staff cancels a route");
-    const pending = this.#pending.get(request.id);
-    if (!pending) return refused(`item ${request.id} has no route on its way${this.#holder(request.id) ? `: it is with "${this.#holder(request.id)}"; route ${request.id} --take-back takes it back` : ""}`);
+    return this.#cancel(request.id);
+  }
+
+  /** The authenticated app can stop only the route it displayed, before a delivery try starts. */
+  userCancel(id: string, to: string): Answer {
+    const pending = this.#pending.get(id);
+    const item = this.#deps.readable().items.find((one) => one.id === id);
+    const current = pending ? bare(pending.to.id) : this.#interrupted.get(id) ? bare(this.#interrupted.get(id)!.to) : item && holding(item)?.to;
+    if (!current || current !== to) return { kind: "chief-route-error", code: "stale-route", error: "This route has changed. Refresh and try again." };
+    if (!pending || pending.sending) return { kind: "chief-route-error", code: "already-sent", error: "This route has started sending. Take it back once it has gone." };
+    return this.#cancel(id, true);
+  }
+
+  #cancel(id: string, user = false): Answer {
+    const pending = this.#pending.get(id);
+    if (!pending) return refused(`item ${id} has no route on its way${this.#holder(id) ? `: it is with "${this.#holder(id)}"; route ${id} --take-back takes it back` : ""}`);
     const label = this.#toLabel(pending);
-    if (pending.sending) return refused(`too late to cancel: conch is typing ${request.id} into "${label}" now; route ${request.id} --take-back once it has gone`);
-    this.#drop(request.id, (item) => {
-      const marked = markRoute(item, bare(pending.to.id), "cancelledAt", this.#now());
+    if (pending.sending) return refused(`too late to cancel: conch is typing ${id} into "${label}" now; route ${id} --take-back once it has gone`);
+    this.#drop(id, (item) => {
+      const marked = markRoute(item, bare(pending.to.id), "cancelledAt", this.#now(), undefined, user ? { at: pending.at, why: pending.why } : undefined);
+      if (user) {
+        const { held: _held, owner: _owner, ...rest } = marked;
+        return { ...rest, status: "new", ...(item.status !== "new" ? { statusAt: this.#now() } : {}) };
+      }
       // Its last try's hold goes with it: the chief stopped it, and knows why.
       if (pending.waiting) { const { held: _held, ...rest } = marked; return rest; }
       return marked;
     });
-    this.#deps.log(`inbox: the route of ${request.id} to "${label}" was cancelled`);
+    if (user) this.#deps.event?.({ id, kind: "route-cancelled-user" });
+    this.#deps.log(`inbox: the route of ${id} to "${label}" was cancelled`);
     this.#deps.changed?.();
-    return { kind: "chief-inbox", done: `cancelled: ${request.id} won't go to "${label}"` };
+    return { kind: "chief-inbox", done: `cancelled: ${id} won't go to "${label}"` };
   }
 
   #holder(id: string): string | undefined {
@@ -678,6 +702,20 @@ export class ChiefRouter {
    */
   async takeBack(request: Extract<ChiefInboxRequest, { action: "take-back" }>): Promise<Answer> {
     if (!this.#deps.isChief(request.caller)) return refused("only conch's chief of staff takes an item back");
+    return this.#takeBack(request);
+  }
+
+  /** A stale tap cannot take an item away from a new destination. */
+  async userTakeBack(id: string, to: string): Promise<Answer> {
+    const item = this.#deps.readable().items.find((one) => one.id === id);
+    const pending = this.#pending.get(id);
+    const current = pending ? bare(pending.to.id) : item && holding(item)?.to;
+    if (!current || current !== to) return { kind: "chief-route-error", code: "stale-route", error: "This route has changed. Refresh and try again." };
+    if (pending) return { kind: "chief-route-error", code: "not-sent", error: "This route has not finished sending. Try again when it has gone." };
+    return this.#takeBack({ kind: "chief-inbox", action: "take-back", caller: "", id }, true);
+  }
+
+  async #takeBack(request: Extract<ChiefInboxRequest, { action: "take-back" }>, user = false): Promise<Answer> {
     const item = this.#deps.readable().items.find((one) => one.id === request.id);
     if (!item) return refused(`no such item: ${request.id}`);
     if (!PLAIN_ID.test(request.id)) return refused(`item ${request.id}'s id isn't one conch makes, so it is never typed into a session`);
@@ -693,12 +731,14 @@ export class ChiefRouter {
     this.#save(request.id, (one) => {
       const { owner: _owner, notTold: _notTold, ...rest } = one;
       return {
-        ...markRoute(rest, with_.to, "takenBackAt", at, with_.at), status: "new", statusAt: at,
-        deliveries: one.deliveries.map((delivery, index) => (index === one.deliveries.length - 1 ? { ...delivery, takenBack: at } : delivery)),
+        ...markRoute(rest, with_.to, "takenBackAt", at, with_.at, user ? { at: with_.at, why: one.route?.why || "Earlier route" } : undefined), status: "new", statusAt: at,
+        deliveries: one.deliveries.map((delivery, index) => (index === one.deliveries.length - 1
+          ? { ...delivery, takenBack: at, ...(user ? { takenBackBy: "user" as const } : {}) } : delivery)),
         // The chief's reason is an agent's words, kept as a note: never typed into the session it was with.
         ...(request.why ? { notes: [...(one.notes ?? []), { at, by: bare(request.caller), text: request.why }].slice(-INBOX_LIMITS.notes) } : {}),
       };
     });
+    if (user) this.#deps.event?.({ id: request.id, kind: "route-taken-back-user" });
     const old = this.#deps.sessions().find((row) => bare(row.id) === with_.to && !row.parentSessionId);
     const label = old?.label ?? with_.to;
     this.#deps.log(`inbox: ${request.id} was taken back from "${label}"`);

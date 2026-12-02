@@ -493,8 +493,15 @@ async function main(): Promise<void> {
   const cancelItem = (await newItems(chief, beforeCancelItem)).find((item: any) => item.text === cancelText);
   if (!cancelItem) throw new Error("the request to cancel was not filed as typed");
   const beforeCancel = received(target).length;
+  await routeDelay(8);
   await agent(chief, "route", cancelItem.id, target, "--why", "synthetic cancellation");
+  const beforeUserRoute = stored(cancelItem.id, ["status", "owner", "deliveries", "routeHistory"]);
+  const forgedUserCancel = await ask({ kind: "chief-route-cancel", item: cancelItem.id, to: target, phoneProof: "not-the-phone" });
+  check(forgedUserCancel.kind === "chief-route-error" && stored(cancelItem.id, ["status", "owner", "deliveries", "routeHistory"]) === beforeUserRoute
+    && (inbox()?.routes ?? []).some((one: any) => one.id === cancelItem.id && one.to === target),
+  "an unstamped socket cannot impersonate a user's route cancellation", forgedUserCancel);
   await agent(chief, "route", cancelItem.id, "--cancel");
+  await routeDelay(3);
   await Bun.sleep(4_000);
   check(received(target).length === beforeCancel, "cancelling within the delay delivers nothing", received(target));
 

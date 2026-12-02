@@ -329,6 +329,7 @@ import { CHIEF_SESSION_LABEL, chiefConfigDir, chiefLaunchArgs, chiefLaunchPaths,
 import { atlasMcpServer, chiefCommandLineOutcome, ChiefLaunchFiles, chiefLaunchFiles, chiefProfileInput, chiefReadFolders, chiefWiring, unwiredChiefAction } from "./chief-launch.ts";
 import { answerChiefDigest, answerChiefInbox, ChiefCapture, chiefInboxPath, chiefRunning, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
 import { publishedChiefInbox } from "./chief-inbox-summary.ts";
+import { userRouteControl } from "./chief-route-control.ts";
 import { ChiefNotesStore, chiefNotesHistoryDir } from "./chief-notes-store.ts";
 import { chiefInstructions } from "./chief-notes.ts";
 import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
@@ -1434,7 +1435,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     },
     log,
   });
-  // Known to this process alone: what marks an inject as one the phone bridge forwarded (control-server.ts `phoneStamped`).
+  // Known to this process alone: what marks an inject or route action the phone bridge forwarded (`phoneStamped`).
   const phoneProof = crypto.randomUUID();
   /** Each Codex session's last turn said, from its hook or the rollout watch, so the other doesn't say it again. */
   const codexTurnsSaid = new CodexTurnsSaid();
@@ -6050,6 +6051,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       },
     },
     agentSessions,
+    userRoute: userRouteControl({ peers: appPeers, phoneProof, router: chiefRouter }),
     // The chief of staff's inbox, its routes and the roster it routes from (chief-inbox.ts, chief-route.ts).
     chiefInbox: async (request, peerPid) => {
       if (request.action === "list" || request.action === "show") {
