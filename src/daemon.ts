@@ -5136,10 +5136,6 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     enabled: () => cfg.chiefLeads,
     model: () => cfg.leadModel,
     layout: () => sidebarLayout,
-    // The team's own sessions, as its list names them: those at the top of their families, not what they started.
-    memberFolders: (group) => [...panelSessions.entries()]
-      .filter(([id]) => !dismissedSessionIds.has(id) && projectAbove(id) === undefined && projectOf(id) === group)
-      .map(([, session]) => session.cwd),
     previousLeadRunning: (group) => {
       const previous = sidebarLayout.groups.find((one) => one.id === group)?.previousLead;
       return teamDesk.hasLiveLead(group) || Boolean(previous && [...panelSessions.keys()].some((id) => parseWindowKey(id).sessionId === previous));

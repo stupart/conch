@@ -32,7 +32,7 @@ function world() {
   const records: string[] = [];
   const deps: FreshLeadDeps = {
     file, readable: () => file.inbox, isChief: (caller) => caller === "chief", enabled: () => held.enabled, model: () => "fable",
-    layout: () => layout, memberFolders: () => [], previousLeadRunning: () => false, reserve: (id) => { if (reserved.has(id)) return false; reserved.add(id); return true; },
+    layout: () => layout, previousLeadRunning: () => false, reserve: (id) => { if (reserved.has(id)) return false; reserved.add(id); return true; },
     release: (id) => { reserved.delete(id); },
     check: ({ cwd, prompt, label, model, startedBy }) => {
       const checked = validateRuntimeControlMessage({ kind: "session-start", backend: "claude", cwd, prompt, label, options: { model }, wait: true, startedBy });
@@ -151,23 +151,15 @@ test("a lead that may have started blocks another start for that team across a r
   expect(restarted.inbox.leadPending).toEqual([{ group: "group:a", item: "i-1", at: 100_000_000 }]);
 });
 
-test("a team with no folder gets the chief's folder, or the one checkout its running sessions share, and else says how to set one", async () => {
+test("a fresh lead needs a folder the chief set, proved at the socket and kept canonical; with none it says how to set one", async () => {
   const w = world();
-  const repo = join(w.folder, "repo");
-  mkdirSync(join(repo, ".git"), { recursive: true });
-  mkdirSync(join(repo, "app"));
   const elsewhere = join(w.folder, "elsewhere");
   mkdirSync(elsewhere);
   w.setLayout({ ...w.layout(), groups: w.layout().groups.map(({ folder: _folder, ...group }) => group) });
-  w.deps.memberFolders = () => [join(repo, "app"), elsewhere];
   expect(await w.desk.start({ caller: "chief", group: "a", item: "i-1" })).toMatchObject({ kind: "focus-groups-error", error: expect.stringContaining("teams folder") });
   expect(w.starts).toEqual([]);
   expect(w.file.inbox.leadStarts).toBeUndefined();
-  w.deps.memberFolders = () => [join(repo, "app"), repo];
-  expect(await w.desk.start({ caller: "chief", group: "a", item: "i-1" })).toMatchObject({ kind: "focus-groups", session: "s-1", folder: repo, done: expect.stringContaining(repo) });
-  expect(w.starts[0]?.cwd).toBe(repo);
 
-  // Set by the chief alone, proved at the socket as a lead is, and kept canonical.
   const link = join(w.folder, "link");
   symlinkSync(elsewhere, link);
   const edits: unknown[] = [];
@@ -182,13 +174,15 @@ test("a team with no folder gets the chief's folder, or the one checkout its run
     },
     fresh: async () => ({ kind: "focus-groups" }),
   };
-  const ask = (folder: string) => decodeFocusGroupsRequest({ kind: "focus-groups", action: "folder", group: "b", folder, caller: "chief" }) as FocusGroupsRequest;
+  const ask = (folder: string) => decodeFocusGroupsRequest({ kind: "focus-groups", action: "folder", group: "a", folder, caller: "chief" }) as FocusGroupsRequest;
   expect(await authorizeProjectEdit(ask(link), 2, deps)).toMatchObject({ kind: "focus-groups-error" });
   expect(edits).toEqual([]);
   expect(await authorizeProjectEdit(ask(join(w.folder, "missing")), 1, deps)).toMatchObject({ kind: "focus-groups-error" });
-  expect(decodeFocusGroupsRequest({ kind: "focus-groups", action: "folder", group: "b", folder: "relative", caller: "chief" })).toHaveProperty("error");
+  expect(decodeFocusGroupsRequest({ kind: "focus-groups", action: "folder", group: "a", folder: "relative", caller: "chief" })).toHaveProperty("error");
   expect(await authorizeProjectEdit(ask(link), 1, deps)).toEqual({ kind: "focus-groups" });
-  expect(w.layout().groups.find((group) => group.id === "group:b")?.folder).toBe(elsewhere);
+  expect(w.layout().groups.find((group) => group.id === "group:a")?.folder).toBe(elsewhere);
+  expect(await w.desk.start({ caller: "chief", group: "a", item: "i-1" })).toMatchObject({ kind: "focus-groups", session: "s-1" });
+  expect(w.starts[0]?.cwd).toBe(elsewhere);
 });
 
 test("a lead's brief and label stay one bounded first line, without bidi controls, whatever the team's name and goal hold", () => {

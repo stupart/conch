@@ -1,7 +1,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { PROJECT_TEAM_LEAD } from "./agent-instructions.ts";
 import { INBOX_LIMITS, type ChiefInbox, type InboxFile } from "./chief-inbox.ts";
-import { projectTeam, sharedFolder } from "./project-teams.ts";
+import { projectTeam } from "./project-teams.ts";
 import { provenCaller } from "./chief-route.ts";
 import type { CallerBinding } from "./caller-session.ts";
 import type { FocusGroupsRequest, SidebarGroups } from "./sidebar-groups.ts";
@@ -41,8 +41,6 @@ export interface FreshLeadDeps {
   enabled(): boolean;
   model(): string;
   layout(): SidebarGroups;
-  /** The folders the team's running sessions work in (undefined for one conch can't place): where a lead starts when the team has none. */
-  memberFolders(group: string): Array<string | undefined>;
   previousLeadRunning(group: string): boolean;
   reserve(group: string): boolean;
   release(group: string): void;
@@ -70,19 +68,13 @@ export class FreshLeads {
     if (group.lead) return no("the project team already has a lead; close and clear it first");
     if (this.deps.file.inbox.leadPending?.some((one) => one.group === group.id)) return no("a previous lead start may have succeeded; check sessions, then clear or set the lead before trying again");
     if (this.deps.previousLeadRunning(group.id)) return no("the previous lead is still running; close it first");
-    // Its own folder, else the one checkout or folder every session on it shares, said in the answer.
-    let folder = group.folder;
-    let sharedBy = 0;
-    if (folder) {
-      try {
-        if (realpathSync(folder) !== folder || !statSync(folder).isDirectory()) throw new Error();
-      } catch { return no("the project team's folder is no longer an existing canonical folder"); }
-    } else {
-      const members = this.deps.memberFolders(group.id);
-      folder = sharedFolder(members);
-      if (!folder) return no(`${group.name} has no folder for its lead, and its running sessions don't share one checkout or folder: set one with conch agent teams folder <team> <dir>`);
-      sharedBy = members.length;
-    }
+    // Only a folder the chief set (`teams folder`) or the user's template start did: one read off the team's sessions
+    // could be steered by any agent, since any agent may add and remove them.
+    const folder = group.folder;
+    if (!folder) return no(`${group.name} has no folder for its lead: set one first with conch agent teams folder <team> <dir>`);
+    try {
+      if (realpathSync(folder) !== folder || !statSync(folder).isDirectory()) throw new Error();
+    } catch { return no("the project team's folder is no longer an existing canonical folder"); }
     const item = this.deps.readable().items.find((one) => one.id === request.item);
     if (!item || item.status === "done" || item.status === "dropped" || item.unconfirmed) return no("--for must name a verified, open, confirmed inbox item");
     if (item.links.length >= INBOX_LIMITS.links) return no("the inbox item has no room for a link to the new session");
@@ -150,8 +142,7 @@ export class FreshLeads {
       try { await this.deps.notify(`Started a fresh lead for ${safeName}.`); }
       catch (error) { problem ??= `conch couldn't send the notice: ${error instanceof Error ? error.message : String(error)}`; }
       return problem ? no(`lead ${session} started, but ${problem}; check it before trying again`)
-        : { kind: "focus-groups", done: `started a fresh lead for ${group.name}${sharedBy ? ` in ${folder}, the folder its ${sharedBy === 1 ? "one running session works in" : `${sharedBy} running sessions share`}` : ""}`,
-          group: group.id, session, item: request.item, ...(sharedBy ? { folder } : {}) };
+        : { kind: "focus-groups", done: `started a fresh lead for ${group.name}`, group: group.id, session, item: request.item };
     } finally { this.deps.release(group.id); }
   }
 }

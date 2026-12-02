@@ -1,6 +1,5 @@
-import { realpathSync, statSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { oneLine } from "./one-line.ts";
-import { repositoryRoots } from "./review-roots.ts";
 import { SIDEBAR_LIMITS, validateSidebarGroups, type SidebarGroups } from "./sidebar-groups.ts";
 
 /** Find a project team by id or by its unique name, case insensitively. */
@@ -76,20 +75,4 @@ export function placeProjectMember(layout: SidebarGroups, groupId: string, sessi
     return { ...rest, lead: session };
   }),
     placements: { ...layout.placements, [session]: groupId } };
-}
-
-/**
- * The one folder a team's sessions all work under, for a fresh lead when the team has none: their git checkout's top
- * level, or the folder itself outside one. None when there are no sessions, one conch can't place, or two differ (two
- * worktrees of one repository are two checkouts).
- */
-export function sharedFolder(folders: ReadonlyArray<string | undefined>): string | undefined {
-  const tops = new Set<string>();
-  for (const folder of folders) {
-    if (!folder) return undefined;
-    let real: string;
-    try { real = realpathSync(folder); if (!statSync(real).isDirectory()) return undefined; } catch { return undefined; }
-    tops.add(repositoryRoots(real)[0] ?? real);
-  }
-  return tops.size === 1 ? [...tops][0] : undefined;
 }
