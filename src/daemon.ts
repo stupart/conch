@@ -177,6 +177,7 @@ import { startedSessionFor } from "./session-start-wait.ts";
 import { TeamDesk, teamDeskPaths, teamFolderExists } from "./team-desk.ts";
 import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACED_STARTER } from "./project-teams.ts";
 import { APP_UNAVAILABLE, AppPeers, appSigningTeams } from "./app-peer.ts";
+import { tellOfUnreviewedBuild } from "./build-provenance.ts";
 import { verifyPeerProof } from "./socket-ownership.ts";
 import { authorizeProjectEdit, FreshLeads, NotLaunched, type LeadStart } from "./chief-leads.ts";
 import { lastTabLines, tabAgentState, terminalTabCommands } from "./agent-alive.ts";
@@ -254,7 +255,7 @@ import {
 import { appServerHost, closeHostedCodexThread, CodexTurnRunning } from "./codex-thread-close.ts";
 import { watchChangingPaths, watchSessionSources } from "./session-watch.ts";
 import { settleKeptFiles } from "./kept-file.ts";
-import { readState, writeState } from "./daemon-state.ts";
+import { readState, updateState } from "./daemon-state.ts";
 export { daemonStateFromUnknown } from "./daemon-state.ts";
 import {
   createPhoneBridgeApplication,
@@ -1654,7 +1655,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     activeSession: () => voice.current().dictation,
     cancelCurrentSpeech: () => speech.cancelCurrent(),
     cancelPendingAudio: () => speech.cancelPendingAudio(),
-    persist: (paused) => writeState({ paused }),
+    persist: (paused) => updateState({ paused }),
     render: () => void renderSessionPanel(),
     setModeState: (paused) => {
       setState(paused ? "paused" : "idle");
@@ -5900,6 +5901,18 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   log(`listening on ${cfg.socketPath} — wire hooks with \`conch install\``);
   if (pause.paused) log("starting in manual mode (persisted) — p or `conch resume` turns auto on");
   checkForUpdate(); // fire and forget; never blocks the daemon coming up
+  // An unreviewed conch.app (scripts/build-app.sh's provenance stamp, build-provenance.ts) is told once for each commit:
+  // a little after start, once the app that started this daemon is heard from to show it, and the session a build ran
+  // under can be named.
+  const buildNotice = setTimeout(() => {
+    void tellOfUnreviewedBuild({
+      told: () => readState().unreviewedBuildTold,
+      remember: (told) => updateState({ unreviewedBuildTold: told }),
+      notify: async (notice) => (await notifier.notify({ ...notice, source: "conch" })).outcome === "sent",
+      place: (session) => `"${labelForSessionId(session)}"`,
+    }).catch((error: unknown) => log(`unreviewed build notice: ${error}`));
+  }, 15_000);
+  buildNotice.unref?.();
   agentUpdater.start(); // the same: its first look is minutes from now
   rendererLifecycle.enter();
   setState(restState());

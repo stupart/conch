@@ -13,11 +13,16 @@ import { join } from "node:path";
  * explicitly asked for silence. Tyler heard conch talking with the app closed.
  *
  * It is one boolean in one file. Both sides read it from here now.
+ *
+ * And, beside it, the daemon's memory of the one unreviewed conch.app it last told the user about (build-provenance.ts),
+ * so a restart doesn't say it again.
  */
 const STATE_FILE = join(conchHome(), ".config/conch/state.json");
 
 export interface DaemonState {
   paused: boolean;
+  /** The commit of the unreviewed conch.app last told about, or `unstamped` (build-provenance.ts `UNSTAMPED`). */
+  unreviewedBuildTold?: string;
 }
 
 /** Legacy quiet state upgrades to the only lossless mode before runtime sees it. */
@@ -25,8 +30,11 @@ export function daemonStateFromUnknown(value: unknown): DaemonState {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return { paused: false };
   }
-  const state = value as { paused?: unknown; muted?: unknown };
-  return { paused: state.paused === true || state.muted === true };
+  const state = value as { paused?: unknown; muted?: unknown; unreviewedBuildTold?: unknown };
+  return {
+    paused: state.paused === true || state.muted === true,
+    ...(typeof state.unreviewedBuildTold === "string" && state.unreviewedBuildTold ? { unreviewedBuildTold: state.unreviewedBuildTold } : {}),
+  };
 }
 
 export function readState(): DaemonState {
@@ -38,6 +46,11 @@ export function readState(): DaemonState {
   } catch {
     return { paused: false };
   }
+}
+
+/** Changes some of it, keeping the rest as it is on disk. */
+export function updateState(change: Partial<DaemonState>): void {
+  writeState({ ...readState(), ...change });
 }
 
 export function writeState(state: DaemonState): void {
