@@ -218,16 +218,22 @@ export function keepLeads(saved: SidebarGroups, held: SidebarGroups): SidebarGro
   return { ...saved, groups };
 }
 
-/** Only the Mac may replace the whole layout (app-peer.ts `AppPeers.refusal`); agents make individual changes with `conch agent teams`. */
-export async function saveSidebarGroupsFromApp(saved: SidebarGroups, peer: number | null, deps: {
+/**
+ * The daemon's answer to a save of the whole layout (control-server.ts `sidebarGroups.save`): only conch's Mac app's is
+ * saved (app-peer.ts `AppPeers.refusal`), with the leads the daemon holds (`keepLeads`, read once the app is known);
+ * agents make one change at a time with `conch agent teams`.
+ */
+export function appLayoutSave(deps: {
   peers: Pick<AppPeers, "refusal">;
   held(): SidebarGroups;
   save(layout: SidebarGroups): { ok: true; value: SidebarGroups } | { ok: false; error: string };
-}): Promise<Record<string, unknown>> {
-  const refused = await deps.peers.refusal(peer);
-  if (refused) return { kind: "sidebar-groups-error", error: `${refused}. Agents change one project team at a time with conch agent teams.` };
-  const result = deps.save(keepLeads(saved, deps.held()));
-  return result.ok ? { kind: "sidebar-groups", layout: result.value } : { kind: "sidebar-groups-error", error: result.error };
+}): (saved: SidebarGroups, peer: number | null) => Promise<Record<string, unknown>> {
+  return async (saved, peer) => {
+    const refused = await deps.peers.refusal(peer);
+    if (refused) return { kind: "sidebar-groups-error", error: `${refused}. Agents change one project team at a time with conch agent teams.` };
+    const result = deps.save(keepLeads(saved, deps.held()));
+    return result.ok ? { kind: "sidebar-groups", layout: result.value } : { kind: "sidebar-groups-error", error: result.error };
+  };
 }
 
 /** Whether a layout says anything: an empty one isn't published, and an app then groups by folder alone. */

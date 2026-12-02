@@ -18,7 +18,7 @@ import type { SessionControlResponse } from "../src/settings.ts";
 import { loadDeviceId } from "../src/device-identity.ts";
 import { forwardToDaemonSocket } from "../src/phone-bridge.ts";
 import { AppPeers } from "../src/app-peer.ts";
-import { saveSidebarGroupsFromApp, type SidebarGroups } from "../src/sidebar-groups.ts";
+import { appLayoutSave, type SidebarGroups } from "../src/sidebar-groups.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -139,28 +139,22 @@ const inject = {
 };
 
 describe("control server over a real Unix socket", () => {
-  test("only the Mac's socket may replace a sidebar layout, and its save keeps the held lead", async () => {
-    let layout: SidebarGroups = { v: 1, groups: [{ id: "group:one", name: "One", lead: "lead" }], placements: { lead: "group:one" }, rows: {}, sections: [] };
+  test("the daemon's layout save refuses a connection that isn't conch's signed Mac app, and saves the app's", async () => {
+    const held: SidebarGroups = { v: 1, groups: [{ id: "group:one", name: "One" }], placements: {}, rows: {}, sections: [] };
+    let layout = held;
+    // This test's process stands in for the app: it runs the app's binary, so only its signature is in question.
     const app = { executable: realpathSync(process.execPath) };
-    let recognized = true;
-    let signed = false;
-    const f = await fixture({ sidebarGroups: { save: (next, peer) => saveSidebarGroupsFromApp(next, peer, {
-      peers: new AppPeers({ app: async () => recognized ? app : undefined, signature: async () => signed ? { ok: true } : { ok: false, why: "unsigned", settled: true } }),
-      held: () => layout,
-      save: (checked) => { layout = checked; return { ok: true, value: checked }; },
-    }) } });
-    const erased: SidebarGroups = { v: 1, groups: [], placements: {}, rows: {}, sections: [] };
-    expect(JSON.parse(await f.request({ kind: "sidebar-groups", layout: erased, pid: process.pid }))).toMatchObject({ kind: "sidebar-groups-error", error: expect.any(String) });
-    expect(layout.groups).toEqual([{ id: "group:one", name: "One", lead: "lead" }]);
-    recognized = false;
-    expect(JSON.parse(await f.request({ kind: "sidebar-groups", layout: erased }))).toMatchObject({ kind: "sidebar-groups-error", error: expect.any(String) });
-    expect(layout.groups).toEqual([{ id: "group:one", name: "One", lead: "lead" }]);
-    recognized = true;
-    signed = true;
-    const next = { ...layout, groups: [{ id: "group:one", name: "Renamed", lead: "impostor" }] };
-    const expected = { ...layout, groups: [{ id: "group:one", name: "Renamed", lead: "lead" }] };
-    expect(JSON.parse(await f.request({ kind: "sidebar-groups", layout: next, pid: 1 }))).toEqual({ kind: "sidebar-groups", layout: expected });
-    expect(layout).toEqual(expected);
+    const server = (peers: AppPeers) => fixture({ sidebarGroups: {
+      save: appLayoutSave({ peers, held: () => layout, save: (next) => { layout = next; return { ok: true, value: next }; } }),
+    } });
+    const renamed: SidebarGroups = { ...held, groups: [{ id: "group:one", name: "Renamed" }] };
+    // The daemon's own check, codesign included, of this process (bun): not conch's Mac app.
+    const refusing = await server(new AppPeers({ app: async () => app }));
+    expect(JSON.parse(await refusing.request({ kind: "sidebar-groups", layout: renamed }))).toMatchObject({ kind: "sidebar-groups-error", error: expect.any(String) });
+    expect(layout).toEqual(held);
+    const saving = await server(new AppPeers({ app: async () => app, signature: async () => ({ ok: true }) }));
+    expect(JSON.parse(await saving.request({ kind: "sidebar-groups", layout: renamed }))).toEqual({ kind: "sidebar-groups", layout: renamed });
+    expect(layout).toEqual(renamed);
   });
   test("ping is answered pong with this pid, from the loop itself: no resolver, no application entry", async () => {
     // The Mac app's liveness probe (DaemonHealth). The resolver below never settles: a ping that waited on anything

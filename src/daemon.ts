@@ -312,7 +312,7 @@ import { jobHasBackgroundTasks, ParkedJobAttacher } from "./parked-jobs.ts";
 import { claudeSwapRuns } from "./claude-swap-runs.ts";
 import { canonicalDir, elsewhereAccountLabel, elsewhereResumeRequest, ElsewhereWatch, registeredAccount, type ElsewhereRequest } from "./elsewhere.ts";
 import {
-  editSidebarGroups, familyHead, FOCUS_RANK, focusPriority, hasSidebarGroups, layoutForSave, listFocusGroups, readSidebarGroups, saveSidebarGroupsFromApp,
+  editSidebarGroups, familyHead, FOCUS_RANK, focusPriority, hasSidebarGroups, layoutForSave, listFocusGroups, readSidebarGroups, appLayoutSave,
   writeSidebarGroups, type FocusGroupsRequest, type SidebarGroups,
 } from "./sidebar-groups.ts";
 import { transcriptFolder } from "./review-roots.ts";
@@ -5569,9 +5569,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     teams: teamDesk,
     elsewhere: { act: actOnElsewhere },
     sidebarGroups: {
-      save: (saved, peer) => saveSidebarGroupsFromApp(saved, peer, {
-        peers: appPeers, held: () => sidebarLayout, save: (layout) => saveLayout(layout, "the Mac's change"),
-      }),
+      save: appLayoutSave({ peers: appPeers, held: () => sidebarLayout, save: (layout) => saveLayout(layout, "the Mac's change") }),
       edit: (request, peerPid) => authorizeProjectEdit(request, peerPid(), {
         isChief: (id) => chief.met(id),
         walk: (pid) => sessionForCallerPid(pid, { infos: [...panelSessions.values()], claudeDir: cfg.claudeDir }),
