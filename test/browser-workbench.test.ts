@@ -206,6 +206,17 @@ describe("which session ran a process: walked up to the agent, as the MCP server
   const resolve = (pid: unknown, infos: SessionInfo[], read?: (path: string) => Promise<string>) =>
     sessionForCallerPid(pid, { infos, claudeDir: "/virtual/claude", parents: async () => parents, read: read ?? (async () => { throw new Error("no file"); }) });
 
+  test("a filtered headless registry process is explained and cannot bind to a terminal with the same session id", async () => {
+    const read = async (path: string) => {
+      if (path.endsWith("/700.json")) return JSON.stringify({ sessionId: "claude-1", kind: "interactive", entrypoint: "sdk-cli" });
+      throw new Error("no file");
+    };
+    expect(await resolve(950, [claude], read)).toMatchObject({ status: "unverified", excluded: { kind: "interactive", entrypoint: "sdk-cli" } });
+    const headless = async (path: string) => path.endsWith("/700.json")
+      ? JSON.stringify({ sessionId: "job-1", kind: "headless", entrypoint: "cli" }) : Promise.reject(new Error("no file"));
+    expect(await resolve(950, [claude], headless)).toMatchObject({ status: "unverified", excluded: { kind: "headless", entrypoint: "cli" } });
+  });
+
   test("the nearest session process above the caller is its session", async () => {
     expect(await resolve(900, [claude, other])).toEqual({ status: "verified", session: claude });
     // The agent itself calling.
