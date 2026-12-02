@@ -322,10 +322,10 @@ import { answerChiefDigest, answerChiefInbox, ChiefCapture, chiefInboxPath, chie
 import { publishedChiefInbox } from "./chief-inbox-summary.ts";
 import { ChiefNotesStore, chiefNotesHistoryDir } from "./chief-notes-store.ts";
 import { ChiefWake, closedOwnerEvents } from "./chief-notify.ts";
-import { buildRoster, ChiefRouter, provenCaller, routeJournal, type RouteSession } from "./chief-route.ts";
+import { buildRoster, ChiefRouter, liveRouteSessions, provenCaller, routeJournal, type RouteSession } from "./chief-route.ts";
 import { peerDeliveryReason } from "./peer-message-send.ts";
 import {
-  acceptStarter, checkAgentClose, dropStarted, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose,
+  acceptStarter, checkAgentClose, closeStarted, dropStarted, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose,
   rowAfterClose, startedUnder, writeStartedSessions,
   type AgentClose, type AgentSessionsRequest, type LiveSession, type StartedSessions,
 } from "./agent-close.ts";
@@ -1074,7 +1074,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    */
   let closedByAgents = loadClosedByAgents(dismissedFile, ledger.dismissedSessionIds);
   /**
-   * Sessions closed (by an agent, or the person's Close of a Codex thread) whose rows stay until the user hears a reply
+   * The person's closed Codex threads whose rows stay until the user hears a reply
    * they hadn't, by whether each has been seen ended (`heardSinceClose`).
    */
   let waitingToBeHeard = new Map<string, boolean>();
@@ -1808,6 +1808,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     const label = labelForSessionId(sessionId);
     closedByAgents.delete(sessionId);
     if (!restoreDismissedSessionState(sessionId, dismissedSessionIds)) return false;
+    ledger.agentClosedSessionIds.delete(sessionId);
     saveDismissed(dismissedSessionIds);
     const held = dismissedHeldTurns.get(sessionId);
     dismissedHeldTurns.delete(sessionId);
@@ -3184,6 +3185,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       }
     }
     pruneSessionCommandSets(snap, prioritizedSessionIds, dismissedSessionIds);
+    voice.releaseClosedWorkers(dismissedSessionIds);
     saveDismissed(dismissedSessionIds);
     // Prune a latch only on a COMPLETE snapshot — a torn/unreadable file must not
     // delete a live session's latch (e.g. a pending "needs"), which never re-fires.
@@ -3719,7 +3721,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       // (you, a meeting, a manual mode restored at boot): then it is held at
       // the funnel like every other volunteered line (audit 5d).
       const volunteered = !(event.origin === "agent" && pause.paused && !pauseOrigin.agentOwns(""));
-      return voice.speak(speechCfg, event.announce, event.voice ? "" : event.label, volunteered, event.sessionId);
+      return voice.speak(speechCfg, event.announce, event.voice ? "" : event.label, volunteered, event.sessionId, event.askedBy);
     }
   }
 
@@ -3887,8 +3889,16 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     log(`terminal prompt → "${labelForSessionId(session.sessionId)}"`);
     return true;
   };
-  /** Stop listing and announcing a session that keeps running: the panel's dismiss, and a close of a thread conch can't end. */
-  const dismissSession = (target: Readonly<{ sessionId: string; label: string }>, closed = false): void => {
+  /** An agent's close of a session it started: nothing more of it is said, and what it published is still filed. */
+  const discardAgentTurns = (target: Readonly<{ sessionId: string; label: string }>): void => {
+    waitingToBeHeard.delete(target.sessionId);
+    voice.closeWorker(target);
+  };
+  /**
+   * Stop listing and announcing a session: the panel's dismiss, a close of a thread conch can't end, and a confirmed
+   * close (`closed`). The person's holds its latest turn for when it shows again; an agent's (`discardTurns`) drops it.
+   */
+  const dismissSession = (target: Readonly<{ sessionId: string; label: string }>, closed = false, discardTurns = false): void => {
     dismissedSessionIds.add(target.sessionId);
     // The person's dismissal, or one a close of a thread Codex still holds made: neither comes undone when it runs.
     closedByAgents.delete(target.sessionId);
@@ -3896,12 +3906,11 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     if (ledger.lastTurn?.sessionId === target.sessionId) ledger.lastTurn = null;
     panelOrder = panelOrder.filter((sessionId) => sessionId !== target.sessionId);
     panelLabels.delete(target.sessionId);
-    pause.interrupt({
-      sessionId: target.sessionId,
-      hold: dismissedHeldTurns,
-      preserveHeld: true,
-    });
-    eventQueue.removePending((event) => event.type === "speak" && event.sessionId === target.sessionId);
+    if (discardTurns) discardAgentTurns(target);
+    else {
+      pause.interrupt({ sessionId: target.sessionId, hold: dismissedHeldTurns, preserveHeld: true });
+      eventQueue.removePending((event) => event.type === "speak" && event.sessionId === target.sessionId);
+    }
     cancelQueuedWakes(target.sessionId);
     theaterNavigation.release();
     log(closed ? `took "${target.label}" off the list until it runs again` : `dismissed "${target.label}" — announcements stopped; session keeps running`);
@@ -3937,6 +3946,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         // Only Codex's shared daemon listens where conch can connect; the ChatGPT app's own server is on a private stdio.
         codexHomes: hostedBySharedServer(session.noTerminal) ? readCodexAccounts().map((account) => account.configDir) : [],
         stopTurn: byAgent ? !keepTasks : asked !== undefined && Date.now() - asked < 2 * 60_000,
+        // Still running in Codex, so dismissed as the person's Dismiss does, what it has to say held: an agent's close too.
         dismiss: () => dismissSession({ sessionId, label: labelForSessionId(sessionId) }),
       }).catch((error) => {
         if (!(error instanceof CodexTurnRunning) || byAgent) throw error;
@@ -4076,9 +4086,12 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    * (`resumedSinceClose`): an agent's close, or the person's Close of a Codex thread (`rowAfterClose`). One the
    * person had dismissed already stays theirs. `ended`: its process is known to have ended already.
    */
-  function dismissClosed(session: { sessionId: string; label: string }, ended: boolean): void {
-    if (dismissedSessionIds.has(session.sessionId)) return;
-    dismissSession(session, true);
+  function dismissClosed(session: { sessionId: string; label: string }, ended: boolean, discardTurns = false): void {
+    if (dismissedSessionIds.has(session.sessionId)) {
+      if (discardTurns) discardAgentTurns(session);
+      return;
+    }
+    dismissSession(session, true, discardTurns);
     closedByAgents.set(session.sessionId, ended);
     saveDismissed(dismissedSessionIds);
   }
@@ -4097,35 +4110,36 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   const agentSessions = async (request: AgentSessionsRequest): Promise<Record<string, unknown>> => {
     const gone = new Set<string>();
     const listed = () => startedUnder(request.caller, liveForAgents(), startedSessions).filter((one) => !gone.has(one.sessionId))
-      .map(({ sessionId, label, status, by, backgroundWork, ended }) => ({
-        id: sessionId, label, ...(status ? { status } : {}), ...(backgroundWork ? { backgroundWork: true } : {}), ...(ended ? { ended: true } : {}), startedBy: by,
+      .map(({ sessionId, label, status, by, backgroundWork, ended, kept }) => ({
+        id: sessionId, label, ...(status ? { status } : {}), ...(backgroundWork ? { backgroundWork: true } : {}), ...(ended ? { ended: true } : {}), ...(kept ? { kept: true } : {}), startedBy: by,
       }));
     if (request.action === "list") return { kind: "agent-sessions", sessions: listed() };
     // Whose each session is, and whether it is busy, is read here and now: the request names sessions, and proves nothing.
-    const checked = checkAgentClose(request.caller, request.sessions, liveForAgents(), startedSessions, request.force === true, request.restart === true);
+    const live = liveForAgents();
+    const checked = checkAgentClose(request.caller, request.sessions, live, startedSessions, request.force === true, request.restart === true);
     if (!checked.ok) return { kind: "agent-sessions-error", error: checked.error };
-    const closed: Array<{ id: string; label: string; forced?: string; notCarriedOver?: string[]; note?: string; dismissed?: true; ended?: true; untilHeard?: true }> = [];
+    const closed: Array<{ id: string; label: string; forced?: string; notCarriedOver?: string[]; note?: string; dismissed?: true; unconfirmed?: true; ended?: true; rowGone?: true }> = [];
     const notClosed: Array<{ id: string; label: string; error: string }> = [];
     /**
-     * Its row goes, unless it has a reply the user hasn't heard: a dismissal would drop that, so the row stays until they
-     * have (`heardSinceClose`), and the answer says so.
+     * Its row and what it had still to say go now, once the close is confirmed (agent-close.ts `rowAfterClose`); one
+     * Codex never confirmed keeps both, as the person's Close does.
      */
-    const takeRowAway = (session: AgentClose, ended: boolean): { untilHeard?: true } => {
-      if (!session.unheard) {
-        dismissClosed(session, ended);
-        return {};
-      }
-      if (!dismissedSessionIds.has(session.sessionId)) waitingToBeHeard.set(session.sessionId, ended);
-      return { untilHeard: true };
+    const takeRowAway = (session: AgentClose, ended: boolean, confirmed: boolean): { rowGone?: true } => {
+      if (rowAfterClose({ restart: request.restart === true, confirmed, unheard: session.unheard === true, byAgent: true }) !== "now") return {};
+      dismissClosed(session, ended, true);
+      return { rowGone: true };
     };
     for (const session of checked.close) {
+      // Its replies still queued are filed while it is listed: once its process has ended, the queue would find it gone.
+      if (session.dismiss) await voice.fileQueuedReplies(session.sessionId);
       if (!session.end) {
         // Its process had already ended: only its row is left to take away.
-        const row = takeRowAway(session, true);
+        const row = takeRowAway(session, true, true);
+        // What it started, still running, stays under the chain that started it.
+        saveStartedSessions(closeStarted(startedSessions, session, live.filter((one) => !gone.has(one.sessionId)), Date.now()), "the close");
         gone.add(session.sessionId);
-        saveStartedSessions(dropStarted(startedSessions, session.sessionId), "the close");
         closed.push({ id: session.sessionId, label: session.label, ended: true, ...row });
-        log(`${row.untilHeard ? "will dismiss, once its last reply is heard," : "dismissed"} "${session.label}" (${session.sessionId}), which had already ended, for "${labelForSessionId(request.caller)}" (${request.caller}), which started it`);
+        log(`dismissed "${session.label}" (${session.sessionId}), which had already ended, for "${labelForSessionId(request.caller)}" (${request.caller}), which started it`);
         continue;
       }
       // Unforced, a session that turns out to have background tasks is left running, and nothing is left on its screen.
@@ -4140,15 +4154,17 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         const busy = request.force && (session.status !== "waiting" || session.backgroundWork)
           ? session.backgroundWork ? "it had background work" : session.status === "needs" ? "it was asking the user" : session.status === "working" ? "it was mid-turn" : "its state was unknown"
           : undefined;
-        // A restart is still its starter's: `closeLiveSession` stamps its record afresh (`refreshStarter`).
-        // Only dismissed, a thread is still open in Codex and still its starter's, should it come back.
-        const row = !request.restart && session.dismiss && !(done && done.dismissed) ? takeRowAway(session, false) : {};
-        closed.push({ id: session.sessionId, label: session.label, ...(busy ? { forced: busy } : {}), ...(done && done.notCarriedOver.length ? { notCarriedOver: done.notCarriedOver } : {}), ...(done && done.note ? { note: done.note } : {}), ...(done && done.dismissed ? { dismissed: true as const } : {}), ...row });
-        log(`${request.restart ? "restarted" : "closed"} "${session.label}" (${session.sessionId}) for "${labelForSessionId(request.caller)}" (${request.caller}), which started it${busy ? `: FORCED while ${busy}` : ""}${row.untilHeard ? "; its row stays until its last reply is heard" : ""}`);
-        if (!request.restart) {
-          gone.add(session.sessionId);
-          if (!(done && done.dismissed)) saveStartedSessions(dropStarted(startedSessions, session.sessionId), "the close");
-        }
+        // A close that came back with a note is unconfirmed: Codex's server never confirmed the unload, or conch could
+        // only dismiss the thread (`closeHostedCodexThread`), which is still open in Codex.
+        const dismissed = !!(done && done.dismissed);
+        const unconfirmed = !!(done && done.note) && !dismissed;
+        const row = session.dismiss ? takeRowAway(session, false, !(done && done.note)) : {};
+        closed.push({ id: session.sessionId, label: session.label, ...(busy ? { forced: busy } : {}), ...(done && done.notCarriedOver.length ? { notCarriedOver: done.notCarriedOver } : {}), ...(done && done.note ? { note: done.note } : {}), ...(dismissed ? { dismissed: true as const } : {}), ...(unconfirmed ? { unconfirmed: true as const } : {}), ...row });
+        log(`${request.restart ? "restarted" : unconfirmed ? "asked Codex to close" : "closed"} "${session.label}" (${session.sessionId}) for "${labelForSessionId(request.caller)}" (${request.caller}), which started it${busy ? `: FORCED while ${busy}` : ""}`);
+        // A restart is still its starter's: `closeLiveSession` stamps its record afresh (`refreshStarter`). One only
+        // dismissed, still open in Codex, is still its starter's should it come back; one unconfirmed is still listed.
+        if (row.rowGone) saveStartedSessions(closeStarted(startedSessions, session, live.filter((one) => !gone.has(one.sessionId)), Date.now()), "the close");
+        if (row.rowGone || dismissed) gone.add(session.sessionId);
       } catch (error) {
         // A forced close asked a second time (the highlight was off Exit): in an agent's words, not the Close button's.
         const said = error instanceof CodexTurnRunning ? `${error.message}; let the turn finish, or pass --force to stop it and close`
@@ -5210,14 +5226,15 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     now: Date.now,
   });
   /** The rows a route may name: every live one conch publishes, with its label and status. */
-  const routeSessions = (): RouteSession[] => (lastPublishedPanelState?.rows ?? []).flatMap((row) => {
+  const routeSessions = (): RouteSession[] => liveRouteSessions((lastPublishedPanelState?.rows ?? []).flatMap((row): RouteSession[] => {
     const session = panelSessions.get(row.id);
     if (!session || dismissedSessionIds.has(row.id)) return [];
     return [{
       id: row.id, label: row.label, ...(row.status ? { status: row.status } : {}), ...(session.cwd ? { cwd: session.cwd } : {}),
       ...(session.parentSessionId ? { parentSessionId: session.parentSessionId } : {}),
+      ...(sessionProcessEnded(session) ? { ended: true as const } : {}),
     }];
-  });
+  }));
   const isHelpSession = (session: RouteSession) => session.cwd !== undefined && canonicalFolder(session.cwd) === canonicalFolder(helpSessionDir());
   const deliverChiefMessage = async (target: RouteSession, text: string, origin: "route" | "conch") => {
     const session = panelSessions.get(target.id);
@@ -5613,6 +5630,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         return { kind: "chief-inbox", ...buildRoster({
           layout: sidebarLayout, sessions: routeSessions(), inbox: chief.readable(),
           teams: teamDesk.published(),
+          // Dismissed, still running: no route reaches them, but they haven't ended (`deliverChiefMessage`).
+          hidden: [...panelSessions.values()].filter((session) => dismissedSessionIds.has(session.sessionId) && !sessionProcessEnded(session))
+            .map((session) => session.sessionId),
           signIns: (readSessionSignInsQuietly() ?? []).map((one) => one.label),
           isChief: (sessionId) => chief.isChief(sessionId), isHelp: isHelpSession,
         }) };

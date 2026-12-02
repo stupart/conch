@@ -305,7 +305,7 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     group: "Sessions",
     usage: "close <session>... [--force] [--restart]",
     summary: "close sessions you started, once their work is done",
-    help: "Only sessions under yours (started lists them): never the user's own, another agent's, or your own. Close one when its work is finished and handed back, so the user's sidebar holds only what is live: it leaves the sidebar and the phone, and its conversation stays resumable. One that has already ended is only taken off the sidebar. A session that is mid-turn, waiting on the user for an answer, or running background tasks is refused and left exactly as it was: let it finish, or pass --force to stop it now, tasks and all. One with a reply the user hasn't heard yet keeps its row until they have. If any session named is refused, none is closed. --restart closes each and resumes the same conversation with the same flags. A session is an id from started, or its label. The answer names what closed, and what didn't with why: say a session is closed only from that.",
+    help: "Only sessions under yours (started lists them), never yours, the user's, or another agent's. Close after handing back work: the row leaves the sidebar and phone, unheard replies are dropped, and the conversation stays resumable. An ended session is only dismissed. Mid-turn, asking the user, or running background tasks: wait or pass --force to stop it and its tasks. If any is refused, none is closed. --restart closes and resumes with the same flags; Claude background jobs and app-server-hosted Codex threads cannot be restarted. Name an id from started or a label. The answer says what closed and what didn't; only report a close it confirms.",
   },
   // 2026-11-29, Tyler: "i talk to one conch agent and it [...] routes my exact messages to the right team lead"
   // (chief-inbox.ts). A read only: the daemon files his words, and nothing an agent sends makes an item.
@@ -325,7 +325,7 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     group: "Sessions",
     usage: "roster",
     summary: "who is on what: project teams, their leads and live sessions",
-    help: "Each project team in the user's order, its goal, priority and lead, then its live sessions, roles and open items; sessions in no team by folder, and Claude sign-ins. --json gives the same.",
+    help: "Each project team in the user's order, its goal, priority and lead, then its live sessions, roles and open items; sessions in no team by folder, and Claude sign-ins; last, how many open items are owned by sessions that have ended, to route again, and by hidden ones still running, not to. --json gives the same.",
   },
   {
     name: "route",
