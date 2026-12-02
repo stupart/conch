@@ -52,24 +52,25 @@ export const MISSING_GRACE_MS = 90_000;
 
 /**
  * When each session complete reads stopped naming was first found missing, as `reconcileStarters` dates `endedAt`: gone
- * only once complete reads have found it missing for `MISSING_GRACE_MS`. The clock is read between complete reads, never
- * across a gap in them: a complete read more than the grace after the one before (the daemon's first, the first after the
- * Mac wakes, the first after a spell of incomplete ones) starts every clock again, since nothing was watched in between.
- * Any read that names a session, complete or not, stops its clock.
+ * only once complete reads have found it missing for `MISSING_GRACE_MS`. The clock never runs across a gap with no read
+ * at all: a complete read more than the grace after the last read of any kind (the daemon's first, the first after the
+ * Mac wakes) starts every clock again, since nothing was watched in between. Incomplete reads in between are watching:
+ * one that names a session stops its clock (`named`), and what it lacks proves nothing either way, so the clocks run on.
  */
 export class MissingClock {
   readonly #since = new Map<string, number>();
-  #lastComplete: number | undefined;
+  #lastRead: number | undefined;
 
-  /** A read, complete or not, named these: none of them is missing. */
-  named(ids: Iterable<string>): void {
+  /** An incomplete read at `now` named these: none of them is missing. */
+  named(ids: Iterable<string>, now: number): void {
+    this.#lastRead = now;
     for (const id of ids) this.#since.delete(id);
   }
 
   /** After a complete read at `now` naming `live`: which of `tracked` are gone. */
   gone(live: Pick<ReadonlySet<string>, "has">, tracked: Iterable<string>, now: number): Set<string> {
-    const fresh = this.#lastComplete === undefined || now - this.#lastComplete > MISSING_GRACE_MS;
-    this.#lastComplete = now;
+    const fresh = this.#lastRead === undefined || now - this.#lastRead > MISSING_GRACE_MS;
+    this.#lastRead = now;
     const gone = new Set<string>();
     const missing = new Set<string>();
     for (const id of tracked) {
@@ -957,9 +958,9 @@ export class SessionLedger {
     return sweepStore(held, this.deliverablesFolder);
   }
 
-  /** Any read, complete or not, named these sessions: whatever was missing of them isn't (`MissingClock`). */
-  seen(ids: Iterable<string>): void {
-    this.#missing.named(ids);
+  /** An incomplete read at `now` named these sessions: whatever was missing of them isn't (`MissingClock`). */
+  seen(ids: Iterable<string>, now: number = Date.now()): void {
+    this.#missing.named(ids, now);
   }
 
   /**

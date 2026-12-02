@@ -53,10 +53,10 @@ export class OwnersLive {
   #live = new Set<string>();
   readonly #clock = new MissingClock();
 
-  /** An incomplete read named these: they run, though what it lacks proves nothing. */
-  named(ids: readonly string[]): void {
+  /** An incomplete read at `now` named these: they run, though what it lacks proves nothing. */
+  named(ids: readonly string[], now: number): void {
     for (const id of ids) this.#live.add(id);
-    this.#clock.named(ids);
+    this.#clock.named(ids, now);
   }
 
   /** After a complete read at `now` naming `named`: what ran before it and what runs now, for `closedOwnerEvents`. */

@@ -163,15 +163,26 @@ describe("SessionLedger", () => {
     expect(kept(ledger)).toEqual({ review: "r1", paused: true });
   });
 
-  test("after the Mac wakes, or a spell of incomplete reads, the first complete read starts the clock, not ends it", () => {
+  test("after the Mac wakes, with no read at all between, the first complete read starts the clock, not ends it", () => {
     const ledger = thread();
     ledger.forgetGone(new Set(["thread"]), start);
-    // Missing at the first complete read for two minutes: named then, missing now, with nothing watched between.
+    // Missing at the first read for two minutes: named then, missing now, with nothing watched between.
     ledger.forgetGone(new Set(), start + 120_000);
     expect(kept(ledger)).toEqual({ review: "r1", paused: true });
     // Missing before a two-hour sleep and after it: still the first read since, so the clock starts again.
     ledger.forgetGone(new Set(), start + 120_000 + 2 * 3_600_000);
     expect(kept(ledger)).toEqual({ review: "r1", paused: true });
+  });
+
+  test("incomplete reads between complete ones keep the clock running: a closed session is still forgotten", () => {
+    // A reader failing nine reads in ten left complete reads more than the grace apart, and each started the clock again.
+    const ledger = thread();
+    ledger.forgetGone(new Set(["thread"]), start);
+    for (let n = 1; n <= 20; n += 1) {
+      if (n % 10 === 0) ledger.forgetGone(new Set(), start + n * 10_000);
+      else ledger.seen([], start + n * 10_000);
+    }
+    expect(ledger.isKnown("thread")).toBe(false);
   });
 });
 

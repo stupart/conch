@@ -3101,18 +3101,19 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
 
   function reconcileSessionSnapshot(snap: Awaited<ReturnType<typeof registrySnapshot>>): void {
     const registryLive = snap?.infos ?? [];
-    // Reads that stay incomplete stop forgetting and every check of what has gone: said, naming the reader (`IncompleteReads`).
+    // Reads mostly incomplete stop forgetting and every check of what has gone: said, naming the reader (`IncompleteReads`).
     const starved = incompleteReads.observe(snap, Date.now());
     for (const reader of starved.readers) {
-      log(`session reads have been incomplete for ${Math.round(starved.forMs / 60_000)} min, so no closed session is forgotten: ${reader}`);
+      log(`${starved.incomplete} of the last ${starved.reads} session reads (five minutes) were incomplete, which forget no closed session: ${reader}`);
     }
     // A forgotten session seen again gets back what it held (session-ledger.ts `restoreForgotten`). First, so nothing below
     // finds it holding nothing.
+    // What an incomplete read names isn't missing (session-ledger.ts `MissingClock`), and it was a read: the clocks of
+    // what it lacks run on. A complete one is `forgetGone`'s, below.
+    if (!snap?.complete) ledger.seen(snap ? stillLiveSessionIds(registryLive, snap.liveIds) : []);
     if (snap) {
       const named = stillLiveSessionIds(registryLive, snap.liveIds);
-      // Whatever a read names isn't missing, complete or not (session-ledger.ts `MissingClock`); but only a complete read
-      // brings back what a forgotten session held: an incomplete one names stale locks it can't rule out.
-      ledger.seen(named);
+      // Only a complete read brings back what a forgotten session held: an incomplete one names stale locks it can't rule out.
       for (const back of snap.complete ? ledger.restoreForgotten(named) : []) {
         log(`brought back ${back.deliverables} deliverable${back.deliverables === 1 ? "" : "s"} of "${labelForSessionId(back.sessionId)}" (${back.sessionId}), forgotten ${new Date(back.forgottenAt).toLocaleString()}: it runs again`);
       }
@@ -3494,7 +3495,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         chief.tend();
         sessionSignIns.prune(snap.liveIds);
       } else {
-        ownersLive.named(ownerIds);
+        ownersLive.named(ownerIds, Date.now());
         for (const session of registryLive) panelSessions.set(session.sessionId, session);
       }
       panelAgents = new Map(nested.map((agent) => [agent.sessionId, agent]));

@@ -879,29 +879,35 @@ export interface RegistrySnapshot {
   incomplete?: string[];
 }
 
-/** How long registry reads may stay incomplete before the readers keeping them so are named, and how often each is. */
+/** The span over which registry reads are counted, and how often each reader making most of them incomplete is named. */
 export const INCOMPLETE_REPORT_AFTER_MS = 5 * 60_000;
 export const INCOMPLETE_REPORT_EVERY_MS = 60 * 60_000;
 
 /**
  * Which readers to name for keeping registry reads incomplete. An incomplete read forgets nothing and proves no session
- * gone, so a Mac where one reader always says so (Codex's state database always opening without its WAL) would stop
- * forgetting closed sessions and gating on them without a word. Once reads have been incomplete for
- * `INCOMPLETE_REPORT_AFTER_MS`, each reader that says so is named, at most once per `INCOMPLETE_REPORT_EVERY_MS`.
+ * gone, so a Mac where one reader often says so (Codex's state database opening without its WAL, an `lsof` that runs
+ * out of time) would stop forgetting closed sessions and gating on them without a word, and one that fails four reads in
+ * five is as bad as one that always does. So by rate, not by an unbroken run: once reads have been watched for
+ * `INCOMPLETE_REPORT_AFTER_MS` and more than half of those in that span were incomplete, each reader an incomplete read
+ * names is named, at most once per `INCOMPLETE_REPORT_EVERY_MS`.
  */
 export class IncompleteReads {
-  #since: number | undefined;
+  #first: number | undefined;
+  readonly #reads: Array<{ at: number; complete: boolean }> = [];
   readonly #named = new Map<string, number>();
 
-  /** After a read at `now` (null: none could be read at all): the readers to name now, and how long reads have been incomplete. */
-  observe(snap: Pick<RegistrySnapshot, "complete" | "incomplete"> | null, now: number): { readers: string[]; forMs: number } {
-    if (snap?.complete) {
-      this.#since = undefined;
-      return { readers: [], forMs: 0 };
-    }
-    this.#since ??= now;
-    const forMs = now - this.#since;
-    if (forMs <= INCOMPLETE_REPORT_AFTER_MS) return { readers: [], forMs };
+  /** After a read at `now` (null: none could be read at all): the readers to name now, and how many of the span's reads were incomplete. */
+  observe(
+    snap: Pick<RegistrySnapshot, "complete" | "incomplete"> | null,
+    now: number,
+  ): { readers: string[]; incomplete: number; reads: number } {
+    this.#first ??= now;
+    const complete = snap?.complete === true;
+    this.#reads.push({ at: now, complete });
+    while (this.#reads.length && now - this.#reads[0]!.at > INCOMPLETE_REPORT_AFTER_MS) this.#reads.shift();
+    const incomplete = this.#reads.filter((read) => !read.complete).length;
+    const reads = this.#reads.length;
+    if (complete || now - this.#first < INCOMPLETE_REPORT_AFTER_MS || incomplete * 2 <= reads) return { readers: [], incomplete, reads };
     const saying = snap?.incomplete?.length ? snap.incomplete : [snap ? "a reader that didn't say which" : "every session registry"];
     const readers = [...new Set(saying)].filter((reader) => {
       const at = this.#named.get(reader);
@@ -909,7 +915,7 @@ export class IncompleteReads {
       this.#named.set(reader, now);
       return true;
     });
-    return { readers, forMs };
+    return { readers, incomplete, reads };
   }
 }
 

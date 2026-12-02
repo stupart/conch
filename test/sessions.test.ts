@@ -586,16 +586,19 @@ describe("processConversation — the conversation a process holds now, from its
   });
 });
 
-test("reads incomplete for long are put down to the reader saying so, once an hour each, and a complete read starts over", () => {
-  // An incomplete read forgets nothing: a Mac where one reader always says so would stop forgetting without a word.
-  const reads = new IncompleteReads();
-  const starved = { complete: false, incomplete: ["codex threads"] };
-  expect(reads.observe(starved, 0).readers).toEqual([]);
-  expect(reads.observe(starved, INCOMPLETE_REPORT_AFTER_MS).readers).toEqual([]);
-  expect(reads.observe(starved, INCOMPLETE_REPORT_AFTER_MS + 1).readers).toEqual(["codex threads"]);
-  expect(reads.observe({ complete: false, incomplete: ["codex threads", "claude registry"] }, INCOMPLETE_REPORT_AFTER_MS + 2).readers)
-    .toEqual(["claude registry"]);
-  expect(reads.observe(starved, INCOMPLETE_REPORT_AFTER_MS + INCOMPLETE_REPORT_EVERY_MS + 1).readers).toEqual(["codex threads"]);
-  expect(reads.observe({ complete: true }, 2 * INCOMPLETE_REPORT_EVERY_MS).readers).toEqual([]);
-  expect(reads.observe(starved, 2 * INCOMPLETE_REPORT_EVERY_MS + 1).readers).toEqual([]);
+test("reads mostly incomplete for five minutes name the reader saying so, once an hour each, with complete ones between", () => {
+  // An incomplete read forgets nothing: a reader failing four reads in five stops forgetting as surely as one always failing.
+  const watch = (complete: (at: number) => boolean) => {
+    const reads = new IncompleteReads();
+    const said: Array<[number, string[]]> = [];
+    for (let at = 0; at <= 90 * 60_000; at += 10_000) {
+      const { readers } = reads.observe(complete(at) ? { complete: true } : { complete: false, incomplete: ["codex threads"] }, at);
+      if (readers.length) said.push([at, readers]);
+    }
+    return said;
+  };
+  const first = INCOMPLETE_REPORT_AFTER_MS + 10_000;
+  expect(watch((at) => at % 50_000 === 0)).toEqual([[first, ["codex threads"]], [first + INCOMPLETE_REPORT_EVERY_MS, ["codex threads"]]]);
+  // One read in three incomplete is not most.
+  expect(watch((at) => at % 30_000 !== 0)).toEqual([]);
 });
