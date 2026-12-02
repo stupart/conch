@@ -180,7 +180,7 @@ import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACE
 import { PausedTeams, type PausedMember } from "./paused-teams.ts";
 import { authorizeTeamPause, recordedMember, TeamLiveness, TeamPause, type TeamPauseMember } from "./team-pause.ts";
 import { checkMemberStart } from "./team-member-start.ts";
-import { forkTeamWorktree, hasGitFile, teamWorktree } from "./team-worktree.ts";
+import { forkTeamWorktree, hasGitFile, memberWorktree, teamWorktree } from "./team-worktree.ts";
 import { teamAgentChoices } from "./teams.ts";
 import { APP_UNAVAILABLE, AppPeers, appSigningTeams } from "./app-peer.ts";
 import { tellOfUnreviewedBuild } from "./build-provenance.ts";
@@ -5286,20 +5286,13 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     const present = panelSessions.has(session.sessionId) && !sessionProcessEnded(session);
     const role = teamDesk.published().find((team) => team.group === group)?.members.find((member) => member.sessionId === session.sessionId)?.roleName;
     const settings = sessionSettingsSamples.get(session.sessionId);
-    const folders = [...new Set([...(session.cwd ? [session.cwd] : []), ...(session.workDirs ?? [])])];
-    const found = await Promise.all(folders.map(async (folder) => {
-      const tree = await teamWorktree(folder);
-      if (!tree && hasGitFile(folder)) throw new Error("a member's git worktree could not be verified");
-      return tree;
-    }));
-    const worktrees = [...new Set(found.flatMap((tree) => tree ? [tree.top] : []))];
-    if (worktrees.length > 1) throw new Error("a member works in more than one git worktree, which a team pause cannot record");
+    const { worktree, note } = await memberWorktree(session.cwd, session.workDirs);
     const starter = session.startedBySessionId ?? startedSessions.started.find((one) => one.sessionId === session.sessionId)?.by;
     const lead = sidebarLayout.groups.find((one) => one.id === group)?.lead === parseWindowKey(session.sessionId).sessionId;
     const saved: PausedMember = {
       sessionId: session.sessionId, conversationId: session.agentSessionId ?? parseWindowKey(session.sessionId).sessionId,
       backend: session.backend ?? "claude", label: labelForSessionId(session.sessionId),
-      ...(session.cwd ? { cwd: session.cwd } : {}), ...(worktrees[0] ? { worktree: worktrees[0] } : {}),
+      ...(session.cwd ? { cwd: session.cwd } : {}), ...(worktree ? { worktree } : {}),
       ...(role ? { role } : {}), ...(settings?.model ? { model: settings.model } : {}), ...(settings?.effort ? { effort: settings.effort } : {}),
       ...((session.claudeAccountId ?? session.codexAccountId) ? { accountId: session.claudeAccountId ?? session.codexAccountId } : {}),
       ...(session.claudeSignInId ? { signInId: session.claudeSignInId } : {}), ...(starter ? { startedBy: starter } : {}),
@@ -5308,7 +5301,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     return { saved, status: present && (row?.status === "waiting" || row?.status === "working" || row?.status === "needs") ? row.status : "unknown",
       ...(row?.waitingOnAgents || (session.jobId && jobHasBackgroundTasks(session.claudeConfigDir ?? cfg.claudeDir, session.jobId)) ? { backgroundWork: true } : {}),
       ...(session.cwd === helpSessionDir() || chief.isChief(session.sessionId) ? { protected: true } : {}),
-      belongs: pauseMemberOf(group, session.sessionId) };
+      ...(note ? { note } : {}), belongs: pauseMemberOf(group, session.sessionId) };
   };
   /** A paused member's recorded account, if it can still start there: not retired, and signed in (or its sign-in kept). */
   const pausedMemberAccount = async (member: PausedMember): Promise<{ configDir: string } | { error: string }> => {

@@ -84,6 +84,8 @@ export interface TeamPauseMember {
   protected?: boolean;
   /** False when the same session now belongs somewhere else. */
   belongs?: boolean;
+  /** What its snapshot couldn't record (team-worktree.ts `memberWorktree`): said in the pause's answer, never a refusal. */
+  note?: string;
 }
 
 export interface TeamPauseDeps {
@@ -204,8 +206,10 @@ export class TeamPause {
     if (current.paused) return this.no("that team is already paused");
     if (this.waiting.has(group)) return this.no("that team is already waiting to pause");
     let snapshot = this.deps.store.get(group);
+    const reported: Array<{ id: string; label: string; error: string }> = [];
     if (!snapshot) {
       const live = (await this.deps.members(group)).filter((member) => !member.protected);
+      for (const member of live) if (member.note) reported.push({ id: member.saved.sessionId, label: member.saved.label, error: member.note });
       if (live.length > PAUSED_TEAM_LIMITS.members) return this.no(`a team can have at most ${PAUSED_TEAM_LIMITS.members} members`);
       snapshot = { group, members: live.map((member) => member.saved) };
       this.deps.rememberStarters?.(snapshot.members);
@@ -221,7 +225,7 @@ export class TeamPause {
     }
     return { kind: "focus-groups", done: outcome.waiting.length ? "team pause is incomplete" : "team paused",
       closed: outcome.closed, waiting: outcome.waiting, ...(whenIdle && outcome.waiting.length ? { whenIdle: true } : {}),
-      ...(snapshot.invalidMembers ? { invalidMembers: snapshot.invalidMembers } : {}) };
+      ...(reported.length ? { reported } : {}), ...(snapshot.invalidMembers ? { invalidMembers: snapshot.invalidMembers } : {}) };
   }
 
   private async closeIdle(group: string, snapshot: PausedTeam, waiter: Waiter): Promise<{

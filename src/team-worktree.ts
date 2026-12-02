@@ -59,3 +59,23 @@ export async function forkTeamWorktree(original: TeamWorktree): Promise<string> 
   if (added.code !== 0) throw new Error(`couldn't create a fresh worktree: ${added.error || "git refused"}`);
   return join(target, relative(original.top, original.folder));
 }
+
+/**
+ * The git worktree a member's own folder is in, for a team pause's snapshot, and what couldn't be recorded. Never a
+ * reason to stop a pause: one member in a submodule, or declaring folders in two worktrees, would otherwise keep its
+ * whole team from pausing. A fork starts from the folder alone, and refuses one whose .git file git can't verify.
+ */
+export async function memberWorktree(cwd: string | undefined, workDirs: readonly string[] = []): Promise<{ worktree?: string; note?: string }> {
+  const look = async (folder: string): Promise<TeamWorktree | "unverified" | undefined> => {
+    try { return (await teamWorktree(folder)) ?? (hasGitFile(folder) ? "unverified" : undefined); } catch { return "unverified"; }
+  };
+  const own = cwd ? await look(cwd) : undefined;
+  const worktree = own && own !== "unverified" ? own.top : undefined;
+  const notes: string[] = [];
+  if (own === "unverified") notes.push("git can't verify its folder's worktree (a submodule?), so a fork will refuse it");
+  const others = await Promise.all(workDirs.filter((folder) => folder !== cwd).map(look));
+  if (others.some((tree) => tree === "unverified" || (tree && tree.top !== worktree))) {
+    notes.push("it also works in folders of another git worktree, which only its own folder's is recorded for");
+  }
+  return { ...(worktree ? { worktree } : {}), ...(notes.length ? { note: notes.join("; ") } : {}) };
+}
