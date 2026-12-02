@@ -5906,8 +5906,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   // under can be named.
   const buildNotice = setTimeout(() => {
     void tellOfUnreviewedBuild({
-      told: () => readState().unreviewedBuildTold,
-      remember: (told) => updateState({ unreviewedBuildTold: told }),
+      told: () => readState().unreviewedBuildsTold ?? [],
+      remember: (told) => updateState({ unreviewedBuildsTold: told }),
       notify: async (notice) => (await notifier.notify({ ...notice, source: "conch" })).outcome === "sent",
       place: (session) => `"${labelForSessionId(session)}"`,
     }).catch((error: unknown) => log(`unreviewed build notice: ${error}`));
