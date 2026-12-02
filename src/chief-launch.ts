@@ -91,14 +91,16 @@ function secretReads(configDir: string): string[] {
  * What the chief must never write, even with a yes by mistake: what conch writes for it, what any session loads, conch's
  * control files, and every agent profile's folder. conch's config folder can't be denied whole: a deny beats an allow
  * (Claude Code 2.1.334, measured: `Edit(//<folder>/**)` refuses the NOTES.md an allow names), so its control files are
- * named, and every `.json` and `.jsonl` file directly in it is refused besides (`*` doesn't reach into chief/).
+ * named, and every `.json` and `.jsonl` file directly in it is refused besides (`*` doesn't reach into chief/). The
+ * agent profiles conch itself makes live in it too (`claude/<id>`, `codex/<id>`): a settings file there would put hooks
+ * into every session on that profile.
  */
 function protectedWrites(chiefDir: readonly string[], configDir: string): string[] {
   const inFolder = chiefDir.flatMap((dir) => ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "NOTES.loaded.md", ".mcp.json", ".claude/**"]
     .map((name) => absolute(join(dir, name))));
   const conchs = ["chief-launch/**", "chief-notes-history/**", "chief-session.json", "CLAUDE.md", "settings.json", "sidebar-groups.json",
     "started-sessions.json", "chief-inbox.json", "paused-teams.json", "teams.json", "team-instances.json", "state.json", "dismissed.json",
-    "*.json", "*.jsonl", "mcp-servers/**"].map((name) => absolute(join(configDir, name)));
+    "*.json", "*.jsonl", "mcp-servers/**", "claude/**", "codex/**"].map((name) => absolute(join(configDir, name)));
   return [...inFolder, ...conchs, absolute(join(dirname(configDir), "CLAUDE.md")), "~/.claude/**", "~/.claude.json", "~/.claude-*/**", "~/.codex/**"]
     .map((path) => `Edit(${path})`);
 }

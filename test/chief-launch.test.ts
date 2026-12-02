@@ -51,7 +51,7 @@ test("the chief may edit only its notes, read project folders and run conch's to
         "Edit(//Users/u/.config/conch/paused-teams.json)", "Edit(//Users/u/.config/conch/teams.json)",
         "Edit(//Users/u/.config/conch/team-instances.json)", "Edit(//Users/u/.config/conch/state.json)",
         "Edit(//Users/u/.config/conch/dismissed.json)", "Edit(//Users/u/.config/conch/*.json)", "Edit(//Users/u/.config/conch/*.jsonl)",
-        "Edit(//Users/u/.config/conch/mcp-servers/**)",
+        "Edit(//Users/u/.config/conch/mcp-servers/**)", "Edit(//Users/u/.config/conch/claude/**)", "Edit(//Users/u/.config/conch/codex/**)",
         "Edit(//Users/u/.config/CLAUDE.md)", "Edit(~/.claude/**)", "Edit(~/.claude.json)", "Edit(~/.claude-*/**)", "Edit(~/.codex/**)",
         "mcp__atlas__atlas_wiki_create", "mcp__atlas__atlas_wiki_edit", "mcp__atlas__*create*", "mcp__atlas__*edit*", "mcp__atlas__*write*",
         "mcp__atlas__*delete*", "mcp__atlas__*remove*", "mcp__atlas__*update*", "mcp__atlas__*move*", "mcp__atlas__*rename*",
