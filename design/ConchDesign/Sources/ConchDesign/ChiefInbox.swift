@@ -146,15 +146,17 @@ public enum ChiefInboxPresentation {
         }
     }
 
-    /// The countdown is informative only. The daemon decides whether a cancellation is still possible.
-    public static func routeControl(_ item: ChiefInboxItem, now: Date) -> RouteControl? {
+    /// The countdown is informative only. The daemon decides whether a cancellation is still possible. `alreadySent` is
+    /// the route as shown when the daemon answered a Cancel with `already-sent`: while the item still shows that same
+    /// route, Take back stands in for Cancel; a route tried again later is another, and offers Cancel. A held route offers
+    /// neither: one that may have been typed is the chief's to check, and the daemon refuses both for it.
+    public static func routeControl(_ item: ChiefInboxItem, now: Date, alreadySent: ChiefInboxItem.Pending? = nil) -> RouteControl? {
         if let pending = item.pending {
-            if pending.state == "routing" { return .takeBack(to: pending.to) }
+            if pending.state == "routing" || pending == alreadySent { return .takeBack(to: pending.to) }
             guard pending.state == "pending" || pending.state == "waiting" else { return nil }
             let seconds = pending.dueAt.map { max(0, Int(ceil(($0 - now.timeIntervalSince1970 * 1_000) / 1_000))) }
             return .cancel(to: pending.to, seconds: seconds)
         }
-        if item.status == "held", let held = item.held, held.uncertain == true { return .takeBack(to: held.to) }
         guard ["routed", "working", "needs-you"].contains(item.status), let owner = item.owner else { return nil }
         return .takeBack(to: owner.sessionId)
     }
@@ -286,7 +288,7 @@ public struct ChiefRouteActionView: View {
     private let destination: String?
     private let action: (String, String, String) async -> ChiefRouteActionResult
     @State private var message: String?
-    @State private var takingBack: String?
+    @State private var alreadySent: ChiefInboxItem.Pending?
     @State private var busy = false
 
     public init(item: ChiefInboxItem, now: Date, destination: String? = nil,
@@ -295,18 +297,18 @@ public struct ChiefRouteActionView: View {
     }
 
     public var body: some View {
-        if let control = ChiefInboxPresentation.routeControl(item, now: now) {
-            let selected: ChiefInboxPresentation.RouteControl = takingBack == control.to ? .takeBack(to: control.to) : control
+        if let selected = ChiefInboxPresentation.routeControl(item, now: now, alreadySent: alreadySent) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     if let destination {
-                        Text("\(item.id) · \(item.held?.uncertain == true ? "May have reached" : item.pending == nil ? "With" : "Going to") \(destination)").lineLimit(1)
+                        Text("\(item.id) · \(item.pending == nil ? "With" : "Going to") \(destination)").lineLimit(1)
                     }
                     Button {
                         busy = true; message = nil
+                        let shown = item.pending
                         Task { @MainActor in
                             let result = await action(selected.kind, item.id, selected.to)
-                            if result.code == "already-sent" { takingBack = selected.to }
+                            if result.code == "already-sent" { alreadySent = shown }
                             message = result.message
                             busy = false
                         }
