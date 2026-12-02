@@ -64,6 +64,9 @@ final class WorkbenchStore: ObservableObject {
     @Published private(set) var agentActivity: AgentActivity?
     /// A tab whose address field takes the keyboard when it is shown: the one Tyler just opened.
     @Published var focusAddress: String?
+    /// Per session, the host of the idle agent tab conch last closed there to make room (`reclaim`): said under its tabs'
+    /// bars (`WorkbenchNotice.reclaimed`) until Tyler dismisses it.
+    @Published private(set) var reclaimed: [String: String] = [:]
 
     /// The browser tab the Workdesk shows now, as its pane says.
     private(set) var shown: String?
@@ -308,6 +311,12 @@ final class WorkbenchStore: ObservableObject {
         Task { _ = await socket.request(WorkbenchTabEvent(tab: tab.id, askDone: true), timeout: 2) }
     }
 
+    /// The closed-tab line's ×.
+    func dismissReclaimed(_ sessionId: String) {
+        touched()
+        reclaimed[sessionId] = nil
+    }
+
     /// A blank tab's profile, picked: the daemon moves it, and its page is made again on that profile's store.
     func setProfile(_ id: String, profile: String) async -> WorkbenchFailure? {
         touched()
@@ -477,6 +486,7 @@ final class WorkbenchStore: ObservableObject {
             _ = await socket.request(WorkbenchAnswer(request: request.id, result: [:]), timeout: 5)
             return
         }
+        let gone = tabs.first { $0.id == id }
         closed.insert(id)
         asleep.remove(id)
         pages[id]?.close()
@@ -485,6 +495,8 @@ final class WorkbenchStore: ObservableObject {
         let answer = await socket.request(WorkbenchAnswer(request: request.id, result: ["reclaimed": .string(id)]), timeout: 5)
         // If the daemon didn't acknowledge it, let its next snapshot restore the page rather than hiding it forever.
         if case let .reply(data) = answer, let ack = try? JSONDecoder().decode(WorkbenchAck.self, from: data), ack.kind == "browser-ack" {
+            // A tab gone without a word would look lost: a quiet line under the session's tabs says what conch did.
+            if let gone { reclaimed[gone.sessionId] = URL(string: gone.url)?.host ?? "" }
             return
         }
         closed.remove(id)
@@ -1474,10 +1486,17 @@ struct WorkbenchPane: View {
                 .fill(ConchPalette.divider)
                 .frame(height: 1)
 
-            // Under the bar, a line the tab says to Tyler: its agent needs him here, with Done; the page offers a passkey
-            // this browser can't use yet, with Open in Browser, where his passkeys work, and its ×.
+            // Under the bar, a line the tab says to Tyler: its agent needs him here, with Done; conch closed an idle tab of
+            // the session's agent to make room, with its ×; the page offers a passkey this browser can't use yet, with
+            // Open in Browser, where his passkeys work, and its ×.
             if let ask = tab.ask {
                 WorkbenchNotice(.needsYou(agent: agent, reason: ask.reason)) { store.answer(tab) }
+                Rectangle()
+                    .fill(ConchPalette.divider)
+                    .frame(height: 1)
+            }
+            if let host = store.reclaimed[tab.sessionId] {
+                WorkbenchNotice(.reclaimed(host: host)) { store.dismissReclaimed(tab.sessionId) }
                 Rectangle()
                     .fill(ConchPalette.divider)
                     .frame(height: 1)

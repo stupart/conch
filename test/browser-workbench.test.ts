@@ -837,6 +837,41 @@ describe("the tabs themselves", () => {
     }
   });
 
+  test("a tab whose ask was answered lately, or that the agent typed in since it last moved, is never one the app may close", async () => {
+    let now = 1_000_000;
+    const h = await served({ now: () => now });
+    try {
+      const tabs: BrowserTab[] = [];
+      for (let i = 0; i < BROWSER_TABS_PER_SESSION; i++) {
+        const opened = h.workbench.open("session-1", `https://example.com/${i}`, "default");
+        if (!opened.ok) throw new Error(opened.error);
+        tabs.push(opened.tab);
+      }
+      h.workbench.askUser(tabs[0]!.id, "Sign in to Example");
+      await Promise.all([
+        h.command({ sessionId: "session-1", op: "type", tab: tabs[1]!.id, target: { auto: "Note" }, text: "half a message" }),
+        h.app(() => ({ result: { url: "https://example.com/1", title: "Example", typed: "Note" } })),
+      ]);
+      now += 19 * 60_000;
+      h.workbench.answerAsk(tabs[0]!.id, "user");
+      now += 60_000;
+      const offered = async () => {
+        const opening = h.service.handle({ kind: "browser-command", sessionId: "session-1", op: "open", url: "https://example.com/new" });
+        const decision = h.workbench.published().browserRequests![0]!;
+        await h.workbench.answer({ kind: "browser-answer", request: decision.id, result: {} });
+        await opening;
+        return decision.candidates!.map((candidate) => candidate.id);
+      };
+      expect(await offered()).toEqual(tabs.slice(2).map((tab) => tab.id));
+      // The typed-in page moves on: what was typed went with it, and once idle again it may go.
+      await h.exchange({ kind: "browser-tab-event", tab: tabs[1]!.id, url: "https://example.com/sent" });
+      now += 20 * 60_000;
+      expect(await offered()).toEqual(tabs.map((tab) => tab.id));
+    } finally {
+      await h.close();
+    }
+  });
+
   test("at capacity the hint names only a tab of the agent's own that is free now, or none", async () => {
     const workbench = new BrowserWorkbench(options());
     const tabs: BrowserTab[] = [];

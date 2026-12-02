@@ -230,6 +230,13 @@ public enum Workbench {
     /// in Browser (2026-11-11, Tyler: "passkeys don't work in conch browser yet").
     public static let passkeyWords = "Passkeys don't work in conch's browser yet · sign in with your password or another way, or open this page in your browser"
 
+    /// Said under a session's tabs once conch has closed one of its agent's idle tabs to make room for a new one, at the
+    /// tab limit: what went, and where it was, until the user dismisses it. Only an agent's tab left idle a while, with no
+    /// ask of the user's waiting or answered lately and nothing typed in it, is ever closed (src/browser-workbench.ts).
+    public static func reclaimedWords(host: String) -> String {
+        "conch closed an idle agent tab · \(host.isEmpty ? "it" : host), to make room for the agent's new one"
+    }
+
     private static func quiet(since touched: Date?, now: Date) -> Bool {
         guard let touched else { return true }
         return now.timeIntervalSince(touched) >= followQuiet
