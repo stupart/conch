@@ -1,9 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { TurnEvent } from "../src/hook.ts";
-import { MAX_REVIEWS_BYTES, SessionLedger } from "../src/session-ledger.ts";
+import {
+  MAX_FORGOTTEN_BYTES,
+  MAX_FORGOTTEN_SESSIONS,
+  MAX_REVIEWS_BYTES,
+  MISSING_GRACE_MS,
+  SessionLedger,
+} from "../src/session-ledger.ts";
 import { capReviews, fileReview, MAX_SESSION_REVIEWS, type SessionReview } from "../src/panel.ts";
 import { checkReviewScene } from "../src/snippet.ts";
 
@@ -120,6 +126,24 @@ describe("SessionLedger", () => {
     expect(ledger.eventOrder.isCurrent(gone)).toBe(false);
     expect(ledger.eventOrder.isCurrent(live)).toBe(true);
     expect(ledger.eventOrder.isCurrent(orderOnly)).toBe(false);
+  });
+
+  test("a session one complete read missed keeps what it holds; it is gone once it stays missing (2026-12-01)", () => {
+    // Codex's updater restarted its shared app-server, which let go of every thread it hosted and took them back a
+    // second later. A complete read in that second lacked a thread open for weeks, and its deliverables were forgotten.
+    const ledger = new SessionLedger();
+    const start = 1_000_000;
+    ledger.sessionStates.set("thread", { label: "thread", status: "waiting", at: 1, review: { summary: "ready", at: 1, id: "r1" } });
+    ledger.pausedSessionIds.add("thread");
+    ledger.forgetGone(new Set(["thread"]), start);
+    ledger.forgetGone(new Set(), start + 1_000);
+    ledger.forgetGone(new Set(["thread"]), start + 2_000);
+    expect({ review: ledger.sessionStates.get("thread")?.review?.id, paused: ledger.pausedSessionIds.has("thread") })
+      .toEqual({ review: "r1", paused: true });
+
+    ledger.forgetGone(new Set(), start + 3_000);
+    ledger.forgetGone(new Set(), start + 2_000 + MISSING_GRACE_MS);
+    expect(ledger.isKnown("thread")).toBe(false);
   });
 });
 
@@ -320,4 +344,82 @@ describe("saved deliverables", () => {
     expect(process.env.CONCH_REVIEWS_FILE).toBeTruthy();
     expect(process.env.CONCH_REVIEWS_FILE).not.toBe("/tmp/conch-reviews.json");
   });
+});
+
+describe("a forgotten session's deliverables are kept for it", () => {
+  const DAY = 24 * 60 * 60_000;
+  /** A ledger's files in a folder of their own, and a copy in its store: `<store>/<artifact>/<version>/hero.png`. */
+  const withStore = (run: (world: { ledger: () => SessionLedger; copy: string; path: string }) => void): void => {
+    const dir = mkdtempSync(join(tmpdir(), "conch-ledger-forgotten-"));
+    try {
+      const store = join(dir, "deliverables");
+      const copy = join(store, "art", "v1-abc", "hero.png");
+      mkdirSync(dirname(copy), { recursive: true });
+      writeFileSync(copy, "png");
+      const path = join(dir, "reviews.json");
+      run({ ledger: () => new SessionLedger(path, undefined, join(dir, "previews"), store, join(dir, "captures")), copy, path });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const holding = (ledger: SessionLedger, copy: string): void => {
+    const review = { summary: "hero", link: copy, at: 1_000, id: "r1" };
+    ledger.sessionStates.set("thread", { label: "thread", status: "waiting", at: 0, review, reviews: [review] });
+    ledger.saveReviews();
+  };
+
+  test("seen again within thirty days, it gets back what it held, its copy kept meanwhile, across a restart", () => withStore(({ ledger, copy }) => {
+    const before = ledger();
+    holding(before, copy);
+    const forgotAt = Date.now();
+    expect(before.forgetGone(new Set(), forgotAt)).toEqual([{ sessionId: "thread", deliverables: 1 }]);
+    before.discardDroppedCopies(forgotAt + before.copyGraceMs);
+    expect(existsSync(copy)).toBe(true);
+
+    const after = ledger();
+    after.restoreReviews(forgotAt + DAY);
+    expect(after.sweepStoredCopies()).toEqual([]);
+    expect(after.sessionStates.has("thread")).toBe(false);
+    expect(after.restoreForgotten(new Set(["thread"]), forgotAt + 29 * DAY))
+      .toEqual([{ sessionId: "thread", label: "thread", deliverables: 1, forgottenAt: forgotAt }]);
+    expect(after.sessionStates.get("thread")?.reviews?.map((one) => [one.id, one.link])).toEqual([["r1", copy]]);
+    expect(existsSync(copy)).toBe(true);
+
+    const restarted = ledger();
+    restarted.restoreReviews(forgotAt + 29 * DAY);
+    expect(restarted.sessionStates.get("thread")?.review?.id).toBe("r1");
+  }));
+
+  test("after thirty days it is gone, and its copy with it", () => withStore(({ ledger, copy }) => {
+    const before = ledger();
+    holding(before, copy);
+    const forgotAt = Date.now();
+    before.forgetGone(new Set(), forgotAt);
+    expect(before.restoreForgotten(new Set(["thread"]), forgotAt + 31 * DAY)).toEqual([]);
+    expect(before.sessionStates.has("thread")).toBe(false);
+    before.discardDroppedCopies(Date.now() + before.copyGraceMs);
+    expect(existsSync(copy)).toBe(false);
+
+    const restarted = ledger();
+    restarted.restoreReviews();
+    expect(restarted.restoreForgotten(new Set(["thread"]))).toEqual([]);
+  }));
+
+  test("only the most recently forgotten are kept, within the file's bytes", () => withStore(({ ledger, path }) => {
+    const before = ledger();
+    const now = Date.now();
+    const ids = Array.from({ length: MAX_FORGOTTEN_SESSIONS + 3 }, (_, i) => `s${i}`);
+    ids.forEach((id, i) => before.sessionStates.set(id, { label: id, status: "waiting", at: 0, review: { summary: id, at: i, id: `${id}-r` } }));
+    before.sessionStates.set("huge", { label: "huge", status: "waiting", at: 0, review: { summary: "x".repeat(MAX_FORGOTTEN_BYTES), at: 9_999, id: "huge-r" } });
+    ids.forEach((id, i) => before.forget(id, now + i));
+    before.forget("huge", now + ids.length);
+    expect(statSync(join(dirname(path), "forgotten-deliverables.json")).size).toBeLessThanOrEqual(MAX_FORGOTTEN_BYTES);
+
+    const after = ledger();
+    after.restoreReviews(now + ids.length);
+    const back = after.restoreForgotten(new Set([...ids, "huge"]), now + ids.length).map((one) => one.sessionId);
+    expect(back.length).toBe(MAX_FORGOTTEN_SESSIONS);
+    expect(back).not.toContain("huge");
+    expect(back.filter((id) => ["s0", "s1", "s2"].includes(id))).toEqual([]);
+  }));
 });

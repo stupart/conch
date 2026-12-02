@@ -274,7 +274,7 @@ export function rowAfterClose(close: { backend?: SessionBackend; restart: boolea
  * The sessions a close took off conch's list (an agent's, or the person's Close of a Codex thread) that have run again
  * since (resumed, from conch or a terminal), which go back on it. Each is watched from its close: once its row is seen
  * ended, a row seen running is a resume (one still running in a listing made before its close is not). One no longer
- * listed at all is forgotten, its dismissal with it (`pruneSessionCommandSets`). `watch` maps a session to whether it
+ * listed at all is forgotten, its dismissal with it (session-ledger.ts `forgetGone`). `watch` maps a session to whether it
  * has been seen ended.
  */
 export function resumedSinceClose(

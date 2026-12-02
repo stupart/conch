@@ -341,12 +341,12 @@ import {
   sessionLabel,
   renameSessionLabel,
   subagentSessions,
-  type RegistrySnapshot,
   type SessionInfo,
   claudeProcessesOn,
 } from "./sessions.ts";
 import { claudeTranscriptGuess, readContinuedIn } from "./claude-title.ts";
 import {
+  FORGOTTEN_KEEP_MS,
   SessionLedger,
 } from "./session-ledger.ts";
 export { TurnEventOrder } from "./session-ledger.ts";
@@ -678,20 +678,6 @@ export function restoreDismissedSessionState(
   dismissedSessionIds: Set<string>,
 ): boolean {
   return dismissedSessionIds.delete(sessionId);
-}
-
-/** Transient command state dies only when a complete registry proves the session exited. */
-export function pruneSessionCommandSets(
-  snapshot: Pick<RegistrySnapshot, "complete" | "liveIds"> | null,
-  prioritizedSessionIds: Set<string>,
-  dismissedSessionIds: Set<string>,
-): void {
-  if (!snapshot?.complete) return;
-  for (const ids of [prioritizedSessionIds, dismissedSessionIds]) {
-    for (const sessionId of ids) {
-      if (!snapshot.liveIds.has(sessionId)) ids.delete(sessionId);
-    }
-  }
 }
 
 /**
@@ -3108,6 +3094,13 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
 
   function reconcileSessionSnapshot(snap: Awaited<ReturnType<typeof registrySnapshot>>): void {
     const registryLive = snap?.infos ?? [];
+    // A forgotten session seen again gets back what it held (session-ledger.ts `restoreForgotten`): any read that names
+    // it says it runs. First, so nothing below finds it holding nothing.
+    if (snap) {
+      for (const back of ledger.restoreForgotten(stillLiveSessionIds(registryLive, snap.liveIds))) {
+        log(`brought back ${back.deliverables} deliverable${back.deliverables === 1 ? "" : "s"} of "${labelForSessionId(back.sessionId)}" (${back.sessionId}), forgotten ${new Date(back.forgottenAt).toLocaleString()}: it runs again`);
+      }
+    }
     // Open projects' names are words dictation should spell as written.
     if (snap?.complete) setSessionVocabulary(registryLive);
     // The resource ledger's sessions: each with its processes, so what runs under one is that one's.
@@ -3169,14 +3162,17 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         try { writeStartedSessions(kept); } catch (error) { log(`couldn't save who started a session: ${(error as Error).message}`); }
       }
     }
-    pruneSessionCommandSets(snap, prioritizedSessionIds, dismissedSessionIds);
-    saveDismissed(dismissedSessionIds);
     // Prune a latch only on a COMPLETE snapshot — a torn/unreadable file must not
-    // delete a live session's latch (e.g. a pending "needs"), which never re-fires.
+    // delete a live session's latch (e.g. a pending "needs"), which never re-fires. The dismissed and prioritized sets
+    // go the same way, after the same grace (`MISSING_GRACE_MS`): a session missing from one read is not gone yet.
     if (snap?.complete) {
       // Said, since it is where a closed session's deliverables go: after a long spell of incomplete reads it is many at once.
       const forgotten = ledger.forgetGone(stillLiveSessionIds(registryLive, snap.liveIds));
-      if (forgotten.length) log(`forgot ${forgotten.length} closed session${forgotten.length === 1 ? "" : "s"} and their deliverables: ${forgotten.map((one) => `"${labelForSessionId(one.sessionId)}" (${one.sessionId}, ${one.deliverables})`).join(", ")}`);
+      const one = forgotten.length === 1;
+      if (forgotten.length) log(`forgot ${forgotten.length} closed session${one ? "" : "s"}; ${one ? "its" : "their"} deliverables are kept for ${FORGOTTEN_KEEP_MS / 86_400_000} days, and come back if ${one ? "it" : "one"} runs again: ${forgotten.map((gone) => `"${labelForSessionId(gone.sessionId)}" (${gone.sessionId}, ${gone.deliverables})`).join(", ")}`);
+    }
+    saveDismissed(dismissedSessionIds);
+    if (snap?.complete) {
       // Every conversation running anywhere, so nothing is brought back while it still runs somewhere else. By
       // its process, not its registry file: an agent killed outright leaves its file behind, and that conversation
       // is not running. A row with no pid to check (an app-hosted Codex thread) counts as running. Its own process, by
