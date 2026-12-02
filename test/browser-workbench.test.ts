@@ -426,7 +426,7 @@ describe("an agent's command, held open until the Mac app has run it", () => {
       ]);
       expect(request).toMatchObject({ op: "open", url: "https://acme.dev/pricing", fresh: true, deadline: expect.any(Number) });
       if (!reply.ok || reply.reply.kind !== "browser-result") throw new Error(JSON.stringify(reply));
-      expect(reply.reply.tab).toEqual({ id: request.tab, url: "https://acme.dev/pricing", title: "Pricing · Acme", profile: "default", profileName: "Default", current: true });
+      expect(reply.reply.tab).toEqual({ id: request.tab, url: "https://acme.dev/pricing", title: "Pricing · Acme", profile: "default", profileName: "Default", current: true, openedBy: "agent" });
       expect(reply.reply.result).toEqual({ url: "https://acme.dev/pricing", title: "Pricing · Acme" });
       expect(h.sessionsFile().browserRequests).toBeUndefined();
       expect(h.sessionsFile().browserTabs[0]).toMatchObject({ id: request.tab, title: "Pricing · Acme" });
@@ -723,19 +723,27 @@ describe("Tyler's own tabs: opened from the Workdesk, shared with the session's 
     }
   });
 
-  test("open --tab won't take his tab elsewhere, nor one waiting on the agent's ask; nothing reaches the app", async () => {
+  test("an agent's open --tab and close leave his tab, and one waiting on its ask, alone; its tabs say whose each is", async () => {
     const h = await served({ live: ["session-1"] });
     try {
       const { tabId: his } = await h.exchange({ kind: "browser-tab-open", sessionId: "session-1", url: "https://bank.example/" });
       const asked = h.workbench.open("session-1", "https://mobbin.com/login", "default");
-      if (!asked.ok) throw new Error("tab");
+      const done = h.workbench.open("session-1", "https://acme.dev/", "default");
+      if (!asked.ok || !done.ok) throw new Error("tab");
       await h.command({ sessionId: "session-1", op: "ask", tab: asked.tab.id, reason: "Sign in to Mobbin" });
+      const tabs = await h.command({ sessionId: "session-1", op: "tabs" });
+      if (!tabs.ok || tabs.reply.kind !== "browser-result") throw new Error(JSON.stringify(tabs));
+      expect(tabs.reply.tabs!.map((tab) => [tab.id, tab.openedBy])).toEqual([[his, "user"], [asked.tab.id, "agent"], [done.tab.id, "agent"]]);
       for (const tab of [his, asked.tab.id]) {
-        const sent = await h.command({ sessionId: "session-1", op: "open", tab, url: "https://elsewhere.example/" });
-        if (!sent.ok || sent.reply.kind !== "browser-error") throw new Error(JSON.stringify(sent));
-        expect(tabsNamed(sent.reply.error)).toEqual([tab]);
+        for (const op of ["open", "close"] as const) {
+          const sent = await h.command({ sessionId: "session-1", op, tab, ...(op === "open" ? { url: "https://elsewhere.example/" } : {}) });
+          if (!sent.ok || sent.reply.kind !== "browser-error") throw new Error(JSON.stringify(sent));
+          expect(tabsNamed(sent.reply.error)).toEqual([tab]);
+        }
       }
       expect(h.sessionsFile().browserRequests).toBeUndefined();
+      expect(await h.command({ sessionId: "session-1", op: "close", tab: done.tab.id }))
+        .toEqual({ ok: true, reply: { kind: "browser-result", op: "close", result: { closed: done.tab.id } } });
       expect(h.workbench.tab(his)?.url).toBe("https://bank.example/");
       expect(h.workbench.tab(asked.tab.id)?.ask).toMatchObject({ reason: "Sign in to Mobbin" });
       expect(h.workbench.tab(asked.tab.id)?.ask?.done).toBeUndefined();

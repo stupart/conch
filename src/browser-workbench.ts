@@ -246,8 +246,11 @@ export interface BrowserTabView {
   profileName: string;
   /** The tab a command naming none runs in. */
   current?: true;
-  /** The user opened it themselves (to sign in, often): theirs to use, and yours to act in once they say so. */
-  openedBy?: "user";
+  /**
+   * Who opened it: "agent" for the session's agent's own (its to reuse or close), "user" for one the user opened in the
+   * Workdesk (to sign in, often): theirs, which an agent acts in once they say so, and never closes or sends elsewhere.
+   */
+  openedBy: "agent" | "user";
   /** The user paused agents in it: commands there are refused until they turn it off. */
   paused?: true;
   /**
@@ -749,15 +752,20 @@ export class BrowserWorkbench {
   reclaiming(sessionId: string): boolean { return this.#reclaiming.has(sessionId); }
 
   /**
-   * Why `open --tab` won't take a tab elsewhere, or undefined when it may: one the user opened is theirs, and one waiting
-   * on its agent's `browser ask` is held for the user's answer. (A tab they paused agents in refuses everything.)
+   * Why an agent's `open --tab` won't take a tab elsewhere, or its `close` close it; undefined when it may. One the user
+   * opened is theirs, and one waiting on its agent's `browser ask` is held for the user's answer. (A tab they paused
+   * agents in refuses everything.)
    */
-  static notReusable(tab: BrowserTab): string | undefined {
+  static notReusable(tab: BrowserTab, doing: "open" | "close" = "open"): string | undefined {
     if (tab.opener === "user") {
-      return `tab ${tab.id} is one the user opened, so conch won't take its page elsewhere; act in it as they asked, or open a tab of your own with conch agent browser open <url>`;
+      return doing === "close"
+        ? `tab ${tab.id} is one the user opened, so conch won't close it for you; leave it to them (conch agent browser tabs marks your own openedBy agent)`
+        : `tab ${tab.id} is one the user opened, so conch won't take its page elsewhere; act in it as they asked, or open a tab of your own with conch agent browser open <url>`;
     }
     if (tab.ask && !tab.ask.done) {
-      return `tab ${tab.id} is waiting on the user for your browser ask ("${tab.ask.reason}"), so conch won't take it elsewhere; wait for their answer, or open another tab with conch agent browser open <url>`;
+      return doing === "close"
+        ? `tab ${tab.id} is waiting on the user for your browser ask ("${tab.ask.reason}"), so conch won't close it; wait for their answer`
+        : `tab ${tab.id} is waiting on the user for your browser ask ("${tab.ask.reason}"), so conch won't take it elsewhere; wait for their answer, or open another tab with conch agent browser open <url>`;
     }
     return undefined;
   }
@@ -782,7 +790,7 @@ export class BrowserWorkbench {
       const oldest = this.#reusable(sessionId).sort((a, b) => idleSince(a) - idleSince(b))[0];
       if (oldest) return `${full}, and none has been idle long enough for conch to close it; reuse your tab ${oldest.id} with conch agent browser open <url> --tab ${oldest.id}`;
       return own.length
-        ? `${full}, and none of this session's can be reused now (the user's own, paused, waiting on your browser ask, or busy); close one of your own tabs (conch agent browser tabs lists them), or wait for one to be free`
+        ? `${full}, and none of this session's can be reused now (the user's own, paused, waiting on your browser ask, or busy); close one of your own tabs (openedBy agent in conch agent browser tabs), or wait for one to be free`
         : `${full}; close one, then try again`;
     };
     const now = this.#options.now();
@@ -1114,7 +1122,7 @@ export function createBrowserService(deps: BrowserServiceDependencies): BrowserS
       profile: tab.profile,
       profileName: profile?.name ?? tab.profile,
       ...(current && current.id === tab.id ? { current: true as const } : {}),
-      ...(tab.opener === "user" ? { openedBy: "user" as const } : {}),
+      openedBy: tab.opener === "user" ? "user" : "agent",
       ...(tab.paused ? { paused: true as const } : {}),
       ...signedIn(tab),
       ...(tab.ask ? { ask: askView(tab.ask) } : {}),
@@ -1312,6 +1320,9 @@ export function createBrowserService(deps: BrowserServiceDependencies): BrowserS
     // Tyler's hand on it: nothing an agent sends reaches a tab he paused agents in, closing it included.
     if (own?.paused) return fail(pausedRefusal(own.id));
     if (op === "close") {
+      // The user's own tab, and one held for their answer to an ask, are theirs to close.
+      const held = BrowserWorkbench.notReusable(own!, "close");
+      if (held) return fail(held);
       workbench.close(own!.id);
       return { kind: "browser-result", op, result: { closed: own!.id } };
     }

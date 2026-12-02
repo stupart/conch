@@ -455,10 +455,11 @@ conch refused (the message says why and what to do instead).
     conch: each reloads at its last address on its profile.
   - **The user's tabs.** The user opens tabs too, with the Workdesk's **+**, on
     a profile they pick, usually to sign in. Those are your session's as well:
-    `conch agent browser tabs` lists them with `openedBy: user`, and a command
+    `conch agent browser tabs` lists them with `openedBy: user` (your own say
+    `openedBy: agent`), and a command
     naming no tab runs in the one used or opened last (`current`). Act in one once they
-    say so; `open --tab` won't take one of theirs elsewhere, so for another page
-    open a tab of your own on its profile.
+    say so; conch won't close one of theirs for you, nor take it elsewhere with
+    `open --tab`, so for another page open a tab of your own on its profile.
   - **Signing in is the user's.** When a page asks for a password, a one-time
     code or a passkey, stop and ask in the tab itself: `conch agent browser
     ask <reason> [--tab T]` with one short line, "Sign in to Acme" (name the
