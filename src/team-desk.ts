@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSyn
 import { dirname, isAbsolute, join } from "node:path";
 import { adapterFor, type SessionBackend } from "./agent-adapter.ts";
 import { PROJECT_TEAM_LEAD } from "./agent-instructions.ts";
+import { APP_UNAVAILABLE } from "./app-peer.ts";
 import { resolveSessionSignIn, type ClaudeSessionSignIn } from "./claude-session-sign-ins.ts";
 import { conchHome } from "./home.ts";
 import { writeSettingsFileAtomic } from "./settings.ts";
@@ -259,6 +260,8 @@ export interface TeamDeskDependencies {
   originProofMs?: number;
   /** Whether a process is conch's own Mac app (app-peer.ts `isConchApp`): the only one that speaks for the user. */
   isApp(pid: number): boolean;
+  /** Whether this daemon has an app identity against which a connection can be checked. */
+  appAvailable(): boolean;
   /**
    * The session a process belongs to (caller-session.ts): verified, null when it isn't any session's (the Mac app, a
    * Terminal, or a process detached from its session), or why conch can't tell.
@@ -456,8 +459,15 @@ export class TeamDesk {
   async handle(request: TeamRequest, peer: number | null): Promise<TeamReply> {
     try {
       if (request.kind === "teams") return await this.list(peer);
+      const templateEdit = request.kind === "team-type-save" || request.kind === "team-type-delete"
+        || request.kind === "team-type-duplicate" || request.kind === "team-types-restore";
+      if (templateEdit && !this.deps.appAvailable()) return refused(APP_UNAVAILABLE);
       const origin = await this.origin("callerPid" in request || "fromAgent" in request ? request : {}, peer);
-      if ("error" in origin) return origin;
+      if ("error" in origin) return !this.deps.appAvailable() && !("fromAgent" in request && request.fromAgent)
+        ? refused(APP_UNAVAILABLE) : origin;
+      // An unplaced CLI and an unrecognized Mac are indistinguishable. Starting as the CLI would silently create a
+      // leadless agent team when the Mac asked for a user team, so stop before any side effect until the app is known.
+      if (origin.kind === "unplaced" && !this.deps.appAvailable()) return refused(APP_UNAVAILABLE);
       switch (request.kind) {
         // A template's roles become its members' briefs, a lead's included: the user's to write, in Settings › Team templates.
         case "team-type-save":

@@ -176,7 +176,7 @@ import { awaitForkStart, FORK_ADOPT_WITHIN_MS, forkRequest, inheritedState, pend
 import { startedSessionFor } from "./session-start-wait.ts";
 import { TeamDesk, teamDeskPaths, teamFolderExists } from "./team-desk.ts";
 import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACED_STARTER } from "./project-teams.ts";
-import { conchAppOf, isConchApp } from "./app-peer.ts";
+import { APP_UNAVAILABLE, conchAppOf, isConchApp } from "./app-peer.ts";
 import { authorizeProjectEdit, FreshLeads, NotLaunched, type LeadStart } from "./chief-leads.ts";
 import { lastTabLines, tabAgentState, terminalTabCommands } from "./agent-alive.ts";
 import { MCP_TOOL_NAMES } from "./mcp-toolset.ts";
@@ -1024,6 +1024,7 @@ export async function runDaemon(cfg: Config, runOwned = runOwnedDaemon): Promise
 
 async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership.ts").SocketOwnership): Promise<void> {
   prepareLogFile();
+  if (!conchAppOf()) log(APP_UNAVAILABLE);
   // A thread that notices when this one stops, and says in the log what it was running (loop-watchdog.ts). Left
   // running through shutdown, so a shutdown that hangs is named too; process.exit ends it.
   if (loopWatchdogEnabled()) startLoopWatchdog({ logPath: LOG_FILE });
@@ -5078,6 +5079,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     isFolder: teamFolderExists,
     // The user is conch's Mac app, known by its process (app-peer.ts); asked each time, as its pid or this daemon's parent may change.
     isApp: (pid) => isConchApp(pid, conchAppOf()),
+    appAvailable: () => conchAppOf() !== undefined,
     projectTeams: {
       // Anyone but the app is told the folder only of a team it may fill (project-teams.ts `agentMayFill`).
       folder: (ref, by) => {

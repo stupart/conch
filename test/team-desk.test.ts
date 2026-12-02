@@ -65,6 +65,7 @@ function world(overrides: Partial<TeamDeskDependencies> & { outcome?: (request: 
     sessionStatus: (id) => statuses.get(id),
     callerOf: async (pid) => callers.has(pid) ? callers.get(pid)! : null,
     isApp: (pid) => pid === MAC_APP,
+    appAvailable: () => true,
     async deliverFromUser(sessionId, text) {
       delivered.push({ sessionId, text });
       return { delivered: true };
@@ -88,6 +89,27 @@ async function startBuildReview(w: World, extra: Record<string, unknown> = {}) {
   await w.desk.settled();
   return reply;
 }
+
+test("without a recognizable app, app-only team actions fail without starting a lead; a placed agent can still start its team", async () => {
+  const w = world({ isApp: () => false, appAvailable: () => false });
+  const requests: TeamRequest[] = [
+    { kind: "team-types-restore" },
+    { kind: "team-type-delete", id: "build-review" },
+    { kind: "team-start", type: "build-review", task: "Build", cwd: "/work/app" },
+    { kind: "team-task", team: "build-review-1", task: "Next" },
+    { kind: "team-add", team: "build-review-1", role: "builder", task: "Build" },
+    { kind: "team-end", team: "build-review-1" },
+  ];
+  const replies = await Promise.all(requests.map((request) => w.desk.handle(request, 444)));
+  expect(replies.map((reply) => reply.kind)).toEqual(["team-error", "team-error", "team-error", "team-error", "team-error", "team-error"]);
+  expect(replies.every((reply) => reply.kind === "team-error" && reply.code === "refused" && typeof reply.error === "string")).toBe(true);
+  expect(new Set(replies.map((reply) => reply.kind === "team-error" && reply.error)).size).toBe(1);
+  expect(w.starts).toEqual([]);
+  w.callers.set(700, { sessionId: "agent", label: "Agent", cwd: "/work/app" });
+  expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Build", callerPid: 700, fromAgent: true }, 700)).toMatchObject({ kind: "team-started" });
+  await w.desk.settled();
+  expect(w.starts.length).toBeGreaterThan(0);
+});
 
 describe("a team's members are their lead's to close", () => {
   test("a member starts under the member it reports to, and a lead under the agent that asked for the team", async () => {
