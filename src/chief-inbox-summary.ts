@@ -54,6 +54,8 @@ export function publishedChiefInbox(
     const group = item.owner?.group;
     const name = group ? layout.groups.find((one) => one.id === group)?.name : undefined;
     const status = pending?.state ?? (isOpen(item) && item.held ? "held" : item.status);
+    // An older hold has no reason for that attempt: the last successful route may have been to someone else.
+    const routeWhy = pending ? pending.why : isOpen(item) && item.held ? item.held.routeWhy : item.route?.why;
     const summary: PublishedChiefInboxItem = {
       id: item.id, at: item.at, source: item.source, status,
       ...(item.statusAt !== undefined ? { statusAt: item.statusAt } : {}),
@@ -66,7 +68,7 @@ export function publishedChiefInbox(
         ...(pending.waitingWhy !== undefined ? { waitingWhy: pending.waitingWhy } : {}),
       } } : {}),
       ...(!pending && isOpen(item) && item.held ? { held: { to: item.held.to, why: item.held.why, ...(item.held.uncertain ? { uncertain: true as const } : {}) } } : {}),
-      ...(pending?.why || item.route?.why ? { routeWhy: pending?.why ?? item.route!.why } : {}),
+      ...(routeWhy ? { routeWhy } : {}),
       links: item.links.map(({ kind, ref }) => ({ kind, ref })),
       noteCount: item.notes?.length ?? 0,
       ...(item.notTold ? { notTold: { to: item.notTold.to, why: item.notTold.why } } : {}),

@@ -66,8 +66,9 @@ export interface InboxItem {
   /**
    * The last route that couldn't be typed into its session, and why: the chief's to tell him, and to route again.
    * `uncertain`: it may have gone in (conch couldn't see it land or fail), so the session is checked before it goes again.
+   * `routeWhy` is the chief's reason for this attempt, separate from any earlier successful route.
    */
-  held?: { to: string; why: string; at: number; tries?: number; uncertain?: true };
+  held?: { to: string; why: string; at: number; tries?: number; uncertain?: true; routeWhy?: string };
   /** Taken back, and the session that had it wasn't told so (or not yet): it may still be working on it. */
   notTold?: { to: string; why: string; at: number };
   /** Heard by the mic while something else was playing (`voiceUnconfirmed`): never acted on or routed until he confirms it. */
@@ -160,7 +161,8 @@ function checkItem(raw: unknown, now: number): InboxItem | null {
     object(one) && time(one.at) && key(one.by) && typeof one.text === "string" && one.text.length > 0 && one.text.length <= INBOX_LIMITS.note)
     .map((one) => ({ at: stamp(one.at), by: one.by, text: one.text })).slice(-INBOX_LIMITS.notes);
   const held = object(raw.held) && key(raw.held.to) && typeof raw.held.why === "string" && raw.held.why.length <= INBOX_LIMITS.why && time(raw.held.at)
-    ? { to: raw.held.to, why: raw.held.why, at: stamp(raw.held.at), ...(count(raw.held.tries) ? { tries: raw.held.tries } : {}), ...(raw.held.uncertain === true ? { uncertain: true as const } : {}) } : undefined;
+    ? { to: raw.held.to, why: raw.held.why, at: stamp(raw.held.at), ...(count(raw.held.tries) ? { tries: raw.held.tries } : {}), ...(raw.held.uncertain === true ? { uncertain: true as const } : {}),
+      ...(typeof raw.held.routeWhy === "string" && raw.held.routeWhy.length <= INBOX_LIMITS.why ? { routeWhy: raw.held.routeWhy } : {}) } : undefined;
   const notTold = object(raw.notTold) && key(raw.notTold.to) && typeof raw.notTold.why === "string" && raw.notTold.why.length <= INBOX_LIMITS.why && time(raw.notTold.at)
     ? { to: raw.notTold.to, why: raw.notTold.why, at: stamp(raw.notTold.at) } : undefined;
   const deliveries = (Array.isArray(raw.deliveries) ? raw.deliveries : []).filter((one): one is ItemDelivery =>
@@ -441,7 +443,7 @@ export interface ShownItem {
   links: InboxItem["links"];
   /** Agents' words about it, kept apart from his (`ItemNote`). */
   notes?: ItemNote[];
-  held?: InboxItem["held"];
+  held?: Omit<NonNullable<InboxItem["held"]>, "routeWhy">;
   notTold?: InboxItem["notTold"];
   unconfirmed?: true;
   /** The latest delivery of this item is to the caller, and hasn't been taken back. */
@@ -453,10 +455,12 @@ export interface ShownItem {
 export function showItem(item: InboxItem, caller: string): ShownItem {
   const latest = item.deliveries.at(-1);
   const routedToYou = latest !== undefined && latest.to === caller && latest.takenBack === undefined;
+  const held = item.held ? { to: item.held.to, why: item.held.why, at: item.held.at,
+    ...(item.held.tries !== undefined ? { tries: item.held.tries } : {}), ...(item.held.uncertain ? { uncertain: true as const } : {}) } : undefined;
   return {
     id: item.id, text: item.text, at: item.at, source: item.source, status: item.status,
     ...(item.owner ? { owner: item.owner } : {}), ...(item.route ? { why: item.route.why } : {}), links: item.links,
-    ...(item.notes?.length ? { notes: item.notes } : {}), ...(item.held ? { held: item.held } : {}), ...(item.notTold ? { notTold: item.notTold } : {}),
+    ...(item.notes?.length ? { notes: item.notes } : {}), ...(held ? { held } : {}), ...(item.notTold ? { notTold: item.notTold } : {}),
     ...(item.unconfirmed ? { unconfirmed: true as const } : {}),
     routedToYou,
     // An unconfirmed one is nobody's to act on until he says it was him.

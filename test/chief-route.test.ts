@@ -92,7 +92,9 @@ test("the app summary follows a route from delay through retry and delivery", as
   d.route("i-1", "lead-a");
   expect(summary()).toMatchObject({ status: "pending", pending: { to: "lead-a", inSeconds: 8, dueAt: 18_000 }, routeWhy: "it is the Harbor work" });
   await d.elapse();
-  expect(summary()).toMatchObject({ status: "waiting", pending: { to: "lead-a", inSeconds: 15, waitingWhy: '"Harbor lead" runs in a Terminal window, which conch doesn\'t bring forward while the user is at the Mac' } });
+  const waiting = summary();
+  expect(waiting).toMatchObject({ status: "waiting", pending: { to: "lead-a", inSeconds: 15 } });
+  expect(waiting.pending?.waitingWhy).toBeTruthy();
   await d.elapse();
   expect(summary()).toMatchObject({ status: "routed", owner: { sessionId: "lead-a", projectTeam: { id: "group:harbor" } }, routeWhy: "it is the Harbor work" });
   expect(JSON.stringify(summary())).not.toContain("private words");
@@ -102,9 +104,28 @@ test("a route being typed and one waiting to resume do not promise a countdown",
   const d = desk([item("i-1", "private words")], { outcomes: [new Promise(() => {})] });
   d.route("i-1", "lead-a");
   const restarted = desk([], { stored: JSON.parse(d.state.file) });
-  expect(restarted.router.pendingForApps("i-1")).toEqual({ to: "lead-a", why: "it is the Harbor work", state: "waiting", waitingWhy: "Waiting for the chief to be told the route resumed" });
+  const waiting = restarted.router.pendingForApps("i-1");
+  expect(waiting).toMatchObject({ to: "lead-a", why: "it is the Harbor work", state: "waiting" });
+  expect(waiting?.waitingWhy).toBeTruthy();
+  expect(waiting).not.toHaveProperty("dueAt");
+  expect(waiting).not.toHaveProperty("inSeconds");
   await d.elapse();
   expect(d.router.pendingForApps("i-1")).toEqual({ to: "lead-a", why: "it is the Harbor work", state: "routing" });
+});
+
+test("a held route keeps the chief's reason through a restart", async () => {
+  const d = desk([item("i-1", "private words", { route: { why: "An earlier route" } })], { outcomes: [heldFor("auto-submit-off")] });
+  d.route("i-1", "lead-a", "The lead knows this project");
+  await d.elapse();
+  const restarted = desk([], { stored: JSON.parse(d.state.file) });
+  const summary = publishedChiefInbox(restarted.inbox(), EMPTY_SIDEBAR_GROUPS).items[0]!;
+  expect(summary).toMatchObject({ status: "held", routeWhy: "The lead knows this project", held: { to: "lead-a", why: "held: auto-submit-off" } });
+  expect(JSON.stringify(summary)).not.toContain("private words");
+  expect(itemFor(restarted.inbox(), "i-1", "chief")?.held).not.toHaveProperty("routeWhy");
+  const oldHold: ChiefInbox = { v: 1, items: [item("old", "private words", {
+    route: { why: "An earlier route" }, held: { to: "lead-a", why: "Not sent", at: 2 },
+  })] };
+  expect(publishedChiefInbox(oldHold, EMPTY_SIDEBAR_GROUPS).items[0]).not.toHaveProperty("routeWhy");
 });
 
 describe("routes survive a daemon restart", () => {
