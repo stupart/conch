@@ -51,18 +51,20 @@ final class VideoPosterTests: XCTestCase {
     }
 
     func testAPosterIsReadOnceUntilTheVideoIsRewritten() async throws {
+        // Its own memory: the app's is the system's to empty under memory pressure, between any two lines here.
+        let memory = Remembered<NSString, VideoPoster?>()
         let url = folder.appendingPathComponent("render.mp4")
         _ = try await VideoFramesTests.movie(at: url, seconds: 2)
-        XCTAssertNil(VideoPoster.cached(atPath: url.path, maxPixelSize: 160), "nothing read yet: the card shows its symbol")
-        let first = await VideoPoster.poster(atPath: url.path, maxPixelSize: 160)
+        XCTAssertNil(VideoPoster.cached(atPath: url.path, maxPixelSize: 160, in: memory), "nothing read yet: the card shows its symbol")
+        let first = await VideoPoster.poster(atPath: url.path, maxPixelSize: 160, in: memory)
         XCTAssertNotNil(first)
-        XCTAssertEqual(VideoPoster.cached(atPath: url.path, maxPixelSize: 160)?.key, first?.key, "and once read, drawn at once")
+        XCTAssertEqual(VideoPoster.cached(atPath: url.path, maxPixelSize: 160, in: memory)?.key, first?.key, "and once read, drawn at once")
 
         // Rendered again under the same name, longer: another video, and not the poster it had.
         try FileManager.default.removeItem(at: url)
         _ = try await VideoFramesTests.movie(at: url, seconds: 4)
-        XCTAssertNil(VideoPoster.cached(atPath: url.path, maxPixelSize: 160))
-        let second = await VideoPoster.poster(atPath: url.path, maxPixelSize: 160)
+        XCTAssertNil(VideoPoster.cached(atPath: url.path, maxPixelSize: 160, in: memory))
+        let second = await VideoPoster.poster(atPath: url.path, maxPixelSize: 160, in: memory)
         XCTAssertEqual(try XCTUnwrap(second).length, 4, accuracy: 0.3)
     }
 

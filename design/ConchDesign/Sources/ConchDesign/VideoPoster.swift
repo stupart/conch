@@ -52,20 +52,20 @@ public struct VideoPoster: Sendable {
     /// file's key, so the card that asks again, scrolled back or drawn anew, gets it without reading the video again.
     /// Nil, and remembered as nil, when there is none to read: not a video, no picture track, no length, or a frame
     /// that can't be decoded (a protected one). Tens of milliseconds for a large video: call it off the main thread.
-    public static func poster(atPath path: String, maxPixelSize: Int) async -> VideoPoster? {
+    public static func poster(atPath path: String, maxPixelSize: Int, in memory: Remembered<NSString, VideoPoster?> = posters) async -> VideoPoster? {
         guard let key = ConchImage.key(forPath: path) else { return nil }
         let name = name(key, maxPixelSize)
-        if let known = cache.object(forKey: name) { return known.poster }
+        if let known = memory[name] { return known }
         let read = await read(URL(fileURLWithPath: path), key: key, maxPixelSize: maxPixelSize)
-        cache.setObject(Known(read), forKey: name, cost: read.map { $0.image.bytesPerRow * $0.image.height } ?? 0)
+        memory.remember(read, for: name, cost: read.map { $0.image.bytesPerRow * $0.image.height } ?? 0)
         return read
     }
 
     /// Only a poster already read for the file at `path` as it is now: never a read. What a card's body asks, so a
     /// poster read once is drawn at its own shape in the first frame the card is drawn again, with nothing to wait for.
-    public static func cached(atPath path: String, maxPixelSize: Int) -> VideoPoster? {
+    public static func cached(atPath path: String, maxPixelSize: Int, in memory: Remembered<NSString, VideoPoster?> = posters) -> VideoPoster? {
         guard let key = ConchImage.key(forPath: path) else { return nil }
-        return cache.object(forKey: name(key, maxPixelSize))?.poster
+        return memory[name(key, maxPixelSize)] ?? nil
     }
 
     /// The track's shape and the video's length first, then the frame, from one asset.
@@ -89,22 +89,12 @@ public struct VideoPoster: Sendable {
 
     // MARK: Storage
 
-    /// A read, remembered: a poster, or that there was none.
-    private final class Known {
-        let poster: VideoPoster?
-        init(_ poster: VideoPoster?) { self.poster = poster }
-    }
-
     private static func name(_ key: String, _ maxPixelSize: Int) -> NSString {
         "\(maxPixelSize)|\(key)" as NSString
     }
 
-    /// Bounded by the frames' pixels, as `ConchImage`'s cache is, and let go under pressure.
-    private static let cache: NSCache<NSString, Known> = {
-        let cache = NSCache<NSString, Known>()
-        cache.totalCostLimit = 64 * 1024 * 1024
-        return cache
-    }()
+    /// The app's reads, each a poster or that there was none: bounded by the frames' pixels, as `ConchImage`'s are.
+    @usableFromInline static let posters = Remembered<NSString, VideoPoster?>(costLimit: 64 * 1024 * 1024)
 }
 
 /// A video's poster where a picture would be: the frame at the video's own shape, and in its corner the mark the Mac
