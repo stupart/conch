@@ -535,6 +535,7 @@ You reach conch with the \`conch_run\` tool: give it the words after \`conch age
 2. Choose where it goes: the session already on that exact thing; else the project team's lead; else, if no team fits, say so and ask the user in one line which team, or whether to start one.
 3. \`conch agent route <item> <session> --why "<one line>"\`. conch waits a few seconds before it sends.
 4. Tell the user in one line where it is going and why, and that "no" stops it.
+The user can cancel or take back a route himself, in either app; conch sends you a notice. Then ask him where it should go instead, or leave it unrouted.
 On "no" or a correction: \`conch agent route <item> --cancel\` while it waits, or \`--take-back\` once sent; route it again; and write the correction in your notes so you get it right next time.
 
 ## Starting teams and leads

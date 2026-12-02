@@ -42,7 +42,7 @@ export type ItemSource = "voice" | "composer" | "phone" | "terminal";
 export type ItemStatus = "new" | "routed" | "working" | "needs-you" | "done" | "dropped";
 
 /** One delivery of an item to a session: the journal the apps draw "from Tyler" from. Never the words. */
-export interface ItemDelivery { to: string; at: number; digest: string; takenBack?: number }
+export interface ItemDelivery { to: string; at: number; digest: string; takenBack?: number; takenBackBy?: "user" }
 
 /** What an agent wrote on an item (`conch agent inbox update --note`): an agent's words, never his, and never in `text`. */
 export interface ItemNote { at: number; by: string; text: string }
@@ -56,7 +56,9 @@ export interface ItemRouteHistory {
   confidence?: number;
   sentAt?: number;
   cancelledAt?: number;
+  cancelledBy?: "user";
   takenBackAt?: number;
+  takenBackBy?: "user";
 }
 
 export interface InboxItem {
@@ -196,7 +198,8 @@ function checkItem(raw: unknown, now: number): InboxItem | null {
     ? { to: raw.notTold.to, why: raw.notTold.why, at: stamp(raw.notTold.at) } : undefined;
   const deliveries = (Array.isArray(raw.deliveries) ? raw.deliveries : []).filter((one): one is ItemDelivery =>
     object(one) && key(one.to) && time(one.at) && typeof one.digest === "string" && (one.takenBack === undefined || time(one.takenBack))).slice(-INBOX_LIMITS.deliveries)
-    .map((one) => ({ to: one.to, at: stamp(one.at), digest: one.digest, ...(one.takenBack !== undefined ? { takenBack: stamp(one.takenBack) } : {}) }));
+    .map((one) => ({ to: one.to, at: stamp(one.at), digest: one.digest, ...(one.takenBack !== undefined ? { takenBack: stamp(one.takenBack) } : {}),
+      ...(one.takenBack !== undefined && one.takenBackBy === "user" ? { takenBackBy: "user" as const } : {}) }));
   const routeHistory: ItemRouteHistory[] = (Array.isArray(raw.routeHistory) ? raw.routeHistory : []).flatMap((one): ItemRouteHistory[] => {
     if (!object(one) || !time(one.at) || !key(one.to) || !oneLine(one.why, INBOX_LIMITS.why)) return [];
     if (one.group !== undefined && !key(one.group)) return [];
@@ -206,7 +209,9 @@ function checkItem(raw: unknown, now: number): InboxItem | null {
       ...(typeof one.confidence === "number" ? { confidence: one.confidence } : {}),
       ...(typeof one.sentAt === "number" ? { sentAt: stamp(one.sentAt) } : {}),
       ...(typeof one.cancelledAt === "number" ? { cancelledAt: stamp(one.cancelledAt) } : {}),
-      ...(typeof one.takenBackAt === "number" ? { takenBackAt: stamp(one.takenBackAt) } : {}) }];
+      ...(typeof one.cancelledAt === "number" && one.cancelledBy === "user" ? { cancelledBy: "user" as const } : {}),
+      ...(typeof one.takenBackAt === "number" ? { takenBackAt: stamp(one.takenBackAt) } : {}),
+      ...(typeof one.takenBackAt === "number" && one.takenBackBy === "user" ? { takenBackBy: "user" as const } : {}) }];
   }).slice(-INBOX_LIMITS.routeHistory);
   // What the mic heard and nobody has been given yet is read as unconfirmed, whatever the file says: the flag is one
   // deleted line away from gone, and nothing has acted on the item that would be undone.

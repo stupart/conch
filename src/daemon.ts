@@ -329,6 +329,7 @@ import { CHIEF_SESSION_LABEL, chiefConfigDir, chiefLaunchArgs, chiefLaunchPaths,
 import { atlasMcpServer, chiefCommandLineOutcome, ChiefLaunchFiles, chiefLaunchFiles, chiefProfileInput, chiefReadFolders, chiefWiring, unwiredChiefAction } from "./chief-launch.ts";
 import { answerChiefDigest, answerChiefInbox, ChiefCapture, chiefInboxPath, chiefRunning, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
 import { publishedChiefInbox } from "./chief-inbox-summary.ts";
+import { userRouteControl } from "./chief-route-control.ts";
 import { ChiefNotesStore, chiefNotesHistoryDir } from "./chief-notes-store.ts";
 import { chiefInstructions } from "./chief-notes.ts";
 import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
@@ -908,6 +909,8 @@ export function injectTimeoutFor(line: string): number {
     // Opening, adding or trying a skill from an index can download its repository first.
     if (kind === "skills-library") return 60_000;
     if (kind === "inject") return 25_000;
+    // A take-back answers once it hears whether the session that had the item was told (`TAKE_BACK_TOLD_MS`, 6 s).
+    if (kind === "chief-route-take-back") return 12_000;
     // A truthful close waits for the agent pid to disappear after Ctrl-D; the
     // bridge must not invent a failure while that clean shutdown is in flight.
     // Its timed steps take up to 39.3 s on a slow Terminal (`CLOSE_TIMED_STEPS_MS`),
@@ -1442,7 +1445,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     },
     log,
   });
-  // Known to this process alone: what marks an inject as one the phone bridge forwarded (control-server.ts `phoneStamped`).
+  // Known to this process alone: what marks an inject or route action the phone bridge forwarded (`phoneStamped`).
   const phoneProof = crypto.randomUUID();
   /** Each Codex session's last turn said, from its hook or the rollout watch, so the other doesn't say it again. */
   const codexTurnsSaid = new CodexTurnsSaid();
@@ -6059,6 +6062,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       },
     },
     agentSessions,
+    userRoute: userRouteControl({ peers: appPeers, phoneProof, router: chiefRouter }),
     // The chief of staff's inbox, its routes and the roster it routes from (chief-inbox.ts, chief-route.ts).
     chiefInbox: async (request, peerPid) => {
       if (request.action === "list" || request.action === "show") {

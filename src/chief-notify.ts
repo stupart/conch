@@ -26,7 +26,7 @@ import { parseWindowKey } from "./window-key.ts";
  * and the rest counted into the next.
  */
 
-export type ChiefEventKind = "route-held" | "route-gave-up" | "route-resumed" | "not-told" | "needs-you" | "working" | "done" | "owner-closed";
+export type ChiefEventKind = "route-held" | "route-gave-up" | "route-resumed" | "route-cancelled-user" | "route-taken-back-user" | "not-told" | "needs-you" | "working" | "done" | "owner-closed";
 /** These carry ids and conch's own descriptions, never a prompt or an agent's note. */
 export interface ChiefEvent {
   id: string;
@@ -78,6 +78,7 @@ export function closedOwnerEvents(before: ReadonlySet<string>, after: ReadonlySe
 
 const WORDS: Record<ChiefEventKind, string> = {
   "route-held": "route waiting", "route-gave-up": "route held", "route-resumed": "route resumed after conch restarted",
+  "route-cancelled-user": "cancelled by the user", "route-taken-back-user": "taken back by the user",
   "not-told": "take-back not told", "needs-you": "needs you", working: "working", done: "done", "owner-closed": "owner closed",
 };
 const INTERVAL_MS = 60_000;

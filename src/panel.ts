@@ -479,6 +479,7 @@ export interface PublishedState {
     sessionHosts?: 1;
     /** `session-start` takes `help: true` (Help with conch, from a client that can't name the folder). */
     helpSession?: 1;
+    chiefRouteCancel?: 1;
   };
   /** Stable identity of the daemon installation that owns every local session key. */
   ownerDeviceId: string;
@@ -781,7 +782,7 @@ export function buildPublishedState(
     // 2: deliverables carry `artifact`, `version` and `kind`, and a session command removes them.
     // 3: a deliverable's scene carries the agent's `marks` (agent ink).
     // 4: a deliverable the phone can't draw carries a snapshot of it from the Mac (`preview`).
-    features: { deliverables: 4, viewedState: 1, sessionHosts: 1, helpSession: 1, ...(options.settingsForSessionId ? { sessionSettings: 1 as const } : {}) },
+    features: { deliverables: 4, viewedState: 1, sessionHosts: 1, helpSession: 1, chiefRouteCancel: 1, ...(options.settingsForSessionId ? { sessionSettings: 1 as const } : {}) },
     ownerDeviceId,
     execution: deviceExecutionCatalog(ownerDeviceId, options.runtimeLabel ?? ownerDeviceId,
       // A row on a sign-in reads as the sign-in, but its profile is Default: never named after the sign-in here.

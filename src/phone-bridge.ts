@@ -151,6 +151,16 @@ function normalisedFrame(frame: string): string {
   return frame.replace(/"ts":\s*\d+/, '"ts":0');
 }
 
+/**
+ * A state frame as it is sent to the phone: with the Mac's clock at sending (`phoneNow`), which a snapshot's own `ts`
+ * isn't on a reconnect. Added to the serialized state rather than serializing it again: the state is the largest thing
+ * the bridge sends, up to ten times a second.
+ */
+function withMacClock(frame: string): string {
+  if (!frame.endsWith("}")) return frame;
+  return frame === "{}" ? `{"phoneNow":${Date.now()}}` : `${frame.slice(0, -1)},"phoneNow":${Date.now()}}`;
+}
+
 /** One downstream state consumer, whether a Bun websocket or a relay stream. */
 export interface PhoneStateSink {
   send(data: string): number;
@@ -518,7 +528,7 @@ export class PhoneBridgeApplication {
     // Only the first subscriber has now seen this snapshot. A joining observer
     // must not consume a pending update meant for the existing subscribers.
     if (this.#stateSinks.size === 1) this.#lastPublishedFrame = normalisedFrame(frame);
-    if (!sendPhoneFrame(sink, frame)) {
+    if (!sendPhoneFrame(sink, withMacClock(frame))) {
       this.unsubscribeState(sink);
     }
   }
@@ -559,11 +569,12 @@ export class PhoneBridgeApplication {
     const comparable = normalisedFrame(frame);
     if (comparable === this.#lastPublishedFrame) return;
     this.#lastPublishedFrame = comparable;
+    const phoneFrame = withMacClock(frame);
     const previousCount = this.clientCount();
     for (const sink of this.#stateSinks.keys()) {
       // A sink that cannot be written to is gone; keeping it in the set makes
       // the audio lease look alive forever.
-      if (!sendPhoneFrame(sink, frame)) {
+      if (!sendPhoneFrame(sink, phoneFrame)) {
         this.#stateSinks.delete(sink);
       }
     }
