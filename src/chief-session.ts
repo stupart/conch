@@ -1,5 +1,5 @@
-import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
 import { conchHome } from "./home.ts";
 
@@ -28,14 +28,69 @@ let onCoreRepaired: (() => void) | undefined;
 /** The running daemon records a repair even if a concurrent session start gets to the file before its watcher. */
 export function onChiefCoreRepaired(handler: (() => void) | undefined): void { onCoreRepaired = handler; }
 
-function configDir(env: Env): string {
+export function chiefConfigDir(env: Env = process.env): string {
   return env.CONCH_CONFIG_DIR ?? join(conchHome(), ".config", "conch");
 }
+const configDir = chiefConfigDir;
 
 /** Under the config dir, so `CONCH_CONFIG_DIR` moves it with everything else. */
 export function chiefSessionDir(env: Env = process.env): string {
   return join(configDir(env), "chief");
 }
+
+/** A folder as given and as the disk resolves it: a rule or a comparison must hold for both. */
+export function folderSpellings(path: string): string[] {
+  const given = resolve(path);
+  let real = given;
+  try { real = realpathSync(given); } catch {}
+  return real === given ? [given] : [given, real];
+}
+
+/** Whether a launch runs in the chief's folder, however the folder is spelled. */
+export function isChiefFolder(cwd: string | undefined, env: Env = process.env): boolean {
+  if (!cwd) return false;
+  const chief = folderSpellings(chiefSessionDir(env));
+  return folderSpellings(cwd).some((spelling) => chief.includes(spelling));
+}
+
+/**
+ * What the chief is launched with (chief-launch.ts writes them, before each launch, from what the daemon holds): outside
+ * its folder, so nothing it may edit changes them, and none of its folder's own files is loaded.
+ */
+export function chiefLaunchPaths(env: Env = process.env): { settings: string; mcp: string; instructions: string } {
+  const dir = join(configDir(env), "chief-launch");
+  return { settings: join(dir, "settings.json"), mcp: join(dir, "mcp.json"), instructions: join(dir, "instructions.md") };
+}
+
+/** The chief's built-in tools: reading, and editing, which its settings allow without asking for NOTES.md alone. */
+export const CHIEF_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write"] as const;
+
+/**
+ * Claude Code's flags for every launch in the chief's folder (session-lifecycle.ts `terminalSessionCommand`), checked
+ * against Claude Code 2.1.334: no settings file of the user's, the folder's or its parents' (`--setting-sources ''`, which
+ * also leaves out every CLAUDE.md and rule there), only conch's settings and MCP servers, no shell or web tool, and asking
+ * for anything the settings don't allow. Its instructions come in by file, as the system prompt's last part.
+ */
+export function chiefLaunchArgs(paths: { settings: string; mcp: string; instructions: string }): string[] {
+  return [
+    "--setting-sources", "",
+    "--settings", paths.settings,
+    "--strict-mcp-config", "--mcp-config", paths.mcp,
+    "--tools", CHIEF_TOOLS.join(","),
+    "--permission-mode", "default",
+    "--append-system-prompt-file", paths.instructions,
+  ];
+}
+
+/**
+ * The `conch agent` commands the chief may run through its conch MCP server (mcp.ts, `CONCH_MCP_PROFILE=chief`): its
+ * inbox, routes and teams, reading sessions, and filing a bug. Never a start, fork or browser of its own, nor a command
+ * that reads a file or changes conch's settings: a fresh lead comes only from `teams lead --new`, which conch limits.
+ */
+export const CHIEF_AGENT_COMMANDS: ReadonlySet<string> = new Set([
+  "inbox", "roster", "route", "teams", "started", "close", "sessions", "tail", "history", "item", "deliverables", "whoami", "bug",
+]);
+export const CHIEF_MCP_PROFILE = "chief";
 
 /** Create the folder and write its CLAUDE.md (agent-instructions.ts `CHIEF_OF_STAFF`), rewritten only when it differs (as `ensureHelpSession`). */
 export function ensureChiefSession(env: Env = process.env): string {

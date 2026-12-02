@@ -55,6 +55,14 @@ export function loadedChiefNotes(validText: string): string {
   return CHIEF_NOTES_HEADING + validText;
 }
 
+/**
+ * What the chief is launched with (chief-launch.ts): the core, with the loaded notes where its CLAUDE.md imports them.
+ * Claude Code reads no CLAUDE.md in the chief's folder (`--setting-sources ''`), so this is the text it gets.
+ */
+export function chiefInstructions(core: string, validText: string): string {
+  return core.replace(/^@NOTES\.loaded\.md$/m, () => loadedChiefNotes(validText).trimEnd());
+}
+
 type DiffLine = { kind: " " | "+" | "-"; text: string; noNewline: boolean };
 // Keep line terminators in comparisons so the unified diff can represent a missing final newline.
 const linesOf = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];

@@ -317,10 +317,13 @@ import {
 } from "./sidebar-groups.ts";
 import { transcriptFolder } from "./review-roots.ts";
 import { helpSessionDir } from "./help-session.ts";
-import { CHIEF_SESSION_LABEL, chiefSessionDir, onChiefCoreRepaired, syncChiefHint } from "./chief-session.ts";
+import { CHIEF_SESSION_LABEL, chiefLaunchPaths, chiefSessionDir, isChiefFolder, onChiefCoreRepaired, syncChiefHint } from "./chief-session.ts";
+import { atlasMcpServer, ChiefLaunchFiles, chiefLaunchFiles, chiefProfileInput, chiefWiring } from "./chief-launch.ts";
 import { answerChiefDigest, answerChiefInbox, ChiefCapture, chiefInboxPath, chiefRunning, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
 import { publishedChiefInbox } from "./chief-inbox-summary.ts";
 import { ChiefNotesStore, chiefNotesHistoryDir } from "./chief-notes-store.ts";
+import { chiefInstructions } from "./chief-notes.ts";
+import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
 import { ChiefWake, closedOwnerEvents } from "./chief-notify.ts";
 import { buildRoster, ChiefRouter, liveRouteSessions, provenCaller, routeJournal, type RouteSession } from "./chief-route.ts";
 import { peerDeliveryReason } from "./peer-message-send.ts";
@@ -332,7 +335,7 @@ import {
 import { defaultCodexDir, readCodexAccounts, addCodexAccount, removeCodexAccount, requireCodexAccount, cachedCodexAccount, invalidateCodexAccount, codexAccountForLaunch } from "./codex-accounts.ts";
 import { installProfileSignal } from "./daemon-profile.ts";
 import { claudeAccountForLaunch, offeredClaudeAccounts, readClaudeAccounts, addClaudeAccount, removeClaudeAccount, requireClaudeAccount, cachedClaudeAccountStatus, readClaudeAccountStatus, invalidateClaudeAccountStatus, type ClaudeAccountRequest } from "./claude-accounts.ts";
-import { codexHookCommand, conchInvocation, runInstall as installAccountHooks, repairConchHooks } from "./install.ts";
+import { codexHookCommand, conchArgv, conchInvocation, runInstall as installAccountHooks, repairConchHooks } from "./install.ts";
 import { setUpSessionBrowsers } from "./browser-open.ts";
 import {
   addressParkedWindow,
@@ -770,6 +773,14 @@ async function repairHookPrograms(): Promise<void> {
 let reportLaunchError: (message: string, state: Record<string, unknown>) => void = () => {};
 
 /**
+ * Checks the chief of staff's files and writes its launch profile (chief-launch.ts), throwing when it can't: set once the
+ * daemon holds the chief's notes. Until then nothing is launched in the chief's folder.
+ */
+let prepareChiefLaunch: () => void = () => {
+  throw new Error("conch hasn't checked the chief of staff's files yet. Try again in a moment.");
+};
+
+/**
  * `recordDaemonError`, for code that runs before the daemon has one or outside it (a hook repair at start, the event
  * queue's catch). Until 2026-10-28 an event that threw was one log line, `error handling inject "…": Error: …`, and an
  * Allow that never reached its session said so nowhere Tyler could see (docs/failure-tickets.md).
@@ -795,6 +806,9 @@ function fileThrownEvent(event: Pick<TurnEvent, "type" | "sessionId" | "label">,
  * didn't start … and the modal didn't close").
  */
 async function launchSession(asked: StartSessionRequest): Promise<void | { backgroundId?: string; tty?: string }> {
+  // Any launch in the chief of staff's folder (its start, a restart, a resume, a fork) first has its files checked and
+  // its launch profile written from what the daemon holds; one that can't be is refused (chief-launch.ts).
+  if (asked.backend === "claude" && isChiefFolder(sessionFolder(asked))) prepareChiefLaunch();
   // Nothing launches in a retired profile: a restart, fork or resume that names one runs in Default, with its
   // conversation brought across first (retired-profile.ts).
   let profiles: ReturnType<typeof readClaudeAccounts> = [];
@@ -1368,6 +1382,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   let expectedChiefHint: string | null = null;
   let hintInitialized = false;
   let reportHintRepair: (() => void) | undefined;
+  // Sessions whose SessionStart hook reached conch, newest last: a chief conch just started must be one (`checkChiefWiring`).
+  const hookStarted = new Map<string, number>();
+  // The chief process whose wiring was last looked at, so each is looked at once.
+  let chiefWiringPid: number | undefined;
   const guardChiefHint = (sessionId: string | null, normalChange: boolean): void => {
     if (!syncChiefHint(sessionId)) return;
     if (!normalChange) {
@@ -1869,6 +1887,11 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     // Which sign-in the session runs on, from its hook (claude-session-sign-ins.ts). A start says so either way, as a
     // resume outside a sign-in does by saying nothing; a prompt only when it carries one, since the daemon's own
     // `working` events (the Codex watch) carry none.
+    if (event.type === "session-start") {
+      hookStarted.delete(parseWindowKey(event.sessionId).sessionId);
+      hookStarted.set(parseWindowKey(event.sessionId).sessionId, Date.now());
+      for (const old of hookStarted.keys()) { if (hookStarted.size <= 64) break; hookStarted.delete(old); }
+    }
     if ((event.type === "session-start" || (event.type === "working" && event.claudeSignIn)) && sessionSignIns.note(event.sessionId, event.claudeSignIn)) {
       void renderSessionPanel();
     }
@@ -3491,6 +3514,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         // Who the chief of staff is follows what is running, from the first complete read on (chief-inbox.ts `tend`).
         sessionsRead = true;
         chief.tend();
+        // A chief process conch hasn't checked yet (after a daemon restart, or one resumed by hand): wired as conch launches it?
+        const metChief = chief.inbox.chief;
+        const metPid = metChief && chief.met(metChief.sessionId) ? panelSessions.get(metChief.sessionId)?.pid ?? metChief.pid : undefined;
+        if (metChief && metPid && metPid !== chiefWiringPid) void checkChiefWiring(metChief.sessionId, metPid, false);
         sessionSignIns.prune(snap.liveIds);
       } else {
         for (const session of registryLive) panelSessions.set(session.sessionId, session);
@@ -4407,6 +4434,38 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    * is not the chief.
    */
   let chiefStarting = false;
+  /** The one start the chief's session may ask for: the fresh lead conch is starting for it now (`freshLeads`). */
+  let freshLeadStart: unknown;
+  /**
+   * Is the chief wired as conch launched it (chief-launch.ts `chiefWiring`)? Its command line names conch's settings, its
+   * conch MCP server reports in, and, just started, its SessionStart hook came. A chief missing any of these would go
+   * on half-wired: what the user says there unfiled, or no way to run conch's commands. So it is not the chief, and the
+   * user is told what is missing. Looked at for up to a minute, the time a cold start and its MCP server take.
+   */
+  async function checkChiefWiring(sessionId: string, pid: number | undefined, fresh: boolean): Promise<void> {
+    if (!pid || chiefWiringPid === pid) return;
+    chiefWiringPid = pid;
+    const settings = chiefLaunchPaths().settings;
+    const until = Date.now() + 60_000;
+    let verdict: ReturnType<typeof chiefWiring>;
+    for (;;) {
+      const args = await readProcessArgs(pid).catch(() => null);
+      verdict = chiefWiring({
+        commandLine: args ? args.join(" ") : null,
+        mcp: readMcpServerReports().some((report) => report.sessionPid === pid),
+        hook: fresh ? hookStarted.has(parseWindowKey(sessionId).sessionId) : undefined,
+      }, settings);
+      if (verdict.ok || Date.now() > until || chief.inbox.chief?.sessionId !== parseWindowKey(sessionId).sessionId) break;
+      await Bun.sleep(2_000);
+    }
+    if (verdict.ok || !chief.forget(sessionId, `it runs without ${verdict.missing.join(", ")}`)) return;
+    void notifier.notify({
+      title: "The chief of staff isn't set up as conch starts it",
+      body: `It runs without ${verdict.missing.join(" and ")}, so what you say there isn't filed and it can't route. Close it, then start it again with conch chief.`,
+      source: "conch",
+    }).catch((error: unknown) => log(`chief wiring notice: ${error}`));
+    void renderSessionPanel();
+  }
   const startChief = async (request: StartSessionRequest): ReturnType<typeof startLiveSession> => {
     if (!sessionsRead) throw new Error("conch has only just started and hasn't yet read which sessions are running. Try again in a moment.");
     const recorded = chief.inbox.chief?.sessionId;
@@ -4420,6 +4479,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       }
       chief.record(started.sessionId, panelSessions.get(started.sessionId)?.pid);
       log(`the chief of staff is "${started.label ?? CHIEF_SESSION_LABEL}" (${chief.inbox.chief?.sessionId})`);
+      void checkChiefWiring(started.sessionId, panelSessions.get(started.sessionId)?.pid, true);
       return started;
     } finally {
       chiefStarting = false;
@@ -5001,11 +5061,15 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     },
     start: async (message) => {
       if (message.chief) {
+        // Never with conch's bypass setting: the chief runs with its own few permissions (chief-launch.ts).
         const { chief: _chief, wait: _wait, label: _label, ...launch } = message;
-        return startChief({ ...launch, bypassPermissions: cfg.bypassPermissions });
+        return startChief({ ...launch, bypassPermissions: false });
       }
       // `wait` and `label` are the answer's (an agent's `conch_start`), not the launch's.
       const { wait, label, startedBy, ...asked } = message;
+      // The chief of staff starts nothing itself (chief-launch.ts): its one way to a new session is a fresh lead, which
+      // conch starts for it after its own checks (`freshLeads`). Its MCP server refuses `start` first; this is behind it.
+      if (startedBy && chief.isChief(startedBy) && message !== freshLeadStart) throw new Error("refused: the chief of staff starts no sessions itself; a fresh lead comes from conch agent teams lead --new");
       // An agent's start (the one conch waits on) puts no session where the chief of staff is (chief-inbox.ts).
       const refused = wait || startedBy ? chiefStartRefusal({ ...(message.cwd ? { cwd: message.cwd } : {}), ...(message.resumeSessionId ? { resumeSessionId: message.resumeSessionId } : {}) }, chief.inbox.chief, chiefSessionDir()) : undefined;
       if (refused) throw new Error(`refused: ${refused}`);
@@ -5065,6 +5129,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     close: closeLiveSession,
     fork: async (sessionId, options = {}) => {
       const { startedBy, ...asked } = options;
+      if (startedBy && chief.isChief(startedBy)) throw new Error("refused: the chief of staff forks no sessions");
       // An agent's fork (the one conch waits on) makes no copy of the chief of staff, nor a second session in its folder.
       const refused = options.wait || startedBy ? chiefStartRefusal({ forkOf: sessionId, ...(panelSessions.get(sessionId)?.cwd ? { cwd: panelSessions.get(sessionId)!.cwd } : {}) }, chief.inbox.chief, chiefSessionDir()) : undefined;
       if (refused) throw new Error(`refused: ${refused}`);
@@ -5203,7 +5268,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       try {
         const response = await applyRuntimeControlMessage(checked.value, {
           ...runtimeControlDispatchOptions,
-          start: (message) => { launching = true; return runtimeControlDispatchOptions.start(message); },
+          start: (message) => { launching = true; freshLeadStart = message; try { return runtimeControlDispatchOptions.start(message); } finally { freshLeadStart = undefined; } },
         });
         if (response.kind === "session-needs-trust") return { needsTrust: response.cwd };
         if (response.kind !== "session-started") throw new Error("the start answered something other than a session");
@@ -5289,12 +5354,30 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   });
   reportHintRepair = () => chiefNotes?.reportTampering("chief hint");
   onChiefCoreRepaired(() => chiefNotes?.reportTampering("managed instructions"));
+  // The chief's launch profile (chief-launch.ts), as the daemon last wrote it, and its instructions as they stand now.
+  const chiefLaunch = new ChiefLaunchFiles();
+  const chiefInstructionsNow = () => chiefInstructions(CHIEF_OF_STAFF.claudeMd, chiefNotes?.loaded ?? "");
   const checkChiefFiles = () => {
-    try { chiefNotes?.check(); guardChiefHint(expectedChiefHint, !hintInitialized); }
-    catch (error) { log(`chief notes: couldn't check the managed files: ${error instanceof Error ? error.message : String(error)}`); }
+    try {
+      chiefNotes?.check();
+      guardChiefHint(expectedChiefHint, !hintInitialized);
+      chiefLaunch.instructions(chiefInstructionsNow());
+      if (chiefLaunch.guard().length) chiefNotes?.reportTampering("chief launch files");
+    } catch (error) { log(`chief notes: couldn't check the managed files: ${error instanceof Error ? error.message : String(error)}`); }
   };
   checkChiefFiles();
-  const stopChiefFilesWatch = watchSessionSources([chiefSessionDir(), dirname(chiefSessionDir()), chiefNotesHistoryDir()], checkChiefFiles, { debounceMs: 100 });
+  const conchDocs = join(import.meta.dir, "..", "docs");
+  prepareChiefLaunch = () => {
+    checkChiefFiles();
+    // What it may read without asking: each project team's folder, as the layout has it now, and conch's docs.
+    const readFolders = [...sidebarLayout.groups.flatMap((group) => group.folder ? [group.folder] : []), ...(existsSync(conchDocs) ? [conchDocs] : [])];
+    const [command, ...args] = [...conchArgv(), "mcp"];
+    const atlas = atlasMcpServer(cfg.claudeDir);
+    chiefLaunch.write(chiefLaunchFiles(chiefProfileInput({
+      readFolders, hookCommand: `${conchInvocation()} hook`, conchMcp: { command: command!, args }, ...(atlas ? { atlas } : {}),
+    }), chiefInstructionsNow()));
+  };
+  const stopChiefFilesWatch = watchSessionSources([chiefSessionDir(), dirname(chiefSessionDir()), chiefNotesHistoryDir(), dirname(chiefLaunchPaths().settings)], checkChiefFiles, { debounceMs: 100 });
   const chiefRouter = new ChiefRouter({
     file: inboxFile,
     readable: () => chief.readable(),

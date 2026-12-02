@@ -681,6 +681,21 @@ export class ChiefCapture {
     this.#deps.hint(id);
   }
 
+  /**
+   * The recorded chief is not the chief after all (daemon.ts: it runs without the wiring conch launched it with): the
+   * record is dropped, so nothing said there is filed as the user's and nothing it routes is sent.
+   */
+  forget(sessionId: string, why: string): boolean {
+    const id = parseWindowKey(sessionId).sessionId;
+    if (this.inbox.chief?.sessionId !== id) return false;
+    const { chief: _dropped, ...rest } = this.inbox;
+    this.#save(rest);
+    this.#met = undefined;
+    this.#deps.hint(null);
+    this.#deps.log(`the session recorded as the chief of staff (${id}) is not the chief: ${why}`);
+    return true;
+  }
+
   /** What conch is about to type into a session, noted when that session is the chief. */
   typed(sessionId: string, words: string, origin: SendOrigin, unconfirmed = false): void {
     if (this.isChief(sessionId)) this.#save(noteSend(this.inbox, words, origin, this.#now(), unconfirmed));

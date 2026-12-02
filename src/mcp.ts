@@ -44,7 +44,7 @@ import { checkBugReport, requestBugReport, bugRecord, BUG_REPORT_KIND, BUG_REPOR
 import { decodeFocusGroupsRequest, requestFocusGroups, type FocusGroupsRequest } from "./sidebar-groups.ts";
 import { decodeAgentSessionsRequest, requestAgentSessions, type AgentSessionsRequest } from "./agent-close.ts";
 import { decodeChiefInboxRequest, requestChiefInbox, type ChiefInboxRequest } from "./chief-inbox.ts";
-import { readChiefHint } from "./chief-session.ts";
+import { CHIEF_AGENT_COMMANDS, CHIEF_MCP_PROFILE, readChiefHint } from "./chief-session.ts";
 import { parseWindowKey } from "./window-key.ts";
 import { appendConchError } from "./app-errors.ts";
 import { publishForVerdict, REVIEW_VERDICT_TIMEOUT_MS, type PublishReply } from "./review-verdict.ts";
@@ -1120,6 +1120,11 @@ export interface McpDependencies {
   recordBugOffline?(record: ReturnType<typeof bugRecord>): void;
   /** Which agent this server serves, as its `initialize` said: the backend a bug report names. */
   clientBackend?(): "claude" | "codex" | undefined;
+  /**
+   * This server serves the chief of staff (`CONCH_MCP_PROFILE=chief`, which conch's launch of the chief sets and a
+   * hand-off keeps): `conch_run` runs only the chief's commands (chief-session.ts `CHIEF_AGENT_COMMANDS`).
+   */
+  chiefProfile?: boolean;
 }
 
 export const defaultMcpDependencies: McpDependencies = {
@@ -1878,6 +1883,12 @@ export function createMcpToolHandlers(
     return { binding, via: codexCallingThread(meta) ? "the Codex thread id on this MCP call" : "this MCP server's parent process, which is the session" };
   }
 
+  // The chief has no shell (chief-launch.ts): `conch_run` is its one way into conch, and reaches only the chief's commands.
+  const refuseForChief = (name: string): void => {
+    if (dependencies.chiefProfile && !CHIEF_AGENT_COMMANDS.has(name)) {
+      throw new ToolInputError(`refused: conch agent ${name} isn't one of the chief of staff's commands; ask a project lead to do it`);
+    }
+  };
   const handlers: AgentHandlers = {
     // 2026-11-11: `conch agent <command>`, run here, for a shell that can't reach conch's socket (Codex's sandbox allows
     // no unix socket by default) or can't show which session it is (an app-server's thread without CODEX_THREAD_ID). The
@@ -1893,10 +1904,12 @@ export function createMcpToolHandlers(
           readFile: (path) => readFileSync(resolve(process.cwd(), path), "utf8"),
         });
       } catch (error) {
+        if (error instanceof AgentUsageError && error.command) refuseForChief(error.command.name);
         if (error instanceof AgentUsageError) throw new ToolInputError(usageErrorText(error));
         throw error;
       }
       if (invocation.kind === "help") return new RunAnswer(invocation.text, invocation.text);
+      refuseForChief(invocation.command.name);
       const handler = handlers[invocation.tool as AgentHandlerName];
       if (!handler || invocation.tool === "conch_run") throw new ToolInputError(`conch agent ${invocation.command.name} can't run here`);
       try {
@@ -3492,6 +3505,8 @@ export interface RunMcpServerOptions {
   report?: { dir?: string; pid?: number; sessionPid?: number } | false;
   /** What `tools/list` answers (tests); else what this server's start says (`listedMcpTools`). */
   listed?: readonly McpToolDefinition[];
+  /** Whose server this is: `chief` for the chief of staff's; else `CONCH_MCP_PROFILE`, as its launch set it. */
+  profile?: string;
 }
 
 /** How often an idle server looks for a newer conch to hand over to, besides after each message. */
@@ -3568,11 +3583,15 @@ export async function runMcpServer(options: RunMcpServerOptions = {}): Promise<v
   const runtimeConfig = () => (loaded ??= loadConfig());
   // Which agent this server serves, as its `initialize` said: the backend of a call whose session conch can't tell.
   let clientBackend: ReturnType<typeof backendOfClient>;
-  const handlers = options.handlers ?? createMcpToolHandlers(
+  // The chief of staff's server (chief-launch.ts): `conch_run`, for the chief's commands, and no other tool.
+  const chief = (options.profile ?? process.env.CONCH_MCP_PROFILE) === CHIEF_MCP_PROFILE;
+  const all = options.handlers ?? createMcpToolHandlers(
     runtimeConfig(),
-    { ...(options.dependencies ?? defaultMcpDependencies), clientBackend: () => clientBackend },
+    { ...(options.dependencies ?? defaultMcpDependencies), clientBackend: () => clientBackend, ...(chief ? { chiefProfile: true } : {}) },
   );
-  const listed = options.listed ?? (options.input ? listedMcpTools() : stdioListedTools());
+  const handlers = chief ? { conch_run: all.conch_run } as McpToolHandlers : all;
+  const listed = chief ? MCP_TOOLS.filter((tool) => tool.name === "conch_run")
+    : options.listed ?? (options.input ? listedMcpTools() : stdioListedTools());
   // A server that still lists moved tools says, the first time each is called, which command it is now.
   const context: McpDispatchContext = {
     listed,

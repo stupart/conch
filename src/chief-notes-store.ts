@@ -24,7 +24,7 @@ const REFUSALS = new Set([
   "notes must be list entries under Preferences or Context", "a cited item is not a verified inbox item",
   "each preference needs a verified item citation", "Context entries must be descriptions, not preferences or permissions",
 ]);
-const REPAIRS = new Set(["managed instructions", "loaded notes", "notes history", "notes state", "chief hint"]);
+const REPAIRS = new Set(["managed instructions", "loaded notes", "notes history", "notes state", "chief hint", "chief launch files"]);
 
 /** Reserve room for the review command even when many preferences were added at once. */
 export function formatChiefNotesNotice(notice: NotesNotice): string {
@@ -311,7 +311,7 @@ export class ChiefNotesStore {
     this.#sendOrSchedule();
   }
 
-  reportTampering(label: "chief hint" | "managed instructions"): void {
+  reportTampering(label: "chief hint" | "managed instructions" | "chief launch files"): void {
     this.#repairNotice(label);
     this.#saveState();
     this.#sendOrSchedule();

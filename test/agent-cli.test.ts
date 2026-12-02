@@ -448,6 +448,32 @@ describe("the MCP that is left", () => {
     expect(bug.error).toEqual({ code: -32602, message: 'Unknown tool "conch_bug"' });
   });
 
+  test("the chief's server lists conch_run alone and runs only the chief's commands, never a shell's", async () => {
+    const lines: string[] = [];
+    const call = (id: number, name: string, args: Record<string, unknown>) => `${JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } })}\n`;
+    const input = new Blob([
+      `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })}\n`,
+      call(2, "conch_run", { command: "whoami" }),
+      call(3, "conch_run", { command: "start --cwd /tmp" }),
+      call(4, "conch_run", { command: "browser open https://example.com" }),
+      call(5, "conch_run", { command: "whoami; rm -rf /tmp/x" }),
+      call(6, "conch_run", { command: "whoami $(touch /tmp/x) `id` > /tmp/x" }),
+      call(7, "review_to_front", { summary: "x", link: "/tmp/x" }),
+    ]).stream();
+    await runMcpServer({ handlers: createMcpToolHandlers(CONFIG, { ...dependencies({ parentPid: () => 500 }), chiefProfile: true }),
+      profile: "chief", input, writeLine: (line) => void lines.push(line), callLog: false });
+    const [list, whoami, start, browser, chained, substituted, publish] = lines.map((line) => JSON.parse(line));
+    expect(list.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["conch_run"]);
+    expect(whoami.result.isError).toBeUndefined();
+    for (const refused of [start, browser]) {
+      expect(refused.result.isError).toBe(true);
+      expect(refused.result.content[0].text).toContain("isn't one of the chief of staff's commands");
+    }
+    // Words, never a shell: `;`, `$(…)`, backticks and `>` are a command's arguments, which whoami refuses.
+    for (const words of [chained, substituted]) expect(words.result.isError).toBe(true);
+    expect(publish.error).toEqual({ code: -32602, message: 'Unknown tool "review_to_front"' });
+  });
+
   test("conch_run runs the command with this server's verified caller, answers its text, and logs the tool it ran", async () => {
     const path = join(mkdtempSync(join(tmpdir(), "conch-run-log-")), "mcp-usage.jsonl");
     const log = new McpCallLog({ path, caller: async () => ({ session: "s-alpha", backend: "claude" }) });
