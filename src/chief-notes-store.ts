@@ -14,7 +14,19 @@ const VERSION = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z(?:\.refused)?$/;
 export interface NotesVersion { version: string; at: number; lines: number; refused: boolean }
 export interface NotesEvent { version: string; at: number; refused: boolean }
 interface NotesNotice extends NotesEvent { added: number; removed: number; flagged: boolean; cited: string[]; reason?: string; repair?: string }
-interface StoredState { v: 1; observed: string; accepted: string; events: NotesEvent[]; queue: NotesNotice[]; lastNotice?: number }
+/**
+ * `lastNotice`: when routine changes were last told. `urgentSent`: when each of the last minute's urgent notices went.
+ * `noticed`: each version an urgent notice named, and when, so it isn't pruned before the user could look.
+ */
+interface StoredState {
+  v: 1; observed: string; accepted: string; events: NotesEvent[]; queue: NotesNotice[]; lastNotice?: number;
+  urgentSent?: number[]; noticed?: Array<{ version: string; at: number }>;
+}
+/** Urgent notices (a flagged change, a refusal, a repair) sent at once, this many a minute; more are told as one. */
+const URGENT_PER_MINUTE = 3;
+/** How long a version a notice named is kept, past the history's limit if need be. */
+const NOTICED_KEPT_MS = 7 * 24 * 60 * 60_000;
+const urgent = (notice: NotesNotice) => notice.refused || notice.flagged || notice.repair !== undefined;
 const read = (path: string): string | null => { try { return lstatSync(path).isFile() ? readFileSync(path, "utf8") : null; } catch { return null; } };
 const lineCount = (text: string): number => text ? text.replace(/\n$/, "").split("\n").length : 0;
 
@@ -44,6 +56,22 @@ export function formatChiefNotesNotice(notice: NotesNotice): string {
   }
   return [head, cited, tail].filter(Boolean).join(" ");
 }
+function noticeTitle(notice: NotesNotice): string {
+  return notice.repair ? "The chief's managed files were restored" : notice.refused ? "conch refused a change to the chief's notes" : "The chief of staff updated its notes";
+}
+
+/** Several notices as one: how many, what is among them, and where to look. */
+export function formatChiefNotesNotices(notices: readonly NotesNotice[]): string {
+  const repairs = notices.filter((notice) => notice.repair).length;
+  const refused = notices.filter((notice) => !notice.repair && notice.refused).length;
+  const flagged = notices.filter((notice) => !notice.repair && !notice.refused && notice.flagged).length;
+  const among = [
+    flagged ? `${flagged} flagged change${flagged === 1 ? "" : "s"} touching routing or permissions` : "",
+    refused ? `${refused} refused change${refused === 1 ? "" : "s"}` : "",
+    repairs ? `${repairs} restored file${repairs === 1 ? "" : "s"}` : "",
+  ].filter(Boolean);
+  return `${notices.length} updates to the chief of staff's notes${among.length ? `, including ${among.join(", ")}` : ""}. Review: conch chief notes history`;
+}
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 function readState(text: string | null, now: number): StoredState | undefined {
   try {
@@ -66,7 +94,12 @@ function readState(text: string | null, now: number): StoredState | undefined {
       return [{ ...e, added: value.added as number, removed: value.removed as number, flagged: value.flagged, cited, ...(reason ? { reason } : {}), ...(repair ? { repair } : {}) }];
     });
     const lastNotice = typeof raw.lastNotice === "number" && Number.isFinite(raw.lastNotice) && raw.lastNotice >= 0 ? Math.min(now, raw.lastNotice) : undefined;
-    return { v: 1, observed: raw.observed, accepted: raw.accepted, events, queue, ...(lastNotice !== undefined ? { lastNotice } : {}) };
+    const time = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= now;
+    const urgentSent = Array.isArray(raw.urgentSent) ? raw.urgentSent.filter(time).slice(-URGENT_PER_MINUTE) : [];
+    const noticed = Array.isArray(raw.noticed) ? raw.noticed.flatMap((one) => record(one) && typeof one.version === "string" && VERSION.test(one.version) && time(one.at)
+      ? [{ version: one.version, at: one.at }] : []).slice(-CHIEF_NOTES_HISTORY_LIMIT) : [];
+    return { v: 1, observed: raw.observed, accepted: raw.accepted, events, queue, ...(lastNotice !== undefined ? { lastNotice } : {}),
+      ...(urgentSent.length ? { urgentSent } : {}), ...(noticed.length ? { noticed } : {}) };
   } catch { return undefined; }
 }
 
@@ -110,27 +143,21 @@ export function archiveChiefNotes(text: string, now: number, env: Env = process.
   return version;
 }
 
-export function pruneChiefNotesHistory(env: Env = process.env): void {
-  const all = chiefNotesVersions(env);
-  for (const item of all.slice(0, Math.max(0, all.length - CHIEF_NOTES_HISTORY_LIMIT))) {
-    rmSync(join(chiefNotesHistoryDir(env), `${item.version}.md`), { force: true });
-  }
-}
-
 /** A user-requested revert saves the current editable file first, even if the daemon is stopped. */
 export function revertChiefNotes(version: string, env: Env = process.env, now = Date.now()): void {
+  if (version.endsWith(".refused")) throw new Error("that version was refused, so conch won't put it back");
   const target = readChiefNotesVersion(version, env);
   const path = chiefNotesPath(env);
   const current = read(path);
   if (current === null) throw new Error("the editable notes do not exist");
   if (current === target) return;
   archiveChiefNotes(current, now, env);
+  // Over a link, never through it.
   privateWrite(path, target);
-  pruneChiefNotesHistory(env);
 }
 
 /** Compare a stored version with the next snapshot, or the current editable file for the latest. */
-export function diffChiefNotes(version: string | undefined, env: Env = process.env): { diff: string; after: string; version: string } {
+export function diffChiefNotes(version: string | undefined, env: Env = process.env): { diff: string; after: string; version: string; next?: string } {
   const versions = chiefNotesVersions(env);
   const chosen = version ?? versions.at(-1)?.version;
   if (!chosen) throw new Error("there are no notes versions yet");
@@ -140,7 +167,7 @@ export function diffChiefNotes(version: string | undefined, env: Env = process.e
   const next = versions[index + 1]?.version;
   const after = next ? readChiefNotesVersion(next, env) : read(chiefNotesPath(env));
   if (after === null) throw new Error("the editable notes do not exist");
-  return { diff: chiefNotesDiff(before, after, chosen, next ?? "current"), after, version: chosen };
+  return { diff: chiefNotesDiff(before, after, chosen, next ?? "current"), after, version: chosen, ...(next ? { next } : {}) };
 }
 
 export interface ChiefNotesStoreOptions {
@@ -285,11 +312,18 @@ export class ChiefNotesStore {
     this.#expected.set(version, text);
     return version;
   }
+  /** Oldest first, down to the limit, never a version a queued or recent urgent notice names: the user may yet look at it. */
   #prune(): void {
-    const sorted = [...this.#expected.keys()].sort();
-    for (const version of sorted.slice(0, Math.max(0, sorted.length - CHIEF_NOTES_HISTORY_LIMIT))) {
+    const now = this.#now();
+    const named = new Set([...this.#state.queue.filter(urgent).map((notice) => notice.version),
+      ...(this.#state.noticed ?? []).filter((one) => one.at > now - NOTICED_KEPT_MS).map((one) => one.version)]);
+    let over = this.#expected.size - CHIEF_NOTES_HISTORY_LIMIT;
+    for (const version of [...this.#expected.keys()].sort()) {
+      if (over <= 0) break;
+      if (named.has(version)) continue;
       rmSync(join(this.#history, `${version}.md`), { force: true });
       this.#expected.delete(version);
+      over -= 1;
     }
   }
 
@@ -394,23 +428,49 @@ export class ChiefNotesStore {
     }
   }
 
+  /**
+   * Urgent notices (a flagged change, a refusal, a repair) go at once, `URGENT_PER_MINUTE` a minute; more than that in a
+   * minute are told as one, which says what is among them. Routine changes are told together, at most every ten minutes.
+   */
   #sendOrSchedule(): void {
     this.#cancel?.(); this.#cancel = undefined;
-    const first = this.#state.queue[0];
-    if (!first) return;
     const now = this.#now();
-    const wait = this.#state.lastNotice === undefined ? 0 : Math.max(0, this.#state.lastNotice + CHIEF_NOTES_NOTICE_MS - now);
-    if (wait) {
-      const schedule = this.#options.schedule ?? ((ms: number, task: () => void) => { const t = setTimeout(task, ms); t.unref?.(); return () => clearTimeout(t); });
-      this.#cancel = schedule(wait, () => this.#sendOrSchedule());
-      return;
+    const sent = (this.#state.urgentSent ?? []).filter((at) => at > now - 60_000 && at <= now);
+    const out: Array<{ title: string; body: string; versions: string[]; urgent?: true }> = [];
+    const pending = this.#state.queue.filter(urgent);
+    const slots = URGENT_PER_MINUTE - sent.length;
+    if (pending.length && slots > 0) {
+      const one = pending.length <= slots ? pending : pending.slice(0, slots - 1);
+      for (const notice of one) out.push({ title: noticeTitle(notice), body: formatChiefNotesNotice(notice), versions: [notice.version], urgent: true });
+      const rest = pending.slice(one.length);
+      if (rest.length) out.push({ title: "The chief of staff's notes need a look", body: formatChiefNotesNotices(rest), versions: rest.map((notice) => notice.version), urgent: true });
+      for (const _ of out) sent.push(now);
+      this.#state.queue = this.#state.queue.filter((notice) => !urgent(notice));
     }
-    this.#state.queue.shift();
-    this.#state.lastNotice = now;
-    this.#saveState();
-    const body = formatChiefNotesNotice(first);
-    this.#options.notify(first.repair ? "The chief's managed files were restored" : "The chief of staff updated its notes", body);
-    this.#sendOrSchedule();
+    const routine = this.#state.queue.filter((notice) => !urgent(notice));
+    const due = this.#state.lastNotice === undefined ? now : this.#state.lastNotice + CHIEF_NOTES_NOTICE_MS;
+    if (routine.length && now >= due) {
+      out.push(routine.length === 1
+        ? { title: noticeTitle(routine[0]!), body: formatChiefNotesNotice(routine[0]!), versions: [routine[0]!.version] }
+        : { title: "The chief of staff updated its notes", body: formatChiefNotesNotices(routine), versions: routine.map((notice) => notice.version) });
+      this.#state.queue = this.#state.queue.filter(urgent);
+      this.#state.lastNotice = now;
+    }
+    this.#state.urgentSent = sent.slice(-URGENT_PER_MINUTE);
+    if (out.length) {
+      this.#state.noticed = [...(this.#state.noticed ?? []), ...out.flatMap((one) => one.urgent ? one.versions.map((version) => ({ version, at: now })) : [])]
+        .slice(-CHIEF_NOTES_HISTORY_LIMIT);
+      this.#saveState();
+      for (const one of out) this.#options.notify(one.title, one.body);
+    }
+    const waits = [
+      this.#state.queue.some(urgent) ? Math.max(1, (sent[0] ?? now) + 60_000 - now) : Infinity,
+      this.#state.queue.some((notice) => !urgent(notice)) ? Math.max(1, (this.#state.lastNotice ?? now) + CHIEF_NOTES_NOTICE_MS - now) : Infinity,
+    ];
+    const wait = Math.min(...waits);
+    if (wait === Infinity) return;
+    const schedule = this.#options.schedule ?? ((ms: number, task: () => void) => { const t = setTimeout(task, ms); t.unref?.(); return () => clearTimeout(t); });
+    this.#cancel = schedule(wait, () => { this.#sendOrSchedule(); this.#saveState(); });
   }
 
   reportTampering(label: "chief hint" | "managed instructions" | "chief launch files" | "foreign files" | "chief folder"): void {

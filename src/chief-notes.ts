@@ -190,9 +190,33 @@ export function chiefNotesDiff(before: string, after: string, from: string, to: 
   return `--- ${from}\n+++ ${to}\n@@ -${range(countA)} +${range(countB)} @@\n${changes.map((line) => `${line.kind}${line.text}\n${line.noNewline ? "\\ No newline at end of file\n" : ""}`).join("")}`;
 }
 
+/**
+ * What a notice says of a change. Flagged when a line it adds or removes raises a flag in `NOTES_RULES` (an outward
+ * action named, the user paraphrased, routing or authority words) or it removes a cited entry, so the user looks at it.
+ * It still misses a meaning changed in other words, an uncited Context line dropped or reordered, a citation whose
+ * item doesn't say what the entry does, and many small unflagged edits that add up: the diff is there for those.
+ */
 export function notesChangeSummary(before: string, after: string): { added: number; removed: number; flagged: boolean; cited: string[] } {
   const changes = chiefNotesChanges(before, after);
   const additions = changes.filter((line) => line.kind === "+").map((line) => line.text);
+  const removals = changes.filter((line) => line.kind === "-").map((line) => line.text);
   const cited = [...new Set(additions.flatMap((line) => /\(item (i-[A-Za-z0-9_-]+)\)$/.exec(line.trim())?.[1] ?? []))];
-  return { added: additions.length, removed: changes.filter((line) => line.kind === "-").length, flagged: notesTouchAuthority(additions), cited };
+  const flagged = notesTouchAuthority(additions) || notesTouchAuthority(removals)
+    || removals.some((line) => /\(item i-[A-Za-z0-9_-]+\)$/.test(normalizeNotes(line.trim())));
+  return { added: additions.length, removed: removals.length, flagged, cited };
+}
+
+/**
+ * Text a person reads in a terminal (`conch chief notes`, `diff`): terminal escape sequences and other control
+ * characters removed, and each invisible or format character shown as its code point, so what is there is what is seen.
+ */
+export function printableNotes(text: string): string {
+  return text
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)?/g, "")
+    .replace(/\u009b[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\u001b[@-_]?/g, "")
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "")
+    .replace(/[\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u034f\u115f\u1160\u3164\uffa0\u2800]/gu,
+      (char) => `<U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}>`);
 }

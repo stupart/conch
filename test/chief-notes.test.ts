@@ -144,25 +144,45 @@ test("a change keeps the prior private snapshot; refused notes never become the 
   w.store.stop();
 });
 
-test("notices are queued at ten-minute intervals, without note text, and remain queued across a restart", () => {
+test("a flagged change is told at once; routine changes are told together every ten minutes, and wait across a restart", () => {
   const w = notesWorld();
-  w.edit("## Preferences\n- concise private words (item i-12345678)\n");
-  w.edit("## Preferences\n- Team private words (item i-12345678)\n");
+  w.edit("## Context\n- Harbor builds private words\n");
+  w.edit("## Context\n- Harbor builds sites with private words\n");
+  w.edit("## Context\n- Atlas builds docs with private words\n");
   expect(w.world.notices).toHaveLength(1);
-  expect(w.world.notices[0]!.body).toContain("i-12345678");
-  expect(JSON.stringify(w.world.notices)).not.toContain("private words");
+  w.edit("## Context\n- Harbor's lead routes private words\n");
+  expect(w.world.notices).toHaveLength(2);
   w.store.stop();
   const restarted = new ChiefNotesStore({ env: w.env, verified: () => w.world.ids, now: () => w.world.time,
     log: (line) => w.world.logs.push(line), notify: (title, body) => w.world.notices.push({ title, body }),
     schedule: (_ms, callback) => { w.world.timer = callback; return () => { w.world.timer = undefined; }; },
   });
-  expect(w.world.notices).toHaveLength(1);
+  expect(w.world.notices).toHaveLength(2);
   w.world.time += 600_000;
   w.world.timer?.();
-  expect(w.world.notices).toHaveLength(2);
-  expect(w.world.notices[1]!.body).toContain("routing or permissions");
+  expect(w.world.notices).toHaveLength(3);
   expect(JSON.stringify(w.world.notices)).not.toContain("private words");
   restarted.stop();
+});
+
+test("a burst of flagged changes is told a few a minute, the rest as one notice that says they are flagged", () => {
+  const w = notesWorld();
+  for (let i = 0; i < 8; i++) w.edit(`## Context\n- Harbor's lead routes build ${i}\n`);
+  expect(w.world.notices).toHaveLength(3);
+  w.world.time += 60_000;
+  w.world.timer?.();
+  expect(w.world.notices).toHaveLength(6);
+  expect(w.world.notices[5]!.body).toContain("flagged");
+  w.store.stop();
+});
+
+test("a version an urgent notice named outlives the history's limit", () => {
+  const w = notesWorld();
+  w.edit("## Context\n- Harbor's lead routes builds\n");
+  const named = chiefNotesVersions(w.env)[0]!.version;
+  for (let i = 0; i < 105; i++) w.edit(`## Context\n- Project ${i}\n`);
+  expect(chiefNotesVersions(w.env).map((v) => v.version)).toContain(named);
+  w.store.stop();
 });
 
 test("reverting keeps the editable current version first, and each version compares with the next", () => {
@@ -370,4 +390,29 @@ test("after a restart the loaded notes are NOTES.md's own, never a text the stor
   const next = new ChiefNotesStore({ env: w.env, verified: () => w.world.ids, now: () => w.world.time, log: () => {}, notify: () => {} });
   expect(next.loaded).toBe(valid);
   next.stop();
+});
+
+import { symlinkSync } from "node:fs";
+
+test("notes and diff print text: no escape gets through, invisible characters show, a refused version says so, a link isn't followed", async () => {
+  const w = notesWorld();
+  w.edit("## Context\n- Harbor \u001b[2J\u001b]0;pwned\u0007builds​ apps\n");
+  const out: string[] = [];
+  const deps = { env: w.env, out: (text: string) => void out.push(text), err: () => {}, verifiedItems: async () => new Map<string, string>() };
+  expect(await runChiefNotesCommand([], deps)).toBe(0);
+  expect(out.join("")).toBe("## Context\n- Harbor builds<U+200B> apps\n");
+  out.length = 0;
+  const [before, refused] = chiefNotesVersions(w.env).map((v) => v.version);
+  expect(await runChiefNotesCommand(["diff", before!], deps)).toBe(0);
+  expect(out.join("")).toStartWith("Refused:");
+  expect(out.join("")).not.toContain("\u001b");
+  expect(await runChiefNotesCommand(["revert", refused!], deps)).toBe(1);
+  const secret = join(w.env.CONCH_CONFIG_DIR, "secret.txt");
+  writeFileSync(secret, "a token");
+  rmSync(chiefNotesPath(w.env));
+  symlinkSync(secret, chiefNotesPath(w.env));
+  out.length = 0;
+  expect(await runChiefNotesCommand([], deps)).toBe(1);
+  expect(out.join("")).toBe("");
+  w.store.stop();
 });
