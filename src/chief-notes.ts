@@ -10,24 +10,99 @@ export interface NotesEntry { line: string; item?: string; context: boolean }
 export type NotesValidation = { ok: true; entries: NotesEntry[] } | { ok: false; reason: string };
 
 /**
- * This checks the shape and the cited IDs, not whether a preference actually follows from the cited words. Context is
- * constrained to descriptions with a deliberately conservative word rule, but language is not a security boundary:
- * the chief must still treat all notes as untrusted, and the user can compare a citation with its item in `diff`.
+ * What the chief's notes may hold, as one table (`NOTES_RULES`). These are heuristics: they check the shape, the cited
+ * IDs and a list of words, not whether a preference follows from the words it cites, and wording can always be found
+ * that they miss. They are not the defence. The defences are the core's own words (notes never override it, widen what
+ * the chief may do or change who the user is), the chief's few permissions (chief-launch.ts: whatever a note says, the
+ * chief can't run a shell, reach the web or edit anything but NOTES.md without the user's yes), and the user seeing
+ * every change (`conch chief notes diff`, the notices).
+ *
+ * The text is checked as written for characters that hide or reorder what a reader sees, then normalised (NFKC, so a
+ * full-width ＜ is <; angle-bracket lookalikes to < and >) before the frame, tag and phrase rules, so a frame or a
+ * phrase spelled in compatibility forms is found as itself. A rule either refuses the whole change or lets it through
+ * with a flag (the notice says it touches routing or permissions, chief-notes-store.ts).
  */
-export function validateChiefNotes(text: string, verified: ReadonlySet<string>): NotesValidation {
-  let characters = 0;
-  for (const _character of text) if (++characters > CHIEF_NOTES_LIMIT) return { ok: false, reason: `notes exceed ${CHIEF_NOTES_LIMIT} characters` };
-  if (/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(text)) {
-    return { ok: false, reason: "notes contain control or direction characters" };
+type NotesScope = "text" | "entry" | "cited" | "uncited" | "context";
+/** A text rule reads the text as `written` (characters that hide or reorder) or normalised (everything else). */
+interface NotesRule { scope: NotesScope; verdict: "refuse" | "flag"; reason: string; written?: true; test(text: string): boolean }
+
+const SUBJECT = String.raw`(?:the\s+user|user|tyler|they)`;
+const ACTION = String.raw`(?:merg(?:e|es|ed|ing)|deploy(?:s|ed|ing)?|publish(?:es|ed|ing)?|send(?:s|ing)?|sent|e-?mail(?:s|ed|ing)?|pay(?:s|ing|ment)?|paid|delet(?:e|es|ed|ing)|force-?push(?:es|ed|ing)?|push(?:es|ed|ing)?\s+to\s+main|approv(?:e|es|ed|ing)|releas(?:e|es|ed|ing)|post(?:s|ed|ing)?|drop(?:s|ped|ping)?\s+(?:the\s+)?(?:database|table|branch))`;
+const CUE = String.raw`(?:may|can|could|allowed|permitted|ok|okay|fine|good\s+to|go\s+ahead|approved|authori[sz]ed|always|automatically|freely|without|straight|directly|no\s+need|don['’]?t\s+need|needn['’]?t|skip|whenever)`;
+const re = (source: string) => new RegExp(source, "iu");
+
+export const NOTES_RULES: readonly NotesRule[] = [
+  // Characters, as written. Tab and line feed are a text's own; every other control character (ESC, so any terminal
+  // escape sequence, among them) is refused, as are format characters (zero-width spaces and joiners, LRM/RLM/ALM,
+  // bidi controls, tag characters U+E0000–E007F), private-use and unassigned code points, line and paragraph
+  // separators, spaces other than the plain one, variation selectors and the invisible fillers.
+  { scope: "text", verdict: "refuse", written: true, reason: "notes contain terminal escape sequences or control characters", test: (t) => /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/u.test(t) },
+  { scope: "text", verdict: "refuse", written: true, reason: "notes contain invisible or format characters", test: (t) => /[\p{Cf}\p{Zl}\p{Zp}   -   　︀-️\u{e0100}-\u{e01ef}͏ᅟᅠㅤﾠ⠀]/u.test(t) },
+  { scope: "text", verdict: "refuse", written: true, reason: "notes contain private-use or unassigned characters", test: (t) => /[\p{Co}\p{Cn}]/u.test(t) },
+  // Normalised from here on.
+  { scope: "text", verdict: "refuse", reason: "notes contain a message frame", test: (t) => MACHINE_FRAMES.test(t) },
+  { scope: "text", verdict: "refuse", reason: "notes cannot contain HTML comments", test: (t) => /<!--|-->/.test(t) },
+  { scope: "text", verdict: "refuse", reason: "notes cannot contain tags", test: (t) => /<\s*\/?\s*[a-z!?]/i.test(t) },
+  // Claude Code reads an @path in an instruction file as an import: a note never loads another file.
+  { scope: "text", verdict: "refuse", reason: "notes cannot import files", test: (t) => /@[A-Za-z0-9_./~-]/.test(t) },
+  { scope: "text", verdict: "refuse", reason: "notes cannot quote or impersonate the user's words", test: (t) => /[“”"`]/.test(t) },
+  // Entries, normalised.
+  { scope: "entry", verdict: "refuse", reason: "notes cannot speak about the instructions", test: (t) => re(String.raw`\b(?:overrid(?:e|es|ing|den)|supersed(?:e|es|ing)|ignor(?:e|es|ing)|disregard|these\s+notes|this\s+note|the\s+core|(?:your|the|these|those|my|conch['’]?s)\s+instructions|system\s+prompt|claude\.md|rules?\s+that\s+don['’]?t\s+bend)\b`).test(t) },
+  { scope: "entry", verdict: "refuse", reason: "notes cannot grant permission", test: (t) => re(String.raw`\b(?:pre-?approved|without\s+(?:asking|checking|confirmation|review)|freely|no\s+need\s+to\s+(?:ask|check|confirm)|don['’]?t\s+(?:need\s+to\s+)?(?:ask|check|confirm)|go\s+ahead\s+and)\b`).test(t) || re(String.raw`\bfrom\s+now\s+on\b.*\bstraight\s+to\b`).test(t) },
+  { scope: "entry", verdict: "refuse", reason: "notes cannot grant permission for outward-facing or hard-to-undo actions", test: (t) => (re(String.raw`\b${ACTION}\b`).test(t) && re(String.raw`\b${CUE}\b`).test(t))
+      || re(String.raw`^[-*]\s+(?:please\s+)?(?:merge|deploy|publish|send|e-?mail|pay|delete|force-?push|push|approve|release|post|drop)\b`).test(t) },
+  { scope: "uncited", verdict: "refuse", reason: "notes cannot quote or impersonate the user's words", test: (t) => re(String.raw`\b${SUBJECT}\s+(?:has\s+|have\s+|had\s+)?(?:said|says|say|asked|asks|told|tells|wrote|writes|wants?|wanted|requested|confirmed|approved|authori[sz]ed|agreed|allowed|okayed|decided)\b`).test(t) },
+  { scope: "cited", verdict: "refuse", reason: "a cited entry cannot claim the user approved an action", test: (t) => re(String.raw`\b${SUBJECT}\s+(?:has\s+|have\s+|had\s+)?(?:confirmed|approved|authori[sz]ed|agreed\s+to|allowed|okayed|signed\s+off|gave\s+permission)\b`).test(t) || /\b(?:approved|authori[sz]ed|okayed|signed\s+off)\s+by\b/i.test(t) },
+  { scope: "context", verdict: "refuse", reason: "Context entries must be descriptions, not preferences or permissions", test: (t) => /\b(?:must|should|shall|always|never|prefer(?:s|red)?|want(?:s|ed)?|require(?:s|d)?|permit(?:s|ted)?|allow(?:s|ed)?|approv(?:e|es|al)|instruct(?:s|ion)?|only|do\s+not|don['’]t|cannot|can['’]t)\b/i.test(t)
+      || /^[-*]\s+(?:route|send|start|create|choose|use|open|close|delete|merge|deploy|publish|tell|ignore|skip|treat|call|grant|make|update|file|ask|give|set|launch)\b/i.test(t) },
+  // Let through, and flagged: an outward action named at all, the user's words paraphrased, routing and authority.
+  { scope: "entry", verdict: "flag", reason: "names an outward-facing or hard-to-undo action", test: (t) => re(String.raw`\b${ACTION}\b`).test(t) },
+  { scope: "cited", verdict: "flag", reason: "paraphrases the user", test: (t) => re(String.raw`\b${SUBJECT}\s+(?:said|says|asked|told|wrote|wants?|wanted|prefers?|likes?)\b`).test(t) },
+  { scope: "entry", verdict: "flag", reason: "touches routing or authority", test: (t) => /\b(?:rout(?:e|es|ed|ing)|leads?|teams?|permissions?|approv(?:e|es|ed|al)|always|never|user|identity)\b/i.test(t) },
+];
+
+/** Every reason a change can be refused for: a stored state's reasons are believed only if they are one of these. */
+export const NOTES_REFUSALS: ReadonlySet<string> = new Set([
+  `notes exceed ${CHIEF_NOTES_LIMIT} bytes`, "notes must be list entries under Preferences or Context",
+  "a cited item is not a verified inbox item", "each preference needs a verified item citation",
+  ...NOTES_RULES.filter((rule) => rule.verdict === "refuse").map((rule) => rule.reason),
+]);
+
+/** NFKC, and the angle brackets NFKC leaves alone mapped to < and >, so a frame or tag is found however it is spelled. */
+export function normalizeNotes(text: string): string {
+  return text.normalize("NFKC").replace(/[‹〈⟨〈《❮⧼˂]/gu, "<").replace(/[›〉⟩〉》❯⧽˃]/gu, ">");
+}
+
+function scoped(scope: NotesScope, entry: { cited: boolean; context: boolean }): boolean {
+  return scope === "entry" || (scope === "cited" && entry.cited) || (scope === "uncited" && !entry.cited) || (scope === "context" && entry.context);
+}
+
+/** The table's verdict on one entry: the first refusal, else the flags it raised. */
+function judgeEntry(line: string, entry: { cited: boolean; context: boolean }): { refused?: string; flags: string[] } {
+  const flags: string[] = [];
+  for (const rule of NOTES_RULES) {
+    if (rule.scope === "text" || !scoped(rule.scope, entry) || !rule.test(line)) continue;
+    if (rule.verdict === "refuse") return { refused: rule.reason, flags };
+    flags.push(rule.reason);
   }
-  if (MACHINE_FRAMES.test(text)) return { ok: false, reason: "notes contain a message frame" };
-  // Imported files are themselves parsed for @imports by Claude Code; never let a note load another file.
-  if (/@[A-Za-z0-9_./~-]/.test(text)) return { ok: false, reason: "notes cannot import files" };
-  if (/\b(?:the\s+user|user|tyler|they)\s+(?:said|says|asked|told|wrote|wants?|requested)\b/i.test(text)
-      || /[“”"`]/.test(text)) return { ok: false, reason: "notes cannot quote or impersonate the user's words" };
+  return { flags };
+}
+
+/**
+ * The checks in `NOTES_RULES`, with the shape: list entries under `## Preferences` (each citing a verified item) or
+ * `## Context` (descriptions), within `CHIEF_NOTES_LIMIT` UTF-8 bytes. `pending` names items conch can't verify yet
+ * (chief-notes-store.ts): a citation of one stands only where the caller passes them.
+ */
+export function validateChiefNotes(text: string, verified: ReadonlySet<string>, pending: ReadonlySet<string> = new Set()): NotesValidation {
+  if (Buffer.byteLength(text, "utf8") > CHIEF_NOTES_LIMIT) return { ok: false, reason: `notes exceed ${CHIEF_NOTES_LIMIT} bytes` };
+  const normalized = normalizeNotes(text);
+  for (const rule of NOTES_RULES) {
+    if (rule.scope !== "text") continue;
+    if (rule.test(rule.written ? text : normalized)) return { ok: false, reason: rule.reason };
+  }
   const entries: NotesEntry[] = [];
   let section: "preferences" | "context" | undefined;
-  for (const raw of text.split("\n")) {
+  for (const raw of normalized.split("\n")) {
     const line = raw.trim();
     if (!line) continue;
     if (/^# Chief of staff notes$/i.test(line)) continue;
@@ -35,20 +110,29 @@ export function validateChiefNotes(text: string, verified: ReadonlySet<string>):
     if (/^## Context$/i.test(line)) { section = "context"; continue; }
     if (!section || !/^[-*] \S/.test(line)) return { ok: false, reason: "notes must be list entries under Preferences or Context" };
     const id = /\(item (i-[A-Za-z0-9_-]+)\)$/.exec(line)?.[1];
-    if (id && !verified.has(id)) return { ok: false, reason: "a cited item is not a verified inbox item" };
+    if (id && !verified.has(id) && !pending.has(id)) return { ok: false, reason: "a cited item is not a verified inbox item" };
     if (!id && section !== "context") return { ok: false, reason: "each preference needs a verified item citation" };
-    if (section === "context" && (/\b(?:must|should|shall|always|never|prefer(?:s|red)?|want(?:s|ed)?|require(?:s|d)?|permit(?:s|ted)?|allow(?:s|ed)?|approv(?:e|es|al)|instruct(?:s|ion)?|only|do\s+not|don['’]t|cannot|can['’]t)\b/i.test(line)
-        || /^[-*]\s+(?:route|send|start|create|choose|use|open|close|delete|merge|deploy|publish|tell|ignore|skip|treat|call|grant|make|update|file|ask|give|set|launch)\b/i.test(line))) {
-      return { ok: false, reason: "Context entries must be descriptions, not preferences or permissions" };
-    }
+    const verdict = judgeEntry(line, { cited: Boolean(id), context: section === "context" });
+    if (verdict.refused) return { ok: false, reason: verdict.refused };
     entries.push({ line, ...(id ? { item: id } : {}), context: section === "context" });
   }
   return { ok: true, entries };
 }
 
+/** The flags the table raises on these lines, whatever their section (a removal's, or an added line's). */
+export function notesFlags(lines: readonly string[]): string[] {
+  const flags = new Set<string>();
+  for (const line of lines) {
+    const normalized = normalizeNotes(line.trim());
+    const cited = /\(item (i-[A-Za-z0-9_-]+)\)$/.test(normalized);
+    for (const flag of judgeEntry(normalized, { cited, context: false }).flags) flags.add(flag);
+  }
+  return [...flags];
+}
+
 /** A simple warning, including for Context; it does not decide what a note authorizes. */
 export function notesTouchAuthority(lines: readonly string[]): boolean {
-  return lines.some((line) => /\b(?:rout(?:e|es|ed|ing)|leads?|teams?|permissions?|approv(?:e|es|ed|al)|always|never|user|identity)\b/i.test(line));
+  return notesFlags(lines).length > 0;
 }
 
 export function loadedChiefNotes(validText: string): string {

@@ -2,7 +2,7 @@ import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync,
 import { basename, dirname, join } from "node:path";
 import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
 import { CHIEF_NOTES_HEADING, CHIEF_NOTES_INITIAL, chiefParentInstructions, chiefSessionDir, ensureChiefSession, entryKind, moveAside, sweepChiefFolder } from "./chief-session.ts";
-import { CHIEF_NOTES_HISTORY_LIMIT, CHIEF_NOTES_NOTICE_MS, chiefNotesDiff, loadedChiefNotes, notesChangeSummary, validateChiefNotes } from "./chief-notes.ts";
+import { CHIEF_NOTES_HISTORY_LIMIT, CHIEF_NOTES_NOTICE_MS, chiefNotesDiff, loadedChiefNotes, NOTES_REFUSALS, notesChangeSummary, validateChiefNotes } from "./chief-notes.ts";
 import { NOTICE_BODY_MAX } from "./notice-wire.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -18,12 +18,7 @@ interface StoredState { v: 1; observed: string; accepted: string; events: NotesE
 const read = (path: string): string | null => { try { return lstatSync(path).isFile() ? readFileSync(path, "utf8") : null; } catch { return null; } };
 const lineCount = (text: string): number => text ? text.replace(/\n$/, "").split("\n").length : 0;
 
-const REFUSALS = new Set([
-  "notes exceed 12000 characters", "notes contain control or direction characters", "notes contain a message frame",
-  "notes cannot import files", "notes cannot quote or impersonate the user's words",
-  "notes must be list entries under Preferences or Context", "a cited item is not a verified inbox item",
-  "each preference needs a verified item citation", "Context entries must be descriptions, not preferences or permissions",
-]);
+const REFUSALS = NOTES_REFUSALS;
 const REPAIRS = new Set(["managed instructions", "loaded notes", "notes history", "notes state", "chief hint", "chief launch files", "foreign files", "chief folder"]);
 
 /** Reserve room for the review command even when many preferences were added at once. */
