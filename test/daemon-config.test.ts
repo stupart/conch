@@ -654,6 +654,10 @@ describe("daemon config controller", () => {
     const saved = controller.handle({ kind: "set-config", key: "app-signing-team", value: "FGHIJ67890" });
     expect(saved).toMatchObject({ kind: "config-ack", status: "restart-next", effective: "FGHIJ67890" });
     expect(cfg.appSigningTeam).toBe("ABCDE12345");
+    // Read back, it says the running daemon doesn't use it yet.
+    const after = controller.handle({ kind: "get-config" });
+    if (after.kind !== "config-snapshot") throw new Error("expected snapshot");
+    expect(after.snapshot["app-signing-team"]).toMatchObject({ value: "FGHIJ67890", diagnostic: expect.any(String) });
     expect(loadConfig({ env: {}, settingsPath: path }).appSigningTeam).toBe("FGHIJ67890");
   });
 

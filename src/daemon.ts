@@ -578,9 +578,14 @@ export function createConfigController(cfg: Config, options: ConfigControllerOpt
         ? { path: settingsPath, exists: true, values: { [descriptor.key]: message.value } }
         : { path: settingsPath, exists: false, values: Object.create(null) as Record<string, unknown> };
       const resolution = resolveSettingFromLoaded(descriptor, env, loaded, true, true);
-      if (descriptor.apply !== "restart") Object.assign(cfg, { [descriptor.field]: resolution.value });
+      if (descriptor.apply === "restart") {
+        // Saved, and shown as saved, but the running daemon keeps what it read at start: said wherever it is read back.
+        const pending = "saved; conch uses it once it restarts";
+        live.set(descriptor.key, { ...resolution, diagnostic: resolution.diagnostic ? `${resolution.diagnostic}; ${pending}` : pending });
+        return ack(message, resolution, "restart-next");
+      }
+      Object.assign(cfg, { [descriptor.field]: resolution.value });
       live.set(descriptor.key, resolution);
-      if (descriptor.apply === "restart") return ack(message, resolution, "restart-next");
       options.onLiveChange?.(descriptor.key, resolution.value);
       return ack(message, resolution, message.kind === "set-config" && resolution.source === "env" ? "masked" : "applied");
     },
