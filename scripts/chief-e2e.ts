@@ -497,7 +497,7 @@ async function main(): Promise<void> {
   await agent(chief, "route", cancelItem.id, target, "--why", "synthetic cancellation");
   const beforeUserRoute = stored(cancelItem.id, ["status", "owner", "deliveries", "routeHistory"]);
   const forgedUserCancel = await ask({ kind: "chief-route-cancel", item: cancelItem.id, to: target, phoneProof: "not-the-phone" });
-  check(forgedUserCancel.kind === "chief-route-error" && stored(cancelItem.id, ["status", "owner", "deliveries", "routeHistory"]) === beforeUserRoute
+  check(forgedUserCancel.kind === "chief-route-error" && forgedUserCancel.code === "unauthorized" && stored(cancelItem.id, ["status", "owner", "deliveries", "routeHistory"]) === beforeUserRoute
     && (inbox()?.routes ?? []).some((one: any) => one.id === cancelItem.id && one.to === target),
   "an unstamped socket cannot impersonate a user's route cancellation", forgedUserCancel);
   await agent(chief, "route", cancelItem.id, "--cancel");
