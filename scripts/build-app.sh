@@ -4,12 +4,15 @@
 #   scripts/build-app.sh
 #   CONCH_NO_LAUNCH=1 scripts/build-app.sh   # install only: a conch.app that wasn't running is left closed
 #   scripts/build-app.sh --unreviewed        # anything but a clean checkout at origin/main: asks, at a terminal
-#   scripts/build-app.sh --check-only        # say whether this checkout may be installed, then stop
+#   scripts/build-app.sh --check-only        # say whether this checkout may be installed, print the stamp its build
+#                                            # would carry, then stop
 #
 # Only reviewed code is installed. By default the checkout must be clean (`git status --porcelain` empty, untracked
 # files included) and its HEAD must be origin/main, fetched now; a fetch that fails refuses. Anything else needs
 # --unreviewed and the commit's short sha typed at a real terminal: with no terminal on stdin (an agent's shell, a
-# pipe, a heredoc) it refuses outright, and no flag or environment variable stands in for that terminal.
+# pipe, a heredoc) it refuses outright, and no flag or environment variable stands in for that terminal. Every build
+# carries which of the two it was in its Info.plist (`provenance_stamp`), and conch says so while an unreviewed one is
+# installed.
 #
 # A conch.app that is running is quit for the swap and relaunched on the new build, whatever CONCH_NO_LAUNCH says. One
 # that isn't is launched as well, unless CONCH_NO_LAUNCH=1: run after the app was quit, this used to install and exit 0
@@ -32,19 +35,70 @@ DAEMON_SOCKET="/tmp/conch.sock"
 
 UNREVIEWED=""
 CHECK_ONLY=""
-for arg in "$@"; do
-  case "$arg" in
+PRINT_STAMP=""
+usage() { echo "usage: scripts/build-app.sh [--unreviewed] [--check-only]" >&2; exit 2; }
+while (( $# )); do
+  case "$1" in
     --unreviewed) UNREVIEWED=1 ;;
     --check-only) CHECK_ONLY=1 ;;
-    *) echo "usage: scripts/build-app.sh [--unreviewed] [--check-only]" >&2; exit 2 ;;
+    # Not in the usage: the stamp this checkout's build would carry as `reviewed` or `unreviewed`, printed and nothing
+    # else (no fetch, no check, no build), so a test sees the unreviewed stamp, which only a terminal reaches otherwise.
+    --print-stamp)
+      [[ "${2:-}" == reviewed || "${2:-}" == unreviewed ]] || usage
+      PRINT_STAMP="$2"
+      shift ;;
+    *) usage ;;
   esac
+  shift
 done
+
+# The build's provenance (2026-12-02), written into the built Info.plist by the "Stamp build provenance" phase
+# (scripts/embed-provenance.sh) before Xcode signs the bundle, so the signature covers it: ConchBuildReviewed and
+# ConchBuildCommit (the full sha), and for an unreviewed build ConchBuildBranch and ConchBuildStartedBy, as `key=value`
+# lines. While an unreviewed build is installed, conch.app says so in its window (ConchDesign BuildProvenance), and the
+# daemon tells you once for each such commit (src/build-provenance.ts).
+#
+# What the stamp is worth: this script writes it, from a checkout an agent can edit. It makes the forged terminal below
+# visible, and an honest mistake; an agent that rewrites this script can stamp "reviewed" as easily. A changed tree is
+# unreviewed, but the code that stamps it runs from that tree.
+provenance_stamp() {
+  local commit branch
+  commit="$(git -C "$REPO_ROOT" rev-parse HEAD)" || return 1
+  if [[ "$1" == reviewed ]]; then
+    printf 'ConchBuildReviewed=true\nConchBuildCommit=%s\n' "$commit"
+    return 0
+  fi
+  branch="$(git -C "$REPO_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null)" || branch="HEAD"
+  printf 'ConchBuildReviewed=false\nConchBuildCommit=%s\nConchBuildBranch=%s\nConchBuildStartedBy=%s\n' \
+    "$commit" "$branch" "$(started_by_session)"
+}
+
+# Who started an unreviewed build, as far as this script can say: the conch session `conch agent whoami` finds by walking
+# up from its own process to a session's (src/caller-session.ts). That walk is the process table's word, not a variable
+# anyone can set, and its id is one the daemon can place among its sessions. Empty when no session is above the script
+# (a terminal of your own) or conch can't tell (no bun, a sandbox that hides the process table). It names the session
+# that forged a terminal, unless that session also edited this script.
+started_by_session() {
+  local said
+  [[ -f "$REPO_ROOT/src/cli.ts" ]] && command -v bun >/dev/null 2>&1 || return 0
+  said="$(bun "$REPO_ROOT/src/cli.ts" agent whoami 2>/dev/null)" || return 0
+  grep -qx 'caller: verified' <<<"$said" || return 0
+  sed -n 's/^session: //p' <<<"$said" | head -1 | tr -d '\r'
+}
+
+if [[ -n "$PRINT_STAMP" ]]; then provenance_stamp "$PRINT_STAMP"; exit; fi
 
 # Whether this checkout may be installed (2026-12-02, review of #660). The app is signed with the team's identity, and
 # the daemon takes whatever carries that signature for conch's Mac app (src/app-peer.ts): it alone saves the sidebar,
 # names project team leads and edits team templates. So a build of any checkout an agent can write to could grant
 # itself all of that. Clean and at origin/main is reviewed code; anything else is installed only when a person types
 # the commit's short sha at a terminal. Called in an `if`, where `set -e` doesn't reach, so each step checks itself.
+#
+# What the terminal check is worth: it stops an agent that runs this script as it runs any command, and a person who
+# didn't mean to install unreviewed code. It doesn't stop a program that sets out to pass it: one that runs the script
+# on a pty of its own and types the sha passes for a person at a terminal. That is deliberate forgery, which nothing in
+# this script can tell from a person; the provenance stamp above is what makes it visible.
+BUILD_KIND=""
 review_check() {
   local fetched head main status branch short ahead changed untracked answer
   if ! fetched="$(git -C "$REPO_ROOT" fetch --quiet origin main 2>&1)"; then
@@ -65,6 +119,7 @@ review_check() {
   fi
   if [[ "$head" == "$main" && -z "$status" ]]; then
     echo "Reviewed code: a clean checkout at origin/main (${head:0:9})"
+    BUILD_KIND=reviewed
     return 0
   fi
   branch="$(git -C "$REPO_ROOT" rev-parse --abbrev-ref HEAD)" || branch="HEAD"
@@ -88,9 +143,15 @@ review_check() {
     echo "error: not confirmed; nothing was built or installed" >&2
     return 1
   fi
+  BUILD_KIND=unreviewed
 }
 
 if ! review_check; then exit 1; fi
+if ! STAMP="$(provenance_stamp "$BUILD_KIND")"; then
+  echo "error: couldn't say which commit this build is, so it can't be stamped; nothing was built or installed" >&2
+  exit 1
+fi
+printf '%s\n' "$STAMP"
 if [[ -n "$CHECK_ONLY" ]]; then exit 0; fi
 
 if ! command -v xcodebuild >/dev/null 2>&1; then
@@ -141,6 +202,10 @@ rm -rf "$BUILT_APP_PATH"
 # shipped as until 2026-10-09 (conch 0.4.0 called itself "1.0").
 APP_VERSION="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$REPO_ROOT/package.json" | head -1)"
 APP_BUILD="$(git -C "$REPO_ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
+# The stamp goes to the build phase as a file rather than build settings, which Xcode would expand `$(...)` in.
+mkdir -p "$DERIVED_DATA_PATH"
+STAMP_FILE="$DERIVED_DATA_PATH/provenance.stamp"
+printf '%s\n' "$STAMP" >"$STAMP_FILE"
 xcodebuild \
   -project "$PROJECT_PATH" \
   -scheme conch-mac \
@@ -151,12 +216,23 @@ xcodebuild \
   CURRENT_PROJECT_VERSION="$APP_BUILD" \
   CONCH_LAGOON_BUNDLE="$LAGOON_BUNDLE" \
   CONCH_DAEMON_SOURCE=checkout \
+  CONCH_BUILD_STAMP="$STAMP_FILE" \
   build
 
 if [[ ! -d "$BUILT_APP_PATH" ]]; then
   echo "error: xcodebuild succeeded but the app was not found at $BUILT_APP_PATH" >&2
   exit 1
 fi
+
+# The stamp is in the built Info.plist, each key as decided: a phase that didn't run would leave an app with none. One
+# written after the seal fails the signature check below.
+while IFS='=' read -r key value; do
+  stamped="$(plutil -extract "$key" raw "$BUILT_APP_PATH/Contents/Info.plist" 2>/dev/null)" || stamped="(missing)"
+  if [[ "$stamped" != "$value" ]]; then
+    echo "error: the built conch.app's $key is '$stamped', not '$value': the Stamp build provenance phase didn't stamp it" >&2
+    exit 1
+  fi
+done <<<"$STAMP"
 
 # The lagoon was asked for and isn't in the app: the build phase didn't run, and the seal is over something else.
 if [[ -n "$LAGOON_BUNDLE" && ! -f "$BUILT_APP_PATH/Contents/Resources/Lagoon/index.html" ]]; then

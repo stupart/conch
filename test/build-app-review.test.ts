@@ -10,9 +10,10 @@ import { join } from "node:path";
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
-const git = (cwd: string, ...args: string[]) => {
+const git = (cwd: string, ...args: string[]): string => {
   const run = Bun.spawnSync(["git", "-c", "user.name=conch", "-c", "user.email=conch@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
   if (run.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr.toString()}`);
+  return run.stdout.toString().trim();
 };
 
 /** A checkout of a scratch origin whose main holds the script, clean and at origin/main. */
@@ -32,9 +33,15 @@ function checkout(): string {
   return work;
 }
 
-/** The script's decision, with no terminal on stdin, as an agent's shell has none. */
-const decide = (work: string, ...args: string[]) =>
-  Bun.spawnSync(["/bin/bash", join(work, "scripts", "build-app.sh"), "--check-only", ...args], { cwd: work, stdin: "ignore", stdout: "pipe", stderr: "pipe" }).exitCode;
+/** The script, with no terminal on stdin, as an agent's shell has none. */
+const script = (work: string, ...args: string[]) =>
+  Bun.spawnSync(["/bin/bash", join(work, "scripts", "build-app.sh"), ...args], { cwd: work, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+/** Its decision. */
+const decide = (work: string, ...args: string[]) => script(work, "--check-only", ...args).exitCode;
+/** The provenance stamp it printed, the `key=value` lines the build phase writes into Info.plist. */
+const stamp = (work: string, ...args: string[]) => Object.fromEntries(script(work, ...args).stdout.toString().split("\n")
+  .filter((line) => /^ConchBuild\w+=/.test(line))
+  .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
 
 test("a clean checkout at origin/main may be installed; a changed tree, a commit not on origin/main, or no origin to ask may not", () => {
   const work = checkout();
@@ -54,4 +61,20 @@ test("a clean checkout at origin/main may be installed; a changed tree, a commit
   expect(decide(work)).toBe(0);
   git(work, "remote", "set-url", "origin", join(work, "..", "nowhere.git"));
   expect(decide(work)).toBe(1);
+});
+
+test("a reviewed build is stamped with its commit; an unreviewed one also with its branch and the session that started it", () => {
+  const work = checkout();
+  const head = git(work, "rev-parse", "HEAD");
+  expect(stamp(work, "--check-only")).toEqual({ ConchBuildReviewed: "true", ConchBuildCommit: head });
+  // The unreviewed stamp is reached only past a terminal, so it is printed on its own: no fetch, no check, no build.
+  git(work, "checkout", "--quiet", "-b", "feat/try");
+  expect(stamp(work, "--print-stamp", "unreviewed")).toEqual({
+    ConchBuildReviewed: "false", ConchBuildCommit: head, ConchBuildBranch: "feat/try", ConchBuildStartedBy: "",
+  });
+  // Under a session conch knows, the checkout's `conch agent whoami` names it: here a stand-in answering as it does.
+  mkdirSync(join(work, "src"));
+  writeFileSync(join(work, "src", "cli.ts"),
+    `if (Bun.argv.slice(2).join(" ") === "agent whoami") console.log("caller: verified\\nsession: s-alpha\\nlabel: Alpha\\nbackend: claude");\n`);
+  expect(stamp(work, "--print-stamp", "unreviewed").ConchBuildStartedBy).toBe("s-alpha");
 });
