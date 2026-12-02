@@ -4566,7 +4566,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     if (!chief.forget(sessionId, `it runs without ${missing.join(", ")}`)) return;
     void renderSessionPanel();
     const label = labelForSessionId(sessionId);
-    const tell = (title: string, body: string) => void notifier.notify({ title, body, source: "conch" }).catch((error: unknown) => log(`chief wiring notice: ${error}`));
+    const tell = (title: string, body: string) => void notifier.notify({ title, body, source: "conch", macAction: "start-chief" }).catch((error: unknown) => log(`chief wiring notice: ${error}`));
     const until = Date.now() + 10 * 60_000;
     const attempt = async (): Promise<void> => {
       const id = parseWindowKey(sessionId).sessionId;
@@ -4575,12 +4575,12 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       if (action === "close") {
         try {
           await closeLiveSession(sessionId);
-          tell("The chief of staff was closed", `"${label}" ran without ${missing.join(" and ")}, so conch closed it. Start it again with conch chief: it runs with fewer permissions now.`);
+          tell("The chief of staff was closed", `"${label}" ran without ${missing.join(" and ")}, so conch closed it. Start it again from conch's sidebar on your Mac, or with conch chief: it runs with fewer permissions now.`);
           return;
         } catch (error) { log(`couldn't close "${label}", the old chief of staff: ${(error as Error).message}`); }
       }
       if (Date.now() > until || action === "close") {
-        tell("Close the old chief of staff", `"${label}" ran without ${missing.join(" and ")}, so it is no longer the chief, and conch couldn't close it safely. Close it, then start the chief again with conch chief.`);
+        tell("Close the old chief of staff", `"${label}" ran without ${missing.join(" and ")}, so it is no longer the chief, and conch couldn't close it safely. Close it, then start the chief again from conch's sidebar on your Mac, or with conch chief.`);
         return;
       }
       setTimeout(() => void attempt(), 5_000).unref?.();

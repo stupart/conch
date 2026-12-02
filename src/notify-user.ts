@@ -245,6 +245,7 @@ export class Notifier {
     sessionId?: string;
     link?: string;
     target?: NoticeTarget;
+    macAction?: Notice["macAction"];
     source: Notice["source"];
     limitKey?: string;
     mac?: boolean;
@@ -270,6 +271,7 @@ export class Notifier {
       ...(input.sessionId ? { sessionId: input.sessionId } : {}),
       ...(input.link ? { link: input.link } : {}),
       ...(input.target ? { target: input.target } : {}),
+      ...(input.macAction ? { macAction: input.macAction } : {}),
     };
     const [phone, mac] = await Promise.all([
       this.#push(notice),

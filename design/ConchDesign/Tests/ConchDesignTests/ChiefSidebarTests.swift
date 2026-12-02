@@ -3,6 +3,17 @@ import XCTest
 @testable import ConchDesign
 
 final class ChiefSidebarTests: XCTestCase {
+    func testPinnedRowUsesLiveStateAndDisablesStartWhileStarting() {
+        let sessions = [session("chief")]
+        let live = ChiefJournal(sessionId: "chief", live: true)
+        let running = ChiefSidebar.arrange(sessions, home: "/home", order: [], layout: .empty, chief: live)
+        XCTAssertEqual(ChiefSidebar.pinnedRow(chief: live, rowID: running.chiefRowID, starting: false), .session(id: "chief"))
+        XCTAssertEqual(ChiefSidebar.pinnedRow(chief: nil, rowID: nil, starting: false), .start(starting: false))
+        XCTAssertEqual(ChiefSidebar.pinnedRow(chief: ChiefJournal(sessionId: "chief", live: false), rowID: nil, starting: true), .start(starting: true))
+        XCTAssertEqual(ChiefSidebar.pinnedRow(chief: live, rowID: nil, starting: false), .unavailable(live: true))
+        XCTAssertEqual(ChiefSidebar.pinnedRow(chief: ChiefJournal(sessionId: "chief"), rowID: nil, starting: false), .unavailable(live: nil))
+    }
+
     private func session(_ id: String, _ folder: String = "/work", parent: String? = nil, startedBy: String? = nil) -> SessionGrouping.Session {
         SessionGrouping.Session(id: id, cwd: folder, workDirs: nil, parentSessionId: parent, startedBySessionId: startedBy)
     }

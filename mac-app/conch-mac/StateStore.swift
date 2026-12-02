@@ -30,6 +30,8 @@ final class StateStore: ObservableObject {
     @Published private(set) var liveness = DaemonLiveness.checking
     @Published private(set) var isLedgerFrozen = false
     @Published private(set) var rowMessages: [String: String] = [:]
+    @Published private(set) var startingChief = false
+    @Published private(set) var chiefStartFailure: String?
     @Published private(set) var undoDismissal: SessionDismissUndo?
     @Published private(set) var newerDaemonWarningVisible = false
     /// The other half of the product. See PluginPresence — computed once at
@@ -767,6 +769,21 @@ final class StateStore: ObservableObject {
         case failed(String)
     }
 
+    /// Both the pinned row and a notification action share one start and the same visible result.
+    func startChief() async {
+        guard !startingChief else { return }
+        startingChief = true
+        chiefStartFailure = nil
+        defer { startingChief = false }
+        let host = UserDefaults.standard.string(forKey: "conch.session.host") ?? "terminal"
+        switch await startSession(backend: .claude, host: host, resumeSessionId: nil,
+                                  cwd: nil, trustFolder: true, chief: true) {
+        case .started: break
+        case let .needsTrust(cwd): chiefStartFailure = "Trust is needed for \(cwd)."
+        case let .failed(message): chiefStartFailure = message
+        }
+    }
+
     func startSession(
         backend: ConchAgentBackend,
         host: String = "terminal",
@@ -825,6 +842,11 @@ final class StateStore: ObservableObject {
                 // A teleport acknowledgement only confirms the Terminal launch. A folder
                 // that needed trusting was asked about here first (`needsTrust`), and
                 // the daemon answers the agent's own prompt, so a start is a start.
+                if chief && started.sessionId == nil {
+                    let message = "The daemon did not identify the chief of staff."
+                    reportAppError(operation: "session-start", message: message)
+                    return .failed(message)
+                }
                 return .started(sessionId: started.sessionId, backgroundId: started.backgroundId)
             case let .error(error):
                 let message = Self.nonempty(error.error) ?? "Could not start session"
@@ -1475,6 +1497,7 @@ final class StateStore: ObservableObject {
     private func accept(_ snapshot: PublishedState) {
         let previousTimestamp = sourceState?.ts
         let timestampAdvanced = previousTimestamp == nil || snapshot.ts > (previousTimestamp ?? 0)
+        if sourceState?.chief?.sessionId != snapshot.chief?.sessionId { chiefStartFailure = nil }
         sourceState = snapshot
         // A daemon that has seen nothing on screen is a new one (a restart): what the last one was told is news again.
         if snapshot.showing == nil { screenGate.forget() }

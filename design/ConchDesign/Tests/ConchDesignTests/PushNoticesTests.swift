@@ -53,6 +53,16 @@ final class PushNoticesTests: XCTestCase {
         XCTAssertEqual(NoticeRoute.from(userInfo: NoticeRoute.userInfo(for: notice("n2", at: 1, target: "providers"))), .providers)
     }
 
+    func testChiefNoticeOffersTheMacAction() throws {
+        let json = #"{"id":"n1","title":"Chief","body":"Start it from your Mac.","macAction":"start-chief","at":1}"#
+        let chief = try JSONDecoder().decode(ConchNotice.self, from: Data(json.utf8))
+        XCTAssertEqual(NoticeRoute.macCategory(for: chief), NoticeRoute.startChiefCategory)
+        let info = try XCTUnwrap(NoticeRoute.userInfo(for: chief)["conch"] as? [String: Any])
+        XCTAssertEqual(info["macAction"] as? String, "start-chief")
+        XCTAssertNil(NoticeRoute.macCategory(for: notice("n2", at: 1)))
+        XCTAssertEqual(NoticeRoute.macCategory(for: notice("n3", at: 1, link: "https://example.com")), NoticeRoute.linkCategory)
+    }
+
     func testPushStatusDecodesAndAnErrorIsTrouble() throws {
         let key = PushSetupStatus.Key(keyId: "ABCDE12345", teamId: "FGHIJ67890", addedAt: 1)
         let phone = PushSetupStatus.Device(device: "iPhone", environment: "production", alerts: true, registeredAt: 1, token: "…c0ffee", lastSentAt: nil, lastError: nil)

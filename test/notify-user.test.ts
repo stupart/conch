@@ -59,7 +59,7 @@ describe("an agent's limit", () => {
 
 describe("the requests", () => {
   test("an agent's notice: words tidied, a link checked, the asking session named", () => {
-    expect(decodeNoticeRequest({ kind: "notify-user", title: " Deploy ", body: "It's\n live.", from: "s1", sessionId: "s1", link: "https://example.com/pr/1" }))
+    expect(decodeNoticeRequest({ kind: "notify-user", title: " Deploy ", body: "It's\n live.", from: "s1", sessionId: "s1", link: "https://example.com/pr/1", macAction: "start-chief" }))
       .toEqual({ ok: true, value: { kind: "notify-user", title: "Deploy", body: "It's live.", from: "s1", sessionId: "s1", link: "https://example.com/pr/1" } });
     for (const bad of [
       { title: "", body: "x", from: "s1" },
@@ -188,10 +188,20 @@ async function harness(options: {
     log: (line) => lines.push(line),
     now: () => 1_800_000_000_000,
   });
-  return { apple, sandbox, devices, notifier, lines, loads: () => loads };
+  return { apple, sandbox, devices, mac, notifier, lines, loads: () => loads };
 }
 
 describe("both at once", () => {
+  test("a conch chief notice carries its action only to the Mac", async () => {
+    const h = await harness({ phones: [phone()], macAnswer: "none" });
+    const result = await h.notifier.notify({ title: "Chief", body: "Start it from your Mac.", source: "conch", macAction: "start-chief" });
+    expect(h.mac.list()).toMatchObject([{ id: result.notice, macAction: "start-chief" }]);
+    expect(JSON.parse(h.apple.seen[0]!.body)).toEqual({
+      aps: { alert: { title: "Chief", body: "Start it from your Mac." }, sound: "default", "thread-id": "conch" },
+      conch: { notice: result.notice },
+    });
+  });
+
   test("pushed to the phone and shown on the Mac; the push is Apple's request for the device, signed with the key", async () => {
     const h = await harness({ phones: [phone()] });
     const result = await h.notifier.notify({ title: "Deploy", body: "It's live.", sessionId: "s1", source: "agent", limitKey: "s1" });

@@ -225,7 +225,7 @@ enum ConchStartOptionValue: Encodable, Sendable, Equatable {
 
 struct ConchSessionStartRequest: Encodable, Sendable {
     let kind = "session-start"
-    /// Only the Mac may ask the daemon to start the chief; it chooses the folder and model.
+    /// The same request `conch chief` sends, and never the phone's: the daemon chooses the chief's folder, model and permissions.
     let chief: Bool?
     let claudeAccountId: String?
     /// Which Claude subscription this one session signs in as, in Default (daemon claude-session-sign-ins.ts): an id.
