@@ -225,8 +225,10 @@ enum ConchStartOptionValue: Encodable, Sendable, Equatable {
 
 struct ConchSessionStartRequest: Encodable, Sendable {
     let kind = "session-start"
-    /// Only the Mac may ask the daemon to start the chief; it chooses the folder and model.
+    /// The daemon chooses the chief's folder and model.
     let chief: Bool?
+    /// The sidebar/notice request is app-only; an unmarked terminal request keeps its existing access.
+    let appChief: Bool?
     let claudeAccountId: String?
     /// Which Claude subscription this one session signs in as, in Default (daemon claude-session-sign-ins.ts): an id.
     let claudeSignInId: String?
@@ -262,6 +264,7 @@ struct ConchSessionStartRequest: Encodable, Sendable {
         chief: Bool? = nil
     ) {
         self.chief = chief
+        self.appChief = chief == true ? true : nil
         self.prompt = prompt
         self.backend = backend
         self.host = host

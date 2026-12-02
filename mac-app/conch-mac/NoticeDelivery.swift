@@ -44,14 +44,22 @@ enum NoticeTaps {
     /// The "Open link" button on a notice that carries one, as the phone's has.
     static func registerCategories(on center: UNUserNotificationCenter) {
         let open = UNNotificationAction(identifier: NoticeRoute.openLinkAction, title: "Open link", options: [.foreground])
+        let start = UNNotificationAction(identifier: NoticeRoute.startChiefAction, title: "Start chief of staff", options: [.foreground])
         center.setNotificationCategories([
             UNNotificationCategory(identifier: NoticeRoute.linkCategory, actions: [open], intentIdentifiers: [], options: []),
+            UNNotificationCategory(identifier: NoticeRoute.startChiefCategory, actions: [start], intentIdentifiers: [], options: []),
         ])
     }
 
     static func open(_ response: UNNotificationResponse) {
         let info = response.notification.request.content.userInfo
         let route = NoticeRoute.from(userInfo: info)
+        if response.actionIdentifier == NoticeRoute.startChiefAction,
+           (info["conch"] as? [String: Any])?["macAction"] as? String == "start-chief" {
+            ConchStatusItem.bringConchForward()
+            Task { await store?.startChief() }
+            return
+        }
         if response.actionIdentifier == NoticeRoute.openLinkAction, let link = NoticeRoute.link(userInfo: info) {
             let session: String? = if case let .session(id) = route { id } else { nil }
             // No pane was clicked to say a failure in: the door files it.

@@ -124,14 +124,9 @@ struct DashboardView: View {
                         onToggleChiefInbox: { chiefInboxOpen.toggle() },
                         onSaveLayout: { await store.saveSidebarGroups($0) },
                         onElsewhere: { await store.actOnElsewhere($0, action: $1, host: $2) },
-                        onStartChief: { host in
-                            switch await store.startSession(backend: .claude, host: host, resumeSessionId: nil,
-                                                            cwd: nil, trustFolder: true, chief: true) {
-                            case .started: return nil
-                            case let .needsTrust(cwd): return "Trust is needed for \(cwd)."
-                            case let .failed(message): return message
-                            }
-                        }
+                        startingChief: store.startingChief,
+                        chiefStartFailure: store.chiefStartFailure,
+                        onStartChief: { Task { await store.startChief() } }
                     )
                     .equatable()
                     .frame(width: sidebarWidth)
@@ -689,8 +684,9 @@ private struct SessionLedger: View {
     var onSaveLayout: (SidebarLayout) async -> String? = { _ in "Not connected to conch" }
     /// Not in conch's action on an agent, once asked (StateStore `actOnElsewhere`): nil when done, else why not.
     var onElsewhere: (ElsewhereAgent, ElsewhereAgent.Action, String) async -> String? = { _, _, _ in "Not connected to conch" }
-    /// Start the stopped chief through the same daemon request as the New Session sheet.
-    var onStartChief: (String) async -> String? = { _ in "Not connected to conch" }
+    var startingChief = false
+    var chiefStartFailure: String?
+    var onStartChief: () -> Void = {}
 
     /// Which row the ledger keeps in view. The same question the pane answers, so it asks the
     /// same rule (ConchDesign/Workspace.swift) rather than keeping a chain — and a label
@@ -728,8 +724,6 @@ private struct SessionLedger: View {
     /// The row a dragged session is over: it lands just above it, where the drop line is drawn.
     @State private var dropTargetRowID: String?
     @State private var draggingSessionID: String?
-    @State private var startingChief = false
-    @State private var chiefStartFailure: String?
     /// A group being named, new or renamed, and the name being typed.
     @State private var naming: GroupNaming?
     @State private var groupName = ""
@@ -917,41 +911,47 @@ private struct SessionLedger: View {
     /// offering an action on it.
     @ViewBuilder
     private func pinnedChief(_ state: PublishedState, now: Date, plan: ChiefSidebar.Arrangement) -> some View {
-        if let journal = state.chief {
-            if journal.live == false {
+        switch ChiefSidebar.pinnedRow(chief: state.chief, rowID: plan.chiefRowID, starting: startingChief) {
+            case let .start(starting):
                 VStack(alignment: .leading, spacing: 0) {
-                    ChiefStoppedRow(journal, starting: startingChief, failure: chiefStartFailure) {
-                        guard !startingChief else { return }
-                        startingChief = true
-                        chiefStartFailure = nil
-                        Task { @MainActor in
-                            chiefStartFailure = await onStartChief(sessionHost)
-                            startingChief = false
-                        }
-                    }
+                    ChiefStoppedRow(state.chief, starting: starting, failure: chiefStartFailure, onStart: onStartChief)
                     if let open = chiefInboxOpen {
                         ChiefInboxToggle(open: open, action: onToggleChiefInbox)
                             .padding(.horizontal, 10).padding(.bottom, 6)
                     }
                 }
-            } else if let id = plan.chiefRowID, let row = state.rows.first(where: { $0.id == id }) {
-                dashboardRow(row, state: state, now: now, asks: browserAsks, plan: plan, isChief: true)
-            } else {
+            case let .session(id):
+                if let row = state.rows.first(where: { $0.id == id }) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        dashboardRow(row, state: state, now: now, asks: browserAsks, plan: plan, isChief: true)
+                        chiefFailureLine
+                    }
+                }
+            case let .unavailable(live):
                 VStack(alignment: .leading, spacing: 3) {
                     HStack {
-                        Text(journal.live == nil ? "Chief of staff · status unknown" : "Chief of staff")
+                        Text(live == nil ? "Chief of staff · status unknown" : "Chief of staff")
                             .font(ConchTypography.font(size: 13))
                         Spacer()
                         SidebarRoleLabel("Chief")
                     }
-                    if journal.routeSummary != nil { ChiefRouteSummary(journal) }
+                    if let journal = state.chief { ChiefRouteSummary(journal) }
+                    chiefFailureLine
                     if let open = chiefInboxOpen { ChiefInboxToggle(open: open, action: onToggleChiefInbox) }
                 }
                 .foregroundStyle(ConchPalette.textDim)
                 .padding(.horizontal, 10).padding(.vertical, 6)
-                .help(journal.live == nil ? "Conch hasn't reported whether the chief is running." : "The chief is running, but its session is not available as a single sidebar row.")
+                .help(live == nil ? "Conch hasn't reported whether the chief is running." : "The chief is running, but its session is not available as a single sidebar row.")
                 .accessibilityElement(children: .combine)
-            }
+        }
+    }
+
+    @ViewBuilder
+    private var chiefFailureLine: some View {
+        if let chiefStartFailure {
+            Text(chiefStartFailure).font(.system(size: 11)).foregroundStyle(ConchColor.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 10)
         }
     }
 
@@ -981,11 +981,9 @@ private struct SessionLedger: View {
             if let state, !state.rows.isEmpty || !state.dismissedRows.isEmpty || !(state.resources?.items.isEmpty ?? true) {
               let plan = arrangement
               VStack(spacing: 0) {
-                if state.chief != nil {
-                    PeriodicClock(every: 10) { now in pinnedChief(state, now: now, plan: plan) }
-                        .padding(.horizontal, 8)
-                        .padding(.top, 8)
-                }
+                PeriodicClock(every: 10) { now in pinnedChief(state, now: now, plan: plan) }
+                    .padding(.horizontal, 8)
+                    .padding(.top, 8)
                 if let layoutFailure {
                     Text("Not saved: \(layoutFailure)")
                         .font(.system(size: 11)).foregroundStyle(ConchPalette.textDim)
@@ -1267,9 +1265,13 @@ private struct SessionLedger: View {
               }
             } else {
               VStack(spacing: 0) {
-                if let state, state.chief != nil {
+                if let state {
                     let plan = arrangement
                     PeriodicClock(every: 10) { now in pinnedChief(state, now: now, plan: plan) }
+                        .padding(.horizontal, 8)
+                        .padding(.top, 8)
+                } else if startingChief || chiefStartFailure != nil {
+                    ChiefStoppedRow(nil, starting: startingChief, failure: chiefStartFailure, onStart: onStartChief)
                         .padding(.horizontal, 8)
                         .padding(.top, 8)
                 }
@@ -1505,6 +1507,7 @@ extension SessionLedger: Equatable {
     static func == (a: Self, b: Self) -> Bool {
         a.state == b.state && a.selectedSessionID == b.selectedSessionID && a.renamingSessionID == b.renamingSessionID
             && a.rowMessages == b.rowMessages && a.undoDismissal == b.undoDismissal && a.chiefInboxOpen == b.chiefInboxOpen
+            && a.startingChief == b.startingChief && a.chiefStartFailure == b.chiefStartFailure
     }
 }
 

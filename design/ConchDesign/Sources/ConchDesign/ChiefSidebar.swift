@@ -72,6 +72,19 @@ public struct ChiefSidebarRow: Decodable, Equatable, Sendable {
 
 /// The Mac's sidebar projection. This changes no placement or lead in the daemon's layout.
 public enum ChiefSidebar {
+    /// The pinned slot never guesses a window for a chief whose identity is ambiguous.
+    public enum PinnedRow: Equatable, Sendable {
+        case session(id: String)
+        case start(starting: Bool)
+        case unavailable(live: Bool?)
+    }
+
+    public static func pinnedRow(chief: ChiefJournal?, rowID: String?, starting: Bool) -> PinnedRow {
+        guard let chief, chief.live != false else { return .start(starting: starting) }
+        if let rowID { return .session(id: rowID) }
+        return .unavailable(live: chief.live)
+    }
+
     public struct Child: Equatable, Sendable, Identifiable {
         public let id: String
         public let depth: Int
@@ -269,14 +282,14 @@ public struct ChiefRouteSummary: View {
     }
 }
 
-/// The recorded chief has stopped; the journal is still held, and Start asks the daemon for a new chief.
+/// No chief is running; a recorded journal, if present, is still held.
 public struct ChiefStoppedRow: View {
-    private let journal: ChiefJournal
+    private let journal: ChiefJournal?
     private let starting: Bool
     private let failure: String?
     private let onStart: () -> Void
 
-    public init(_ journal: ChiefJournal, starting: Bool = false, failure: String? = nil, onStart: @escaping () -> Void) {
+    public init(_ journal: ChiefJournal?, starting: Bool = false, failure: String? = nil, onStart: @escaping () -> Void) {
         self.journal = journal
         self.starting = starting
         self.failure = failure
@@ -286,7 +299,7 @@ public struct ChiefStoppedRow: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-                Text("Chief of staff · not running")
+                Text("Chief of staff")
                     .font(.system(size: 12))
                     .foregroundStyle(ConchColor.textPrimary)
                     .lineLimit(1)
@@ -306,9 +319,9 @@ public struct ChiefStoppedRow: View {
                 Text(failure).font(.system(size: 11)).foregroundStyle(ConchColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            ChiefRouteSummary(journal)
+            if let journal { ChiefRouteSummary(journal) }
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
-        .help("The recorded chief is not running. Start creates a new chief of staff.")
+        .help("Start a chief of staff.")
     }
 }

@@ -13,16 +13,19 @@ public struct ConchNotice: Decodable, Equatable, Identifiable, Sendable {
     public let link: String?
     /// Where a tap goes that isn't a session: `providers`, Settings › Providers.
     public let target: String?
+    /// A Mac-only action carried on conch's own notice; the phone receives no action.
+    public let macAction: String?
     /// Epoch milliseconds.
     public let at: Double
 
-    public init(id: String, title: String, body: String, sessionId: String? = nil, link: String? = nil, target: String? = nil, at: Double) {
+    public init(id: String, title: String, body: String, sessionId: String? = nil, link: String? = nil, target: String? = nil, macAction: String? = nil, at: Double) {
         self.id = id
         self.title = title
         self.body = body
         self.sessionId = sessionId
         self.link = link
         self.target = target
+        self.macAction = macAction
         self.at = at
     }
 }
@@ -57,6 +60,14 @@ public enum NoticeRoute: Equatable, Sendable {
     /// A notice with a link carries this category, whose action opens it.
     public static let linkCategory = "conch.notice.link"
     public static let openLinkAction = "conch.notice.open-link"
+    public static let startChiefCategory = "conch.notice.start-chief"
+    public static let startChiefAction = "conch.notice.start-chief.action"
+
+    /// The Mac uses the same notification action mechanism as Open link; the phone has no start category.
+    public static func macCategory(for notice: ConchNotice) -> String? {
+        if notice.macAction == "start-chief" { return startChiefCategory }
+        return notice.link == nil ? nil : linkCategory
+    }
 
     public static func from(userInfo: [AnyHashable: Any]) -> NoticeRoute {
         let conch = userInfo["conch"] as? [String: Any] ?? [:]
@@ -84,6 +95,7 @@ public enum NoticeRoute: Equatable, Sendable {
         if let session = notice.sessionId { conch["session"] = session }
         if let link = notice.link { conch["link"] = link }
         if let target = notice.target { conch["target"] = target }
+        if let action = notice.macAction { conch["macAction"] = action }
         return ["conch": conch]
     }
 }

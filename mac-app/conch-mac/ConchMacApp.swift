@@ -398,7 +398,7 @@ final class ReviewNotifications {
         content.sound = .default
         content.userInfo = NoticeRoute.userInfo(for: notice)
         content.threadIdentifier = notice.sessionId.map { "session:\($0)" } ?? "conch"
-        if notice.link != nil { content.categoryIdentifier = NoticeRoute.linkCategory }
+        if let category = NoticeRoute.macCategory(for: notice) { content.categoryIdentifier = category }
         let request = UNNotificationRequest(identifier: "conch.notice.\(notice.id)", content: content, trigger: nil)
 
         switch deliveryState {
