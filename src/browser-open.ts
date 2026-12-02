@@ -91,7 +91,7 @@ export function browseRequest(argv: readonly string[], callerPid: number): Brows
   return request ?? { error: BROWSE_USAGE };
 }
 
-export type BrowserOpenOutcome = { ok: true } | { ok: false; error: string };
+export type BrowserOpenOutcome = { ok: true; reclaimed?: string } | { ok: false; error: string };
 
 /**
  * How long `conch browse` waits for the daemon. The shim's `open` waits with it, so not long; a link the daemon has
@@ -143,8 +143,8 @@ export function requestBrowserOpen(socketPath: string, request: BrowserOpenReque
 /** Only `browser-opened` is a success: anything else, the link is opened again elsewhere. */
 export function browserOpenOutcome(reply: unknown): BrowserOpenOutcome {
   if (!reply || typeof reply !== "object") return { ok: false, error: "the daemon's answer was not a browser reply" };
-  const { kind, error } = reply as { kind?: unknown; error?: unknown };
-  if (kind === "browser-opened") return { ok: true };
+  const { kind, error, reclaimed } = reply as { kind?: unknown; error?: unknown; reclaimed?: unknown };
+  if (kind === "browser-opened") return { ok: true, ...(typeof reclaimed === "string" ? { reclaimed } : {}) };
   if (kind === "browser-error") return { ok: false, error: typeof error === "string" && error ? error : "the daemon could not open it" };
   // An older daemon, which knows no `browser-open`, answers with an error of another kind.
   return { ok: false, error: typeof error === "string" && error ? error : `the daemon answered ${String(kind)}` };
@@ -206,7 +206,7 @@ status=0
 for arg do
   case $arg in
     ${URL_PATTERN})
-      ${options.invocation} browse "$arg" </dev/null >/dev/null 2>&1 || ${system} $flags "$arg" || status=$?
+      ${options.invocation} browse "$arg" </dev/null 2>/dev/null || ${system} $flags "$arg" || status=$?
       ;;
   esac
 done
@@ -222,7 +222,7 @@ export function browserShimScript(options: { dir: string; invocation: string; sy
 # Workbench; with CONCH_OPEN_EXTERNAL=1, or when conch can't take it, in macOS's default browser.
 if [ "$#" -eq 1 ] && [ "\${CONCH_OPEN_EXTERNAL:-}" != 1 ] && [ ! -e ${quote(join(options.dir, SHIMS_OFF_MARKER))} ]; then
   case $1 in
-    ${URL_PATTERN}) ${options.invocation} browse "$1" </dev/null >/dev/null 2>&1 && exit 0 ;;
+    ${URL_PATTERN}) ${options.invocation} browse "$1" </dev/null 2>/dev/null && exit 0 ;;
   esac
 fi
 exec ${system} "$@"

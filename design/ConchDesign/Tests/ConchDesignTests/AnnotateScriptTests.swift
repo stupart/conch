@@ -284,6 +284,20 @@ final class AnnotateScriptTests: XCTestCase {
         XCTAssertEqual(Set(reloaded.keys), ["n1", "n2", "n3"])
     }
 
+    /// A note's words are found by agent ink's own rule, folded too: the heading's words in capitals.
+    func testANoteIsFoundAsAgentInkFindsItFoldedToo() async throws {
+        let (view, heard) = try await page()
+        let count = heard.messages.count
+        try await annotate(view, on: false, notes: [["n", "quote", "SHIP FASTER WITH"]])
+        let placed = try await next(heard, after: count) { message -> ([String: CGRect], [String])? in
+            if case let .placed(found, missing, _, _, _, _) = message { (found, missing) } else { nil }
+        }
+        XCTAssertEqual(placed.1, [])
+        let heading = try await page(view, "const r = document.querySelector('#title').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]") as? [Double]
+        let title = try XCTUnwrap(heading)
+        XCTAssertTrue(try XCTUnwrap(placed.0["n"]).intersects(CGRect(x: title[0], y: title[1], width: title[2], height: title[3])))
+    }
+
     func testAnElementNamedByItsPlaceIsLostWhenAnotherTakesThatPlace() async throws {
         let (view, heard) = try await page()
         // The Team card, second of three; and Pro, named by its test id.

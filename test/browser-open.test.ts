@@ -67,6 +67,8 @@ describe("the browser-open request", () => {
 
   test("only browser-opened counts as opened", () => {
     expect(browserOpenOutcome({ kind: "browser-opened", tabId: "t1", sessionId: "s1" })).toEqual({ ok: true });
+    expect(browserOpenOutcome({ kind: "browser-opened", tabId: "t1", sessionId: "s1", reclaimed: "tab-12345678" }))
+      .toEqual({ ok: true, reclaimed: "tab-12345678" });
     expect(browserOpenOutcome({ kind: "browser-error", error: "no Workbench" })).toEqual({ ok: false, error: "no Workbench" });
     // A daemon from before browser-open answers with its own error kind: the link still goes somewhere.
     expect(browserOpenOutcome({ kind: "session-error", error: "invalid turn event" })).toEqual({ ok: false, error: "invalid turn event" });
@@ -135,7 +137,7 @@ function shimFixture(options: { enabled?: boolean } = {}) {
   const log = join(root, "calls.log");
   const conch = join(root, "fake conch");
   const systemOpen = join(root, "fake open");
-  writeFileSync(conch, `#!/bin/sh\nprintf 'conch' >> "$LOG"; for a do printf ' %s|' "$a" >> "$LOG"; done; echo >> "$LOG"\nexit "\${FAKE_CONCH_STATUS:-0}"\n`);
+  writeFileSync(conch, `#!/bin/sh\nprintf 'conch' >> "$LOG"; for a do printf ' %s|' "$a" >> "$LOG"; done; echo >> "$LOG"\n[ -z "$FAKE_CONCH_OUTPUT" ] || printf '%s\\n' "$FAKE_CONCH_OUTPUT"\nexit "\${FAKE_CONCH_STATUS:-0}"\n`);
   writeFileSync(systemOpen, `#!/bin/sh\nprintf 'open' >> "$LOG"; for a do printf ' %s|' "$a" >> "$LOG"; done; echo >> "$LOG"\nexit "\${FAKE_OPEN_STATUS:-0}"\n`);
   chmodSync(conch, 0o755);
   chmodSync(systemOpen, 0o755);
@@ -143,12 +145,20 @@ function shimFixture(options: { enabled?: boolean } = {}) {
   const run = (shim: string, args: string[], env: Record<string, string> = {}) => {
     rmSync(log, { force: true });
     const result = Bun.spawnSync([join(dir, shim), ...args], { env: { PATH: "/usr/bin:/bin", LOG: log, ...env }, stdout: "pipe", stderr: "pipe" });
-    return { status: result.exitCode, calls: existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [] };
+    return { status: result.exitCode, calls: existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [],
+      ...(env.FAKE_CONCH_OUTPUT ? { stdout: result.stdout.toString() } : {}) };
   };
   return { dir, root, open: (args: string[], env?: Record<string, string>) => run(OPEN_SHIM, args, env), browser: (args: string[], env?: Record<string, string>) => run(BROWSER_SHIM, args, env) };
 }
 
 describe("conch's open", () => {
+  test("the shell shims pass on the reclaimed tab notice", () => {
+    const { open, browser } = shimFixture();
+    const notice = "[conch] closed idle tab tab-12345678";
+    expect(open(["https://a.test"], { FAKE_CONCH_OUTPUT: notice })).toMatchObject({ status: 0, stdout: `${notice}\n` });
+    expect(browser(["https://a.test"], { FAKE_CONCH_OUTPUT: notice })).toMatchObject({ status: 0, stdout: `${notice}\n` });
+  });
+
   test("hands each http(s) link to `conch browse`, and opens nothing itself", () => {
     const { open } = shimFixture();
     expect(open(["https://example.com/a?b=1&c=2"])).toEqual({ status: 0, calls: ["conch browse| https://example.com/a?b=1&c=2|"] });

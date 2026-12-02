@@ -2731,7 +2731,7 @@ describe("the browser tools", () => {
     });
     return { handlers, sent };
   }
-  const tab = { id: "tab-1a2b3c4d", url: "https://acme.dev/pricing", title: "Pricing", profile: "default", profileName: "Default", current: true as const };
+  const tab = { id: "tab-1a2b3c4d", url: "https://acme.dev/pricing", title: "Pricing", profile: "default", profileName: "Default", current: true as const, openedBy: "agent" as const };
   const ok = (op: string, extra: Record<string, unknown> = {}): BrowserSend => ({ ok: true, reply: { kind: "browser-result", op: op as never, tab, ...extra } });
 
   // 2026-11-11: one page of the words unless asked (browser-read.ts); `full` is the answer from before.

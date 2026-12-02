@@ -1945,6 +1945,11 @@ export function createControlServer(options: ControlServerOptions): ControlServe
         // publication, when it asks for one, is filed as a socket `review-published` is below: the session resolved, the
         // event validated, handed to the turn path. Not awaited there either; the filing says what it will be.
         if (socketRecord(body) && body.kind === "page-capture") {
+          // The agent hanging up (its client never half-closes) drops a capture still waiting its turn.
+          const gone = new AbortController();
+          const hungUp = () => gone.abort();
+          sock.once("end", hungUp);
+          sock.once("close", hungUp);
           const reply = options.pageCapture
             ? await options.pageCapture.request(body, async (event) => {
               const turn = validateSocketTurnEvent(await sessions.resolve(event));
@@ -1956,8 +1961,10 @@ export function createControlServer(options: ControlServerOptions): ControlServe
                 log("a capture's publication failed to file");
               }), options.verdictWaitMs ?? REVIEW_FILING_WAIT_MS);
               return verdict?.kind === "review-refused" ? { ok: false, error: verdict.reason } : { ok: true };
-            })
+            }, gone.signal)
             : { kind: "page-capture-error" as const, error: "this conch can't capture pages; update it" };
+          sock.off("end", hungUp);
+          sock.off("close", hungUp);
           sock.end(encodeControlFrame(JSON.stringify(reply)));
           return;
         }

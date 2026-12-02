@@ -231,6 +231,9 @@ struct PublishedState: Decodable, Equatable, Sendable {
         let tab: String
         /// open, read, click, type or screenshot.
         let op: String
+        /// For a reclaim, the session's candidate tabs and the latest time one may have been touched.
+        let candidates: [ReclaimCandidate]?
+        let reclaimBefore: Double?
         let url: String?
         let fresh: Bool?
         let target: Target?
@@ -239,6 +242,11 @@ struct PublishedState: Decodable, Equatable, Sendable {
         let folder: String?
         /// Epoch-ms by which to give up, and say so.
         let deadline: Double
+
+        struct ReclaimCandidate: Decodable, Equatable, Sendable {
+            let id: String
+            let touched: Double
+        }
 
         /// Exactly one of these.
         struct Target: Decodable, Equatable, Sendable {
