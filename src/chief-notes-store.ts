@@ -165,10 +165,23 @@ export function readChiefNotesVersion(version: string, env: Env = process.env): 
   return text;
 }
 
-/** Saves a snapshot, with an ISO name unique even when several changes arrive in one millisecond. */
-export function archiveChiefNotes(text: string, now: number, env: Env = process.env, refused = false): string {
+/** The sha256 of every refused version's text: the same text under any other name is refused too. */
+export function refusedNotesContents(env: Env = process.env): Set<string> {
+  return new Set(chiefNotesVersions(env).filter((one) => one.refused).flatMap((one) => {
+    const text = read(join(chiefNotesHistoryDir(env), `${one.version}.md`));
+    return text === null ? [] : [sha256(text)];
+  }));
+}
+
+/**
+ * Saves a snapshot, with an ISO name unique even when several changes arrive in one millisecond. `refused` marks it;
+ * left out, it is marked when its text is a refused version's (`refusedNotesContents`), so no copy of refused text is a
+ * plain version that `revert` would put back.
+ */
+export function archiveChiefNotes(text: string, now: number, env: Env = process.env, refused?: boolean): string {
   const dir = chiefNotesHistoryDir(env);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  refused ??= refusedNotesContents(env).has(sha256(text));
   const occupied = new Set(chiefNotesVersions(env).map((one) => one.version.replace(/\.refused$/, "")));
   let stamp = Math.floor(now);
   while (occupied.has(new Date(stamp).toISOString())) stamp++;
@@ -179,8 +192,8 @@ export function archiveChiefNotes(text: string, now: number, env: Env = process.
 
 /** A user-requested revert saves the current editable file first, even if the daemon is stopped. */
 export function revertChiefNotes(version: string, env: Env = process.env, now = Date.now()): void {
-  if (version.endsWith(".refused")) throw new Error("that version was refused, so conch won't put it back");
   const target = readChiefNotesVersion(version, env);
+  if (version.endsWith(".refused") || refusedNotesContents(env).has(sha256(target))) throw new Error("that version's text was refused, so conch won't put it back");
   const path = chiefNotesPath(env);
   const current = read(path);
   if (current === null) throw new Error("the editable notes do not exist");
@@ -366,7 +379,7 @@ export class ChiefNotesStore {
     }
     this.#failure = reason;
   }
-  #archive(text: string, refused = false): string {
+  #archive(text: string, refused?: boolean): string {
     const version = archiveChiefNotes(text, this.#now(), this.#env, refused);
     this.#expected.set(version, text);
     return version;
@@ -423,7 +436,7 @@ export class ChiefNotesStore {
     for (const version of diskVersions) {
       const text = read(join(this.#history, `${version.version}.md`));
       if (!this.#expected.has(version.version)) {
-        if (!revertedSnapshot && candidate !== null && candidate !== this.#state.observed && text === this.#state.observed && !version.refused) {
+        if (!revertedSnapshot && candidate !== null && candidate !== this.#state.observed && text === this.#state.observed) {
           this.#expected.set(version.version, text);
           revertedSnapshot = version.version;
         } else {
