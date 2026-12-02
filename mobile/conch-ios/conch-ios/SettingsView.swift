@@ -145,8 +145,8 @@ struct SettingsView: View {
         loading = true
         loadError = nil
         switch await bridge.fetchSettings() {
-        case let .loaded(settings, macOnly):
-            access = PhoneSettingsAccess(macOnlySettings: macOnly)
+        case let .loaded(settings, published):
+            access = published
             // Alphabetical by the name shown, not by registry order — a list
             // ordered by something invisible cannot be scanned.
             // Read replies aloud first, as on the Mac: the switch people come here for.

@@ -13,4 +13,16 @@ final class PhoneSettingsAccessTests: XCTestCase {
         XCTAssertTrue(access.canEdit("ordinary-key"))
         XCTAssertTrue(PhoneSettingsAccess().canEdit("chief-leads"), "older daemons publish no list")
     }
+
+    func testPublishedAndRefusedRequestsAreTheMacsIndependently() {
+        var access = PhoneSettingsAccess(macOnlyRequests: ["config-toggle", "config-rollback"])
+        XCTAssertFalse(access.canSend("config-toggle"))
+        XCTAssertTrue(access.canSend("session-start"))
+        XCTAssertTrue(access.canEdit("config-toggle"), "a request kind is not a setting")
+        access.recordRefusal(kind: "account-tools", code: "mac-only")
+        access.recordRefusal(kind: "session-fork", code: "mac-only-setting")
+        XCTAssertFalse(access.canSend("account-tools"))
+        XCTAssertTrue(access.canSend("session-fork"))
+        XCTAssertTrue(PhoneSettingsAccess().canSend("config-toggle"), "older daemons publish no list")
+    }
 }
