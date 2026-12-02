@@ -215,7 +215,7 @@ describe("a copy lives exactly as long as a held deliverable names it", () => {
   const filing = (sessionId: string, link: string, at: number, extra: Partial<SessionReview> = {}) =>
     ({ ...fileReview(sessionId, { summary: `filed ${at}`, link }, at, undefined), ...extra });
 
-  test("removed, pushed out by the six-deliverable cap, or its session forgotten, it goes once the apps have heard", async () => {
+  test("removed, or pushed out by the six-deliverable cap, it goes once the apps have heard", async () => {
     const { temp, store, session, put } = world();
     const ledger = new SessionLedger(undefined, undefined, join(temp, "previews"), store);
     const copies: string[] = [];
@@ -253,12 +253,6 @@ describe("a copy lives exactly as long as a held deliverable names it", () => {
     ledger.discardDroppedCopies(Date.now() + ledger.copyGraceMs);
     expect(existsSync(copies[0]!)).toBe(false);
     expect(existsSync(copies[7]!)).toBe(true);
-
-    // Its session gone: every copy it held goes; another session's stays.
-    ledger.forget("s1");
-    ledger.discardDroppedCopies(Date.now() + ledger.copyGraceMs);
-    expect([1, 3, 4, 5, 7].some((n) => existsSync(copies[n]!))).toBe(false);
-    expect(existsSync(copies[6]!)).toBe(true);
   });
 
   test("a copy dropped and held again within the grace is kept", async () => {

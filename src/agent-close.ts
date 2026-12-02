@@ -310,9 +310,10 @@ export function rowAfterClose(close: { backend?: SessionBackend; restart: boolea
 /**
  * The sessions a close took off conch's list (an agent's, or the person's Close of a Codex thread) that have run again
  * since (resumed, from conch or a terminal), which go back on it. Each is watched from its close: once its row is seen
- * ended, a row seen running is a resume (one still running in a listing made before its close is not). One no longer
- * listed at all is forgotten, its dismissal with it (`pruneSessionCommandSets`). `watch` maps a session to whether it
- * has been seen ended.
+ * ended, a row seen running is a resume (one still running in a listing made before its close is not). A listing without
+ * it says it has ended, and it is watched still: resumed within the grace its dismissal outlives it by (session-ledger.ts
+ * `MissingClock`), it shows again. The daemon stops watching one once forgetting has let its dismissal go. `watch` maps a
+ * session to whether it has been seen ended.
  */
 export function resumedSinceClose(
   watch: ReadonlyMap<string, boolean>,
@@ -322,8 +323,7 @@ export function resumedSinceClose(
   const next = new Map<string, boolean>();
   const resumed: string[] = [];
   for (const [sessionId, seenEnded] of watch) {
-    const ended = listed.get(sessionId);
-    if (ended === undefined) continue;
+    const ended = listed.get(sessionId) ?? true;
     if (seenEnded && !ended) resumed.push(sessionId);
     else next.set(sessionId, seenEnded || ended);
   }
@@ -340,7 +340,8 @@ export function heardSinceClose(
   waiting: ReadonlyMap<string, boolean>,
   rows: ReadonlyArray<{ sessionId: string; ended: boolean; unheard: boolean }>,
 ): { waiting: Map<string, boolean>; dismiss: Array<{ sessionId: string; ended: boolean }> } {
-  const seen = resumedSinceClose(waiting, rows);
+  const listed = new Set(rows.map((row) => row.sessionId));
+  const seen = resumedSinceClose(new Map([...waiting].filter(([sessionId]) => listed.has(sessionId))), rows);
   const unheard = new Set(rows.filter((row) => row.unheard).map((row) => row.sessionId));
   const dismiss = [...seen.watch].filter(([sessionId]) => !unheard.has(sessionId)).map(([sessionId, ended]) => ({ sessionId, ended }));
   for (const { sessionId } of dismiss) seen.watch.delete(sessionId);

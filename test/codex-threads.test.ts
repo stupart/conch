@@ -579,6 +579,26 @@ describe("an open Codex thread stays listed however idle", () => {
     }
   });
 
+  test("a read whose lock probe failed is incomplete, even standing on an earlier answer", async () => {
+    // Only a complete read can make the daemon forget a session. A failed `lsof` proves nothing about a long-idle
+    // thread, nor does the earlier answer the remembered probe stands on: a lock taken since is not in it.
+    const home = homeWith([{ id: "open", name: "asset generator", updated_at_ms: NOW - 12 * 3_600_000 }], ["open"]);
+    try {
+      let lsofWorks = true;
+      const lockProbe = cachedLockProbe((paths) => lsofWorks ? paths.join("\n") : null, { ttlMs: 0, alive: () => true });
+      const read = async () => {
+        const { entries, complete } = await readCodexThreads({ codexHome: home, now: NOW, lockProbe });
+        return { ids: entries.map((e) => e.sessionId), complete };
+      };
+      expect(await read()).toEqual({ ids: ["open"], complete: true });
+      lsofWorks = false;
+      expect(await read()).toEqual({ ids: ["open"], complete: false });
+      expect((await readCodexThreads({ codexHome: home, now: NOW, lockProbe: () => null })).complete).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   test("a one-shot command that opened a thread is not listed", async () => {
     // `codex mcp login mobbin` — Tyler re-authenticating an MCP server — opened
     // a thread, did its job and exited, and conch listed it as a session for
