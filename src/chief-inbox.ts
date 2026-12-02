@@ -1004,10 +1004,9 @@ export function answerChiefDigest(
   const status = (item: InboxItem) => pendingOf(item.id) ? "routing" as const : item.status;
   for (const item of inbox.items) counts[status(item)] += 1;
   const open = inbox.items.filter((item) => item.status !== "done" && item.status !== "dropped").sort((a, b) => a.at - b.at);
-  // His first 60 UTF-16 units on one line, never ending in half of a surrogate pair; an unconfirmed item says so.
-  const cut = (text: string) => text.slice(0, /[\uD800-\uDBFF]/.test(text[59] ?? "") ? 59 : 60);
+  // A digest is counts and item metadata, never the user's message text.
   const summary = (item: InboxItem) => ({ id: item.id, status: status(item), at: item.at,
-    excerpt: cut(item.text).replace(/\s+/g, " ").trim(), ...(item.unconfirmed ? { unconfirmed: true as const } : {}),
+    ...(item.unconfirmed ? { unconfirmed: true as const } : {}),
     ...(item.owner ? { owner: item.owner.sessionId, ...(labelOf(item.owner.sessionId) ? { ownerLabel: labelOf(item.owner.sessionId) } : {}) } : {}) });
   const finished = inbox.items.filter((item) => item.status === "done" && item.statusAt !== undefined && item.statusAt >= since && item.statusAt <= now)
     .sort((a, b) => b.statusAt! - a.statusAt!).map((item) => ({ id: item.id, at: item.statusAt, links: item.links }));

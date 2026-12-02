@@ -914,7 +914,7 @@ function renderInbox(value: Record<string, unknown>, now: number): string[] {
   return lines;
 }
 
-/** A digest contains only brief open-item excerpts, and no completed item's text. */
+/** A digest names items and counts without their message text. */
 function renderInboxDigest(digest: Record<string, unknown>): string[] {
   const records = (key: string) => Array.isArray(digest[key]) ? (digest[key] as unknown[]).filter(isRecord) : [];
   const counts = isRecord(digest.counts) ? digest.counts : {};
@@ -937,7 +937,7 @@ function renderInboxDigest(digest: Record<string, unknown>): string[] {
     const items = records(key);
     lines.push(`${heading}:`);
     if (!items.length) lines.push("  none");
-    for (const item of items) lines.push(`  ${String(item.id)}  ${String(item.status)}${item.unconfirmed === true ? "  unconfirmed" : ""}${item.ownerLabel ? `  ${String(item.ownerLabel)}` : ""}  ${String(item.excerpt ?? "")}`);
+    for (const item of items) lines.push(`  ${String(item.id)}  ${String(item.status)}${item.unconfirmed === true ? "  unconfirmed" : ""}${item.ownerLabel ? `  ${String(item.ownerLabel)}` : ""}`);
   };
   finished("finished", "finished in the requested period");
   if (records("finishedUnknown").length) finished("finishedUnknown", "finished, date unknown");

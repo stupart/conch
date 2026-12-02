@@ -119,13 +119,13 @@ describe("conch agent inbox", () => {
 
   test("digest sends its lookback to the daemon and renders the same digest as text and JSON", async () => {
     const sent: ChiefInboxRequest[] = [];
-    const digest = { since: 100, until: 200, counts: { new: 1, done: 1 }, finished: [{ id: "i-2", at: 190, links: [{ kind: "url", ref: "https://example.com" }] }], finishedUnknown: [], waiting: [], longestOpen: [{ id: "i-1", status: "new", at: 1, excerpt: "new task" }] };
+    const digest = { since: 100, until: 200, counts: { new: 1, done: 1 }, finished: [{ id: "i-2", at: 190, links: [{ kind: "url", ref: "https://example.com" }] }], finishedUnknown: [], waiting: [], longestOpen: [{ id: "i-1", status: "new", at: 1 }] };
     const chiefInbox: McpDependencies["chiefInbox"] = async (_socket, request) => { sent.push(request); return { ok: true, reply: { kind: "chief-inbox", digest } }; };
     const shown = await agent(["inbox", "digest", "--since", "48h"], { deps: { chiefInbox } });
     const json = await agent(["inbox", "digest", "--json"], { deps: { chiefInbox } });
     expect(sent).toEqual([{ kind: "chief-inbox", action: "digest", caller: "s-alpha", since: "48h" }, { kind: "chief-inbox", action: "digest", caller: "s-alpha" }]);
     expect(shown.out).toContain("i-2  url https://example.com");
-    expect(shown.out).toContain("i-1  new  new task");
+    expect(shown.out).toContain("i-1  new");
     expect(JSON.parse(json.out)).toEqual({ digest });
   });
 });
