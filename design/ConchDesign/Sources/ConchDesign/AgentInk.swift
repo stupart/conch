@@ -135,6 +135,12 @@ public enum AgentInk {
                     .observe(document.documentElement, { subtree: true, childList: true, characterData: true });
                 watched = true;
             } catch (_) {}
+            // A resize (an orientation change's included) can switch an element between inline and block by a media query:
+            // the folded copy's line breaks, and which quotes weren't in it, are worked out again. A class or a style
+            // toggled without one isn't watched: that would end them on every frame of a page animated by inline styles.
+            try {
+                addEventListener("resize", () => { if (index) index.folded = null; missed = new Set(); }, { passive: true });
+            } catch (_) {}
             function build(root) {
                 const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
                     acceptNode: (node) => node.nodeType !== 1 ? NodeFilter.FILTER_ACCEPT

@@ -18,6 +18,8 @@ final class QuoteFinderTests: XCTestCase {
                 const NodeFilter = { SHOW_ELEMENT: 1, SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3 };
                 let root = null, texts = [], observers = [], scrolled = -1;
                 class MutationObserver { constructor(callback) { this.callback = callback; } observe() { observers.push(this.callback); } }
+                const listeners = {};
+                function addEventListener(type, listener) { (listeners[type] = listeners[type] || []).push(listener); }
                 const adopt = (parent, child) => { child.parentNode = parent; child.parentElement = parent; parent.childNodes.push(child); return child; };
                 const element = (nodeName, display, mark) => ({ nodeType: 1, nodeName, display, childNodes: [], scrollIntoView() { scrolled = mark; } });
                 const text = (data) => { const node = { nodeType: 3, data, index: texts.length, hidden: false }; texts.push(node); return node; };
@@ -148,5 +150,11 @@ final class QuoteFinderTests: XCTestCase {
         XCTAssertNil(rect(try page.find(["Alpha"], "BETA")))
         XCTAssertNil(rect(try page.look("BETA")))
         XCTAssertEqual(rect(try page.find(["Beta"], "BETA")), [0, 0, 1, 5])
+        // A resize that makes an inline element a block (a media query) breaks the line there from the next look.
+        XCTAssertEqual(rect(try page.find([["Sign", "UP"]], "signup")), [0, 0, 2, 3])
+        XCTAssertNil(rect(try page.look("sign up")))
+        page.js.evaluateScript("texts[1].parentElement.display = 'block'; (listeners.resize || []).forEach((heard) => heard())")
+        XCTAssertNil(rect(try page.look("signup")))
+        XCTAssertEqual(rect(try page.look("sign up")), [0, 0, 2, 3])
     }
 }
