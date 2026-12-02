@@ -126,11 +126,13 @@ export function chiefLaunchArgs(paths: { settings: string; mcp: string; instruct
 
 /**
  * The `conch agent` commands the chief may run through its conch MCP server (mcp.ts, `CONCH_MCP_PROFILE=chief`): its
- * inbox, routes and teams, reading sessions, and filing a bug. Never a start, fork or browser of its own, nor a command
- * that reads a file or changes conch's settings: a fresh lead comes only from `teams lead --new`, which conch limits.
+ * inbox, routes and teams, and reading sessions. Never a start, fork or browser of its own, a command that reads a file
+ * or changes conch's settings, nor `bug`: a bug report becomes a failure ticket whose words a fix session (with conch's
+ * bypass setting, in conch's own checkout) is handed, so a steered chief would be writing that session's brief. It tells
+ * the user in a line instead. A fresh lead comes only from `teams lead --new`, which conch limits.
  */
 export const CHIEF_AGENT_COMMANDS: ReadonlySet<string> = new Set([
-  "inbox", "roster", "route", "teams", "started", "close", "sessions", "tail", "history", "item", "deliverables", "whoami", "bug",
+  "inbox", "roster", "route", "teams", "started", "close", "sessions", "tail", "history", "item", "deliverables", "whoami",
 ]);
 export const CHIEF_MCP_PROFILE = "chief";
 

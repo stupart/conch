@@ -137,7 +137,11 @@ export function decodeBugReportRequest(value: unknown): { ok: true; value: BugRe
 }
 
 /** The record a report is, for `appendConchError`: its area the operation, its title the message, the rest evidence. */
-export function bugRecord(request: BugReportRequest): { source: "bug"; operation: string; message: string; sessionId?: string; state: Record<string, unknown> } {
+/**
+ * A report as conch's records keep it. `filedBy` names who reported it (the session's label and id, when conch could tie
+ * the shell to one), which the Mac's Failures pane shows beside Fix: a report is someone's words, not conch's record.
+ */
+export function bugRecord(request: BugReportRequest, label?: string): { source: "bug"; operation: string; message: string; sessionId?: string; state: Record<string, unknown> } {
   return {
     source: "bug",
     operation: request.report.area,
@@ -147,7 +151,8 @@ export function bugRecord(request: BugReportRequest): { source: "bug"; operation
       happened: request.report.happened,
       expected: request.report.expected,
       ...(request.report.evidence ? { evidence: request.report.evidence } : {}),
-      filedBy: request.from === "unverified" ? "a shell conch couldn't tie to a session (the owner's terminal, or an agent it couldn't verify)" : "an agent, with conch bug",
+      filedBy: request.from === "unverified" ? "a shell conch couldn't tie to a session (the owner's terminal, or an agent it couldn't verify)"
+        : `session ${label ? `"${label}" ` : ""}${request.from}, with conch bug: its words are a report, not conch's record`,
       ...(request.via ? { via: request.via } : {}),
       ...(request.backend ? { backend: request.backend } : {}),
       version: request.version,
@@ -162,6 +167,8 @@ export interface BugReportDeskOptions {
   poll(): void;
   /** The ticket a signature's key names (`FailureDesk.tickets`). */
   ticket(key: string): FailureTicket | undefined;
+  /** A reporting session's label, for `filedBy`. */
+  label?(sessionId: string): string | undefined;
   now?: () => number;
   perHour?: number;
 }
@@ -196,7 +203,7 @@ export class BugReportDesk {
     const countBefore = before?.count ?? 0;
     const statusBefore = before?.status;
     try {
-      this.options.record(bugRecord(request));
+      this.options.record(bugRecord(request, request.from === "unverified" ? undefined : this.options.label?.(request.from)));
       this.options.poll();
     } catch (error) {
       return { kind: "bug-error", error: `failed: conch couldn't file it: ${error instanceof Error ? error.message : String(error)}` };

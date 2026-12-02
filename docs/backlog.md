@@ -281,6 +281,9 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   setting, as before; only the chief of staff runs with its own few permissions (chief-launch.ts, 2026-12-02). The
   question left: a lead profile with deny rules for the riskiest outward actions (pushing to a default branch,
   deploying, publishing, sending messages), so a lead fed a bad page asks before them.
+- **open** — auto-fix never starts from a bug report (failure-tickets.ts `autoFixable`, 2026-12-02): a report is someone's
+  words, maybe a steered agent's, and the fix session runs with the bypass setting. Follow-up: let a report through when a
+  failure conch observed itself (a daemon, app or hook record of the same operation) corroborates it.
 - **open, phase 4** — the chief of staff reads Atlas and no longer writes it (chief-launch.ts, 2026-12-02: Atlas is the one
   path off this Mac). Its Atlas index page is to be written by conch from the inbox's state in a fixed shape, or through a
   conch command taking structured fields under one path, never free text.

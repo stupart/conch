@@ -2556,6 +2556,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     record: (input) => void appendConchError(input, lastPublishedPanelState),
     poll: () => void failureDesk.poll(),
     ticket: (key) => failureDesk.tickets().find((ticket) => ticket.id === key),
+    label: (sessionId) => labelForSessionId(sessionId),
   });
   // Cut four: the voice loop owns wake → speak → listen → deliver. Built after
   // every daemon helper it is handed; the closures above reach it lazily.

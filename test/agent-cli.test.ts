@@ -459,13 +459,14 @@ describe("the MCP that is left", () => {
       call(5, "conch_run", { command: "whoami; rm -rf /tmp/x" }),
       call(6, "conch_run", { command: "whoami $(touch /tmp/x) `id` > /tmp/x" }),
       call(7, "review_to_front", { summary: "x", link: "/tmp/x" }),
+      call(8, "conch_run", { command: "bug --title Broken --happened x --expected y" }),
     ]).stream();
     await runMcpServer({ handlers: createMcpToolHandlers(CONFIG, { ...dependencies({ parentPid: () => 500 }), chiefProfile: true }),
       profile: "chief", input, writeLine: (line) => void lines.push(line), callLog: false });
-    const [list, whoami, start, browser, chained, substituted, publish] = lines.map((line) => JSON.parse(line));
+    const [list, whoami, start, browser, chained, substituted, publish, bug] = lines.map((line) => JSON.parse(line));
     expect(list.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["conch_run"]);
     expect(whoami.result.isError).toBeUndefined();
-    for (const refused of [start, browser]) {
+    for (const refused of [start, browser, bug]) {
       expect(refused.result.isError).toBe(true);
       expect(refused.result.content[0].text).toContain("isn't one of the chief of staff's commands");
     }
