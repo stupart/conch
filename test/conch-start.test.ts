@@ -279,4 +279,11 @@ describe("knowing the session a start opened", () => {
     // Nowhere to know it by: nothing is guessed.
     expect(await startedSessionFor(sessions, pending(), look({ 7: "ttys001", 8: "ttys001" }, 8))).toBeUndefined();
   });
+
+  test("a resumed conversation already in the old listing is found by its new terminal", async () => {
+    const resumed = session({ sessionId: "old", pid: 9, startedAt: 50_000 });
+    const ask = { ...pending({ tty: "ttys012" }), resuming: "old" };
+    expect((await startedSessionFor([resumed], ask, look({ 9: "ttys012" })))?.sessionId).toBe("old");
+    expect(await startedSessionFor([resumed], ask, look({ 9: "ttys009" }))).toBeUndefined();
+  });
 });

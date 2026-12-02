@@ -123,6 +123,11 @@ struct DashboardView: View {
                         chiefInboxOpen: state?.chiefInbox == nil ? nil : chiefInboxOpen,
                         onToggleChiefInbox: { chiefInboxOpen.toggle() },
                         onSaveLayout: { await store.saveSidebarGroups($0) },
+                        onTeamPause: { action, group, whenIdle, name, worktrees, host in
+                            await store.changeTeamPause(action, group: group, whenIdle: whenIdle, name: name, newWorktrees: worktrees, host: host)
+                        },
+                        onTeamPausePlan: { await store.teamPausePlan(group: $0) },
+                        onTeamStartCount: { await store.teamStartCount($0, group: $1, name: $2) },
                         onElsewhere: { await store.actOnElsewhere($0, action: $1, host: $2) },
                         startingChief: store.startingChief,
                         chiefStartFailure: store.chiefStartFailure,
@@ -682,6 +687,11 @@ private struct SessionLedger: View {
     var onToggleChiefInbox: () -> Void = {}
     /// Saves the sidebar's layout (StateStore `saveSidebarGroups`): nil when it was saved, else why not.
     var onSaveLayout: (SidebarLayout) async -> String? = { _ in "Not connected to conch" }
+    var onTeamPause: (String, String, Bool, String?, Bool, String?) async -> String = { _, _, _, _, _, _ in "Not connected to conch" }
+    /// What pausing a team would close and leave open now (StateStore `teamPausePlan`), for the Pause dialog to say.
+    var onTeamPausePlan: (String) async -> StateStore.TeamPausePlan = { _ in StateStore.TeamPausePlan(message: "Not connected to conch", ok: false) }
+    /// How many sessions a team's resume or fork would start now (StateStore `teamStartCount`): above a few, he confirms.
+    var onTeamStartCount: (TeamBurst.Action, String, String?) async -> Result<Int, StateStore.TeamStartRefusal> = { _, _, _ in .failure(.init(message: "Not connected to conch")) }
     /// Not in conch's action on an agent, once asked (StateStore `actOnElsewhere`): nil when done, else why not.
     var onElsewhere: (ElsewhereAgent, ElsewhereAgent.Action, String) async -> String? = { _, _, _ in "Not connected to conch" }
     var startingChief = false
@@ -721,6 +731,16 @@ private struct SessionLedger: View {
     @State private var pendingLayout: SidebarLayout?
     /// Why the last change to the layout was undone, said under the list's top until the next change or a few seconds.
     @State private var layoutFailure: String?
+    @State private var pausingTeam: SessionFolder?
+    /// The pause's preview for `pausingTeam`: whom it closes, and whom it leaves open mid-turn or asking.
+    @State private var pausePlan = ""
+    @State private var resumingTeam: SessionFolder?
+    @State private var teamPauseResult: String?
+    @State private var forkingTeam: SessionFolder?
+    @State private var forkTeamName = ""
+    /// How many sessions the resume or fork being asked about would start (`TeamBurst`).
+    @State private var resumeCount = 0
+    @State private var forkCount = 0
     /// The row a dragged session is over: it lands just above it, where the drop line is drawn.
     @State private var dropTargetRowID: String?
     @State private var draggingSessionID: String?
@@ -978,7 +998,7 @@ private struct SessionLedger: View {
 
     var body: some View {
         Group {
-            if let state, !state.rows.isEmpty || !state.dismissedRows.isEmpty || !(state.resources?.items.isEmpty ?? true) {
+            if let state, !state.rows.isEmpty || !state.dismissedRows.isEmpty || !(state.resources?.items.isEmpty ?? true) || (state.sidebarGroups?.groups.contains { $0.paused } ?? false) {
               let plan = arrangement
               VStack(spacing: 0) {
                 PeriodicClock(every: 10) { now in pinnedChief(state, now: now, plan: plan) }
@@ -1077,6 +1097,7 @@ private struct SessionLedger: View {
                                             isDropTarget: dropTargetFolderID == folder.id,
                                             // A project team's Top or Shelf, quietly (2026-11-23); a folder has none.
                                             priority: layout.priority(of: folder.id),
+                                            pausedSummary: layout.pausedSummary(of: folder.id),
                                             openItems: folder.isGroup ? ChiefSidebar.openItems(in: folder, itemsBySession: inboxBySession) : 0,
                                             onToggle: { toggleFolder(folder.id) }
                                         )
@@ -1288,6 +1309,33 @@ private struct SessionLedger: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(ConchPalette.bg)
+        .confirmationDialog(pausingTeam.map { "Pause \($0.name)?" } ?? "", isPresented: Binding(
+            get: { pausingTeam != nil }, set: { if !$0 { pausingTeam = nil } }
+        ), presenting: pausingTeam) { team in
+            Button("Pause idle members") { Task { teamPauseResult = await onTeamPause("pause", team.id, false, nil, false, nil) } }
+            Button("Pause when idle") { Task { teamPauseResult = await onTeamPause("pause", team.id, true, nil, false, nil) } }
+        } message: { _ in
+            Text(pausePlan)
+        }
+        // Asked only before a burst (`planResume`): more sessions than TeamBurst lets start without asking.
+        .confirmationDialog(resumeQuestion, isPresented: Binding(
+            get: { resumingTeam != nil }, set: { if !$0 { resumingTeam = nil } }
+        ), presenting: resumingTeam) { team in
+            Button("Resume \(resumeCount) sessions") { Task { teamPauseResult = await onTeamPause("resume", team.id, false, nil, false, sessionHost) } }
+        } message: { _ in
+            Text("Each is checked and started one at a time, as the agents' load budget has room.")
+        }
+        .alert("Team", isPresented: Binding(get: { teamPauseResult != nil }, set: { if !$0 { teamPauseResult = nil } })) {
+            Button("OK") { teamPauseResult = nil }
+        } message: { Text(teamPauseResult ?? "") }
+        .alert(forkTitle, isPresented: Binding(get: { forkingTeam != nil }, set: { if !$0 { forkingTeam = nil } })) {
+            TextField("New team name", text: $forkTeamName)
+            Button("Fork") { forkTeam(newWorktrees: false) }
+            Button("Fork in new worktrees") { forkTeam(newWorktrees: true) }
+            Button("Cancel", role: .cancel) { forkingTeam = nil }
+        } message: {
+            Text("A copy of each conversation starts in a new team with no lead. New worktrees start at the original commit; uncommitted changes stay in the original.")
+        }
         // A team header's Pass task…: the next task, into its lead's prompt as Tyler's message (src/team-desk.ts).
         .sheet(item: $passingTaskTo) { team in
             TeamTaskSheet(team: team, send: { task in
@@ -1332,6 +1380,14 @@ private struct SessionLedger: View {
     @ViewBuilder
     private func sectionMenu(_ folder: SessionFolder, divided: Bool = true) -> some View {
         if folder.isGroup {
+            if layout.group(folder.id)?.paused == true || layout.group(folder.id)?.pausePending == true {
+                Button("Resume team…") { planResume(folder) }
+            }
+            if layout.group(folder.id)?.paused != true {
+                Button("Pause team…") { planPause(folder) }
+            }
+            Button("Fork team…") { planFork(folder) }
+            if divided { Divider() }
             if let run = state?.teams.first(where: { $0.group == folder.id && $0.endedAt == nil }) {
                 Button("Pass task…") { passingTaskTo = run }
                 Button("End the team's run…") { endingTeam = run }
@@ -1361,6 +1417,53 @@ private struct SessionLedger: View {
             groupName = ""
             naming = GroupNaming(renaming: nil, placing: nil)
         }
+    }
+
+    /// Ask the daemon what a pause would do before asking him: the dialog names whom it closes and whom it leaves open.
+    private func planPause(_ folder: SessionFolder) {
+        Task {
+            let plan = await onTeamPausePlan(folder.id)
+            if plan.ok { pausePlan = plan.message; pausingTeam = folder } else { teamPauseResult = plan.message }
+        }
+    }
+
+    private var resumeQuestion: String {
+        guard let team = resumingTeam else { return "" }
+        return TeamBurst.question(.resume, count: resumeCount, team: team.name) ?? "Resume \(team.name)?"
+    }
+
+    private var forkTitle: String {
+        guard let team = forkingTeam else { return "Fork team" }
+        return TeamBurst.question(.fork, count: forkCount, team: team.name) ?? "Fork team"
+    }
+
+    /// Resume at once when it starts a few sessions; ask first, naming how many, when it would start more (`TeamBurst`).
+    private func planResume(_ folder: SessionFolder) {
+        Task {
+            switch await onTeamStartCount(.resume, folder.id, nil) {
+            case let .failure(refusal): teamPauseResult = refusal.message
+            case let .success(count) where TeamBurst.needsConfirmation(count): resumeCount = count; resumingTeam = folder
+            case .success: teamPauseResult = await onTeamPause("resume", folder.id, false, nil, false, sessionHost)
+            }
+        }
+    }
+
+    /// The fork's name is always asked; above a few sessions, the question names how many it starts (`TeamBurst`).
+    private func planFork(_ folder: SessionFolder) {
+        Task {
+            let name = "\(folder.name) copy"
+            switch await onTeamStartCount(.fork, folder.id, name) {
+            case let .failure(refusal): teamPauseResult = refusal.message
+            case let .success(count): forkCount = count; forkTeamName = name; forkingTeam = folder
+            }
+        }
+    }
+
+    private func forkTeam(newWorktrees: Bool) {
+        guard let team = forkingTeam else { return }
+        let name = forkTeamName
+        forkingTeam = nil
+        Task { teamPauseResult = await onTeamPause("fork", team.id, false, name, newWorktrees, sessionHost) }
     }
 
     /// Top, Working and Shelf, with a check on the group's own.
@@ -1616,6 +1719,7 @@ private struct FolderHeader: View {
     var accessibilityName: String? = nil
     /// A project team's priority, said after its name when it isn't Working (`FocusPriorityLabel`); nil for a folder.
     var priority: FocusPriority? = nil
+    var pausedSummary: String? = nil
     /// Open inbox items in a folded project team, distinct across any shared windows.
     var openItems = 0
     let onToggle: () -> Void
@@ -1638,6 +1742,9 @@ private struct FolderHeader: View {
                     .truncationMode(.middle)
                 if let priority {
                     FocusPriorityLabel(priority, font: ConchTypography.font(size: 10, weight: .medium))
+                }
+                if let pausedSummary {
+                    Text(pausedSummary).font(ConchTypography.font(size: 10, weight: .medium)).lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 if isCollapsed, openItems > 0 { SidebarInboxCount(openItems) }

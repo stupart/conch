@@ -365,6 +365,35 @@ struct ConchSidebarGroupsRequest: Encodable, Sendable {
     let layout: SidebarLayout
 }
 
+struct ConchTeamPauseRequest: Encodable, Sendable {
+    let kind = "focus-groups"
+    let action: String
+    let group: String
+    var whenIdle: Bool? = nil
+    var name: String? = nil
+    var newWorktrees: Bool? = nil
+    var host: String? = nil
+    /// A pause's preview: what it would close and leave open now, changing nothing.
+    var preview: Bool? = nil
+}
+
+struct ConchTeamPauseReply: Decodable, Sendable {
+    struct Waiting: Decodable, Sendable { let id: String; let label: String; let why: String }
+    struct Reported: Decodable, Sendable { let id: String; let label: String; let error: String }
+    struct Planned: Decodable, Sendable { let id: String; let label: String }
+    let kind: String
+    let done: String?
+    let error: String?
+    let waiting: [Waiting]?
+    let reported: [Reported]?
+    let invalidMembers: Int?
+    /// A pause preview's members it would close, and those it would leave open with why.
+    let close: [Planned]?
+    let leave: [Waiting]?
+    /// A resume or fork preview's count of the sessions it would start.
+    let planned: Int?
+}
+
 /// The daemon's answer to either: `elsewhere-done` / `sidebar-groups`, or an error naming what was wrong.
 struct ConchSidebarReply: Decodable, Sendable {
     let kind: String

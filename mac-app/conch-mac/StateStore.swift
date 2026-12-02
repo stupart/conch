@@ -942,6 +942,54 @@ final class StateStore: ObservableObject {
         return failure
     }
 
+    struct TeamPausePlan: Sendable { let message: String; let ok: Bool }
+    struct TeamStartRefusal: Error, Sendable { let message: String }
+
+    /// How many sessions a team's resume or fork would start now, as the daemon's preview counts them; changes nothing.
+    func teamStartCount(_ action: TeamBurst.Action, group: String, name: String?) async -> Result<Int, TeamStartRefusal> {
+        let request = ConchTeamPauseRequest(action: action == .resume ? "resume" : "fork", group: group, name: name, preview: true)
+        switch await socketClient.request(request, timeout: 30) {
+        case let .reply(data):
+            guard let reply = try? JSONDecoder().decode(ConchTeamPauseReply.self, from: data) else { return .failure(.init(message: "Unexpected reply from daemon.")) }
+            if let error = reply.error { return .failure(.init(message: error)) }
+            return .success(reply.planned ?? 0)
+        case .connectFailed: return .failure(.init(message: "Daemon not running."))
+        case .timeout: return .failure(.init(message: "The daemon did not answer in time."))
+        }
+    }
+
+    func changeTeamPause(_ action: String, group: String, whenIdle: Bool = false, name: String? = nil, newWorktrees: Bool = false, host: String? = nil) async -> String {
+        switch await socketClient.request(ConchTeamPauseRequest(action: action, group: group, whenIdle: whenIdle ? true : nil,
+                                                               name: name, newWorktrees: newWorktrees ? true : nil, host: host), timeout: 2_800) {
+        case let .reply(data):
+            guard let reply = try? JSONDecoder().decode(ConchTeamPauseReply.self, from: data) else { return "Unexpected reply from daemon." }
+            if let error = reply.error { return error }
+            let waiting = (reply.waiting ?? []).map { "\($0.label): \($0.why)" }
+            let reported = (reply.reported ?? []).map { "\($0.label): \($0.error)" }
+            let invalid = reply.invalidMembers.map { "\($0) saved members couldn't be read." }
+            return ([reply.done ?? "Team updated."] + waiting + reported + [invalid].compactMap { $0 }).joined(separator: "\n")
+        case .connectFailed: return "Daemon not running."
+        case .timeout: return "The daemon did not finish in time; check the team's sessions before trying again."
+        }
+    }
+
+    /// What pausing a team would do now, as the daemon reads it, said for the Pause dialog; `ok` false is why it can't.
+    func teamPausePlan(group: String) async -> TeamPausePlan {
+        switch await socketClient.request(ConchTeamPauseRequest(action: "pause", group: group, preview: true), timeout: 30) {
+        case let .reply(data):
+            guard let reply = try? JSONDecoder().decode(ConchTeamPauseReply.self, from: data) else { return TeamPausePlan(message: "Unexpected reply from daemon.", ok: false) }
+            if let error = reply.error { return TeamPausePlan(message: error, ok: false) }
+            let close = (reply.close ?? []).map(\.label)
+            let leave = (reply.leave ?? []).map { "\($0.label) (\($0.why))" }
+            var lines = [close.isEmpty ? "Closes nothing now." : "Closes: \(close.joined(separator: ", "))."]
+            if !leave.isEmpty { lines.append("Left open: \(leave.joined(separator: ", ")).") }
+            lines.append("Every member is saved first, for Resume team.")
+            return TeamPausePlan(message: lines.joined(separator: "\n"), ok: true)
+        case .connectFailed: return TeamPausePlan(message: "Daemon not running.", ok: false)
+        case .timeout: return TeamPausePlan(message: "The daemon did not answer in time.", ok: false)
+        }
+    }
+
     func forkSession(_ row: SessionRow) {
         rowMessages[row.id] = "Forking…"
         let socketClient = socketClient

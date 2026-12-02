@@ -3,7 +3,7 @@
 # never did, in one command, with every exit code read.
 #
 #   scripts/ci-local.sh               fast tier, pre-push's: install, then test tsc swift side by side
-#   scripts/ci-local.sh all           fast + mac ios harness gap  (the app builds take minutes)
+#   scripts/ci-local.sh all           fast + mac ios harness e2e gap  (the app builds take minutes)
 #   scripts/ci-local.sh all --full    the tier whole: nothing skipped as unchanged, nothing taken as already passed
 #   scripts/ci-local.sh tsc swift     any subset, side by side after install; a stage named is always run
 #
@@ -14,6 +14,7 @@
 #   mac      xcodebuild conch-mac, Debug, unsigned         when design/, mac-app/ or what its build runs changed
 #   ios      xcodebuild conch-ios, Debug, generic iOS Simulator, unsigned   when design/ or mobile/ changed
 #   harness  bun test's Mac harnesses: the app's Swift compiled, driven offscreen   when design/ or mac-app/ changed
+#   e2e      scripts/chief-e2e.ts: the real daemon and stand-in sessions in a sandbox of its own   when src/ or it changed
 #   gap      commits on HEAD since the latest GitHub release — informational, never fails
 #
 #   CONCH_GATE_JOBS=n  the cores it may use (default a third of this Mac's, at least 4)
@@ -48,8 +49,8 @@ LOGS=build/ci-local
 PASSED=$LOGS/passed
 ESC=$(printf '\033')
 FAST="install test tsc swift"
-SLOW="mac ios harness"
-STAGES="install test tsc swift mac ios harness gap"
+SLOW="mac ios harness e2e"
+STAGES="install test tsc swift mac ios harness e2e gap"
 BASE_REF=${CONCH_GATE_BASE:-origin/main}
 # The harness stage's files, test/<name>.test.ts.
 HARNESSES="sidebar-settle window-churn page-capture-render composer-editor-render lagoon-page"
@@ -122,6 +123,8 @@ inputs() { # <check>
     ios)   echo '^(design/|mobile/)' ;;
     # The Swift they compile, and themselves with their fixtures.
     harness) echo "^(design/|mac-app/|test/($(echo $HARNESSES | tr ' ' '|'))\.test\.ts$|test/fixtures/(sidebar-settle|window-churn|page-capture|composer-editor|lagoon))" ;;
+    # The daemon and CLI it runs, itself and its stand-in, and what bun installs for them.
+    e2e)     echo '^(src/|scripts/chief-e2e\.ts$|scripts/fixtures/chief-e2e-agent\.ts$|package\.json$|bun\.lock$)' ;;
   esac
 }
 affected() { # <check> → 0 when what changed can change its result
@@ -189,6 +192,10 @@ stage() { # <check>   the check itself; launch() keeps its output and exit code
     # (391dc308, then in the mac stage), they run only with CONCH_APP_HARNESS=1: here, beside the app builds.
     harness) CONCH_APP_HARNESS=1 CONCH_WINDOW_CHURN=1 CONCH_GATE_JOBS="$MAC_JOBS" env -u TMUX -u TMUX_PANE bun test --parallel=2 \
                $(for h in $HARNESSES; do printf 'test/%s.test.ts ' "$h"; done) ;;
+    # 2026-12-02: the chief of staff's sandbox, in the gate rather than run by hand. It makes its own socket, config,
+    # home, tmux server and port, never the live ones, and of what is shared it reads only the hook trace, where it
+    # fails only on lines of its own; so it runs beside the other stages, and beside another gate's sandbox.
+    e2e)     env -u TMUX -u TMUX_PANE bun scripts/chief-e2e.ts ;;
     gap)     release_gap ;;
   esac
 }
@@ -257,6 +264,7 @@ settle() { # <check>   once its run has ended
       fi ;;
     swift)     detail=$(grep -oE 'Executed [0-9]+ tests?, with ([0-9]+ tests? skipped and )?[0-9]+ failures?' "$log" | tail -1) ;;
     mac | ios) detail=$(tail -1 "$log") ;;   # -quiet drops BUILD SUCCEEDED; the .app is the proof
+    e2e)       detail="$(grep '^✓ ' "$log" | grep -vc '^✓ all chief sandbox scenarios passed$') checks" ;;
     gap)       detail=$(head -1 "$log") ;;
   esac
   if [ "$rc" -eq 0 ]; then

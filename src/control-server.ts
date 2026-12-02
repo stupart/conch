@@ -1553,7 +1553,7 @@ export interface ControlServerOptions {
    * The Mac sidebar's project teams and order (sidebar-groups.ts): saved whole and published. `edit` is an agent's list or
    * one change (`conch agent teams`), applied to the layout the daemon holds.
    */
-  sidebarGroups?: { save(layout: SidebarGroups, peer: ConnectionPeer | null): Record<string, unknown> | Promise<Record<string, unknown>>; edit?(request: FocusGroupsRequest, peerPid: () => number | null): Record<string, unknown> | Promise<Record<string, unknown>> };
+  sidebarGroups?: { save(layout: SidebarGroups, peer: ConnectionPeer | null): Record<string, unknown> | Promise<Record<string, unknown>>; edit?(request: FocusGroupsRequest, peerPid: () => number | null, peer: ConnectionPeer | null): Record<string, unknown> | Promise<Record<string, unknown>> };
   /** Prove the connection for the Mac's marked chief start; the terminal's ordinary request is unchanged. */
   appChiefStart?(peer: ConnectionPeer | null): Promise<string | undefined>;
   /** An agent's list of the sessions it started, or its close of some (agent-close.ts): the daemon checks whose they are. */
@@ -1898,7 +1898,7 @@ export function createControlServer(options: ControlServerOptions): ControlServe
           else if (!options.sidebarGroups?.edit) reply = { kind: "focus-groups-error", error: "This conch keeps no project teams." };
           else {
             const peer = asking();
-            try { reply = peer && "changed" in peer ? { kind: "focus-groups-error", error: peer.changed } : await options.sidebarGroups.edit(focus, askingPid); }
+            try { reply = peer && "changed" in peer ? { kind: "focus-groups-error", error: peer.changed } : await options.sidebarGroups.edit(focus, askingPid, peer); }
             catch (error) { reply = { kind: "focus-groups-error", error: error instanceof Error ? error.message : String(error) }; }
           }
           let frame: Buffer;

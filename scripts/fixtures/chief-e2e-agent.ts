@@ -10,7 +10,9 @@ const root = process.env.CHIEF_E2E_ROOT!;
 const bun = process.env.CHIEF_E2E_BUN!;
 const cli = process.env.CHIEF_E2E_CLI!;
 const claude = process.env.CLAUDE_CONFIG_DIR!;
-const id = crypto.randomUUID();
+const resumeAt = args.indexOf("--resume");
+const requested = resumeAt >= 0 ? args[resumeAt + 1] : undefined;
+const id = requested && /^[a-f0-9-]{36}$/i.test(requested) && !args.includes("--fork-session") ? requested : crypto.randomUUID();
 const cwd = process.cwd();
 const project = cwd.replace(/[^a-zA-Z0-9]/g, "-");
 const transcript = join(claude, "projects", project, `${id}.jsonl`);
@@ -18,7 +20,7 @@ const registry = join(claude, "sessions", `${process.pid}.json`);
 const control = join(root, "control", id);
 const received = join(root, "received", `${id}.jsonl`);
 for (const dir of [join(claude, "sessions"), join(claude, "projects", project), control, join(root, "received")]) mkdirSync(dir, { recursive: true });
-writeFileSync(transcript, "");
+if (!existsSync(transcript)) writeFileSync(transcript, "");
 writeFileSync(registry, JSON.stringify({ pid: process.pid, sessionId: id, cwd, startedAt: Date.now(), kind: "interactive", entrypoint: "cli", status: "idle", name: `sandbox-${id.slice(0, 8)}` }));
 writeFileSync(join(control, "ready"), JSON.stringify({ id, pid: process.pid, cwd }));
 
@@ -32,6 +34,30 @@ async function run(argv: string[], input?: string): Promise<{ code: number; stdo
 const hook = (event: string, prompt?: string) => run(["hook"], JSON.stringify({
   hook_event_name: event, session_id: id, cwd, transcript_path: transcript, ...(prompt !== undefined ? { prompt } : {}),
 }));
+
+// What Claude Code does with a launch's own files, as conch launches the chief with them (chief-session.ts
+// `chiefLaunchArgs`): it starts the MCP servers `--mcp-config` names, each a child of this process, and runs the
+// SessionStart hooks `--settings` names. Nothing here is sent by the driver: only what conch put on the command line.
+const flag = (name: string) => { const at = args.indexOf(name); return at >= 0 ? args[at + 1] : undefined; };
+const servers: Array<ReturnType<typeof Bun.spawn>> = [];
+const mcpConfig = flag("--mcp-config");
+if (mcpConfig) {
+  const config = JSON.parse(readFileSync(mcpConfig, "utf8")) as { mcpServers?: Record<string, { command?: string; args?: string[]; env?: Record<string, string> }> };
+  for (const server of Object.values(config.mcpServers ?? {})) {
+    if (!server.command) continue;
+    servers.push(Bun.spawn([server.command, ...(server.args ?? [])], { cwd, env: { ...process.env, ...(server.env ?? {}) }, stdin: "pipe", stdout: "ignore", stderr: "ignore" }));
+  }
+}
+const settings = flag("--settings");
+if (settings) {
+  const hooks = (JSON.parse(readFileSync(settings, "utf8")) as { hooks?: Record<string, Array<{ hooks?: Array<{ type?: string; command?: string }> }>> }).hooks ?? {};
+  for (const one of (hooks.SessionStart ?? []).flatMap((entry) => entry.hooks ?? [])) {
+    if (one.type !== "command" || !one.command) continue;
+    const started = Bun.spawn(["/bin/sh", "-c", one.command], { cwd, env: process.env, stdin: "pipe", stdout: "ignore", stderr: "ignore" });
+    started.stdin.write(JSON.stringify({ hook_event_name: "SessionStart", session_id: id, cwd, transcript_path: transcript, source: requested ? "resume" : "startup" }));
+    started.stdin.end();
+  }
+}
 
 let turns = Promise.resolve();
 function take(text: string): void {
@@ -99,4 +125,9 @@ setInterval(() => {
   }
 }, 50);
 
-process.on("exit", () => { if (existsSync(registry)) rmSync(registry, { force: true }); });
+process.on("exit", () => {
+  for (const server of servers) { try { server.kill(); } catch {} }
+  if (existsSync(registry)) rmSync(registry, { force: true });
+});
+// Stopped by conch's close or the driver's cleanup: as Claude Code does, its servers go with it.
+for (const signal of ["SIGTERM", "SIGHUP"] as const) process.on(signal, () => process.exit(0));
