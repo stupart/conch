@@ -1003,6 +1003,12 @@ export function inboxLinkRefusal(kind: LinkKind, ref: string): string | undefine
 }
 
 /** Not this request at all (null), what was wrong with it, or the request. */
+/**
+ * An agent's line another agent reads (a route's why, an item's note): one visible line, and nothing in it a reader can't
+ * see, since a model reads zero-width and Unicode tag characters the user never would.
+ */
+const visibleLine = (value: unknown, max: number): value is string => oneLine(value, max) && !/[\p{Cf}\p{Co}\p{Cn}]/u.test(value);
+
 export function decodeChiefInboxRequest(body: unknown): ChiefInboxRequest | { error: string } | null {
   if (!object(body) || body.kind !== "chief-inbox") return null;
   // Anyone may read who is on what.
@@ -1026,17 +1032,17 @@ export function decodeChiefInboxRequest(body: unknown): ChiefInboxRequest | { er
     case "show": return { kind: "chief-inbox", action: "show", caller, id };
     case "cancel": return { kind: "chief-inbox", action: "cancel", caller, id };
     case "take-back":
-      if (body.why !== undefined && !oneLine(body.why, INBOX_LIMITS.why)) return { error: `why is one line of at most ${INBOX_LIMITS.why} characters` };
+      if (body.why !== undefined && !visibleLine(body.why, INBOX_LIMITS.why)) return { error: `why is one visible line of at most ${INBOX_LIMITS.why} characters` };
       return { kind: "chief-inbox", action: "take-back", caller, id, ...(body.why !== undefined ? { why: body.why as string } : {}) };
     case "route":
       if (!key(body.to)) return { error: "to is the session to route it to" };
-      if (!oneLine(body.why, INBOX_LIMITS.why)) return { error: `why is one line of at most ${INBOX_LIMITS.why} characters: why this session` };
+      if (!visibleLine(body.why, INBOX_LIMITS.why)) return { error: `why is one visible line of at most ${INBOX_LIMITS.why} characters: why this session` };
       if (body.confidence !== undefined && (typeof body.confidence !== "number" || !(body.confidence >= 0 && body.confidence <= 1))) return { error: "confidence is a number from 0 to 1" };
       return { kind: "chief-inbox", action: "route", caller, id, to: body.to, why: body.why, ...(body.confidence !== undefined ? { confidence: body.confidence as number } : {}) };
   }
   if (!(UPDATE_STATUSES as readonly unknown[]).includes(body.status)) return { error: `status is ${UPDATE_STATUSES.join(", ")}` };
   // One line, as a why is: a note is shown under his words, and lines of its own could pass for more of them.
-  if (body.note !== undefined && !oneLine(body.note, INBOX_LIMITS.note)) return { error: `a note is one line of at most ${INBOX_LIMITS.note} characters` };
+  if (body.note !== undefined && !visibleLine(body.note, INBOX_LIMITS.note)) return { error: `a note is one visible line of at most ${INBOX_LIMITS.note} characters` };
   const links = body.links;
   if (links !== undefined && (!Array.isArray(links) || links.length > INBOX_LIMITS.links
     || !links.every((one) => object(one) && KINDS.has(one.kind as string) && oneLine(one.ref, INBOX_LIMITS.link)))) {

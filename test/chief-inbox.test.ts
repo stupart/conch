@@ -181,6 +181,13 @@ test("the chief's digest counts current states and dates completions without mes
   expect(decodeChiefInboxRequest({ ...request, since: "yesterday please" })).toHaveProperty("error");
 });
 
+test("a note or a route's why another agent reads is visible text: no zero-width or tag characters", () => {
+  const update = { kind: "chief-inbox", action: "update", caller: "chief", id: "i-1", status: "working" };
+  expect(decodeChiefInboxRequest({ ...update, note: "Started on the fix" })).toMatchObject({ note: "Started on the fix" });
+  expect(decodeChiefInboxRequest({ ...update, note: "Started\u{E0049}\u{E0047}\u{E004E} on the fix" })).toHaveProperty("error");
+  expect(decodeChiefInboxRequest({ kind: "chief-inbox", action: "route", caller: "chief", id: "i-1", to: "lead", why: "Harbor\u200b's lead" })).toHaveProperty("error");
+});
+
 test("a digest that cannot fit a completed item's links says it omitted that item", () => {
   const inbox: ChiefInbox = { v: 1, chief: { sessionId: "chief", since: 1 }, items: [{
     id: "i-1", text: "private", at: 1, source: "terminal", status: "done", statusAt: 10,
