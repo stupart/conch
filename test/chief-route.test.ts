@@ -390,6 +390,15 @@ describe("a route, a cancel, a take-back and an update are by the process that a
     expect(await provenCaller("chief", 300, { ...deps, walk: () => new Promise(() => {}), timeoutMs: 5 })).toEqual(refused);
   });
 
+  test("the chief's commands come from its conch MCP server (conch_run), a child of its claude process, or a server it handed over to", async () => {
+    // claude (100) → conch mcp (350); after a hand-off, conch mcp (350) → the fresh conch mcp (360).
+    const tree = new Map([...parents, [350, 100], [360, 350]]);
+    const viaMcp = { ...deps, walk: (pid: number) => sessionForCallerPid(pid, { infos, claudeDir: "/nowhere", parents: async () => tree, read: async () => { throw new Error("none"); } }) };
+    expect(await provenCaller("chief", 350, viaMcp)).toEqual({ caller: "chief" });
+    expect(await provenCaller("chief", 360, viaMcp)).toEqual({ caller: "chief" });
+    expect(await provenCaller("lead-a", 350, { ...viaMcp, chiefOnly: false })).toEqual(refused);
+  });
+
   test("the chief's own process naming another session as the caller is refused", async () => {
     expect(await provenCaller("lead-a", 300, deps)).toEqual(refused);
   });
