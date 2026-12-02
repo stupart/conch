@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, type Dirent } from "node:fs";
 import { dirname, join } from "node:path";
 import type { TurnEvent } from "./hook.ts";
 import {
@@ -97,6 +97,8 @@ export const FORGOTTEN_KEEP_MS = 30 * 24 * 60 * 60_000;
 /** The most forgotten sessions kept, newest first, and the most their file holds, written as reviews.json is. */
 export const MAX_FORGOTTEN_SESSIONS = 100;
 export const MAX_FORGOTTEN_BYTES = 1_000_000;
+/** The most disk the stored copies (deliverable-store.ts) of forgotten sessions' deliverables may take, newest first. */
+export const MAX_FORGOTTEN_COPY_BYTES = 200 * 1024 * 1024;
 
 /** A session forgotten while it held deliverables (`SessionLedger.forget`), kept for it to come back to. */
 interface ForgottenSession {
@@ -129,6 +131,12 @@ function wireReview(held: SessionReview): object {
     ...(held.snapshot ? { snapshot: held.snapshot } : {}),
     ...(held.access ? { access: held.access } : {}),
   };
+}
+
+/** Two sets of held deliverables as one, oldest first: one in both is the newer set's. */
+function joinedReviews(older: readonly SessionReview[], newer: readonly SessionReview[]): SessionReview[] {
+  const ids = new Set(newer.map((one) => one.id));
+  return [...older.filter((one) => !ids.has(one.id)), ...newer].sort((a, b) => a.at - b.at);
 }
 
 /** Each artifact's higher number of two `versions` records. */
@@ -291,6 +299,10 @@ export class SessionLedger {
   readonly #forgotten = new Map<string, ForgottenSession>();
   /** The forgotten file as last written; "{}" for none, so a ledger that forgets nothing never writes one. */
   #savedForgotten = "{}";
+  /** Bytes in each store version folder a forgotten session names: a folder is written once, when it is filed. */
+  readonly #copyBytes = new Map<string, number>();
+  /** Where the ledger says what it lets go of before its time (a forgotten session past the bounds); the daemon's log. */
+  log: (line: string) => void = () => {};
   // The last turn conch announced or held: what a bare wake or recite resolves
   // to. Written by the voice loop and the daemon both, so it lives here. Not
   // cleared by forget(): a wake on a closed session must still say "That
@@ -335,8 +347,11 @@ export class SessionLedger {
     // What it holds goes to the forgotten, not away: it comes back if the session is seen again (`restoreForgotten`).
     const held = saved?.reviews?.length ? saved.reviews : saved?.review ? [saved.review] : [];
     if (saved && held.length) {
+      // Forgotten again before it was seen: what it filed since joins what was kept, rather than replacing it.
+      const kept = this.#forgotten.get(sessionId);
+      const versions = mergedVersions(kept?.versions, saved.versions);
       this.#forgotten.set(sessionId, {
-        label: saved.label, forgottenAt: now, reviews: [...held], ...(saved.versions ? { versions: saved.versions } : {}),
+        label: saved.label, forgottenAt: now, reviews: joinedReviews(kept?.reviews ?? [], held), ...(versions ? { versions } : {}),
       });
     }
     this.sessionStates.delete(sessionId);
@@ -361,8 +376,9 @@ export class SessionLedger {
 
   /**
    * Put back what each forgotten session in `liveIds` held, as it was, beside anything it has filed since; and let go of
-   * any kept past `FORGOTTEN_KEEP_MS`. Any read that names a session is evidence it runs, complete or not. Returns the
-   * sessions put back, for the log.
+   * any kept past `FORGOTTEN_KEEP_MS`. The daemon asks with complete reads only: an incomplete one names whatever it can't
+   * rule out (every lock file, when `lsof` fails), and bringing back a session on a stale lock only to forget it again
+   * would start its thirty days over. Returns the sessions put back, for the log.
    */
   restoreForgotten(
     liveIds: Pick<ReadonlySet<string>, "has">,
@@ -377,9 +393,7 @@ export class SessionLedger {
       changed = true;
       if (expired) continue;
       const state = this.sessionStates.get(sessionId);
-      const since = state?.reviews ?? (state?.review ? [state.review] : []);
-      const filedSince = new Set(since.map((one) => one.id));
-      const all = [...entry.reviews.filter((one) => !filedSince.has(one.id)), ...since].sort((a, b) => a.at - b.at);
+      const all = joinedReviews(entry.reviews, state?.reviews ?? (state?.review ? [state.review] : []));
       // Counted before the cap, so a filing it drops still holds its number.
       const versions = filedVersions(mergedVersions(entry.versions, state?.versions), all);
       const held = capReviews(all);
@@ -757,6 +771,8 @@ export class SessionLedger {
     const kept: Record<string, object> = {};
     let bytes = 5;
     let count = 0;
+    let copyBytes = 0;
+    const counted = new Set<string>();
     const newestFirst = [...this.#forgotten].sort(([, a], [, b]) => b.forgottenAt - a.forgottenAt);
     for (const [sessionId, entry] of newestFirst) {
       const wire = {
@@ -766,15 +782,62 @@ export class SessionLedger {
         ...(entry.versions ? { versions: entry.versions } : {}),
       };
       const size = Buffer.byteLength(JSON.stringify({ [sessionId]: wire }, null, 2)) - 2;
-      if (count >= MAX_FORGOTTEN_SESSIONS || bytes + size > MAX_FORGOTTEN_BYTES) {
+      const copies = [...this.#copiesOf(entry.reviews)].filter((dir) => !counted.has(dir));
+      const copySize = copies.reduce((sum, dir) => sum + this.#copySize(dir), 0);
+      const over = count >= MAX_FORGOTTEN_SESSIONS ? `more than ${MAX_FORGOTTEN_SESSIONS} sessions are kept`
+        : bytes + size > MAX_FORGOTTEN_BYTES ? `their file would pass ${MAX_FORGOTTEN_BYTES / 1_000_000} MB`
+        : copyBytes + copySize > MAX_FORGOTTEN_COPY_BYTES ? `their stored copies would pass ${MAX_FORGOTTEN_COPY_BYTES / (1024 * 1024)} MB`
+        : undefined;
+      if (over) {
         this.#forgotten.delete(sessionId);
+        this.log(`let go of the deliverables kept for "${entry.label}" (${sessionId}), forgotten ${new Date(entry.forgottenAt).toLocaleString()}, before their ${FORGOTTEN_KEEP_MS / 86_400_000} days: ${over}`);
         continue;
       }
       bytes += size;
       count += 1;
+      copyBytes += copySize;
+      for (const dir of copies) counted.add(dir);
       kept[sessionId] = wire;
     }
+    for (const dir of [...this.#copyBytes.keys()]) if (!counted.has(dir)) this.#copyBytes.delete(dir);
     return kept;
+  }
+
+  /** The store's version folders these deliverables name: each one's link, and its marks' images. */
+  #copiesOf(reviews: Iterable<SessionReview>): Set<string> {
+    const held = new Set<string>();
+    for (const one of reviews) {
+      const images = (one.scene?.marks ?? []).flatMap((mark) => "image" in mark.frame ? [mark.frame.image] : []);
+      for (const path of [...(one.link ? [one.link] : []), ...images]) {
+        const entry = storeEntry(path, this.deliverablesFolder);
+        if (entry) held.add(entry);
+      }
+    }
+    return held;
+  }
+
+  /** The bytes in one store version folder, measured once (`#copyBytes`); a folder gone takes none. */
+  #copySize(dir: string): number {
+    let size = this.#copyBytes.get(dir);
+    if (size === undefined) {
+      size = 0;
+      const walk = (path: string): void => {
+        let entries: Dirent[];
+        try {
+          entries = readdirSync(path, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        for (const entry of entries) {
+          const child = join(path, entry.name);
+          if (entry.isDirectory()) walk(child);
+          else if (entry.isFile()) size! += statSync(child, { throwIfNoEntry: false })?.size ?? 0;
+        }
+      };
+      walk(dir);
+      this.#copyBytes.set(dir, size);
+    }
+    return size;
   }
 
   #saveForgotten(kept: Record<string, object>): void {
@@ -839,15 +902,7 @@ export class SessionLedger {
 
   /** The store's version folders every held deliverable names: its link, and its marks' images. */
   #heldCopies(): Set<string> {
-    const held = new Set<string>();
-    for (const one of this.#heldReviews()) {
-      const images = (one.scene?.marks ?? []).flatMap((mark) => "image" in mark.frame ? [mark.frame.image] : []);
-      for (const path of [...(one.link ? [one.link] : []), ...images]) {
-        const entry = storeEntry(path, this.deliverablesFolder);
-        if (entry) held.add(entry);
-      }
-    }
-    return held;
+    return this.#copiesOf(this.#heldReviews());
   }
 
   /**

@@ -1048,6 +1048,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   let holderExpiry: ReturnType<typeof setTimeout> | null = null;
   let shuttingDown = false;
   const ledger = new SessionLedger(REVIEWS_FILE, LEGACY_REVIEWS_FILE);
+  ledger.log = (line) => log(line);
   // Forks conch has started and not yet seen appear (`forkLiveSession`, `adoptForks`). Up here because every render
   // reads it, and the first renders run before the code that forks is reached.
   const pendingForks: PendingFork[] = [];
@@ -3104,13 +3105,14 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     for (const reader of starved.readers) {
       log(`session reads have been incomplete for ${Math.round(starved.forMs / 60_000)} min, so no closed session is forgotten: ${reader}`);
     }
-    // A forgotten session seen again gets back what it held (session-ledger.ts `restoreForgotten`): any read that names
-    // it says it runs. First, so nothing below finds it holding nothing.
+    // A forgotten session seen again gets back what it held (session-ledger.ts `restoreForgotten`). First, so nothing below
+    // finds it holding nothing.
     if (snap) {
       const named = stillLiveSessionIds(registryLive, snap.liveIds);
-      // Whatever a read names isn't missing, complete or not (session-ledger.ts `MissingClock`).
+      // Whatever a read names isn't missing, complete or not (session-ledger.ts `MissingClock`); but only a complete read
+      // brings back what a forgotten session held: an incomplete one names stale locks it can't rule out.
       ledger.seen(named);
-      for (const back of ledger.restoreForgotten(named)) {
+      for (const back of snap.complete ? ledger.restoreForgotten(named) : []) {
         log(`brought back ${back.deliverables} deliverable${back.deliverables === 1 ? "" : "s"} of "${labelForSessionId(back.sessionId)}" (${back.sessionId}), forgotten ${new Date(back.forgottenAt).toLocaleString()}: it runs again`);
       }
     }

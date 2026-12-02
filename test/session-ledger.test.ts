@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { TurnEvent } from "../src/hook.ts";
@@ -433,7 +433,7 @@ describe("a forgotten session's deliverables are kept for it", () => {
     expect(restarted.restoreForgotten(new Set(["thread"]))).toEqual([]);
   }));
 
-  test("only the most recently forgotten are kept, within the file's bytes", () => withStore(({ ledger, path }) => {
+  test("only the most recently forgotten are kept, within the file's bytes", () => withStore(({ ledger }) => {
     const before = ledger();
     const now = Date.now();
     const ids = Array.from({ length: MAX_FORGOTTEN_SESSIONS + 3 }, (_, i) => `s${i}`);
@@ -441,7 +441,7 @@ describe("a forgotten session's deliverables are kept for it", () => {
     before.sessionStates.set("huge", { label: "huge", status: "waiting", at: 0, review: { summary: "x".repeat(MAX_FORGOTTEN_BYTES), at: 9_999, id: "huge-r" } });
     ids.forEach((id, i) => before.forget(id, now + i));
     before.forget("huge", now + ids.length);
-    expect(statSync(join(dirname(path), "forgotten-deliverables.json")).size).toBeLessThanOrEqual(MAX_FORGOTTEN_BYTES);
+    expect(statSync(before.forgottenPath!).size).toBeLessThanOrEqual(MAX_FORGOTTEN_BYTES);
 
     const after = ledger();
     after.restoreReviews(now + ids.length);
@@ -449,5 +449,39 @@ describe("a forgotten session's deliverables are kept for it", () => {
     expect(back.length).toBe(MAX_FORGOTTEN_SESSIONS);
     expect(back).not.toContain("huge");
     expect(back.filter((id) => ["s0", "s1", "s2"].includes(id))).toEqual([]);
+  }));
+
+  test("forgotten a second time before it was seen, what it filed since joins what was kept", () => withStore(({ ledger, copy }) => {
+    const twice = ledger();
+    holding(twice, copy);
+    const now = Date.now();
+    twice.forget("thread", now);
+    twice.sessionStates.set("thread", { label: "thread", status: "waiting", at: 0, review: { summary: "later", at: 2_000, id: "r2" } });
+    twice.forget("thread", now + 1_000);
+    twice.restoreForgotten(new Set(["thread"]), now + 2_000);
+    expect(twice.sessionStates.get("thread")?.reviews?.map((one) => one.id)).toEqual(["r1", "r2"]);
+  }));
+
+  test("their stored copies are bounded on disk: past it, the longest forgotten goes first, copy and all", () => withStore(({ ledger, copy }) => {
+    // Two copies of 150 MB (sparse: no disk is written), each a different session's.
+    const big = (name: string) => {
+      const path = join(dirname(dirname(dirname(copy))), name, "v1-abc", "pack.bin");
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, "");
+      truncateSync(path, 150 * 1024 * 1024);
+      return path;
+    };
+    const older = big("older");
+    const newer = big("newer");
+    const both = ledger();
+    const now = Date.now();
+    both.sessionStates.set("older", { label: "older", status: "waiting", at: 0, review: { summary: "o", link: older, at: 1, id: "o1" } });
+    both.sessionStates.set("newer", { label: "newer", status: "waiting", at: 0, review: { summary: "n", link: newer, at: 2, id: "n1" } });
+    both.saveReviews();
+    both.forget("older", now);
+    both.forget("newer", now + 1);
+    both.discardDroppedCopies(Date.now() + both.copyGraceMs);
+    expect({ older: existsSync(older), newer: existsSync(newer) }).toEqual({ older: false, newer: true });
+    expect(both.restoreForgotten(new Set(["older", "newer"]), now + 2).map((one) => one.sessionId)).toEqual(["newer"]);
   }));
 });
