@@ -3,6 +3,7 @@ import { connect } from "node:net";
 import { dirname, join } from "node:path";
 import { ControlFrameReader, encodeControlFrame } from "./control-framing.ts";
 import { conchHome } from "./home.ts";
+import type { SessionBackend } from "./agent-adapter.ts";
 
 /**
  * An agent closes the sessions it started: `conch agent started` and `conch agent close`.
@@ -255,10 +256,21 @@ export function checkAgentClose(
 }
 
 /**
- * The sessions an agent's close took off conch's list that have run again since (resumed, from conch or a terminal),
- * which go back on it. Each is watched from its close: once its row is seen ended, a row seen running is a resume (one
- * still running in a listing made before its close is not). One no longer listed at all is forgotten, its dismissal
- * with it (`pruneSessionCommandSets`). `watch` maps a session to whether it has been seen ended.
+ * Whether the person's Close takes a session's row away until it runs again (`resumedSinceClose`), as an agent's close
+ * does. Only a Codex thread's: Codex lists a thread no process has open as closed, by recency, for hours after, where a
+ * Claude session's row goes with its process. Not a restart, which keeps it running, nor a close that only dismissed it
+ * because Codex still holds it: that dismissal stands until the person restores it.
+ */
+export function closeTakesRowAway(backend: SessionBackend | undefined, close: { restart: boolean; onlyDismissed: boolean }): boolean {
+  return backend === "codex" && !close.restart && !close.onlyDismissed;
+}
+
+/**
+ * The sessions a close took off conch's list (an agent's, or the person's Close of a Codex thread) that have run again
+ * since (resumed, from conch or a terminal), which go back on it. Each is watched from its close: once its row is seen
+ * ended, a row seen running is a resume (one still running in a listing made before its close is not). One no longer
+ * listed at all is forgotten, its dismissal with it (`pruneSessionCommandSets`). `watch` maps a session to whether it
+ * has been seen ended.
  */
 export function resumedSinceClose(
   watch: ReadonlyMap<string, boolean>,
