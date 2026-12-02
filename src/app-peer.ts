@@ -139,6 +139,26 @@ export const cachedPlist: PlistReader = async (file) => {
 /** Paths are injectable for tests; production takes no path from a request or a user-writable conch file. */
 export interface AppPaths { installedAppPath: string; checkoutRoot: string; sourceRoot: string }
 
+/** The bundle this daemon runs for (see `conchAppOf`), and whether it is the installed app, found from the checkout. */
+export async function conchAppBundle(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  execPath = process.execPath,
+  paths?: AppPaths,
+  readPlist: PlistReader = cachedPlist,
+): Promise<{ bundle: string; installed: boolean } | undefined> {
+  const handed = env.CONCH_APP_BUNDLE?.trim() || /^(\/.*\.app)\/Contents\/Helpers\/[^/]+$/.exec(execPath)?.[1];
+  if (handed) return { bundle: handed, installed: false };
+  const app = paths?.installedAppPath ?? INSTALLED_APP_PATH;
+  try {
+    const checkout = paths?.checkoutRoot ?? join(userInfo().homedir, "conch");
+    const source = paths?.sourceRoot ?? join(import.meta.dir, "..");
+    if (realpathSync(checkout) !== realpathSync(source) || !statSync(join(source, "src", "cli.ts")).isFile()) return undefined;
+    const declared = (await readPlist(join(app, "Contents", "Info.plist")))?.ConchDaemonSource;
+    if (typeof declared !== "string" || declared.toLowerCase() !== "checkout") return undefined;
+    return { bundle: app, installed: true };
+  } catch { return undefined; }
+}
+
 /** The app this daemon runs for, or none. */
 export async function conchAppOf(
   env: Readonly<Record<string, string | undefined>> = process.env,
@@ -147,20 +167,9 @@ export async function conchAppOf(
   paths?: AppPaths,
   readPlist: PlistReader = cachedPlist,
 ): Promise<ConchApp | undefined> {
-  let bundle = env.CONCH_APP_BUNDLE?.trim() || /^(\/.*\.app)\/Contents\/Helpers\/[^/]+$/.exec(execPath)?.[1];
-  let installed = false;
-  if (!bundle) {
-    const app = paths?.installedAppPath ?? INSTALLED_APP_PATH;
-    try {
-      const checkout = paths?.checkoutRoot ?? join(userInfo().homedir, "conch");
-      const source = paths?.sourceRoot ?? join(import.meta.dir, "..");
-      if (realpathSync(checkout) !== realpathSync(source) || !statSync(join(source, "src", "cli.ts")).isFile()) return undefined;
-      const declared = (await readPlist(join(app, "Contents", "Info.plist")))?.ConchDaemonSource;
-      if (typeof declared !== "string" || declared.toLowerCase() !== "checkout") return undefined;
-      bundle = app;
-      installed = true;
-    } catch { return undefined; }
-  }
+  const found = await conchAppBundle(env, execPath, paths, readPlist);
+  if (!found) return undefined;
+  const { bundle, installed } = found;
   // Its main binary, as its Info.plist names it; conch-mac when it names none. Only which process to ask about: what
   // makes that process the app is its signature (`AppPeers.isApp`).
   const named = (await readPlist(join(bundle, "Contents", "Info.plist")))?.CFBundleExecutable;
