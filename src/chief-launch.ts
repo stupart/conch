@@ -79,18 +79,28 @@ function secretReads(configDir: string): string[] {
     "~/.ssh/**", "~/.aws/**", "~/.gnupg/**", "~/Library/Keychains/**", "~/.config/gh/**", "~/.netrc", "~/.npmrc",
     "~/.docker/config.json", "//**/.env*", "//**/*credential*", "//**/*secret*", "~/.config/*/auth*", "~/.codex/auth*",
     "~/.claude/.credentials*", "~/.claude-swap-backup/**",
+    // Codex's config holds its MCP servers' tables, whose env and headers may carry their tokens.
+    "~/.codex/config.toml",
     // conch's own: the phone's token, the relay's pairing, the push key, the device id, Claude sign-ins and browser sign-ins.
     ...["phone-token", "relay-pairing.json", "push-key.json", "device-id", "claude-session-sign-ins.json",
       "claude-session-sign-ins/**", "claude-sign-ins/**", "browser-sign-ins.json"].map((name) => absolute(join(configDir, name))),
   ].map((path) => `Read(${path})`);
 }
 
-/** What the chief must never write, even with a yes by mistake: what conch writes for it, and what any session loads. */
+/**
+ * What the chief must never write, even with a yes by mistake: what conch writes for it, what any session loads, conch's
+ * control files, and every agent profile's folder. conch's config folder can't be denied whole: a deny beats an allow
+ * (Claude Code 2.1.334, measured: `Edit(//<folder>/**)` refuses the NOTES.md an allow names), so its control files are
+ * named, and every `.json` and `.jsonl` file directly in it is refused besides (`*` doesn't reach into chief/).
+ */
 function protectedWrites(chiefDir: readonly string[], configDir: string): string[] {
   const inFolder = chiefDir.flatMap((dir) => ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "NOTES.loaded.md", ".mcp.json", ".claude/**"]
     .map((name) => absolute(join(dir, name))));
-  const conchs = ["chief-launch/**", "chief-notes-history/**", "chief-session.json", "CLAUDE.md"].map((name) => absolute(join(configDir, name)));
-  return [...inFolder, ...conchs, absolute(join(dirname(configDir), "CLAUDE.md")), "~/.claude/**", "~/.claude.json"].map((path) => `Edit(${path})`);
+  const conchs = ["chief-launch/**", "chief-notes-history/**", "chief-session.json", "CLAUDE.md", "settings.json", "sidebar-groups.json",
+    "started-sessions.json", "chief-inbox.json", "paused-teams.json", "teams.json", "team-instances.json", "state.json", "dismissed.json",
+    "*.json", "*.jsonl", "mcp-servers/**"].map((name) => absolute(join(configDir, name)));
+  return [...inFolder, ...conchs, absolute(join(dirname(configDir), "CLAUDE.md")), "~/.claude/**", "~/.claude.json", "~/.claude-*/**", "~/.codex/**"]
+    .map((path) => `Edit(${path})`);
 }
 
 /** The settings the chief is launched with (`--settings`): its permissions and conch's hooks, and nothing else. */
