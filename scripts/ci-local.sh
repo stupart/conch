@@ -28,6 +28,7 @@
 # Each check's output goes to build/ci-local/<check>.log and its exit code is
 # read straight from the command, never through a pipe: `$?` after
 # `bun test | tail` is tail's, which is how a red main merged on 2026-08-31.
+# A failed check's log is also copied to build/ci-local/failed/<check>-<time>.log.
 #
 # 2026-11-11: lighter. With a dozen agents pushing, gates queued behind the two-slot lock
 # (/tmp/conch-probe/gate-lock.sh), the Mac reached a load average of 113, and an agent's own green gate ran again in
@@ -251,8 +252,19 @@ launch() { # <check>
   PIDS+=($!)
   NAMES+=("$name")
 }
+# A failed stage's log, copied where the next run won't overwrite it: build/ci-local/<check>.log is rewritten every run,
+# so a flake was gone before anyone read it (2026-12-02: the swift stage failed twice in a day, and neither log was left
+# to say which tests). The last ten failures of each stage are kept.
+FAILED_LOGS=$LOGS/failed
+keep_failure() { # <check>   prints the copy's path
+  local name=$1 copy
+  copy="$FAILED_LOGS/$name-$(date +%Y%m%d-%H%M%S).log"
+  mkdir -p "$FAILED_LOGS" && cp "$LOGS/$name.log" "$copy" 2>/dev/null || return 1
+  ls -1 "$FAILED_LOGS/$name"-*.log 2>/dev/null | sort -r | tail -n +11 | while read -r old; do rm -f "$old"; done
+  echo "$copy"
+}
 settle() { # <check>   once its run has ended
-  local name=$1 log="$LOGS/$1.log" rc elapsed detail=""
+  local name=$1 log="$LOGS/$1.log" rc elapsed detail="" kept
   read -r rc elapsed <"$LOGS/$name.rc" 2>/dev/null || { rc=1; elapsed="?"; }
   case "$name" in
     test)      detail=$(sed "s/$ESC\[[0-9;]*m//g" "$log" | grep -oE '^ *[0-9]+ (pass|fail)$' | xargs) ;;   # bun colours even a log file
@@ -272,8 +284,9 @@ settle() { # <check>   once its run has ended
     [ "$name" = gap ] || NEWLY_PASSED="$NEWLY_PASSED $name"
   else
     FAILED="$FAILED $name"
-    RESULTS+=("$(printf '✗ %-8s %4ss  exit %s — %s' "$name" "$elapsed" "$rc" "$log")")
-    echo "  ✗ $name failed (exit $rc) — last 40 lines of $log:"
+    kept=$(keep_failure "$name") || kept=$log
+    RESULTS+=("$(printf '✗ %-8s %4ss  exit %s — %s' "$name" "$elapsed" "$rc" "$kept")")
+    echo "  ✗ $name failed (exit $rc) — last 40 lines of $log, kept as $kept:"
     tail -n 40 "$log" | sed 's/^/    /'
   fi
 }
