@@ -103,6 +103,17 @@ final class QuoteFinderTests: XCTestCase {
         XCTAssertEqual(page.scrolled, 1)
     }
 
+    /// Inline text nodes in one block run on into each other, folded as on the page: no space between them unless the
+    /// page has one, a <br> or another block breaks the line.
+    func testInlineNodesInOneBlockRunOnAndALineBreakIsASpace() throws {
+        let page = try Page()
+        XCTAssertEqual(rect(try page.find([["Hello ", "WORLD", " again"]], "hello world again")), [0, 0, 3, 7])
+        XCTAssertEqual(rect(try page.find([["Sign", "UP"]], "signup")), [0, 0, 2, 3])
+        XCTAssertNil(rect(try page.find([["Sign", "UP"]], "sign up")))
+        XCTAssertEqual(rect(try page.find([["Line one", "<br>", "line TWO"]], "line one line two")), [0, 0, 2, 9])
+        XCTAssertEqual(rect(try page.find([["Ends here"], ["NEXT block"]], "ends here next block")), [0, 0, 2, 11])
+    }
+
     /// The page and the quote are folded the same way, a character at a time, and a match's range is still the page's own
     /// characters where folding made more of them, or fewer.
     func testFoldingIsUnicodesAndKeepsThePagesOwnRange() throws {
