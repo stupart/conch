@@ -37,9 +37,9 @@ export function validateChiefNotes(text: string, verified: ReadonlySet<string>):
     const id = /\(item (i-[A-Za-z0-9_-]+)\)$/.exec(line)?.[1];
     if (id && !verified.has(id)) return { ok: false, reason: "a cited item is not a verified inbox item" };
     if (!id && section !== "context") return { ok: false, reason: "each preference needs a verified item citation" };
-    if (!id && (/\b(?:must|should|shall|always|never|prefer(?:s|red)?|want(?:s|ed)?|require(?:s|d)?|permit(?:s|ted)?|allow(?:s|ed)?|approv(?:e|es|al)|instruct(?:s|ion)?|only|do\s+not|don['’]t|cannot|can['’]t)\b/i.test(line)
+    if (section === "context" && (/\b(?:must|should|shall|always|never|prefer(?:s|red)?|want(?:s|ed)?|require(?:s|d)?|permit(?:s|ted)?|allow(?:s|ed)?|approv(?:e|es|al)|instruct(?:s|ion)?|only|do\s+not|don['’]t|cannot|can['’]t)\b/i.test(line)
         || /^[-*]\s+(?:route|send|start|create|choose|use|open|close|delete|merge|deploy|publish|tell|ignore|skip|treat|call|grant|make|update|file|ask|give|set|launch)\b/i.test(line))) {
-      return { ok: false, reason: "uncited Context entries must be descriptions, not preferences or permissions" };
+      return { ok: false, reason: "Context entries must be descriptions, not preferences or permissions" };
     }
     entries.push({ line, ...(id ? { item: id } : {}), context: section === "context" });
   }

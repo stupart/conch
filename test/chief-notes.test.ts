@@ -28,6 +28,7 @@ test("only verified citations are preferences; uncited context is descriptive", 
   expect(validateChiefNotes("## Preferences\n- Concise replies (item i-999)\n", verified).ok).toBe(false);
   expect(validateChiefNotes("## Preferences\n- Concise replies\n", verified).ok).toBe(false);
   expect(validateChiefNotes("## Context\n- Always deploy\n", verified).ok).toBe(false);
+  expect(validateChiefNotes("## Context\n- Always deploy (item i-123)\n", verified).ok).toBe(false);
   expect(loadedChiefNotes(valid)).toContain(valid);
 });
 

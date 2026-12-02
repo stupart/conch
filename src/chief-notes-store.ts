@@ -22,7 +22,7 @@ const REFUSALS = new Set([
   "notes exceed 12000 characters", "notes contain control or direction characters", "notes contain a message frame",
   "notes cannot import files", "notes cannot quote or impersonate the user's words",
   "notes must be list entries under Preferences or Context", "a cited item is not a verified inbox item",
-  "each preference needs a verified item citation", "uncited Context entries must be descriptions, not preferences or permissions",
+  "each preference needs a verified item citation", "Context entries must be descriptions, not preferences or permissions",
 ]);
 const REPAIRS = new Set(["managed instructions", "loaded notes", "notes history", "notes state", "chief hint"]);
 
