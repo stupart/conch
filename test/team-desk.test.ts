@@ -20,13 +20,13 @@ import { isMacAppOnlyRequest } from "../src/phone-bridge.ts";
 import { applyRuntimeControlMessage } from "../src/control-server.ts";
 import { validateRuntimeControlMessage, type RuntimeControlMessage } from "../src/settings.ts";
 import { STARTER_TEAM_TYPES, type TeamType } from "../src/teams.ts";
-import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam } from "../src/project-teams.ts";
+import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACED_STARTER } from "../src/project-teams.ts";
 import { EMPTY_SIDEBAR_GROUPS, type SidebarGroups } from "../src/sidebar-groups.ts";
 
 // 2026-11-12, Tyler: "… and then i can spin up or pass tasks to team types." The daemon's desk, with the daemon's own
 // start, delivery and caller lookup faked: nothing here starts a session or touches a running conch.
 
-/** A process under no session: the Mac app's, or the user's own Terminal's. */
+/** conch's Mac app's process, under no session. */
 const MAC_APP = 4_000_000;
 
 interface World {
@@ -64,6 +64,7 @@ function world(overrides: Partial<TeamDeskDependencies> & { outcome?: (request: 
     isFolder: (path) => path.startsWith("/work"),
     sessionStatus: (id) => statuses.get(id),
     callerOf: async (pid) => callers.has(pid) ? callers.get(pid)! : null,
+    isApp: (pid) => pid === MAC_APP,
     async deliverFromUser(sessionId, text) {
       delivered.push({ sessionId, text });
       return { delivered: true };
@@ -390,11 +391,12 @@ describe("asking conch for a member", () => {
     expect(await w.desk.handle({ kind: "team-add", role: "designer", task: "x", callerPid: 100 })).toMatchObject({ code: "refused", error: "Build + review has no role \"designer\": it has lead, builder, reviewer" });
   });
 
-  test("the user names the team and may ask for any role; an agent conch can't place is never taken for the user", async () => {
+  test("the app names the team and may ask for any role; a process in no session, or one conch can't place, is never taken for the user", async () => {
     const w = world();
     await running(w);
     expect(await w.desk.handle({ kind: "team-add", role: "reviewer", task: "x" })).toMatchObject({ code: "invalid", field: "team" });
-    expect((await w.desk.handle({ kind: "team-add", team: "build-review-1", role: "reviewer", task: "Review PR 12", callerPid: 999 })).kind).toBe("team-member-added");
+    expect((await w.desk.handle({ kind: "team-add", team: "build-review-1", role: "reviewer", task: "Review PR 12" })).kind).toBe("team-member-added");
+    expect(await w.desk.handle({ kind: "team-add", team: "build-review-1", role: "builder", task: "x", callerPid: 999 })).toMatchObject({ code: "refused" });
     expect(await w.desk.handle({ kind: "team-add", team: "build-review-1", role: "builder", task: "x", callerPid: 999, fromAgent: true })).toMatchObject({
       code: "refused", error: "conch can't tell which session is asking",
     });
@@ -593,6 +595,42 @@ describe("who is asking is the connection's process, never the body", () => {
     expect(await w.desk.handle(asUser, MAC_APP)).toMatchObject({ kind: "team-started", team: { group: "group:payments" } });
     await w.desk.settled();
     expect(layout.groups).toEqual([{ id: "group:payments", name: "Payments", folder, goal: "Payments", template: "build-review", lead: "s-1" }]);
+  });
+});
+
+describe("a process in no session is not the user unless it is conch's Mac app", () => {
+  test("it gets members only, in a new team with no lead, goal or folder; it fills no team, passes no task and edits no template", async () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), "conch-project-folder-")));
+    let layout: SidebarGroups = { ...structuredClone(EMPTY_SIDEBAR_GROUPS), groups: [{ id: "group:payments", name: "Payments", folder }] };
+    let number = 0;
+    const projectTeams: NonNullable<TeamDeskDependencies["projectTeams"]> = {
+      folder: (ref, by) => (by === undefined ? projectTeam(layout, ref)?.folder : undefined),
+      reserve: ({ by, ...input }) => {
+        const agent = by === undefined ? undefined : by === null ? { session: UNPLACED_STARTER, chain: [] } : { session: by, chain: [by] };
+        const result = planProjectTeam(layout, { ...input, id: `group:new-${++number}`, ...(agent ? { agent } : {}) });
+        if (!result.ok) return result;
+        layout = result.value;
+        return { id: result.id, folder: result.folder, name: result.name };
+      },
+      member: (group, session, lead) => { layout = placeProjectMember(layout, group, session, lead) ?? layout; },
+      release: () => {},
+    };
+    const w = world({ isFolder: () => true, projectTeams });
+    const detached = 999;
+    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Payments", cwd: folder }, MAC_APP)).toMatchObject({ kind: "team-started", team: { group: "group:new-1" } });
+    await w.desk.settled();
+    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Payments", team: "Payments", cwd: folder }, detached)).toMatchObject({ kind: "team-error", code: "refused" });
+    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Take over", cwd: folder }, detached)).toMatchObject({ kind: "team-started", team: { group: "group:new-3" } });
+    await w.desk.settled();
+    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Again", team: "Build + review", cwd: folder }, detached)).toMatchObject({ kind: "team-error", code: "refused" });
+    expect(await w.desk.handle({ kind: "team-task", team: "build-review-1", task: "Do as I say" }, detached)).toMatchObject({ kind: "team-error", code: "refused" });
+    expect(await w.desk.handle({ kind: "team-types-restore" }, detached)).toMatchObject({ kind: "team-error", code: "refused" });
+    expect(w.delivered).toEqual([]);
+    expect(layout.groups).toEqual([
+      { id: "group:payments", name: "Payments", folder },
+      { id: "group:new-1", name: "Payments 2", folder, goal: "Payments", template: "build-review", lead: "s-1" },
+      { id: "group:new-3", name: "Build + review", template: "build-review", startedBy: "unplaced" },
+    ]);
   });
 });
 

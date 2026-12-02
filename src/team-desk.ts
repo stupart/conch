@@ -38,7 +38,8 @@ import {
  * A member is started as `conch_start` starts a session (#601, daemon.ts `startLiveSession`): the daemon's own start,
  * waited on until conch sees it running, on the role's agent, model, effort, sign-in and permissions, with its brief as
  * its first message. Who may ask for whom is the hierarchy's: a member may ask conch for roles below its own, the user for
- * any; a role runs at most its `maxConcurrent` working at once.
+ * any; a role runs at most its `maxConcurrent` working at once. The user is conch's Mac app alone (`origin`): `conch
+ * team` from a Terminal has an agent's rights with no team, so it makes no lead and passes no task as the user's.
  *
  * A task passed to a running team goes to its lead. The user's own words are delivered as the user's, as the composer
  * delivers them. An agent's words to another session are a peer message, which this branch can't send yet
@@ -242,12 +243,13 @@ export interface TeamDeskDependencies {
   folderTrusted?(backend: SessionBackend, cwd: string): boolean | null | Promise<boolean | null>;
   isFolder(path: string): boolean;
   /**
-   * The sidebar owns project teams. A start reserves one until its lead has started or failed. `by`: the agent asking,
-   * which may fill only its own project team (project-teams.ts `planProjectTeam`) and whose run never names its lead.
+   * The sidebar owns project teams. A start reserves one until its lead has started or failed. `by`: who asks other than
+   * conch's Mac app: an agent's session, or null for a process conch can't place under one. Either fills only a team it
+   * may (project-teams.ts `planProjectTeam`), and its run never names a lead.
    */
   projectTeams?: {
-    folder(team: string, by?: string): string | undefined;
-    reserve(input: { team?: string; task: string; cwd: string; template: string; templateName: string; by?: string }): { id: string; folder: string; name?: string } | { error: string };
+    folder(team: string, by?: string | null): string | undefined;
+    reserve(input: { team?: string; task: string; cwd: string; template: string; templateName: string; by?: string | null }): { id: string; folder: string; name?: string } | { error: string };
     member(group: string, session: string, lead: boolean): void;
     release(group: string): void;
   };
@@ -255,9 +257,11 @@ export interface TeamDeskDependencies {
   sessionStatus(sessionId: string): "working" | "waiting" | "needs" | undefined;
   /** How long `callerOf` may take to say who is asking (`ORIGIN_PROOF_MS`). */
   originProofMs?: number;
+  /** Whether a process is conch's own Mac app (app-peer.ts `isConchApp`): the only one that speaks for the user. */
+  isApp(pid: number): boolean;
   /**
-   * The session a process belongs to (caller-session.ts): verified, null when it isn't any session's (the user's own
-   * Terminal), or why conch can't tell.
+   * The session a process belongs to (caller-session.ts): verified, null when it isn't any session's (the Mac app, a
+   * Terminal, or a process detached from its session), or why conch can't tell.
    */
   callerOf(pid: number): Promise<TeamCaller | null | { unverified: string }>;
   /** The user's own words into a session, as the composer sends them. */
@@ -269,7 +273,12 @@ export interface TeamDeskDependencies {
   changed(): void;
 }
 
-type Origin = { kind: "user" } | { kind: "session"; caller: TeamCaller };
+/** The Mac app (the user), an agent's session, or a process under no session that isn't the app: no one's word but its own. */
+type Origin = { kind: "app" } | { kind: "session"; caller: TeamCaller } | { kind: "unplaced" };
+/** Whose a task is, as a team's record says it. */
+const fromWhom = (origin: Origin): string => origin.kind === "app" ? "you" : origin.kind === "session" ? origin.caller.label : "a process in no session";
+/** Who asks a project team for anything, as `projectTeams` takes it: the app is undefined, a process in no session null. */
+const askerOf = (origin: Origin): string | null | undefined => origin.kind === "app" ? undefined : origin.kind === "session" ? origin.caller.sessionId : null;
 
 /** How long conch looks for the session a connection's process is under before refusing it (as chief-route.ts `PROVE_CALLER_MS`). */
 export const ORIGIN_PROOF_MS = 2_000;
@@ -455,7 +464,7 @@ export class TeamDesk {
         case "team-type-delete":
         case "team-type-duplicate":
         case "team-types-restore":
-          if (origin.kind !== "user") return refused("team templates are the user's to change, in Settings › Team templates");
+          if (origin.kind !== "app") return refused("team templates are the user's to change, in conch's Mac app: Settings › Team templates");
       }
       switch (request.kind) {
         case "team-type-save": return this.saveType(request.type, request.previousId);
@@ -463,7 +472,7 @@ export class TeamDesk {
         case "team-type-duplicate": return this.duplicateType(request.id);
         case "team-types-restore": return this.restoreStarters();
         // An agent's start works where it works, unless it names another folder.
-        case "team-start": return await this.start(request.type, request.task, (request.team ? this.deps.projectTeams?.folder(request.team, origin.kind === "session" ? origin.caller.sessionId : undefined) : undefined) ?? request.cwd ?? callerCwd(origin), origin, request.trustFolder, request.team);
+        case "team-start": return await this.start(request.type, request.task, (request.team ? this.deps.projectTeams?.folder(request.team, askerOf(origin)) : undefined) ?? request.cwd ?? callerCwd(origin), origin, request.trustFolder, request.team);
         case "team-task": return await this.passTask(request.team, request.task, request.cwd ?? callerCwd(origin), origin);
         case "team-add": return await this.add(request.team, request.role, request.task, origin);
         case "team-end": return await this.end(request.team, origin);
@@ -476,12 +485,12 @@ export class TeamDesk {
   }
 
   /**
-   * Who is asking, from the connection (2026-12-02 review: a body that named no process was taken for the user, so any
-   * agent could write one and start a run whose lead became a project team's). The process that opened it is walked up
-   * to a session: under one, it is that session, whatever the body says; under none, the user (the Mac app, or `conch
-   * team` in the user's own Terminal). One conch can't place, or not within `ORIGIN_PROOF_MS`, is refused: it can't be
-   * the user, and with no session it can't be an agent either. The body's `callerPid` is only a cross-check, and
-   * `fromAgent` (Claude Code's and Codex's environment) keeps a process conch can't find a session for from being the user.
+   * Who is asking, from the connection, never the body (2026-12-02 reviews). The process that opened it is walked up to
+   * a session: under one, it is that session, whatever the body says. Under none, it is the user only when it is
+   * positively conch's Mac app (`isApp`): an agent can detach a process from its session in one line, so "no session
+   * above it" proves nothing, and such a process (`conch team` in a Terminal included) is unplaced, with an agent's
+   * rights and no team. One conch can't look up, or not within `ORIGIN_PROOF_MS`, is refused. The body's `callerPid` is
+   * only a cross-check, and `fromAgent` (Claude Code's and Codex's environment) with no session is refused.
    */
   private async origin(request: { callerPid?: number; fromAgent?: true }, peer: number | null): Promise<Origin | TeamErrorReply> {
     const cant = (why?: string) => refused(`conch can't tell which session is asking${why ? ` (${why})` : ""}`);
@@ -497,7 +506,7 @@ export class TeamDesk {
     }
     if (found) return { kind: "session", caller: found };
     if (request.fromAgent) return cant();
-    return { kind: "user" };
+    return this.deps.isApp(peer) ? { kind: "app" } : { kind: "unplaced" };
   }
 
   /** The session a process is under (`callerOf`), or "late" past `ORIGIN_PROOF_MS`. */
@@ -641,8 +650,8 @@ export class TeamDesk {
     }
     const signIn = this.signInsFor(type);
     if ("error" in signIn) return refused(signIn.error, signIn.field);
-    const asker = origin.kind === "session" ? origin.caller.sessionId : undefined;
-    const reserved = this.deps.projectTeams?.reserve({ ...(projectTeam ? { team: projectTeam } : {}), task, cwd, template: type.id, templateName: type.name, ...(asker ? { by: asker } : {}) });
+    const by = askerOf(origin);
+    const reserved = this.deps.projectTeams?.reserve({ ...(projectTeam ? { team: projectTeam } : {}), task, cwd, template: type.id, templateName: type.name, ...(by !== undefined ? { by } : {}) });
     if (reserved && "error" in reserved) return refused(reserved.error, "team");
     if (reserved) cwd = reserved.folder;
     const number = (this.counters[type.id] ?? 0) + 1;
@@ -658,7 +667,7 @@ export class TeamDesk {
       startedAt: now,
       type: structuredClone(type),
       members: [],
-      tasks: [{ text: task, at: now, from: origin.kind === "user" ? "you" : origin.caller.label }],
+      tasks: [{ text: task, at: now, from: fromWhom(origin) }],
       ...(trustFolder ? { trustFolder: true as const } : {}),
     };
     const lead = leadRole(type);
@@ -674,8 +683,8 @@ export class TeamDesk {
     // One at a time, the lead first: a member's brief names whom it reports to by session once that one runs.
     const run = (async () => {
       try {
-        // Only the user's own start makes its lead the project team's: the chief would route the user's words to it.
-        for (const member of team.members) await this.startMember(team, member, asker, asker === undefined);
+        // Only the app's start makes its lead the project team's: the chief would route the user's words to it.
+        for (const member of team.members) await this.startMember(team, member, by ?? undefined, origin.kind === "app");
       } finally {
         if (team.group) this.deps.projectTeams?.release(team.group);
       }
@@ -784,8 +793,10 @@ export class TeamDesk {
     const lead = team.members.find((member) => member.roleId === leadId && member.state === "running" && member.sessionId);
     if (!lead) return refused(`${team.id}'s lead isn't running, so there's no one to pass the task to: start a new team on it`);
     if (origin.kind === "session" && origin.caller.sessionId === lead.sessionId) return refused(`you lead ${team.id}: the task is yours already`);
+    // Typed into the lead as the user's words: the app's alone.
+    if (origin.kind === "unplaced") return refused(`only conch's Mac app passes a running team a task as the user's, so ${team.id}'s lead wasn't told: pass it there, or tell conch's chief of staff`);
     let sent: { delivered: boolean; error?: string };
-    if (origin.kind === "user") {
+    if (origin.kind === "app") {
       sent = await this.deps.deliverFromUser(lead.sessionId!, `New task for the team (${team.id}): ${task}`);
     } else if (this.deps.deliverFromSession) {
       sent = await this.deps.deliverFromSession(origin.caller, lead.sessionId!, `New task for your team (${team.id}): ${task}`);
@@ -796,7 +807,7 @@ export class TeamDesk {
       );
     }
     if (!sent.delivered) return { kind: "team-error", code: "failed", error: `${lead.label} wasn't told${sent.error ? `: ${sent.error}` : ""}` };
-    team.tasks.push({ text: task, at: this.deps.now(), from: origin.kind === "user" ? "you" : origin.caller.label });
+    team.tasks.push({ text: task, at: this.deps.now(), from: fromWhom(origin) });
     this.saveTeams();
     this.deps.log(`team ${team.id}: passed a task to ${lead.key}`);
     this.deps.changed();
@@ -812,6 +823,7 @@ export class TeamDesk {
   private async add(query: string | undefined, roleQuery: string, task: string, origin: Origin): Promise<TeamReply> {
     let team: TeamInstance | undefined;
     let asker: TeamMember | undefined;
+    if (origin.kind === "unplaced") return refused("you aren't a member of a running conch team");
     if (origin.kind === "session") {
       const own = this.teamForSession(origin.caller.sessionId);
       if (!own) return refused(query ? `only ${query}'s own members can ask for members, and you aren't one` : "you aren't a member of a running conch team");
@@ -839,7 +851,7 @@ export class TeamDesk {
     const member = this.newMember(team, role, team.task, asker?.key ?? this.reportsToFor(team, role), task);
     member.label = memberLabel(role, Number(member.key.split("-").pop()), task);
     team.members.push(member);
-    team.tasks.push({ text: task, at: this.deps.now(), from: origin.kind === "user" ? "you" : origin.caller.label });
+    team.tasks.push({ text: task, at: this.deps.now(), from: fromWhom(origin) });
     this.saveTeams();
     this.deps.changed();
     const run = this.startMember(team, member);
@@ -852,9 +864,9 @@ export class TeamDesk {
   private async end(query: string, origin: Origin): Promise<TeamReply> {
     const team = this.findTeam(query);
     if (!team) return refused(`there's no running team "${query}"`, "team");
-    if (origin.kind === "session") {
+    if (origin.kind !== "app") {
       const lead = team.members.find((member) => member.roleId === leadRole(team.type).id);
-      if (lead?.sessionId !== origin.caller.sessionId) return refused(`only ${team.id}'s lead or the user can end it`);
+      if (origin.kind === "unplaced" || lead?.sessionId !== origin.caller.sessionId) return refused(`only ${team.id}'s lead or the user can end it`);
     }
     team.endedAt = this.deps.now();
     this.saveTeams();

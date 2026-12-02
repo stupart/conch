@@ -9,14 +9,18 @@ export function projectTeam(layout: SidebarGroups, ref: string): SidebarGroups["
   return layout.groups.find((group) => group.id === name) ?? layout.groups.find((group) => group.name.toLowerCase() === name.toLowerCase());
 }
 
+/** `startedBy` for a team a process in no session made (team-desk.ts `origin`): no session's, so no one may fill it. */
+export const UNPLACED_STARTER = "unplaced";
+
 /**
  * Whether an agent may start a template run into a project team: one it started, or one led by it or by a session above
  * it (`chain`: the agent, then its parent's, its starter's and theirs, nearest first). Being placed in a team is no claim:
- * any agent may place any session, itself included (`teams add`).
+ * any agent may place any session, itself included (`teams add`). A process in no session has no chain, so it may fill none.
  */
 export function agentMayFill(group: SidebarGroups["groups"][number], chain: readonly string[]): boolean {
   const ids = new Set(chain.map((id) => parseWindowKey(id).sessionId));
-  return (group.startedBy !== undefined && ids.has(parseWindowKey(group.startedBy).sessionId)) || (group.lead !== undefined && ids.has(group.lead));
+  return (group.startedBy !== undefined && group.startedBy !== UNPLACED_STARTER && ids.has(parseWindowKey(group.startedBy).sessionId))
+    || (group.lead !== undefined && ids.has(group.lead));
 }
 
 /** A name no other project team has, in any case: `base`, else `base 2`, `base 3`… within the name limit. */
@@ -34,8 +38,8 @@ function uniqueName(layout: SidebarGroups, wanted: string): string {
 /**
  * Plan a template run's project team; nothing is written until the daemon saves this complete layout.
  *
- * The chief routes the user's words by a team's name, goal and lead, so only the user's own start (the Mac app, or
- * `conch team` from a shell no session owns) names a new team from its task, records that line as its goal, gives it a
+ * The chief routes the user's words by a team's name, goal and lead, so only the user's own start (conch's Mac app,
+ * team-desk.ts `origin`) names a new team from its task, records that line as its goal, gives it a
  * folder, and fills a leadless team named with `--team`. An agent's start (`agent`, with the sessions above it) fills
  * only a team it may (`agentMayFill`), writing nothing of it but its members' places; without `--team` it makes a team
  * named for the template, with no goal and no folder, marked as that agent's (`startedBy`). Neither ever names a lead here: the

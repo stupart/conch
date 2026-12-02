@@ -4,8 +4,9 @@ import { teamTree, type TeamMember, type TeamSummary, type TeamType } from "./te
 
 /**
  * `conch team`: start a team on a task, pass a running team or a team template a new task, ask conch for a member, and read
- * who is on a team and a member's brief. Tyler's, from a Terminal, and an agent's from its shell: a lead asks conch for
- * members here rather than starting subagents conch can't see (team-desk.ts has who may ask for what).
+ * who is on a team and a member's brief. An agent's, from its shell: a lead asks conch for members here rather than
+ * starting subagents conch can't see (team-desk.ts has who may ask for what). From a Terminal in no session it has an
+ * agent's rights and no team: making a project team's lead and passing a task as the user's are conch's Mac app's.
  *
  * Exit codes as `conch agent` uses them (PR #610): 0 done, 1 conch failed (no daemon, no answer, a start that failed),
  * 2 the command was wrong, 3 conch refused and said why.
@@ -14,8 +15,8 @@ import { teamTree, type TeamMember, type TeamSummary, type TeamType } from "./te
 export const TEAM_USAGE = `usage: conch team [list] [--json]                          active template runs and team templates
        conch team templates [--json]                      each template's roles, hierarchy and rules (types also works)
        conch team start <template> "<task>" [--team <project team>] [--cwd <dir>] [--trust-folder] [--no-wait]
-                                                          start a project team: its lead, and the members it starts with
-       conch team task <team|template> "<task>" [--cwd <dir>] pass a running project team a task, or start one from a template
+                                                          start a template's members; only conch's Mac app makes its lead a project team's
+       conch team task <team|template> "<task>" [--cwd <dir>] start one from a template (a running team's task is passed in conch's Mac app)
        conch team add <role> "<task>" [--team <team>]     ask conch for a member of your team (a role below yours), on its own task
        conch team members [<team>] [--json]               who is on a team: role, session id, working or waiting (yours by default)
        conch team brief [<team> <member>]                 a member's brief: its role, the team's rules, how to work with conch (yours by default)

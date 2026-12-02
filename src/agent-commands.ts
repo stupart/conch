@@ -1,6 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
 import { AGENT_COMMANDS, AGENT_INSTRUCTIONS, renderAgentCommandHelp, renderAgentHelp, type AgentCommandText } from "./agent-instructions.ts";
 import { moreHint } from "./browser-read.ts";
+import { UNPLACED_STARTER } from "./project-teams.ts";
 import { isFocusPriority } from "./sidebar-groups.ts";
 
 /**
@@ -963,7 +964,7 @@ function renderRoster(value: Record<string, unknown>): string[] {
   for (const group of records(value.groups)) {
     lines.push(`${String(group.name)} (${String(group.priority)}) ${String(group.id)}  lead: ${isRecord(group.lead) ? session(group.lead) : "none"}`);
     if (typeof group.goal === "string") lines.push(`  goal: ${group.goal}`);
-    if (typeof group.startedBy === "string") lines.push(`  made by agent ${group.startedBy}, not the user`);
+    if (typeof group.startedBy === "string") lines.push(`  made by ${group.startedBy === UNPLACED_STARTER ? "a process in no session" : `agent ${group.startedBy}`}, not the user`);
     for (const one of records(group.sessions)) lines.push(`  ${session(one)}`);
   }
   const ungrouped = records(value.ungrouped);

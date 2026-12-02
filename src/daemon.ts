@@ -175,7 +175,8 @@ import type { PendingApproval } from "./approval.ts";
 import { awaitForkStart, FORK_ADOPT_WITHIN_MS, forkRequest, inheritedState, pendingForkFor, type PendingFork } from "./session-fork.ts";
 import { startedSessionFor } from "./session-start-wait.ts";
 import { TeamDesk, teamDeskPaths, teamFolderExists } from "./team-desk.ts";
-import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam } from "./project-teams.ts";
+import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACED_STARTER } from "./project-teams.ts";
+import { conchAppOf, isConchApp } from "./app-peer.ts";
 import { authorizeProjectEdit, FreshLeads, NotLaunched, type LeadStart } from "./chief-leads.ts";
 import { lastTabLines, tabAgentState, terminalTabCommands } from "./agent-alive.ts";
 import { MCP_TOOL_NAMES } from "./mcp-toolset.ts";
@@ -5071,19 +5072,24 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     // A team's folder is asked as its members' starts ask it, a worktree of a trusted checkout included.
     folderTrusted: async (backend, cwd) => (await startFolderTrust(runtimeControlDispatchOptions, backend, cwd)).trusted,
     isFolder: teamFolderExists,
+    // The user is conch's Mac app, known by its process (app-peer.ts); asked each time, as its pid or this daemon's parent may change.
+    isApp: (pid) => isConchApp(pid, conchAppOf()),
     projectTeams: {
-      // An agent is told the folder only of a team it may fill (project-teams.ts `agentMayFill`).
+      // Anyone but the app is told the folder only of a team it may fill (project-teams.ts `agentMayFill`).
       folder: (ref, by) => {
         const group = projectTeam(sidebarLayout, ref);
-        return by === undefined || (group && agentMayFill(group, sessionChain(by))) ? group?.folder : undefined;
+        return by === undefined || (group && by !== null && agentMayFill(group, sessionChain(by))) ? group?.folder : undefined;
       },
+      // `by` undefined is conch's Mac app; a session id, an agent; null, a process in no session, which has no chain.
       reserve: ({ by, ...input }) => {
         const existing = input.team ? projectTeam(sidebarLayout, input.team) : undefined;
         if (existing && projectStarts.has(existing.id)) return { error: "a lead is already starting for that project team" };
-        // Only the user's start names a lead (project-teams.ts), so only it waits on one that may still be running.
-        if (!by && existing && inboxFile.inbox.leadPending?.some((one) => one.group === existing.id)) return { error: "a previous lead start may have succeeded; check sessions, then clear or set the lead first" };
-        if (!by && existing && (teamDeskReady?.hasLiveLead(existing.id) || (existing.previousLead && [...panelSessions.keys()].some((id) => parseWindowKey(id).sessionId === existing.previousLead)))) return { error: "the previous lead is still running; close it first" };
-        const planned = planProjectTeam(sidebarLayout, { ...input, id: `group:${crypto.randomUUID()}`, ...(by ? { agent: { session: by, chain: sessionChain(by) } } : {}) });
+        // Only the app's start names a lead (project-teams.ts), so only it waits on one that may still be running.
+        const app = by === undefined;
+        if (app && existing && inboxFile.inbox.leadPending?.some((one) => one.group === existing.id)) return { error: "a previous lead start may have succeeded; check sessions, then clear or set the lead first" };
+        if (app && existing && (teamDeskReady?.hasLiveLead(existing.id) || (existing.previousLead && [...panelSessions.keys()].some((id) => parseWindowKey(id).sessionId === existing.previousLead)))) return { error: "the previous lead is still running; close it first" };
+        const agent = by === undefined ? undefined : by === null ? { session: UNPLACED_STARTER, chain: [] } : { session: by, chain: sessionChain(by) };
+        const planned = planProjectTeam(sidebarLayout, { ...input, id: `group:${crypto.randomUUID()}`, ...(agent ? { agent } : {}) });
         if (!planned.ok) return { error: planned.error };
         if (planned.value !== sidebarLayout) {
           const saved = saveLayout(planned.value, "a team start");
