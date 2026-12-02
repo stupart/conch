@@ -256,11 +256,6 @@ export function claimsChief(body: unknown): boolean {
   return typeof body === "object" && body !== null && (body as { kind?: unknown }).kind === "session-start" && (body as { chief?: unknown }).chief !== undefined;
 }
 
-/** Even a malformed claim to be the Mac's chief button stays off the phone and is checked at the socket. */
-export function claimsAppChief(body: unknown): boolean {
-  return typeof body === "object" && body !== null && (body as { kind?: unknown }).kind === "session-start" && (body as { appChief?: unknown }).appChief !== undefined;
-}
-
 /**
  * Which session the chief is, for its hook: the one file a hook reads to know its prompt's words are wanted
  * (hook.ts, UserPromptSubmit). Outside the chief's folder, and only a hint: the daemon files nothing on its say, and

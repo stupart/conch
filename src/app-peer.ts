@@ -285,13 +285,3 @@ export class AppPeers {
     return { ok: false, keep: verdict.settled };
   }
 }
-
-/** Bound an app identity check so a request cannot take effect after its caller has given up waiting. */
-export async function appPeerRefusal(
-  peers: Pick<AppPeers, "refusal">, peer: ConnectionPeer | null, checkMs = 2_000,
-): Promise<string | undefined> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), checkMs); });
-  const refused = await Promise.race([peers.refusal(peer), late]).finally(() => clearTimeout(timer));
-  return refused === "late" ? "conch took too long to make sure this came from conch's Mac app: try again" : refused;
-}

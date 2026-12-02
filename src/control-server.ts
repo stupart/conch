@@ -8,7 +8,6 @@ import { decodeElsewhereRequest, type ElsewhereRequest } from "./elsewhere.ts";
 import { decodeFocusGroupsRequest, decodeSidebarGroupsRequest, type FocusGroupsRequest, type SidebarGroups } from "./sidebar-groups.ts";
 import { decodeAgentSessionsRequest, type AgentSessionsRequest } from "./agent-close.ts";
 import { decodeChiefInboxRequest, INBOX_LIMITS, type ChiefInboxRequest, type SendOrigin } from "./chief-inbox.ts";
-import { claimsAppChief } from "./chief-session.ts";
 import type { AccountToolsRequest, AccountToolsReply } from "./account-tools.ts";
 import { PROMPT_DIGEST } from "./delivery-evidence.ts";
 import { validAccountId, type ClaudeAccountRequest, type ClaudeAccountsReply } from "./claude-accounts.ts";
@@ -1554,8 +1553,6 @@ export interface ControlServerOptions {
    * one change (`conch agent teams`), applied to the layout the daemon holds.
    */
   sidebarGroups?: { save(layout: SidebarGroups, peer: ConnectionPeer | null): Record<string, unknown> | Promise<Record<string, unknown>>; edit?(request: FocusGroupsRequest, peerPid: () => number | null, peer: ConnectionPeer | null): Record<string, unknown> | Promise<Record<string, unknown>> };
-  /** Prove the connection for the Mac's marked chief start; the terminal's ordinary request is unchanged. */
-  appChiefStart?(peer: ConnectionPeer | null): Promise<string | undefined>;
   /** An agent's list of the sessions it started, or its close of some (agent-close.ts): the daemon checks whose they are. */
   agentSessions?(request: AgentSessionsRequest): Promise<Record<string, unknown>>;
   /**
@@ -1723,19 +1720,6 @@ export function createControlServer(options: ControlServerOptions): ControlServe
             return;
           }
           body = body.body;
-        }
-        // A marked start is the sidebar/notice button. It needs the same proof as a layout save. The unmarked
-        // `conch chief` request remains available to terminal clients, and goes through the ordinary start path.
-        if (socketRecord(body) && claimsAppChief(body)) {
-          const peer = asking();
-          const refusal = body.appChief !== true || body.chief !== true
-            ? "invalid Mac chief start"
-            : peer && "changed" in peer ? peer.changed
-            : options.appChiefStart ? await options.appChiefStart(peer) : "the Mac chief start is unavailable";
-          if (refusal) {
-            sock.end(encodeControlFrame(JSON.stringify({ kind: "session-error", error: refusal })));
-            return;
-          }
         }
         // History uses durable record identities, including sessions no longer in live state.
         if (socketRecord(body) && (body.kind === "history-page" || body.kind === "history-item")) {

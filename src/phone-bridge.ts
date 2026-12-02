@@ -8,7 +8,7 @@ import { decodeTeamRequest } from "./team-desk.ts";
 import { decodeElsewhereRequest } from "./elsewhere.ts";
 import { decodeFocusGroupsRequest, decodeSidebarGroupsRequest } from "./sidebar-groups.ts";
 import { claimsStarter, decodeAgentSessionsRequest } from "./agent-close.ts";
-import { claimsAppChief, claimsChief } from "./chief-session.ts";
+import { claimsChief } from "./chief-session.ts";
 import { decodeChiefInboxRequest } from "./chief-inbox.ts";
 import { connect } from "node:net";
 import { ControlFrameError, ControlFrameReader, decodeControlText, encodeControlFrame, readControlBody } from "./control-framing.ts";
@@ -250,7 +250,7 @@ export function isMacAppOnlyRequest(value: unknown): boolean {
   // Whose a new session is, is said by an agent's CLI on this Mac: a phone's start names no starter.
   if (claimsStarter(value)) return true;
   // The chief of staff is started at the Mac (chief-session.ts): what is said to it is filed as the user's own words.
-  if (claimsChief(value) || claimsAppChief(value)) return true;
+  if (claimsChief(value)) return true;
   const kind = typeof value === "object" && value !== null ? (value as { kind?: unknown }).kind : undefined;
   return typeof kind === "string" && MAC_APP_ONLY_KINDS.has(kind);
 }

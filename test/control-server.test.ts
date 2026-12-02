@@ -16,8 +16,8 @@ import {
 } from "../src/control-server.ts";
 import type { SessionControlResponse } from "../src/settings.ts";
 import { loadDeviceId } from "../src/device-identity.ts";
-import { forwardToDaemonSocket, isMacAppOnlyRequest } from "../src/phone-bridge.ts";
-import { AppPeers, appPeerRefusal } from "../src/app-peer.ts";
+import { forwardToDaemonSocket } from "../src/phone-bridge.ts";
+import { AppPeers } from "../src/app-peer.ts";
 import { appLayoutSave, type SidebarGroups } from "../src/sidebar-groups.ts";
 
 function deferred<T>() {
@@ -57,7 +57,6 @@ async function fixture(overrides: {
   deliveryWaitMs?: number;
   onDelivery?: ControlServerOptions["onDelivery"];
   sidebarGroups?: ControlServerOptions["sidebarGroups"];
-  appChiefStart?: ControlServerOptions["appChiefStart"];
 } = {}) {
   // A short /tmp path also fits Darwin's sockaddr_un limit.
   const root = mkdtempSync("/tmp/conch-control-");
@@ -102,7 +101,6 @@ async function fixture(overrides: {
     ...(overrides.deliveryWaitMs === undefined ? {} : { deliveryWaitMs: overrides.deliveryWaitMs }),
     ...(overrides.onDelivery === undefined ? {} : { onDelivery: overrides.onDelivery }),
     ...(overrides.sidebarGroups === undefined ? {} : { sidebarGroups: overrides.sidebarGroups }),
-    ...(overrides.appChiefStart === undefined ? {} : { appChiefStart: overrides.appChiefStart }),
   };
   if (overrides.stale) writeFileSync(socketPath, "leftover");
   const server = createControlServer(options);
@@ -141,33 +139,6 @@ const inject = {
 };
 
 describe("control server over a real Unix socket", () => {
-  test("a marked chief start requires the Mac app, while the terminal's request remains available", async () => {
-    const app = { executable: realpathSync(process.execPath) };
-    const launches: string[] = [];
-    const request = { kind: "session-start", backend: "claude", chief: true, trustFolder: true };
-    expect(isMacAppOnlyRequest({ ...request, appChief: true })).toBe(true);
-    expect(isMacAppOnlyRequest({ kind: "session-start", backend: "claude", appChief: true })).toBe(true);
-    expect(isMacAppOnlyRequest({ kind: "session-start", backend: "claude" })).toBe(false);
-    const server = (peers: AppPeers) => fixture({
-      appChiefStart: (peer) => appPeerRefusal(peers, peer),
-      application: { runtime: (message) => {
-        if (message.kind !== "session-start") throw new Error("unexpected request");
-        launches.push(message.chief ? "chief" : "other");
-        return { kind: "session-started", backend: "claude", resumed: false, sessionId: "new-chief" };
-      } },
-    });
-    const nonApp = await server(new AppPeers({ app: async () => app }));
-    expect(JSON.parse(await nonApp.request({ ...request, appChief: true })))
-      .toMatchObject({ kind: "session-error", error: expect.any(String) });
-    expect(JSON.parse(await nonApp.request({ kind: "session-start", backend: "claude", appChief: true })))
-      .toMatchObject({ kind: "session-error", error: expect.any(String) });
-    expect(launches).toEqual([]);
-    expect(JSON.parse(await nonApp.request(request))).toMatchObject({ kind: "session-started", sessionId: "new-chief" });
-    const signedApp = await server(new AppPeers({ app: async () => app, signature: async () => ({ ok: true }) }));
-    expect(JSON.parse(await signedApp.request({ ...request, appChief: true }))).toMatchObject({ kind: "session-started", sessionId: "new-chief" });
-    expect(launches).toEqual(["chief", "chief"]);
-  });
-
   test("the daemon's layout save refuses a connection that isn't conch's signed Mac app, and saves the app's", async () => {
     const held: SidebarGroups = { v: 1, groups: [{ id: "group:one", name: "One" }], placements: {}, rows: {}, sections: [] };
     let layout = held;

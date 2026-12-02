@@ -182,7 +182,7 @@ import { authorizeTeamPause, chiefClosable, placeStarted, recordedMember, starte
 import { checkMemberStart, type MemberStartRecords } from "./team-member-start.ts";
 import { forkTeamWorktree, hasGitFile, memberWorktree, removeTeamWorktree, teamWorktree, type ForkedWorktree } from "./team-worktree.ts";
 import { teamAgentChoices } from "./teams.ts";
-import { APP_UNAVAILABLE, AppPeers, appPeerRefusal, appSigningTeams } from "./app-peer.ts";
+import { APP_UNAVAILABLE, AppPeers, appSigningTeams } from "./app-peer.ts";
 import { tellOfUnreviewedBuild } from "./build-provenance.ts";
 import { verifyPeerProof } from "./socket-ownership.ts";
 import { authorizeProjectEdit, FreshLeads, NotLaunched, type LeadStart } from "./chief-leads.ts";
@@ -6011,7 +6011,6 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     resources,
     teams: teamDesk,
     elsewhere: { act: actOnElsewhere },
-    appChiefStart: (peer) => appPeerRefusal(appPeers, peer),
     sidebarGroups: {
       save: appLayoutSave({ peers: appPeers, held: () => sidebarLayout, save: (layout) => {
         const held = sidebarLayout.groups.filter((group) => pausedTeams.get(group.id));
