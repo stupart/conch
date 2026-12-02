@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
+import { appOnlyRefusal, type ConchApp } from "./app-peer.ts";
 import { ControlFrameReader, encodeControlFrame } from "./control-framing.ts";
 import { conchHome } from "./home.ts";
 import { oneLine } from "./one-line.ts";
@@ -215,6 +216,20 @@ export function keepLeads(saved: SidebarGroups, held: SidebarGroups): SidebarGro
       ...(existing?.goal ? { goal: existing.goal } : {}), ...(existing?.template ? { template: existing.template } : {}), ...(existing?.startedBy ? { startedBy: existing.startedBy } : {}) };
   });
   return { ...saved, groups };
+}
+
+/** Only the Mac may replace the whole layout; agents make individual changes with `conch agent teams`. */
+export function saveSidebarGroupsFromApp(saved: SidebarGroups, peer: number | null, deps: {
+  app: ConchApp | undefined;
+  held: SidebarGroups;
+  isApp?(pid: number, app: ConchApp): boolean;
+  save(layout: SidebarGroups): { ok: true; value: SidebarGroups } | { ok: false; error: string };
+}): Record<string, unknown> {
+  const command = "Agents can use conch agent teams to make individual project team changes.";
+  const refused = appOnlyRefusal(peer, deps.app, `Only conch's Mac app saves the whole sidebar layout. ${command}`, deps.isApp);
+  if (refused) return { kind: "sidebar-groups-error", error: deps.app ? refused : `${refused}. ${command}` };
+  const result = deps.save(keepLeads(saved, deps.held));
+  return result.ok ? { kind: "sidebar-groups", layout: result.value } : { kind: "sidebar-groups-error", error: result.error };
 }
 
 /** Whether a layout says anything: an empty one isn't published, and an app then groups by folder alone. */

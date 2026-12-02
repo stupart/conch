@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { connect, type Socket } from "node:net";
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync, renameSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { injectTimeoutFor, runDaemon } from "../src/daemon.ts";
 import {
@@ -17,6 +17,8 @@ import {
 import type { SessionControlResponse } from "../src/settings.ts";
 import { loadDeviceId } from "../src/device-identity.ts";
 import { forwardToDaemonSocket } from "../src/phone-bridge.ts";
+import { isConchApp } from "../src/app-peer.ts";
+import { saveSidebarGroupsFromApp, type SidebarGroups } from "../src/sidebar-groups.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -54,6 +56,7 @@ async function fixture(overrides: {
   persistentIdentity?: boolean;
   deliveryWaitMs?: number;
   onDelivery?: ControlServerOptions["onDelivery"];
+  sidebarGroups?: ControlServerOptions["sidebarGroups"];
 } = {}) {
   // A short /tmp path also fits Darwin's sockaddr_un limit.
   const root = mkdtempSync("/tmp/conch-control-");
@@ -97,6 +100,7 @@ async function fixture(overrides: {
     log: (line) => logs.push(line), sessions, application,
     ...(overrides.deliveryWaitMs === undefined ? {} : { deliveryWaitMs: overrides.deliveryWaitMs }),
     ...(overrides.onDelivery === undefined ? {} : { onDelivery: overrides.onDelivery }),
+    ...(overrides.sidebarGroups === undefined ? {} : { sidebarGroups: overrides.sidebarGroups }),
   };
   if (overrides.stale) writeFileSync(socketPath, "leftover");
   const server = createControlServer(options);
@@ -135,6 +139,30 @@ const inject = {
 };
 
 describe("control server over a real Unix socket", () => {
+  test("only the Mac's socket may replace a sidebar layout, and its save keeps the held lead", async () => {
+    let layout: SidebarGroups = { v: 1, groups: [{ id: "group:one", name: "One", lead: "lead" }], placements: { lead: "group:one" }, rows: {}, sections: [] };
+    const app = { executable: realpathSync(process.execPath) };
+    let recognized = true;
+    let executable = "/usr/bin/false";
+    const f = await fixture({ sidebarGroups: { save: (next, peer) => saveSidebarGroupsFromApp(next, peer, {
+      app: recognized ? app : undefined,
+      held: layout,
+      isApp: (pid, expected) => isConchApp(pid, expected, () => ({ pid, birth: "1.000000", birthTimeMs: 1_000, executable, ttyDevice: null })),
+      save: (checked) => { layout = checked; return { ok: true, value: checked }; },
+    }) } });
+    const erased: SidebarGroups = { v: 1, groups: [], placements: {}, rows: {}, sections: [] };
+    expect(JSON.parse(await f.request({ kind: "sidebar-groups", layout: erased, pid: process.pid }))).toMatchObject({ kind: "sidebar-groups-error", error: expect.any(String) });
+    expect(layout.groups).toEqual([{ id: "group:one", name: "One", lead: "lead" }]);
+    recognized = false;
+    expect(JSON.parse(await f.request({ kind: "sidebar-groups", layout: erased }))).toMatchObject({ kind: "sidebar-groups-error", error: expect.any(String) });
+    expect(layout.groups).toEqual([{ id: "group:one", name: "One", lead: "lead" }]);
+    recognized = true;
+    executable = app.executable;
+    const next = { ...layout, groups: [{ id: "group:one", name: "Renamed", lead: "impostor" }] };
+    const expected = { ...layout, groups: [{ id: "group:one", name: "Renamed", lead: "lead" }] };
+    expect(JSON.parse(await f.request({ kind: "sidebar-groups", layout: next, pid: 1 }))).toEqual({ kind: "sidebar-groups", layout: expected });
+    expect(layout).toEqual(expected);
+  });
   test("ping is answered pong with this pid, from the loop itself: no resolver, no application entry", async () => {
     // The Mac app's liveness probe (DaemonHealth). The resolver below never settles: a ping that waited on anything
     // the daemon does would never be answered, and would read as a frozen daemon.

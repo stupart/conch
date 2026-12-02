@@ -20,6 +20,20 @@ export interface ConchApp {
   parent?: number;
 }
 
+/** Said when even the Mac app cannot prove itself to this daemon. */
+export const APP_UNAVAILABLE = "this conch daemon wasn't started by conch's Mac app, so it can't tell the app from other programs: quit it and open conch.app";
+
+/** A refusal for an app-only action, or none when the connection is from the app. */
+export function appOnlyRefusal(
+  peer: number | null,
+  app: ConchApp | undefined,
+  otherwise: string,
+  isApp: (pid: number, app: ConchApp) => boolean = isConchApp,
+): string | undefined {
+  if (!app) return APP_UNAVAILABLE;
+  return peer !== null && isApp(peer, app) ? undefined : otherwise;
+}
+
 /** The app this daemon runs for, or none. */
 export function conchAppOf(env: Readonly<Record<string, string | undefined>> = process.env, execPath = process.execPath, parent = process.ppid): ConchApp | undefined {
   const bundle = env.CONCH_APP_BUNDLE?.trim() || /^(\/.*\.app)\/Contents\/Helpers\/[^/]+$/.exec(execPath)?.[1];

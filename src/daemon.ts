@@ -312,7 +312,7 @@ import { jobHasBackgroundTasks, ParkedJobAttacher } from "./parked-jobs.ts";
 import { claudeSwapRuns } from "./claude-swap-runs.ts";
 import { canonicalDir, elsewhereAccountLabel, elsewhereResumeRequest, ElsewhereWatch, registeredAccount, type ElsewhereRequest } from "./elsewhere.ts";
 import {
-  editSidebarGroups, familyHead, FOCUS_RANK, focusPriority, hasSidebarGroups, keepLeads, layoutForSave, listFocusGroups, readSidebarGroups,
+  editSidebarGroups, familyHead, FOCUS_RANK, focusPriority, hasSidebarGroups, layoutForSave, listFocusGroups, readSidebarGroups, saveSidebarGroupsFromApp,
   writeSidebarGroups, type FocusGroupsRequest, type SidebarGroups,
 } from "./sidebar-groups.ts";
 import { transcriptFolder } from "./review-roots.ts";
@@ -5548,11 +5548,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     teams: teamDesk,
     elsewhere: { act: actOnElsewhere },
     sidebarGroups: {
-      save: (saved) => {
-        // The Mac app doesn't send leads yet: the ones held here stay (sidebar-groups.ts `keepLeads`).
-        const result = saveLayout(keepLeads(saved, sidebarLayout), "the Mac's change");
-        return result.ok ? { kind: "sidebar-groups", layout: result.value } : { kind: "sidebar-groups-error", error: result.error };
-      },
+      save: (saved, peer) => saveSidebarGroupsFromApp(saved, peer, {
+        app: conchAppOf(), held: sidebarLayout, save: (layout) => saveLayout(layout, "the Mac's change"),
+      }),
       edit: (request, peerPid) => authorizeProjectEdit(request, peerPid(), {
         isChief: (id) => chief.met(id),
         walk: (pid) => sessionForCallerPid(pid, { infos: [...panelSessions.values()], claudeDir: cfg.claudeDir }),
