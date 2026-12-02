@@ -470,7 +470,8 @@ final class HistoryScrollTests: XCTestCase {
     // MARK: - A row built again
 
     func testARowScrolledAwayAndBackIsNotParsedAgain() {
-        let cache = MarkdownPieceCache.shared
+        // Its own: the app's is the system's to empty under memory pressure, and counts every parse in the process.
+        let cache = MarkdownPieceCache.keepingEverything()
         let reply = "## A heading \(UUID())\n\nA paragraph.\n\n- one\n- two"
         let before = cache.parses
         let first = cache.pieces(reply, size: 15, images: false)

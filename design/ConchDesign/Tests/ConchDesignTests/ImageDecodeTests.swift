@@ -45,14 +45,16 @@ final class ImageDecodeTests: XCTestCase {
     }
 
     func testAPictureRewrittenWhereItWasIsDrawnAsItIsNow() throws {
+        // Its own memory: the app's is the system's to empty under memory pressure, between any two lines here.
+        let memory = Remembered<NSString, CGImage>()
         let path = directory.appendingPathComponent("shot.png").path
         try png(width: 40, height: 20, red: 1, green: 0, blue: 0).write(to: URL(fileURLWithPath: path))
         let first = try XCTUnwrap(ConchImage.picture(atPath: path))
         XCTAssertEqual(first.aspect, 2, "its shape, read without decoding it")
-        XCTAssertNil(ConchImage.decoded(first, maxPixelSize: 64), "nothing decoded yet: the row reserves the shape and decodes off the main thread")
-        let red = try XCTUnwrap(ConchImage.decode(first, maxPixelSize: 64))
+        XCTAssertNil(ConchImage.decoded(first, maxPixelSize: 64, in: memory), "nothing decoded yet: the row reserves the shape and decodes off the main thread")
+        let red = try XCTUnwrap(ConchImage.decode(first, maxPixelSize: 64, in: memory))
         XCTAssertEqual(try colour(of: red), [255, 0, 0])
-        XCTAssertNotNil(ConchImage.decoded(first, maxPixelSize: 64), "and once decoded, drawn at once")
+        XCTAssertNotNil(ConchImage.decoded(first, maxPixelSize: 64, in: memory), "and once decoded, drawn at once")
 
         // The same path, rewritten: another picture, another shape.
         try png(width: 20, height: 40, red: 0, green: 0, blue: 1).write(to: URL(fileURLWithPath: path))
@@ -60,8 +62,8 @@ final class ImageDecodeTests: XCTestCase {
         XCTAssertNotEqual(second.key, first.key)
         XCTAssertNotEqual(second, first)
         XCTAssertEqual(second.aspect, 0.5)
-        XCTAssertNil(ConchImage.decoded(second, maxPixelSize: 64), "the old decode is not this file's")
-        let blue = try XCTUnwrap(ConchImage.decode(second, maxPixelSize: 64))
+        XCTAssertNil(ConchImage.decoded(second, maxPixelSize: 64, in: memory), "the old decode is not this file's")
+        let blue = try XCTUnwrap(ConchImage.decode(second, maxPixelSize: 64, in: memory))
         XCTAssertEqual(try colour(of: blue), [0, 0, 255])
         XCTAssertEqual([blue.width, blue.height], [20, 40])
     }
