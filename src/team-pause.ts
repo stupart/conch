@@ -3,8 +3,78 @@ import { provenCaller } from "./chief-route.ts";
 import type { CallerBinding } from "./caller-session.ts";
 import type { ChiefInbox } from "./chief-inbox.ts";
 import { PAUSED_TEAM_LIMITS, type PausedMember, type PausedTeam, type PausedTeams } from "./paused-teams.ts";
+import { MissingClock } from "./session-ledger.ts";
+import type { SessionInfo } from "./sessions.ts";
 import type { SidebarGroups } from "./sidebar-groups.ts";
 import type { ConnectionPeer } from "./socket-ownership.ts";
+import { parseWindowKey } from "./window-key.ts";
+
+/** What the registry says of a session a team pause or resume may touch. */
+export type TeamSessionState = { state: "live"; session: SessionInfo } | { state: "ended" } | { state: "unknown" };
+
+/**
+ * The sessions a team pause reads, from each registry read (daemon.ts `reconcileSessionSnapshot`), as the ledger reads
+ * what still runs (session-ledger.ts `MissingClock`). Each is one of three:
+ * - live: its row says its process runs. One complete reads stop listing stays live, as last seen, through the grace.
+ * - ended: its row says its process ended (Codex lists a closed thread for hours; a killed Claude leaves its registry
+ *   file), or complete reads have lacked it for the grace, or conch closed it and no read has seen it run since.
+ * - unknown: conch can't tell. Before the first complete read; a saved member of a pause underway when the daemon
+ *   stopped, until complete reads decide; or an id a registry names with no row conch can read (a headless `claude -p`
+ *   on the conversation). An unknown session is never closed, and never started a second time.
+ */
+export class TeamLiveness {
+  readonly #live = new Map<string, SessionInfo>();
+  readonly #unknown: Set<string>;
+  readonly #closedHere = new Set<string>();
+  readonly #clock = new MissingClock();
+  #read = false;
+
+  /** `maybeRunning`: saved members of a pause still underway when the daemon stopped. */
+  constructor(maybeRunning: Iterable<string> = []) { this.#unknown = new Set(maybeRunning); }
+
+  observe(snap: { infos: readonly SessionInfo[]; liveIds: ReadonlySet<string>; complete: boolean }, ended: (session: SessionInfo) => boolean, now: number): void {
+    const conversation = (session: SessionInfo) => session.agentSessionId ?? parseWindowKey(session.sessionId).sessionId;
+    const rows = snap.infos.filter((session) => !session.parentSessionId);
+    const running = rows.filter((session) => !ended(session));
+    // A row is the registry's own word: one whose process ended is ended now, whatever a listing still names.
+    for (const session of rows) if (ended(session)) { this.#live.delete(session.sessionId); this.#unknown.delete(session.sessionId); }
+    for (const session of running) {
+      this.#live.set(session.sessionId, session);
+      this.#closedHere.delete(session.sessionId);
+    }
+    const described = new Set(running.flatMap((session) => [session.sessionId, conversation(session)]));
+    for (const id of described) this.#unknown.delete(id);
+    const rowIds = new Set(snap.infos.flatMap((session) => [session.sessionId, conversation(session)]));
+    const unread = [...snap.liveIds].filter((id) => !rowIds.has(id) && !this.#closedHere.has(id));
+    for (const id of unread) this.#unknown.add(id);
+    const named = new Set([...running.map((session) => session.sessionId), ...unread]);
+    if (!snap.complete) { this.#clock.named(named, now); return; }
+    this.#read = true;
+    for (const id of this.#clock.gone(named, [...this.#live.keys(), ...this.#unknown], now)) {
+      this.#live.delete(id);
+      this.#unknown.delete(id);
+    }
+    for (const id of this.#closedHere) if (!snap.liveIds.has(id) && !rowIds.has(id)) this.#closedHere.delete(id);
+  }
+
+  /** conch closed it: it has ended unless a later read finds it running again. */
+  closed(id: string): void {
+    this.#live.delete(id);
+    this.#unknown.delete(id);
+    this.#closedHere.add(id);
+  }
+
+  state(id: string): TeamSessionState {
+    const session = this.#live.get(id);
+    if (session) return { state: "live", session };
+    return !this.#read || this.#unknown.has(id) ? { state: "unknown" } : { state: "ended" };
+  }
+
+  sessions(): SessionInfo[] { return [...this.#live.values()]; }
+
+  /** The ids that may run but conch can't read, once a complete read has been made. */
+  uncertain(): string[] { return [...this.#unknown]; }
+}
 
 /** A current member, read from the daemon's still-live view; unknown is never safe to close. */
 export interface TeamPauseMember {

@@ -178,7 +178,7 @@ import { startedSessionFor } from "./session-start-wait.ts";
 import { TeamDesk, teamDeskPaths, teamFolderExists } from "./team-desk.ts";
 import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACED_STARTER } from "./project-teams.ts";
 import { PausedTeams, type PausedMember } from "./paused-teams.ts";
-import { authorizeTeamPause, TeamPause, type TeamPauseMember } from "./team-pause.ts";
+import { authorizeTeamPause, TeamLiveness, TeamPause, type TeamPauseMember } from "./team-pause.ts";
 import { forkTeamWorktree, hasGitFile, teamWorktree } from "./team-worktree.ts";
 import { readCodexCandidates } from "./resumable.ts";
 import { teamAgentChoices } from "./teams.ts";
@@ -356,7 +356,6 @@ import {
 import { claudeTranscriptGuess, readContinuedIn } from "./claude-title.ts";
 import {
   FORGOTTEN_KEEP_MS,
-  MissingClock,
   SessionLedger,
 } from "./session-ledger.ts";
 export { TurnEventOrder } from "./session-ledger.ts";
@@ -1201,16 +1200,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   let panelOrder: string[] = [];
   let panelLabels = new Map<string, string>();
   let panelSessions = new Map<string, SessionInfo>();
-  // The registry can briefly omit a running session. Keep its identity in memory through the ledger's same grace;
-  // a missing row is unknown, never an idle session to close.
-  const teamLive = new Map<string, SessionInfo>();
-  const teamLiveClock = new MissingClock();
-  const teamUnknownClock = new MissingClock();
-  // After a restart in the middle of a pause, a saved member may still be working. Until a complete read sees it, or
-  // the same missing grace has elapsed, don't mistake an empty cache for evidence that it stopped.
-  let teamUnknown = new Set(sidebarLayout.groups.filter((group) => !group.paused)
+  // What runs, for a team pause (team-pause.ts `TeamLiveness`). After a restart in the middle of a pause, a saved member
+  // may still be working: until complete reads see it, or the ledger's grace has passed, it is unknown, not stopped.
+  const teamLiveness = new TeamLiveness(sidebarLayout.groups.filter((group) => !group.paused)
     .flatMap((group) => pausedTeams.get(group.id)?.members.map((member) => member.sessionId) ?? []));
-  const teamClosedHere = new Set<string>();
   /** How long session reads have been incomplete, and which readers have been named for it (sessions.ts). */
   const incompleteReads = new IncompleteReads();
   /** What runs, as the chief's "owner closed" reads it: a session one read misses counted in for the grace. */
@@ -3141,27 +3134,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
 
   function reconcileSessionSnapshot(snap: Awaited<ReturnType<typeof registrySnapshot>>): void {
     const registryLive = snap?.infos ?? [];
-    if (snap) {
-      const named = stillLiveSessionIds(registryLive, snap.liveIds);
-      if (snap.complete) {
-        const kept = teamLiveClock.view(new Set(teamLive.keys()), named, Date.now());
-        for (const id of teamLive.keys()) if (!kept.has(id)) teamLive.delete(id);
-      } else teamLiveClock.named(named, Date.now());
-      for (const session of registryLive) {
-        if (!session.parentSessionId && !sessionProcessEnded(session)) {
-          teamLive.set(session.sessionId, session);
-          teamClosedHere.delete(session.sessionId);
-        }
-      }
-      if (snap.complete) for (const id of teamClosedHere) if (!named.has(id)) teamClosedHere.delete(id);
-      const describedIds = new Set([...teamLive.values()].flatMap((session) => [session.sessionId,
-        session.agentSessionId ?? parseWindowKey(session.sessionId).sessionId]));
-      const described = (id: string) => describedIds.has(id);
-      const withoutDetails = new Set([...snap.liveIds].filter((id) => !teamClosedHere.has(id) && !described(id)));
-      if (snap.complete) teamUnknown = teamUnknownClock.view(teamUnknown, withoutDetails, Date.now());
-      else { teamUnknownClock.named(withoutDetails, Date.now()); for (const id of withoutDetails) teamUnknown.add(id); }
-      for (const id of teamUnknown) if (described(id) || teamClosedHere.has(id)) teamUnknown.delete(id);
-    }
+    if (snap) teamLiveness.observe(snap, sessionProcessEnded, Date.now());
     // Reads mostly incomplete stop forgetting and every check of what has gone: said, naming the reader (`IncompleteReads`).
     const starved = incompleteReads.observe(snap, Date.now());
     for (const reader of starved.readers) {
@@ -5303,7 +5276,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     if (replacing && target.lead === replacing.next && replacing.old === sessionId) return true;
     const placed = sidebarLayout.placements[sessionId];
     if (placed) return placed === group;
-    const by = teamLive.get(sessionId)?.startedBySessionId ?? startedSessions.started.find((one) => one.sessionId === sessionId)?.by;
+    const now = teamLiveness.state(sessionId);
+    const by = (now.state === "live" ? now.session.startedBySessionId : undefined) ?? startedSessions.started.find((one) => one.sessionId === sessionId)?.by;
     return by ? pauseMemberOf(group, by, seen) : false;
   };
   const pauseMember = async (group: string, session: SessionInfo): Promise<TeamPauseMember> => {
@@ -5342,16 +5316,17 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     layout: () => sidebarLayout,
     members: async (group) => {
       if (!sessionsRead) throw new Error("conch hasn't completed a session read yet; try again");
-      if ([...teamUnknown].some((id) => pauseMemberOf(group, id))) throw new Error("a live team member's details are temporarily unavailable; try again when conch can read it");
-      return Promise.all([...teamLive.values()].filter((session) => pauseMemberOf(group, session.sessionId)).map((session) => pauseMember(group, session)));
+      if (teamLiveness.uncertain().some((id) => pauseMemberOf(group, id))) throw new Error("a live team member's details are temporarily unavailable; try again when conch can read it");
+      return Promise.all(teamLiveness.sessions().filter((session) => pauseMemberOf(group, session.sessionId)).map((session) => pauseMember(group, session)));
     },
     member: async (group, id) => {
       const saved = pausedTeams.get(group)?.members.find((one) => one.sessionId === id);
-      const session = teamLive.get(id) ?? (saved?.conversationId ? [...teamLive.values()].find((one) =>
+      const here = teamLiveness.state(id);
+      const session = here.state === "live" ? here.session : saved?.conversationId ? teamLiveness.sessions().find((one) =>
         (one.agentSessionId ?? parseWindowKey(one.sessionId).sessionId) === saved.conversationId
-        && (one.backend ?? "claude") === saved.backend && (one.claudeAccountId ?? one.codexAccountId ?? "default") === (saved.accountId ?? "default")) : undefined);
+        && (one.backend ?? "claude") === saved.backend && (one.claudeAccountId ?? one.codexAccountId ?? "default") === (saved.accountId ?? "default")) : undefined;
       if (session) return pauseMember(group, session);
-      if (saved && (teamUnknown.has(id) || (saved.conversationId && teamUnknown.has(saved.conversationId)))) {
+      if (saved && (here.state === "unknown" || (saved.conversationId && teamLiveness.state(saved.conversationId).state === "unknown"))) {
         return { saved, status: "unknown", belongs: pauseMemberOf(group, id) };
       }
       return undefined;
@@ -5360,19 +5335,19 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       && (!member.lead || (sidebarLayout.groups.find((one) => one.id === group)?.lead === parseWindowKey(member.sessionId).sessionId
         && member.conversationId === parseWindowKey(member.sessionId).sessionId)),
     rememberStarters: (members) => {
-      for (const member of members) if (member.startedBy && teamLive.has(member.sessionId) && teamLive.has(member.startedBy)) keepStarter(member.sessionId, member.startedBy);
+      for (const member of members) if (member.startedBy && teamLiveness.state(member.sessionId).state === "live" && teamLiveness.state(member.startedBy).state === "live") keepStarter(member.sessionId, member.startedBy);
     },
     close: async (group, id) => {
       // Recheck both membership and activity after any earlier member's close has awaited I/O.
-      const session = teamLive.get(id);
+      const here = teamLiveness.state(id);
+      const session = here.state === "live" ? here.session : undefined;
       if (!session || !pauseMemberOf(group, id)) return { closed: false as const, why: "the session is no longer in the team" };
       const now = await pauseMember(group, session);
       if (now.protected || now.status !== "waiting" || now.backgroundWork) return { closed: false as const, why: "the session is no longer idle" };
       try {
         const result = await closeLiveSession(id, false, true);
         if (result?.note) return { closed: false as const, why: result.note };
-        teamLive.delete(id);
-        teamClosedHere.add(id);
+        teamLiveness.closed(id);
         return { closed: true as const };
       } catch (error) { return { closed: false as const, why: error instanceof Error ? error.message : String(error) }; }
     },
@@ -5460,7 +5435,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     restoreStarters: (group, mapping, members) => {
       for (const member of members) {
         if (!member.startedBy) continue;
-        const session = mapping.get(member.sessionId), by = mapping.get(member.startedBy) ?? (teamLive.has(member.startedBy) ? member.startedBy : undefined);
+        const session = mapping.get(member.sessionId), by = mapping.get(member.startedBy) ?? (teamLiveness.state(member.startedBy).state === "live" ? member.startedBy : undefined);
         const known = resumingStarters.get(member.sessionId) ?? startedSessions.started.find((one) => one.sessionId === member.sessionId)?.by;
         resumingStarters.delete(member.sessionId);
         if (session && by && known === member.startedBy) saveStartedSessions(recordStarted(startedSessions, { sessionId: session, by, at: Date.now() + 60_000 }), "resumed team ownership");
