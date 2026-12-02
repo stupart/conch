@@ -1421,13 +1421,15 @@ async function codexThreadsPass(
     }) as CodexSessionEntry[];
     const started = await startedCodexThreads(codexHome, state, holders, options);
 
-    return { entries: [...entries, ...started], complete: certain && !immutable, available: true };
+    const incomplete = !certain ? "Codex's lock probe (lsof) couldn't say which threads are open"
+      : immutable ? "Codex's state database opened only without its WAL" : undefined;
+    return { entries: [...entries, ...started], complete: !incomplete, available: true, ...(incomplete ? { incomplete } : {}) };
   } catch (error) {
     // A torn read, a schema change in a future Codex, an unopenable file —
     // report incomplete so liveness logic never concludes a session is GONE on
     // the strength of a failed read. CONCH_DEBUG_CODEX surfaces it, because
     // this catch silently hid two separate bugs for hours.
     if (process.env.CONCH_DEBUG_CODEX) console.error("codex read failed:", error);
-    return { entries: [], complete: false, available: false };
+    return { entries: [], complete: false, available: false, incomplete: `Codex's databases couldn't be read (${(error as Error)?.message ?? error})` };
   }
 }

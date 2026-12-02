@@ -2,7 +2,7 @@ import { expect, test, describe } from "bun:test";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { AmbiguousSessionError, findSessionByName, findSessionBySpokenName, findSession, isEngageable, processConversation, registrySnapshot, setWorkingFolders, workingFolderOverrides, renameSessionLabel, sessionGoneFromSnapshot, sessionLabel, setLabelOverride } from "../src/sessions.ts";
+import { AmbiguousSessionError, findSessionByName, findSessionBySpokenName, findSession, IncompleteReads, INCOMPLETE_REPORT_AFTER_MS, INCOMPLETE_REPORT_EVERY_MS, isEngageable, processConversation, registrySnapshot, setWorkingFolders, workingFolderOverrides, renameSessionLabel, sessionGoneFromSnapshot, sessionLabel, setLabelOverride } from "../src/sessions.ts";
 import { activeSessionIdForRows, buildPanelRows } from "../src/panel.ts";
 import { setVoiceOverride, voiceFor } from "../src/speak.ts";
 import { loadConfig } from "../src/config.ts";
@@ -584,4 +584,18 @@ describe("processConversation — the conversation a process holds now, from its
       expect(await processConversation([], 5)).toBeUndefined();
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
+});
+
+test("reads incomplete for long are put down to the reader saying so, once an hour each, and a complete read starts over", () => {
+  // An incomplete read forgets nothing: a Mac where one reader always says so would stop forgetting without a word.
+  const reads = new IncompleteReads();
+  const starved = { complete: false, incomplete: ["codex threads"] };
+  expect(reads.observe(starved, 0).readers).toEqual([]);
+  expect(reads.observe(starved, INCOMPLETE_REPORT_AFTER_MS).readers).toEqual([]);
+  expect(reads.observe(starved, INCOMPLETE_REPORT_AFTER_MS + 1).readers).toEqual(["codex threads"]);
+  expect(reads.observe({ complete: false, incomplete: ["codex threads", "claude registry"] }, INCOMPLETE_REPORT_AFTER_MS + 2).readers)
+    .toEqual(["claude registry"]);
+  expect(reads.observe(starved, INCOMPLETE_REPORT_AFTER_MS + INCOMPLETE_REPORT_EVERY_MS + 1).readers).toEqual(["codex threads"]);
+  expect(reads.observe({ complete: true }, 2 * INCOMPLETE_REPORT_EVERY_MS).readers).toEqual([]);
+  expect(reads.observe(starved, 2 * INCOMPLETE_REPORT_EVERY_MS + 1).readers).toEqual([]);
 });

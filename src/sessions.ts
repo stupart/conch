@@ -875,6 +875,42 @@ export interface RegistrySnapshot {
   infos: SessionInfo[];
   liveIds: Set<string>;
   complete: boolean;
+  /** The readers that made it incomplete, as each says it: for the log once reads stay so (`IncompleteReads`). */
+  incomplete?: string[];
+}
+
+/** How long registry reads may stay incomplete before the readers keeping them so are named, and how often each is. */
+export const INCOMPLETE_REPORT_AFTER_MS = 5 * 60_000;
+export const INCOMPLETE_REPORT_EVERY_MS = 60 * 60_000;
+
+/**
+ * Which readers to name for keeping registry reads incomplete. An incomplete read forgets nothing and proves no session
+ * gone, so a Mac where one reader always says so (Codex's state database always opening without its WAL) would stop
+ * forgetting closed sessions and gating on them without a word. Once reads have been incomplete for
+ * `INCOMPLETE_REPORT_AFTER_MS`, each reader that says so is named, at most once per `INCOMPLETE_REPORT_EVERY_MS`.
+ */
+export class IncompleteReads {
+  #since: number | undefined;
+  readonly #named = new Map<string, number>();
+
+  /** After a read at `now` (null: none could be read at all): the readers to name now, and how long reads have been incomplete. */
+  observe(snap: Pick<RegistrySnapshot, "complete" | "incomplete"> | null, now: number): { readers: string[]; forMs: number } {
+    if (snap?.complete) {
+      this.#since = undefined;
+      return { readers: [], forMs: 0 };
+    }
+    this.#since ??= now;
+    const forMs = now - this.#since;
+    if (forMs <= INCOMPLETE_REPORT_AFTER_MS) return { readers: [], forMs };
+    const saying = snap?.incomplete?.length ? snap.incomplete : [snap ? "a reader that didn't say which" : "every session registry"];
+    const readers = [...new Set(saying)].filter((reader) => {
+      const at = this.#named.get(reader);
+      if (at !== undefined && now - at < INCOMPLETE_REPORT_EVERY_MS) return false;
+      this.#named.set(reader, now);
+      return true;
+    });
+    return { readers, forMs };
+  }
 }
 
 /**
@@ -937,6 +973,8 @@ export async function registrySnapshot(
   const allEntries: any[] = [];
   const liveIds = new Set<string>();
   let complete = claudeAvailable || claudeMissing;
+  const incomplete: string[] = complete ? [] : [`Claude's session registry (${dir}) couldn't be listed`];
+  const unreadable = `a file in Claude's session registry (${dir}) couldn't be read`;
   // Whether a file that can't be read is what a dead process left, not one mid-write: its process is gone (someone
   // else's live process is not gone), or the process holding that pid now started after the file was last written, so
   // it can't be the writer: a pid comes round again, and a reused one would bring the old bug back.
@@ -955,6 +993,7 @@ export async function registrySnapshot(
     if (raw == null) {
       if (debris(f)) continue;
       complete = false;
+      incomplete.push(unreadable);
       continue;
     }
     let entry: any;
@@ -968,6 +1007,7 @@ export async function registrySnapshot(
       // a retired profile kept every read "incomplete" for weeks, 2026-12-01): it says nothing, and hides nothing.
       if (debris(f)) continue;
       complete = false;
+      incomplete.push(unreadable);
       const m = raw.match(/"sessionId"\s*:\s*"([^"]+)"/);
       if (m) liveIds.add(m[1]);
       continue;
@@ -1046,7 +1086,10 @@ export async function registrySnapshot(
     liveIds.add(entry.sessionId);
     infos.push(await toInfo(claudeDir, entry, "codex"));
   }
-  if (!codex.complete) complete = false;
+  if (!codex.complete) {
+    complete = false;
+    incomplete.push(codex.incomplete ?? "conch's Codex hook registry couldn't be read");
+  }
 
   // Codex sessions nobody wired a hook into.
   //
@@ -1067,7 +1110,10 @@ export async function registrySnapshot(
     liveIds.add(entry.sessionId);
     infos.push(await toInfo(claudeDir, entry, "codex"));
   }
-  if (!observed.complete) complete = false;
+  if (!observed.complete) {
+    complete = false;
+    incomplete.push((observed as { incomplete?: string }).incomplete ?? "Codex's thread databases couldn't be read");
+  }
 
   // Sessions one of the others started (C15). One `ps` per snapshot, and only
   // when two known processes exist to relate — a lone session has no starter.
@@ -1092,7 +1138,7 @@ export async function registrySnapshot(
   // directory is absent. ENOENT is known-empty; other Claude read failures
   // make the combined liveness view incomplete.
   if (!claudeAvailable && !codex.available && !(options.skipCodex && claudeMissing)) return null;
-  return { infos, liveIds, complete };
+  return { infos, liveIds, complete, ...(incomplete.length ? { incomplete: [...new Set(incomplete)] } : {}) };
 }
 
 /**
@@ -1346,5 +1392,9 @@ export async function codexRegistrySnapshot(codexHome: string, options: Registry
   }
   const declared = workingFolderOverrides();
   infos = infos.map(info => declared[info.sessionId] ? { ...info, workDirs: declared[info.sessionId] } : info);
-  return { infos, liveIds: new Set(entries.keys()), complete: hooked.complete && observed.complete };
+  const incomplete = [
+    ...(hooked.complete ? [] : [hooked.incomplete ?? "conch's Codex hook registry couldn't be read"]),
+    ...(observed.complete ? [] : [observed.incomplete ?? "Codex's thread databases couldn't be read"]),
+  ];
+  return { infos, liveIds: new Set(entries.keys()), complete: hooked.complete && observed.complete, ...(incomplete.length ? { incomplete } : {}) };
 }

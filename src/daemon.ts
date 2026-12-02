@@ -343,6 +343,7 @@ import {
   subagentSessions,
   type SessionInfo,
   claudeProcessesOn,
+  IncompleteReads,
 } from "./sessions.ts";
 import { claudeTranscriptGuess, readContinuedIn } from "./claude-title.ts";
 import {
@@ -1184,6 +1185,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   let panelOrder: string[] = [];
   let panelLabels = new Map<string, string>();
   let panelSessions = new Map<string, SessionInfo>();
+  /** How long session reads have been incomplete, and which readers have been named for it (sessions.ts). */
+  const incompleteReads = new IncompleteReads();
   /** What runs, as the chief's "owner closed" reads it: a session one read misses counted in for the grace. */
   const ownersLive = new OwnersLive();
   /** The live sessions as the resource ledger reads them, from the last registry read (`reconcileSessionSnapshot`). */
@@ -3096,6 +3099,11 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
 
   function reconcileSessionSnapshot(snap: Awaited<ReturnType<typeof registrySnapshot>>): void {
     const registryLive = snap?.infos ?? [];
+    // Reads that stay incomplete stop forgetting and every check of what has gone: said, naming the reader (`IncompleteReads`).
+    const starved = incompleteReads.observe(snap, Date.now());
+    for (const reader of starved.readers) {
+      log(`session reads have been incomplete for ${Math.round(starved.forMs / 60_000)} min, so no closed session is forgotten: ${reader}`);
+    }
     // A forgotten session seen again gets back what it held (session-ledger.ts `restoreForgotten`): any read that names
     // it says it runs. First, so nothing below finds it holding nothing.
     if (snap) {
