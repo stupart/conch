@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSyn
 import { dirname, isAbsolute, join } from "node:path";
 import { adapterFor, type SessionBackend } from "./agent-adapter.ts";
 import { PROJECT_TEAM_LEAD } from "./agent-instructions.ts";
-import { APP_UNAVAILABLE } from "./app-peer.ts";
 import { resolveSessionSignIn, type ClaudeSessionSignIn } from "./claude-session-sign-ins.ts";
 import { conchHome } from "./home.ts";
 import { writeSettingsFileAtomic } from "./settings.ts";
@@ -258,10 +257,11 @@ export interface TeamDeskDependencies {
   sessionStatus(sessionId: string): "working" | "waiting" | "needs" | undefined;
   /** How long `callerOf` may take to say who is asking (`ORIGIN_PROOF_MS`). */
   originProofMs?: number;
-  /** Whether a process is conch's own Mac app (app-peer.ts `AppPeers.isApp`): the only one that speaks for the user. */
-  isApp(pid: number): Promise<boolean> | boolean;
-  /** Whether this daemon has an app identity against which a connection can be checked. */
-  appAvailable(): Promise<boolean> | boolean;
+  /**
+   * Why a process isn't conch's own Mac app, the only one that speaks for the user, or nothing when it is (app-peer.ts
+   * `AppPeers.refusal`).
+   */
+  appRefusal(pid: number): Promise<string | undefined> | string | undefined;
   /**
    * The session a process belongs to (caller-session.ts): verified, null when it isn't any session's (the Mac app, a
    * Terminal, or a process detached from its session), or why conch can't tell.
@@ -459,15 +459,8 @@ export class TeamDesk {
   async handle(request: TeamRequest, peer: number | null): Promise<TeamReply> {
     try {
       if (request.kind === "teams") return await this.list(peer);
-      const templateEdit = request.kind === "team-type-save" || request.kind === "team-type-delete"
-        || request.kind === "team-type-duplicate" || request.kind === "team-types-restore";
-      if (templateEdit && !await this.deps.appAvailable()) return refused(APP_UNAVAILABLE);
       const origin = await this.origin("callerPid" in request || "fromAgent" in request ? request : {}, peer);
-      if ("error" in origin) return !await this.deps.appAvailable() && !("fromAgent" in request && request.fromAgent)
-        ? refused(APP_UNAVAILABLE) : origin;
-      // An unplaced CLI and an unrecognized Mac are indistinguishable. Starting as the CLI would silently create a
-      // leadless agent team when the Mac asked for a user team, so stop before any side effect until the app is known.
-      if (origin.kind === "unplaced" && !await this.deps.appAvailable()) return refused(APP_UNAVAILABLE);
+      if ("error" in origin) return origin;
       switch (request.kind) {
         // A template's roles become its members' briefs, a lead's included: the user's to write, in Settings › Team templates.
         case "team-type-save":
@@ -497,10 +490,14 @@ export class TeamDesk {
   /**
    * Who is asking, from the connection, never the body (2026-12-02 reviews). The process that opened it is walked up to
    * a session: under one, it is that session, whatever the body says. Under none, it is the user only when it is
-   * positively conch's Mac app (`isApp`): an agent can detach a process from its session in one line, so "no session
+   * positively conch's Mac app (`appRefusal`): an agent can detach a process from its session in one line, so "no session
    * above it" proves nothing, and such a process (`conch team` in a Terminal included) is unplaced, with an agent's
    * rights and no team. One conch can't look up, or not within `ORIGIN_PROOF_MS`, is refused. The body's `callerPid` is
    * only a cross-check, and `fromAgent` (Claude Code's and Codex's environment) with no session is refused.
+   *
+   * conch's CLI always names its caller (team-cli.ts); the Mac app never does. So a body with no `callerPid` speaks as
+   * the app, and from a process that isn't it, it is refused with why rather than taken for an agent's: a Mac app conch
+   * can't verify (unsigned, or a daemon with no app to check against) would otherwise start a team with no lead.
    */
   private async origin(request: { callerPid?: number; fromAgent?: true }, peer: number | null): Promise<Origin | TeamErrorReply> {
     const cant = (why?: string) => refused(`conch can't tell which session is asking${why ? ` (${why})` : ""}`);
@@ -516,7 +513,9 @@ export class TeamDesk {
     }
     if (found) return { kind: "session", caller: found };
     if (request.fromAgent) return cant();
-    return await this.deps.isApp(peer) ? { kind: "app" } : { kind: "unplaced" };
+    const notApp = await this.deps.appRefusal(peer);
+    if (notApp === undefined) return { kind: "app" };
+    return request.callerPid === undefined ? refused(notApp) : { kind: "unplaced" };
   }
 
   /** The session a process is under (`callerOf`), or "late" past `ORIGIN_PROOF_MS`. */

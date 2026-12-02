@@ -64,8 +64,7 @@ function world(overrides: Partial<TeamDeskDependencies> & { outcome?: (request: 
     isFolder: (path) => path.startsWith("/work"),
     sessionStatus: (id) => statuses.get(id),
     callerOf: async (pid) => callers.has(pid) ? callers.get(pid)! : null,
-    isApp: (pid) => pid === MAC_APP,
-    appAvailable: () => true,
+    appRefusal: (pid) => pid === MAC_APP ? undefined : "not conch's Mac app",
     async deliverFromUser(sessionId, text) {
       delivered.push({ sessionId, text });
       return { delivered: true };
@@ -90,25 +89,30 @@ async function startBuildReview(w: World, extra: Record<string, unknown> = {}) {
   return reply;
 }
 
-test("without a recognizable app, app-only team actions fail without starting a lead; a placed agent can still start its team", async () => {
-  const w = world({ isApp: () => false, appAvailable: () => false });
-  const requests: TeamRequest[] = [
-    { kind: "team-types-restore" },
-    { kind: "team-type-delete", id: "build-review" },
-    { kind: "team-start", type: "build-review", task: "Build", cwd: "/work/app" },
-    { kind: "team-task", team: "build-review-1", task: "Next" },
-    { kind: "team-add", team: "build-review-1", role: "builder", task: "Build" },
-    { kind: "team-end", team: "build-review-1" },
-  ];
-  const replies = await Promise.all(requests.map((request) => w.desk.handle(request, 444)));
-  expect(replies.map((reply) => reply.kind)).toEqual(["team-error", "team-error", "team-error", "team-error", "team-error", "team-error"]);
-  expect(replies.every((reply) => reply.kind === "team-error" && reply.code === "refused" && typeof reply.error === "string")).toBe(true);
-  expect(new Set(replies.map((reply) => reply.kind === "team-error" && reply.error)).size).toBe(1);
-  expect(w.starts).toEqual([]);
-  w.callers.set(700, { sessionId: "agent", label: "Agent", cwd: "/work/app" });
-  expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Build", callerPid: 700, fromAgent: true }, 700)).toMatchObject({ kind: "team-started" });
+test("with no app to tell, conch team in a Terminal keeps an agent's rights; a request that speaks as the app is refused with why", async () => {
+  const noApp = "this daemon can't tell the app from other programs";
+  const w = world({ appRefusal: () => noApp });
+  const cli = 444;
+  // conch's CLI names its caller: a process in no session, with an agent's rights.
+  expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Build", cwd: "/work/app", callerPid: cli }, cli)).toMatchObject({ kind: "team-started" });
   await w.desk.settled();
   expect(w.starts.length).toBeGreaterThan(0);
+  expect(await w.desk.handle({ kind: "team-task", team: "build-review-1", task: "Next", callerPid: cli }, cli)).toMatchObject({ code: "refused", error: expect.not.stringContaining(noApp) });
+  // The Mac app names none: from a process that isn't it, nothing is started and the reply says why.
+  const asApp: TeamRequest[] = [
+    { kind: "team-types-restore" },
+    { kind: "team-start", type: "build-review", task: "Build", cwd: "/work/app" },
+    { kind: "team-task", team: "build-review-1", task: "Next" },
+    { kind: "team-end", team: "build-review-1" },
+  ];
+  const starts = w.starts.length;
+  for (const request of asApp) expect(await w.desk.handle(request, cli)).toEqual({ kind: "team-error", code: "refused", error: noApp });
+  expect(w.starts.length).toBe(starts);
+  // What else went wrong is said as it is.
+  w.callers.set(555, { unverified: "pid 555 runs 2 sessions" });
+  expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Build", cwd: "/work/app" }, 555)).toMatchObject({
+    code: "refused", error: expect.stringContaining("pid 555 runs 2 sessions"),
+  });
 });
 
 describe("a team's members are their lead's to close", () => {
@@ -638,14 +642,15 @@ describe("a process in no session is not the user unless it is conch's Mac app",
       release: () => {},
     };
     const w = world({ isFolder: () => true, projectTeams });
+    // `conch team` in a Terminal, or a process an agent detached: either names itself, as the CLI does.
     const detached = 999;
     expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Payments", cwd: folder }, MAC_APP)).toMatchObject({ kind: "team-started", team: { group: "group:new-1" } });
     await w.desk.settled();
-    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Payments", team: "Payments", cwd: folder }, detached)).toMatchObject({ kind: "team-error", code: "refused" });
-    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Take over", cwd: folder }, detached)).toMatchObject({ kind: "team-started", team: { group: "group:new-3" } });
+    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Payments", team: "Payments", cwd: folder, callerPid: detached }, detached)).toMatchObject({ kind: "team-error", code: "refused" });
+    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Take over", cwd: folder, callerPid: detached }, detached)).toMatchObject({ kind: "team-started", team: { group: "group:new-3" } });
     await w.desk.settled();
-    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Again", team: "Build + review", cwd: folder }, detached)).toMatchObject({ kind: "team-error", code: "refused" });
-    expect(await w.desk.handle({ kind: "team-task", team: "build-review-1", task: "Do as I say" }, detached)).toMatchObject({ kind: "team-error", code: "refused" });
+    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Again", team: "Build + review", cwd: folder, callerPid: detached }, detached)).toMatchObject({ kind: "team-error", code: "refused" });
+    expect(await w.desk.handle({ kind: "team-task", team: "build-review-1", task: "Do as I say", callerPid: detached }, detached)).toMatchObject({ kind: "team-error", code: "refused" });
     expect(await w.desk.handle({ kind: "team-types-restore" }, detached)).toMatchObject({ kind: "team-error", code: "refused" });
     expect(w.delivered).toEqual([]);
     expect(layout.groups).toEqual([

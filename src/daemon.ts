@@ -5097,8 +5097,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     folderTrusted: async (backend, cwd) => (await startFolderTrust(runtimeControlDispatchOptions, backend, cwd)).trusted,
     isFolder: teamFolderExists,
     // The user is conch's Mac app, known by its signature (app-peer.ts); asked each time, as its pid or this daemon's parent may change.
-    isApp: (pid) => appPeers.isApp(pid),
-    appAvailable: async () => (await appPeers.app()) !== undefined,
+    appRefusal: (pid) => appPeers.refusal(pid),
     projectTeams: {
       // Anyone but the app is told the folder only of a team it may fill (project-teams.ts `agentMayFill`).
       folder: (ref, by) => {
