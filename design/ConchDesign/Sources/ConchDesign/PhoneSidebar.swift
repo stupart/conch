@@ -66,7 +66,9 @@ public struct PhoneSidebar: Decodable, Equatable, Sendable {
         }
     }
 
+    /// A project team's open items, as the Mac's folded header counts them; a folder or a running team has none.
     public func openItems(in section: SessionFolder) -> Int {
+        guard section.isGroup else { return 0 }
         let items = Dictionary(rows.map { ($0.id, $0.inboxItems) }, uniquingKeysWith: { first, _ in first })
         return ChiefSidebar.openItems(in: section, itemsBySession: items)
     }

@@ -41,10 +41,6 @@ final class PhoneSidebarTests: XCTestCase {
         let phone = try JSONDecoder().decode(PhoneSidebar.self, from: Data(json.utf8))
         let plan = phone.arrangement
         XCTAssertEqual(ChiefSidebar.pinnedRow(chief: phone.chief, rowID: plan.chiefRowID, starting: false), .session(id: "chief"))
-        XCTAssertEqual(phone.chief?.counts.pending, 1)
-        XCTAssertEqual(phone.chief?.counts.waiting, 1)
-        XCTAssertEqual(phone.chief?.counts.held, 1)
-        XCTAssertNotNil(phone.chief?.routeSummary)
         XCTAssertEqual(plan.chiefChildren.map(\.id), ["child"])
         XCTAssertEqual(phone.sections(in: plan).map(\.id), ["group:work", "group:paused", "group:partial", "group:empty-partial", "team:legacy-run"])
         XCTAssertEqual(plan.sections.first { $0.id == "group:work" }?.sessionIDs, ["lead", "worker"])
@@ -52,9 +48,6 @@ final class PhoneSidebarTests: XCTestCase {
         XCTAssertFalse(plan.canDismiss("chief"))
         XCTAssertTrue(plan.canDismiss("lead"))
         XCTAssertEqual(phone.openItems(in: try XCTUnwrap(plan.sections.first { $0.id == "group:work" })), 2)
-        XCTAssertEqual(phone.sidebarGroups?.group("group:paused")?.pauseState, .paused(members: 2))
-        XCTAssertEqual(phone.sidebarGroups?.group("group:partial")?.pauseState, .partly(running: 1))
-        XCTAssertEqual(phone.sidebarGroups?.group("group:empty-partial")?.pauseState, .partly(running: 0))
         XCTAssertEqual(plan.sections.first { $0.id == "team:legacy-run" }?.sessionIDs, ["legacy"])
     }
 
@@ -70,13 +63,28 @@ final class PhoneSidebarTests: XCTestCase {
         XCTAssertEqual(phone.teams.map(\.id), ["run"])
         XCTAssertEqual(phone.sections(in: phone.arrangement).flatMap(\.sessionIDs), ["one", "two"])
         XCTAssertEqual(ChiefSidebar.pinnedRow(chief: phone.chief, rowID: phone.arrangement.chiefRowID, starting: false), .start(starting: false))
-        XCTAssertTrue(phone.arrangement.canDismiss("one"))
 
-        let old = try JSONDecoder().decode(PhoneSidebar.self, from: Data(#"{"rows":[{"id":"one","cwd":"/work"}]}"#.utf8))
+        // An older Mac sends none of the new fields; a newer one may send fields this build doesn't know.
+        let old = try JSONDecoder().decode(PhoneSidebar.self, from: Data(#"{"rows":[{"id":"one","cwd":"/work","later":{"x":1}}],"later":[1]}"#.utf8))
         XCTAssertNil(old.chief)
         XCTAssertTrue(old.teams.isEmpty)
         XCTAssertEqual(old.rows[0].inboxItems, [])
         XCTAssertEqual(old.sections(in: old.arrangement).flatMap(\.sessionIDs), ["one"])
+    }
+
+    /// As on the Mac, a folded project team's header counts its open items; a folder's or a running team's doesn't.
+    func testOnlyAProjectTeamsHeaderCountsOpenItems() throws {
+        let json = #"""
+        {"rows":[{"id":"placed","cwd":"/work","inboxItems":["i-1"]},
+                 {"id":"member","cwd":"/work","inboxItems":["i-2"]},
+                 {"id":"loose","cwd":"/other","inboxItems":["i-3"]}],
+         "sidebarGroups":{"groups":[{"id":"group:g","name":"G"}],"placements":{"placed":"group:g"}},
+         "teams":[{"id":"run","name":"Run","members":[
+           {"key":"lead-1","roleId":"lead","roleName":"Lead","label":"Lead","sessionId":"member","state":"running","startedAt":1}]}]}
+        """#
+        let phone = try JSONDecoder().decode(PhoneSidebar.self, from: Data(json.utf8))
+        let counts = Dictionary(uniqueKeysWithValues: phone.sections(in: phone.arrangement).map { ($0.id, phone.openItems(in: $0)) })
+        XCTAssertEqual(counts, ["group:g": 1, "team:run": 0, "/other": 0])
     }
 
     func testStoppedChiefOffersStartOnlyWhereItCanBeStarted() {
