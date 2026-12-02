@@ -61,6 +61,21 @@ export function signInNotice(accounts: readonly Pick<SwapUsageAccount, "label">[
   };
 }
 
+export function fileSignInFailure(
+  accounts: readonly SwapUsageAccount[],
+  record: (operation: string, message: string, sessionId?: string, state?: Record<string, unknown>) => void,
+): void {
+  // A display label can be the account's email (or contain one). It belongs in the user's notice,
+  // not in errors.jsonl, a ticket, or the Fix session's brief.
+  const safe = accounts.map((one) => ({
+    number: one.number,
+    status: NEEDS_SIGN_IN_STATUSES.has(one.status) ? one.status : "unknown",
+    id: accountKey(one),
+  }));
+  const names = safe.map((one) => `account ${one.number} (${one.id})`).join(", ");
+  record("claude-rotation-sign-in", `Claude rotation ${names} need${safe.length === 1 ? "s" : ""} signing in again. Sign in in conch's Settings › Providers.`, undefined, { accounts: safe });
+}
+
 export function rotationSignInAlertsPath(home = conchHome()): string {
   return join(process.env.CONCH_CONFIG_DIR ?? join(home, ".config", "conch"), "rotation-sign-in-alerts.json");
 }
