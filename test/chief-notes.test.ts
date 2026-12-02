@@ -266,17 +266,22 @@ test("the user can inspect and revert notes; an agent can only print them", asyn
   w.store.stop();
 });
 
-test("the directory watcher catches an atomic editor save and loads it", async () => {
+test("an atomic editor save the folder's watch reports is checked and loaded at once", async () => {
   const w = notesWorld();
-  let resolveChange!: () => void;
-  const changed = new Promise<void>((resolve) => { resolveChange = resolve; });
-  const stop = watchSessionSources([join(w.env.CONCH_CONFIG_DIR, "chief")], () => { w.store.check(); resolveChange(); }, { debounceMs: 20 });
+  // The watch as the daemon sets it (daemon.ts), its events handed in here as FSEvents would deliver them.
+  const listeners: Array<() => void> = [];
+  const watchFn = ((_dir: string, listener: () => void) => { listeners.push(listener); return { close() {}, on() {}, unref() {} }; }) as never;
+  let checks = 0;
+  const stop = watchSessionSources([join(w.env.CONCH_CONFIG_DIR, "chief")], () => { w.store.check(); checks += 1; }, { debounceMs: 100, maxWaitMs: 2_000, watchFn });
   const next = "## Context\n- Harbor builds apps\n";
   const temp = join(w.env.CONCH_CONFIG_DIR, "chief", "new-notes.tmp");
   writeFileSync(temp, next);
   const { renameSync } = await import("node:fs");
   renameSync(temp, chiefNotesPath(w.env));
-  await Promise.race([changed, new Promise<void>((_, reject) => setTimeout(() => reject(new Error("watcher did not observe the save")), 2_000))]);
+  listeners[0]!();
+  listeners[0]!();
+  await Bun.sleep(1);
+  expect(checks).toBe(1);
   expect(w.store.loaded).toBe(next);
   expect(chiefNotesVersions(w.env).map((v) => readChiefNotesVersion(v.version, w.env))).toEqual([CHIEF_NOTES_INITIAL, next]);
   stop(); w.store.stop();
