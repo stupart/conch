@@ -199,8 +199,10 @@ export class AppPeers {
   private readonly appOf: () => Promise<ConchApp | undefined>;
   private readonly log: (line: string) => void;
   /**
-   * Each process's answer, by its pid and pid version (socket-ownership.ts `ConnectionPeer`): an exec, or a pid that
-   * comes round again, is another version and is asked afresh.
+   * Each process's answer, by its pid, pid version and executable (socket-ownership.ts `ConnectionPeer`): `codesign`
+   * runs once for each, not per request (a drag in the sidebar saves the layout each time); each request re-checks only
+   * that the process still runs what connected (`sameProgram`, a proc_pidinfo call). An exec, or a pid that comes round
+   * again, is another version and is asked afresh.
    */
   private readonly verdicts = new Map<string, Promise<Signed>>();
 
@@ -248,7 +250,7 @@ export class AppPeers {
 
   /** Asked once for each process image; an answer that may change (codesign slow or not run) is asked again next time. */
   private async signed(peer: ConnectionPeer, executable: string): Promise<Signed> {
-    const key = `${peer.pid}@${peer.version}`;
+    const key = `${peer.pid}@${peer.version}:${peer.image}`;
     let verdict = this.verdicts.get(key);
     if (!verdict) {
       verdict = this.check(peer, executable);

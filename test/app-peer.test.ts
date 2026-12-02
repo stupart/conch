@@ -76,17 +76,21 @@ test("a process that has exec'd the app since it connected is not the app, signe
   expect(await peers(app, running(b.main), signed, () => null).isApp(on(77))).toBe(false);
 });
 
-test("a process's signature is asked once for as long as it runs that program; a new pid version is asked again", async () => {
+test("a process's signature is asked once for as long as it runs that program; a new pid version or executable is asked again", async () => {
   const b = bundle();
   let version = 1;
+  let image = "e2c0";
   let answer = { ok: false, why: "codesign took more than 2s", settled: false } as Awaited<ReturnType<SignatureProbe>>;
-  const app = new AppPeers({ app: async () => ({ executable: b.main }), identify: running(b.main), signature: async () => answer, image: () => ({ version, image: "e2c0" }) });
+  const app = new AppPeers({ app: async () => ({ executable: b.main }), identify: running(b.main), signature: async () => answer, image: () => ({ version, image }) });
   // A slow codesign is no answer for good: not the app this time, asked again next time.
   expect(await app.isApp(on(77, version))).toBe(false);
   answer = { ok: true };
   expect(await app.isApp(on(77, version))).toBe(true);
   answer = { ok: false, why: "code failed to satisfy specified code requirement(s)", settled: true };
   expect(await app.isApp(on(77, version))).toBe(true);
+  image = "f00d";
+  expect(await app.isApp({ pid: 77, version, image })).toBe(false);
+  image = "e2c0";
   version = 2;
   expect(await app.isApp(on(77, version))).toBe(false);
 });
