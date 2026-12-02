@@ -66,7 +66,7 @@ export function appSigningTeams(settings: Readonly<Record<string, unknown>>, log
 }
 
 /** Said when this daemon has no app to check a connection against. */
-export const APP_UNAVAILABLE = "this conch daemon wasn't started by conch's Mac app, so it can't tell the app from other programs: stop the daemon and open conch.app; for launchd, choose ‘Let the app own it’ in conch Settings";
+export const APP_UNAVAILABLE = "this conch daemon wasn't started by conch's Mac app, so it can't tell the app from other programs, and doesn't file what you type to the chief of staff from the Mac: stop the daemon and open conch.app; for launchd, choose ‘Let the app own it’ in conch Settings";
 /** Said when it has one, and the process that asked isn't it. */
 export const APP_UNVERIFIED = `conch can't tell this came from conch's Mac app: the process that sent it isn't the app, signed as conch's (the daemon's log says why; an app you sign yourself is named in settings.json's ${APP_TEAM_SETTING})`;
 

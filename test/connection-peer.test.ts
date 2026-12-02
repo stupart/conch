@@ -86,7 +86,7 @@ test("when the kernel can't say what a process runs, the daemon says so, and no 
   expect(told.length).toBe(1);
   // The one message names what stopped, what still works and what to do: in the notice and in each refusal.
   const notice = peerProofNotice();
-  expect([notice.stopped.length, notice.works.length > 0, notice.action.length > 0]).toEqual([4, true, true]);
+  expect([notice.stopped.length, notice.works.length > 0, notice.action.length > 0]).toEqual([5, true, true]);
   namesEveryFact(told[0]);
   // This process, at the app's path, signed, still running what it would have connected with: not the app.
   const self: ConnectionPeer = { pid: process.pid, ...processImage(process.pid)! };
