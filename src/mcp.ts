@@ -2662,16 +2662,15 @@ export function createMcpToolHandlers(
       const waitValue = Math.min(requestedWait, TAIL_WAIT_MAX_S);
       const session = await resolveSession(query, config, dependencies);
       const label = dependencies.sessionLabel(session, session.cwd);
-      let row = session;
-      let firstRead = true;
+      // The session is looked up once a call, above. A starting session's transcript, not written yet, is looked for
+      // by its id at each read until it is there, never by asking the registry again on every poll.
+      let path = session.transcriptPath;
       const read = async (): Promise<AssistantTail> => {
-        if (!firstRead && !row.transcriptPath) row = await dependencies.findSessionByName(config.claudeDir, session.sessionId).catch(() => null) ?? row;
-        firstRead = false;
-        const path = row.transcriptPath ?? dependencies.findTranscript(config.claudeDir, session.sessionId);
+        path ??= dependencies.findTranscript(config.claudeDir, session.sessionId);
         if (!path) return { text: "", midTurn: false };
         return dependencies.assistantTail
-          ? dependencies.assistantTail(path, row)
-          : { text: await dependencies.lastAssistantText(path, row), midTurn: false };
+          ? dependencies.assistantTail(path, session)
+          : { text: await dependencies.lastAssistantText(path, session), midTurn: false };
       };
       const { tail, cursor, waitedMs, unchanged } = await waitForTail(read, {
         ...(since ? { since } : {}),
@@ -2690,12 +2689,12 @@ export function createMcpToolHandlers(
         ...(waitValue > 0 ? { waitedSeconds: Math.round(waitedMs / 100) / 10 } : {}),
         ...(requestedWait > waitValue ? { waitCappedAt: TAIL_WAIT_MAX_S } : {}),
       };
-      if (!tail.text) {
-        return { ...said, note: `no reply text yet: "${label}" has written none in its transcript's recent entries (it may be mid-turn, in tool calls)` };
-      }
       if (unchanged) {
         const how = since !== undefined ? "since your cursor" : "since this call came";
         return { ...said, unchanged: true, note: `no new text ${how}${waitValue > 0 ? `, after waiting ${said.waitedSeconds} s` : ""}` };
+      }
+      if (!tail.text) {
+        return { ...said, note: `no reply text yet: "${label}" has written none in its transcript's recent entries (it may be mid-turn, in tool calls)` };
       }
       return {
         ...said,

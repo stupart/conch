@@ -220,6 +220,8 @@ describe("conch_transcript_tail: a cursor, and a wait instead of a poll", () => 
     const reply = (await call(handlers, "conch_transcript_tail", { session: "Build" })).json();
     expect(reply).not.toHaveProperty("text");
     expect(reply.note).toContain("no reply text yet");
+    // Still nothing, since the cursor it gave: unchanged, as for any tail.
+    expect((await call(handlers, "conch_transcript_tail", { session: "Build", since: reply.cursor })).json()).toMatchObject({ unchanged: true });
   });
 });
 
