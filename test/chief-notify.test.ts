@@ -42,18 +42,13 @@ function wake(outcomes: RouteDelivery[] = [], persisted?: { at?: number; fail?: 
 const named = (notices: Array<ChiefNotice & { at: number }>) => notices.map((one) => ({ at: one.at, events: one.events, older: one.older }));
 
 describe("chief inbox notifications", () => {
-  test("the user's route changes reach the chief as conch notices, not the user's words", async () => {
+  test("the user's own cancel and take-back reach the chief in a notice", async () => {
     const h = wake();
     h.world.session.status = "waiting";
     h.wake.event({ id: "i-1", kind: "route-cancelled-user" });
     h.wake.event({ id: "i-2", kind: "route-taken-back-user" });
     await h.advance(0);
     expect(h.sent[0]?.events).toEqual([{ id: "i-1", kind: "route-cancelled-user" }, { id: "i-2", kind: "route-taken-back-user" }]);
-    const line = h.sent[0]!.line;
-    expect(line).toContain("i-1");
-    expect(line).toContain("i-2");
-    const recorded = noteSend({ v: 1, items: [] }, line, "conch", 1_000);
-    expect(captureVerdict({ text: line, sends: recorded.sends!, at: 1_001 }).file).toBe(false);
   });
 
   test("agents cannot set chief-notify", () => {

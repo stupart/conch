@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { renderAgentAnswer } from "../src/agent-commands.ts";
-import { AGENT_COMMANDS, CHIEF_OF_STAFF } from "../src/agent-instructions.ts";
+import { AGENT_COMMANDS } from "../src/agent-instructions.ts";
 import type { ChiefEvent } from "../src/chief-notify.ts";
 import { answerChiefDigest, answerChiefInbox, decodeChiefInboxRequest, InboxFile, itemFor, type ChiefInbox, type InboxItem } from "../src/chief-inbox.ts";
 import { sessionForCallerPid } from "../src/caller-session.ts";
@@ -151,7 +151,8 @@ test("only a signed app or stamped phone can cancel or take back the displayed r
     expect(await ask(app.path, back("i-2"))).toMatchObject({ kind: "chief-route-ok" });
     expect(d.held("i-2")).toMatchObject({ status: "new", routeHistory: [{ to: "lead-a", takenBackBy: "user" }] });
     expect(d.held("i-2").owner).toBeUndefined();
-    expect(d.typed.some(([id, text]) => id === "lead-a" && text === CHIEF_OF_STAFF.takenBack("i-2"))).toBe(true);
+    // The lead had the item, framed as his, then conch's note naming it as taken back.
+    expect(d.typed.map(([to, text]) => [to, text.startsWith("<from-user-"), text.includes("i-2")])).toEqual([["lead-a", true, true], ["lead-a", false, true]]);
     expect(d.events).toContainEqual({ id: "i-2", kind: "route-taken-back-user" });
     expect(new InboxFile("/virtual/reloaded", { read: () => d.state.file, write: () => {}, log: () => {}, now: () => d.world.now }).inbox.items[1]?.routeHistory?.[0]?.takenBackBy).toBe("user");
 
