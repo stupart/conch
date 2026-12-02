@@ -2375,7 +2375,7 @@ export function createMcpToolHandlers(
       return { ...sent, audio };
     },
 
-    async conch_speak(argumentsValue) {
+    async conch_speak(argumentsValue, meta) {
       const argumentsObject = toolArguments(argumentsValue);
       allowOnly(argumentsObject, ["text", "voice"]);
       const text = requiredString(argumentsObject, "text");
@@ -2395,6 +2395,9 @@ export function createMcpToolHandlers(
       }
       // Read before sending: the daemon decides on the pause as it stands now.
       const held = await speechHeld(sessionsPath, dependencies);
+      // Who asked, when conch can tell: if the agent that started this session closes it, the line stops. One conch
+      // can't place still speaks.
+      const asking = await callerBinding(config, dependencies, meta).catch(() => null);
       const sent = await sendTurn(config, dependencies, {
         type: "speak",
         sessionId: "",
@@ -2403,6 +2406,7 @@ export function createMcpToolHandlers(
         ...(voice === undefined ? {} : { voice }),
         // An agent asked, not the person: a manual mode you set holds this.
         origin: "agent",
+        ...(asking?.status === "verified" ? { askedBy: asking.session.sessionId } : {}),
       });
       // Dropped, so nothing is being spoken for a second call to wait on.
       if (held) return { ...sent, held };

@@ -946,6 +946,9 @@ export function validateSocketTurnEvent(value: unknown): SocketTurnEventValidati
   if (value.compose !== undefined && value.compose !== true) {
     return { ok: false, err: "compose must be true when present" };
   }
+  if (value.askedBy !== undefined && (type !== "speak" || typeof value.askedBy !== "string" || !value.askedBy || value.askedBy.length > 200)) {
+    return { ok: false, err: "askedBy is a session id, on speak" };
+  }
   if (value.awaitDelivery !== undefined && value.awaitDelivery !== true) {
     return { ok: false, err: "awaitDelivery must be true when present" };
   }

@@ -565,7 +565,8 @@ export interface VoiceLoop {
    * through `handle` only announces it. The daemon's door for publications, off the speech queue.
    */
   filePublication(event: TurnEvent): Promise<ReviewVerdict>;
-  speak(speechCfg: Config, text: string, label?: string, volunteered?: boolean, sessionId?: string): Promise<void>;
+  /** `askedBy`: the session whose `conch agent speak` this is (`TurnEvent.askedBy`); its close stops the line. */
+  speak(speechCfg: Config, text: string, label?: string, volunteered?: boolean, sessionId?: string, askedBy?: string): Promise<void>;
   speakBlocker(volunteered: boolean): "voice-off" | "mic-open" | "manual" | null;
   /** Exactly the mic gate, a held mic included — never just `micOpen` (see the stop contract in control-server.ts). */
   capturing(): boolean;
@@ -708,6 +709,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
   let recitingEvent: TurnEvent | null = null;
   let handlingEvent: TurnEvent | null = null;
   let handlingPauseGeneration: number | null = null;
+  /** Lines a session asked for itself (`askedBy`), playing or waiting in the speech lane: its close stops them. */
+  const askedSpeech = new Set<{ askedBy: string; cancel(): void }>();
 
   const normalMicOpen = (): boolean => Boolean(
     activeDictation?.session.micOpen || micOpen || normalMicReserved || bargeHandoffOpen || heldMic !== null
@@ -814,6 +817,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     // The session this line belongs to, when the caller knows it; a yielded
     // daemon tags the outbox item with it so the holder can name it (C9b).
     sessionId = "",
+    // The session that asked for this line itself (`conch agent speak`): its close by an agent stops it (`closeWorker`).
+    askedBy?: string,
   ): Promise<void> => {
     // The phone owning the voice has to mean it HERE, at the one place every
     // path funnels through. Gating the announce path alone left wake, recite,
@@ -888,7 +893,16 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       return;
     }
     clearPhoneSpeechLatch();
-    await speech.speak(speechCfg, text, label, sessionId ? recordScope(sessionId) : undefined);
+    const scope = sessionId ? recordScope(sessionId) : undefined;
+    if (!askedBy) return speech.speak(speechCfg, text, label, scope);
+    const line = speech.speakCancellable(speechCfg, text, label, scope);
+    const asked = { askedBy, cancel: line.cancel };
+    askedSpeech.add(asked);
+    try {
+      await line.done;
+    } finally {
+      askedSpeech.delete(asked);
+    }
   };
 
   /**
@@ -1782,6 +1796,9 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     stopKey = false; // a stale press from a past exchange must not skip this one
     micOpen = false; // no listen in flight yet for this event
     heard.other = heard.quiet = heard.unread = false;
+    if (event.type === "speak" && event.askedBy && agentClosedSessionIds.has(event.askedBy)) {
+      return log(`dropped a line "${event.askedBy}" asked for: an agent closed it`);
+    }
     // Pause, resume and an explicit speak stay in the daemon: they need its
     // resume transitions, the modal check and the pause origins.
     if (event.type === "pause" || event.type === "resume" || event.type === "speak") return control(event);
@@ -4709,6 +4726,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       dismissedHeldTurns.delete(sessionId);
       ledger.latestTurnBySession.delete(sessionId);
       if (ledger.lastTurn?.sessionId === sessionId) ledger.lastTurn = null;
+      // Its own `conch agent speak`, playing or waiting for the lane; one still in the queue is dropped when it comes up.
+      for (const asked of askedSpeech) if (asked.askedBy === sessionId) asked.cancel();
       log(`an agent closed "${label}" (${sessionId}): nothing more of it is said`);
     },
     stop,

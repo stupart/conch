@@ -188,6 +188,8 @@ interface Options {
   realTime?: boolean;
   /** Brings a parked background agent back before a send (parked-jobs.ts); absent means none is. */
   bringBackParked?: VoiceLoopDeps["bringBackParked"];
+  /** The daemon's pause, resume and explicit speak; absent means they do nothing. */
+  control?: VoiceLoopDeps["control"];
 }
 
 function harness(options: Options = {}) {
@@ -311,7 +313,7 @@ function harness(options: Options = {}) {
     raiseWindow: async () => true,
     reportError: (...args) => void errors.push(args),
     prewarmEar: () => void order.push("prewarm"),
-    control: async () => {},
+    control: options.control ?? (async () => {}),
     ...(options.accessibilityTrusted === undefined ? {} : { accessibilityTrusted: () => options.accessibilityTrusted! }),
     ...(options.promptSubmitted ? { promptSubmitted: options.promptSubmitted } : {}),
     ...(options.typed ? { typed: options.typed } : {}),
@@ -4898,5 +4900,28 @@ describe("a worker an agent closed", () => {
     expect(h.said).toEqual([]);
     expect(h.sessions).toEqual([]);
     expect([...h.ledger.pending.keys(), ...h.ledger.sessionHeldTurns.keys(), ...h.ledger.dismissedHeldTurns.keys()]).toEqual([]);
+  });
+
+  // Review, 2026-12-02: a worker's `conch agent speak` never becomes the current turn, so its close left it talking.
+  test("a line it asked for stops, playing or queued; yours and another session's still play", async () => {
+    let h!: Harness;
+    // As the daemon's `handleControl` plays an explicit speak.
+    h = harness({ holdSpeech: true, control: (event) => h.voice.speak(h.cfg, event.announce, event.label, true, event.sessionId, event.askedBy) });
+    const line = (announce: string, askedBy?: string): TurnEvent =>
+      ({ type: "speak", sessionId: "", label: "", announce, origin: askedBy ? "agent" : "user", ...(askedBy ? { askedBy } : {}) });
+    void h.queue.submit(line("on it", "worker"));
+    await waitFor("the worker's line", () => h.said.length === 1);
+    void h.queue.submit(line("and one more thing", "worker"));
+    void h.queue.submit(line("the line you asked for"));
+    void h.queue.submit(line("the lead's line", "lead"));
+    h.voice.closeWorker(worker);
+    for (const count of [2, 3]) {
+      await waitFor("the next line", () => h.said.length === count);
+      h.playing.get(h.said.at(-1)!)!.finish();
+    }
+    await drained(h);
+    expect([...h.said].sort()).toEqual(["on it", "the lead's line", "the line you asked for"]);
+    expect(Object.fromEntries([...h.playing].map(([text, { cancelled }]) => [text, cancelled])))
+      .toEqual({ "on it": true, "the line you asked for": false, "the lead's line": false });
   });
 });

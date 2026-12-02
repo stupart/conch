@@ -164,6 +164,12 @@ export interface TurnEvent {
    */
   origin?: "user" | "agent";
   /**
+   * On an agent's `speak` (`conch agent speak`): the session that asked, as its CLI or MCP server verified it. When the
+   * agent that started that session closes it, this line stops, playing or queued (voice-loop `closeWorker`). Only that:
+   * a claim names no more than whose close may cut the line short.
+   */
+  askedBy?: string;
+  /**
    * Where this dictation should LAND: the composer, not the session.
    *
    * The mic beside a text field used to send straight past it — press it

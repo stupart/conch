@@ -3704,7 +3704,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       // (you, a meeting, a manual mode restored at boot): then it is held at
       // the funnel like every other volunteered line (audit 5d).
       const volunteered = !(event.origin === "agent" && pause.paused && !pauseOrigin.agentOwns(""));
-      return voice.speak(speechCfg, event.announce, event.voice ? "" : event.label, volunteered, event.sessionId);
+      return voice.speak(speechCfg, event.announce, event.voice ? "" : event.label, volunteered, event.sessionId, event.askedBy);
     }
   }
 
