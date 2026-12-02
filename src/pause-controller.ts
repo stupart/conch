@@ -313,17 +313,9 @@ export class PauseController {
   }
 
   /** Forget a closed worker's held turn, including one a resume is still checking. */
-  discardSession(sessionId: string): TurnEvent[] {
-    const discarded: TurnEvent[] = [];
-    const pending = this.#pending.get(sessionId);
-    if (pending) discarded.push(pending);
+  discardSession(sessionId: string): void {
     this.#pending.delete(sessionId);
-    const resume = this.#resumeInFlight;
-    if (resume && !resume.discarded.has(sessionId)) {
-      resume.discarded.add(sessionId);
-      discarded.push(...resume.held.filter((event) => event.sessionId === sessionId));
-    }
-    return discarded;
+    this.#resumeInFlight?.discarded.add(sessionId);
   }
 
   async #finishResume(

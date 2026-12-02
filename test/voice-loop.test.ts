@@ -243,13 +243,15 @@ function harness(options: Options = {}) {
   const ledger = options.ledger ?? new SessionLedger();
   const lease = new AudioSinkLease();
   const holder = new AudioHolder();
+  // Its view of the exchange as the daemon gives it.
   const pause = new PauseController({
     initialPaused: options.paused ?? false,
     pending: ledger.pending,
-    currentTurn: () => null,
-    activeSession: () => null,
-    cancelCurrentSpeech: () => {},
-    cancelPendingAudio: () => {},
+    currentTurn: () => voice.current().reciting ?? voice.current().handling,
+    currentTurnGeneration: () => voice.current().handlingPauseGeneration,
+    activeSession: () => voice.current().dictation,
+    cancelCurrentSpeech: () => speech.cancelCurrent(),
+    cancelPendingAudio: () => speech.cancelPendingAudio(),
     persist: () => {},
     render: () => {},
     setModeState: () => {},
@@ -4900,6 +4902,29 @@ describe("a worker an agent closed", () => {
     expect(h.said).toEqual([]);
     expect(h.sessions).toEqual([]);
     expect([...h.ledger.pending.keys(), ...h.ledger.sessionHeldTurns.keys(), ...h.ledger.dismissedHeldTurns.keys()]).toEqual([]);
+  });
+
+  test("its reply being read stops there, opens no mic, and is not kept to replay", async () => {
+    const h = harness({ holdSpeech: true });
+    void h.queue.submit(accepted(h, workerTurn()));
+    await waitFor("the reply", () => h.said.length === 1);
+    h.voice.closeWorker(worker);
+    await drained(h);
+    expect(h.playing.get("Worker: fixed it.")?.cancelled).toBe(true);
+    expect(h.sessions).toEqual([]);
+    expect([...h.ledger.pending.keys(), ...h.ledger.sessionHeldTurns.keys(), ...h.ledger.dismissedHeldTurns.keys()]).toEqual([]);
+  });
+
+  test("what was held of it, in manual mode, its own quiet or its dismissed row, is dropped; another session's stays", () => {
+    const h = harness();
+    const other = turnEnd({ sessionId: "other", label: "Other", announce: "Other: done." });
+    for (const held of [h.ledger.pending, h.ledger.sessionHeldTurns, h.ledger.dismissedHeldTurns]) {
+      held.set("worker", workerTurn());
+      held.set("other", other);
+    }
+    h.voice.closeWorker(worker);
+    expect([[...h.ledger.pending.keys()], [...h.ledger.sessionHeldTurns.keys()], [...h.ledger.dismissedHeldTurns.keys()]])
+      .toEqual([["other"], ["other"], ["other"]]);
   });
 
   // Review, 2026-12-02: a worker's `conch agent speak` never becomes the current turn, so its close left it talking.
