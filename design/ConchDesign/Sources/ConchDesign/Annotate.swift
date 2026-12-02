@@ -649,8 +649,9 @@ public enum AnnotationPicture {
 /// - `placed`: where each note is now, and what is under the pointer while annotating; on every scroll, resize and
 ///   change to the page, at most once a frame (a change to the page, at most every 150 ms).
 ///
-/// A note's words are found the way agent ink's finder finds a quote (`AgentInk.finder`): the page's text as it is, the
-/// first place they show. So a quote Tyler made is one an agent can mark, and conch finds both in the same place.
+/// A note's words are found by agent ink's own quote finder (`AgentInk.quoteFinder`), the same script: the first place
+/// they show, or the only place they show folded. So a quote Tyler made is one an agent can mark, and conch finds both in
+/// the same place.
 public enum AnnotationScript {
     /// conch's content world for it, apart from the page's and from agent ink's.
     public static let world = "conch-annotate"
@@ -665,7 +666,6 @@ public enum AnnotationScript {
         const post = (body) => { try { window.webkit.messageHandlers.\(handler).postMessage(body); } catch (_) {} };
         const box = (r) => [r.left, r.top, r.width, r.height];
         const viewport = () => { const vv = window.visualViewport; return { left: vv ? vv.offsetLeft : 0, top: vv ? vv.offsetTop : 0, scale: vv ? vv.scale : 1, width: window.innerWidth }; };
-        const hidden = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/;
         const control = /[\\u0000-\\u001f\\u007f-\\u009f]+/;
         // A class or an id a tool made rather than a person (css-1x2y3z, sc-AxjAm, Button_root__3xk9P, a hash): never in a
         // selector. A person's (btn-primary, w-64, card--featured) stays.
@@ -674,32 +674,10 @@ public enum AnnotationScript {
         let on = false, notes = [], hovered = null, frame = 0, late = 0, settle = 0, listening = false, found = new Map();
 
         // MARK: finding a note again
-        function texts() {
-            const root = document.body || document.documentElement;
-            if (!root) return null;
-            const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-                acceptNode: (node) => hidden.test(node.parentNode ? node.parentNode.nodeName : "") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
-            });
-            const nodes = [];
-            let text = "";
-            for (let node = walker.nextNode(); node; node = walker.nextNode()) { nodes.push([node, text.length]); text += node.data; }
-            return { nodes, text };
-        }
-        // The first place `quote` shows, as a Range: agent ink's finder's rule (AgentInk.finder).
-        function words(quote, all) {
-            all = all || texts();
-            if (!all || !all.nodes.length) return null;
-            const { nodes, text } = all;
-            const at = (offset, end) => { let i = nodes.length - 1; while (i > 0 && (end ? nodes[i][1] >= offset : nodes[i][1] > offset)) i--; return [nodes[i][0], offset - nodes[i][1]]; };
-            for (let from = text.indexOf(quote), tries = 0; from >= 0 && tries < 20; from = text.indexOf(quote, from + 1), tries++) {
-                const range = document.createRange();
-                const [startNode, startOffset] = at(from, false), [endNode, endOffset] = at(from + quote.length, true);
-                range.setStart(startNode, startOffset);
-                range.setEnd(endNode, endOffset);
-                const rect = range.getBoundingClientRect();
-                if (rect.width > 0 && rect.height > 0) return range;
-            }
-            return null;
+        \(AgentInk.quoteFinder)
+        // Where `quote` is, as a Range, by agent ink's own rule; none when it isn't there, or is in several places folded.
+        function words(quote) {
+            return conchQuotes.find(quote).range || null;
         }
         // A selector that names an element by its place among its siblings finds whatever is in that place now: after
         // the agent takes the Team plan out, the second card is Pro. So such an element is only found while it still
@@ -787,8 +765,7 @@ public enum AnnotationScript {
                 if (space > \(AnnotationAnchor.frameMax / 2)) quote = quote.slice(0, space);
             }
             const there = range.getBoundingClientRect();
-            const all = texts();
-            const lands = (q) => { const r = words(q, all); if (!r) return false; const b = r.getBoundingClientRect(); return b.right > there.left && b.left < there.right && b.bottom > there.top && b.top < there.bottom; };
+            const lands = (q) => { const r = words(q); if (!r) return false; const b = r.getBoundingClientRect(); return b.right > there.left && b.left < there.right && b.bottom > there.top && b.top < there.bottom; };
             if (!lands(quote) && range.startContainer.nodeType === 3) {
                 // A word at a time, before then after, within the words' own line.
                 const data = range.startContainer.data;

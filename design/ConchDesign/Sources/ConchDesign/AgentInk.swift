@@ -108,23 +108,21 @@ public enum AgentInk {
         }
     }
 
-    /// Where a selector's element or a quote's words are in a page, run by the Mac and the phone alike. It reads the page
-    /// and changes nothing: no element, attribute, style, selection or scroll is touched (but for `scrollBlock`, below),
-    /// and the page never sees it: it runs in conch's own content world, whose names the page never sees. A selector is
-    /// `querySelector`'s first match; a quote's first exact match, or its only folded match, measured with a detached
-    /// Range. Ambiguous folded matches are returned as candidates, never guessed. `scrollBlock`, when supplied, brings
-    /// that same target into view. The strings are passed as arguments, never spliced into the source.
+    /// Where a quote's words are in a page: its first exact match that is drawn, else its only drawn folded match
+    /// (`foldChar` says how), measured with a detached Range; several folded matches are listed as candidates, never
+    /// guessed. Defines `conchQuotes.find(quote)`, which answers `{ range, rect, node, offset }`, `{ ambiguous }` or `{}`.
+    /// One rule, embedded by agent ink's finder (`finder`) and by Annotate's page script (`AnnotationScript.source`), so a
+    /// quote Tyler made is one an agent can mark, and conch finds both in the same place.
     ///
-    /// It is polled (agent ink every 200 ms, a capture every frame), so what it reads of the page is kept in conch's
-    /// world between looks: the page's words, and their folded copy once a quote isn't there exactly, are made once for
-    /// each version of the document, which a MutationObserver ends at any change to its nodes or words; a quote not there
-    /// even folded isn't looked for folded again in that version. Each element's style is read once for the folding, and
-    /// a quote is tried in a bounded number of places. On a page of 20,000 text nodes a quote that isn't there took 1.5 s
-    /// a look when the folded copy was made every time; it takes under a millisecond once made, about 20 ms to make.
-    public static let finder = """
-        const vv = window.visualViewport;
-        const viewport = { left: vv ? vv.offsetLeft : 0, top: vv ? vv.offsetTop : 0, scale: vv ? vv.scale : 1, width: window.innerWidth };
-        const quotes = globalThis.conchQuoteFinder || (globalThis.conchQuoteFinder = (() => {
+    /// It is polled (agent ink every 200 ms, a capture every frame, Annotate on every scroll), so what it reads of the
+    /// page is kept in the content world it runs in, between looks: the page's words, and their folded copy once a quote
+    /// isn't there exactly, are made once for each version of the document, which a MutationObserver ends at any change to
+    /// its nodes or words; a quote not there even folded isn't looked for folded again in that version. Each element's
+    /// style is read once for the folding, and a quote is tried in a bounded number of places. On a page of 20,000 text
+    /// nodes a quote that isn't there took 1.5 s a look when the folded copy was made every time; it takes under a
+    /// millisecond once made, about 20 ms to make.
+    public static let quoteFinder = """
+        const conchQuotes = globalThis.conchQuoteFinder || (globalThis.conchQuoteFinder = (() => {
             const hidden = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/;
             const blockish = /^(block|flow-root|list-item|flex|grid|table|table-row|table-cell)/;
             // The places a quote is tried in, exact or folded, and the folded matches that make it ambiguous.
@@ -285,13 +283,24 @@ public enum AgentInk {
             }
             return { find };
         })());
+        """
+
+    /// Where a selector's element or a quote's words are in a page, run by the Mac and the phone alike. It reads the page
+    /// and changes nothing: no element, attribute, style, selection or scroll is touched (but for `scrollBlock`, below),
+    /// and the page never sees it: it runs in conch's own content world, whose names the page never sees. A selector is
+    /// `querySelector`'s first match; a quote is where `quoteFinder` finds it, and candidates when it finds several.
+    /// `scrollBlock`, when supplied, brings that same target into view. The strings are passed as arguments, never
+    /// spliced into the source.
+    public static let finder = quoteFinder + "\n" + """
+        const vv = window.visualViewport;
+        const viewport = { left: vv ? vv.offsetLeft : 0, top: vv ? vv.offsetTop : 0, scale: vv ? vv.scale : 1, width: window.innerWidth };
         const found = {}, ambiguous = {};
         for (const [id, how, what] of marks) {
             let rect = null, node = null;
             try {
                 if (how === "selector") { node = document.querySelector(what); if (node) rect = node.getBoundingClientRect(); }
                 else {
-                    const match = quotes.find(what);
+                    const match = conchQuotes.find(what);
                     rect = match.rect; node = match.node && match.node.parentElement;
                     if (match.ambiguous) ambiguous[id] = match.ambiguous;
                 }
