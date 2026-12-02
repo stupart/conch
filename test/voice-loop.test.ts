@@ -1431,7 +1431,8 @@ test("a turn from a session one read says has closed is skipped, and what it hol
   const h = harness({ sessionGone: () => true });
   h.ledger.sessionStates.set("s1", { label: "alpha", status: "waiting", at: 0, review: { summary: "ready", at: 1, id: "r1" } });
   await h.voice.handle(accepted(h, turnEnd()));
-  expect({ said: h.said, review: h.ledger.sessionStates.get("s1")?.review?.id }).toEqual({ said: [], review: "r1" });
+  expect({ said: h.said, cues: h.cues, typed: [...h.texts, ...h.keys], mic: h.sessions.length, review: h.ledger.sessionStates.get("s1")?.review?.id })
+    .toEqual({ said: [], cues: [], typed: [], mic: 0, review: "r1" });
 });
 
 describe("inject and interrupt", () => {
