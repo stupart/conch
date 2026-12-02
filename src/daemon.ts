@@ -4575,12 +4575,12 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       if (action === "close") {
         try {
           await closeLiveSession(sessionId);
-          tell("The chief of staff was closed", `Start it from your Mac. Start it from conch's sidebar, or with conch chief. "${label}" ran without ${missing.join(" and ")}, so conch closed it; a new chief runs with fewer permissions.`);
+          tell("The chief of staff was closed", `"${label}" ran without ${missing.join(" and ")}, so conch closed it. Start it again from conch's sidebar on your Mac, or with conch chief: it runs with fewer permissions now.`);
           return;
         } catch (error) { log(`couldn't close "${label}", the old chief of staff: ${(error as Error).message}`); }
       }
       if (Date.now() > until || action === "close") {
-        tell("Close the old chief of staff", `Close the old chief first. Start it from your Mac. Start it from conch's sidebar, or with conch chief. "${label}" ran without ${missing.join(" and ")}, so conch couldn't close it safely.`);
+        tell("Close the old chief of staff", `"${label}" ran without ${missing.join(" and ")}, so it is no longer the chief, and conch couldn't close it safely. Close it, then start the chief again from conch's sidebar on your Mac, or with conch chief.`);
         return;
       }
       setTimeout(() => void attempt(), 5_000).unref?.();
