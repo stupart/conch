@@ -4660,9 +4660,12 @@ describe("a slash command is typed once and confirmed by the screen", () => {
     ]]);
   });
 
-  test("nothing is typed into an open dialog, and the line goes back to the draft", async () => {
-    const h = harness({ window: () => ({ sessionId: "s1", status: "waiting" }) as SessionInfo });
+  test("nothing is typed into an open dialog, and the line goes back to the draft, answered before the reason is said", async () => {
+    // The spoken reason never finishes: the refusal is answered all the same.
+    const h = harness({ window: () => ({ sessionId: "s1", status: "waiting" }) as SessionInfo, holdSpeech: true });
     expect(await h.voice.handle(inject("/compact"))).toEqual({ delivered: false, reason: "session-awaiting-answer" });
+    await Bun.sleep(0);
+    expect(h.said).toHaveLength(1);
     expect(h.commands).toEqual([]);
     expect(h.keys).toEqual([]);
     expect(h.clipboard).toEqual([]);

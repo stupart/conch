@@ -1594,13 +1594,14 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     );
     receipt.emit("accepted", "provider-command-accepted");
     const target = deps.window(event.sessionId);
-    const refuse = async (reason: string, why: string): Promise<inject.SendFailure> => {
+    const refuse = (reason: string, why: string): inject.SendFailure => {
       receipt.emit("failed", reason);
       publishDictation(line, event.sessionId);
       log(`did not type ${line} into "${event.label}": ${why}`);
       recordDaemonError("session-command", `Did not type ${line} into the session: ${why}`, event.sessionId, { line, code: reason });
+      // Said, not waited on: the sender's answer and the next event don't wait for the sentence to end.
       const notice = inject.dialogFailureSentence(reason, event.label);
-      if (notice) await speak(cfg, notice, event.label, false, event.sessionId);
+      if (notice) void speak(cfg, notice, event.label, false, event.sessionId).catch((error) => log(`could not say why ${line} was not typed: ${error}`));
       return { delivered: false, reason };
     };
     if (target?.status === "waiting" && await stillWaiting(event.sessionId)) {
