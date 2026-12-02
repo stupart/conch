@@ -174,6 +174,10 @@ export type BrowserTarget = { ref: string } | { selector: string } | { text: str
 /** A command the Mac app is to run, on the sessions file. What an agent types is not on it (`BrowserWorkbench.answer`). */
 export interface BrowserAppRequest {
   id: string;
+  /**
+   * The tab it runs in; "" for a reclaim, which names none: an app from before reclaims, reading one, wakes the tab it
+   * names and shows an agent at work there before it refuses, and no tab is the app's to touch until it has agreed.
+   */
   tab: string;
   op: BrowserAppOp | "reclaim";
   /** Reclaim only these tabs, after the app checks what is shown, loading and recently used. */
@@ -751,7 +755,7 @@ export class BrowserWorkbench {
     if (!candidates.length) return { ok: false, error: refusal() };
     this.#reclaiming.add(sessionId);
     try {
-      const decision = await this.ask(this.tab(candidates[0]!.id)!, { op: "reclaim", candidates, reclaimBefore: now - BROWSER_RECLAIM_IDLE_MS });
+      const decision = await this.ask({ id: "" }, { op: "reclaim", candidates, reclaimBefore: now - BROWSER_RECLAIM_IDLE_MS });
       if (!decision.ok) return { ok: false, error: `${refusal()}; the app couldn't confirm a tab was closed (${decision.error})` };
       const id = decision.result.reclaimed;
       if (typeof id !== "string" || !candidates.some((candidate) => candidate.id === id)) return { ok: false, error: refusal() };
@@ -900,7 +904,7 @@ export class BrowserWorkbench {
 
   /** Ask the Mac app to run a command against a tab's page: what the page said, or why there is nothing. */
   ask(
-    tab: BrowserTab,
+    tab: Pick<BrowserTab, "id">,
     command: { op: BrowserAppOp | "reclaim"; url?: string; fresh?: true; target?: BrowserTarget; text?: string; submit?: boolean; candidates?: Array<{ id: string; touched: number }>; reclaimBefore?: number },
   ): Promise<BrowserOutcome> {
     if (this.#options.appRunning && !this.#options.appRunning()) return Promise.resolve({ ok: false, error: BROWSER_APP_DOWN });

@@ -809,6 +809,8 @@ describe("the tabs themselves", () => {
       const opening = h.service.handle({ kind: "browser-command", sessionId: "session-1", op: "open", url: "https://example.com/new" });
       const decision = h.workbench.published().browserRequests?.[0];
       expect(decision).toMatchObject({ op: "reclaim" });
+      // It names no tab: an app that doesn't know reclaims would wake and badge the one named before refusing.
+      expect(h.workbench.tab(decision!.tab)).toBeUndefined();
       expect(decision!.candidates!.map((one) => one.id)).not.toContain(tabs[1]!.id);
       expect(await h.service.handle({ kind: "browser-command", sessionId: "session-1", op: "close", tab: tabs[2]!.id }))
         .toMatchObject({ kind: "browser-error" });

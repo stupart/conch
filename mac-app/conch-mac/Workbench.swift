@@ -466,12 +466,13 @@ final class WorkbenchStore: ObservableObject {
 
     /// A reclaim is decided and the page closed on the main actor, together with the live view and load state. The
     /// daemon refuses commands in this session while it waits, so an agent can't start work in a candidate meanwhile.
+    /// The request names no tab (`request.tab` is ""): its candidates say which session's tabs it is about.
     private func reclaim(_ request: PublishedState.BrowserRequest) async {
         guard case let .reply(data) = await socket.request(WorkbenchAnswer(request: request.id, ack: true), timeout: 5),
               let ack = try? JSONDecoder().decode(WorkbenchAck.self, from: data), ack.kind == "browser-ack" else { return }
         guard Date().timeIntervalSince1970 * 1000 < request.deadline,
               let before = request.reclaimBefore, let candidates = request.candidates,
-              let session = tabs.first(where: { $0.id == request.tab })?.sessionId else {
+              let session = tabs.first(where: { tab in candidates.contains { $0.id == tab.id } })?.sessionId else {
             _ = await socket.request(WorkbenchAnswer(request: request.id, result: [:]), timeout: 5)
             return
         }
