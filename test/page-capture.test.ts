@@ -150,12 +150,117 @@ describe("the broker: the Mac app acknowledges, draws, and is trusted for nothin
     expect(await other).toEqual({ ok: false, error: "the page didn't load" });
   });
 
-  test("three at a time; a fourth is told to wait", async () => {
-    const { captures } = broker({ ackMs: 5_000, timeoutMs: 5_000 });
-    const waiting = [captures.ask(spec), captures.ask(spec), captures.ask(spec)];
-    expect(await captures.ask(spec)).toMatchObject({ ok: false, error: expect.stringMatching(/already drawing 3 pages/) });
-    for (const request of captures.requests()) await captures.answer({ request: request.id, error: "stopped" });
-    expect((await Promise.all(waiting)).every((outcome) => !outcome.ok)).toBe(true);
+});
+
+/** A broker on a clock the test moves, its timers run as the clock passes them. */
+function clocked(options: { limit?: number; queueLimit?: number; ackMs?: number; timeoutMs?: number; renderMs?: number; appRunning?: () => boolean } = {}) {
+  let now = 1_000;
+  let next = 0;
+  const timers = new Map<number, { at: number; run: () => void }>();
+  const schedule = (delay: number, run: () => void) => {
+    const id = next++;
+    timers.set(id, { at: now + delay, run });
+    return () => { timers.delete(id); };
+  };
+  const folder = captureFolder(join(mkdtempSync(join(scratch, "queue-")), "captures"));
+  const captures = new PageCaptures({ publish: () => {}, folder: () => folder, now: () => now, schedule, ...options });
+  return {
+    captures,
+    now: () => now,
+    advance(ms: number) {
+      const until = now + ms;
+      for (;;) {
+        const due = [...timers].filter(([, timer]) => timer.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        now = due[1].at;
+        timers.delete(due[0]);
+        due[1].run();
+      }
+      now = until;
+    },
+    ask: (name: string, gone?: AbortSignal) => captures.ask({ ...spec, url: `https://acme.dev/${name}` }, {}, gone),
+    urls: () => captures.requests().map((request) => request.url.replace("https://acme.dev/", "")),
+    settled: <T>(promise: Promise<T>) => Promise.race([promise, Bun.sleep(0).then(() => "waiting" as const)]),
+  };
+}
+
+describe("past three at a time, captures wait their turn", () => {
+  test("in the order asked, a bounded number; past that one is refused without reaching the app", async () => {
+    const h = clocked({ limit: 2, queueLimit: 2 });
+    const a = h.ask("a"), b = h.ask("b"), c = h.ask("c"), d = h.ask("d");
+    expect(h.urls()).toEqual(["a", "b"]);
+    expect(await h.ask("e")).toMatchObject({ ok: false });
+    expect(h.urls()).toEqual(["a", "b"]);
+    await h.captures.answer({ request: h.captures.requests()[0]!.id, error: "stopped" });
+    expect(await a).toEqual({ ok: false, error: "stopped" });
+    expect(h.urls()).toEqual(["b", "c"]);
+    for (const request of h.captures.requests()) await h.captures.answer({ request: request.id, error: "stopped" });
+    expect(h.urls()).toEqual(["d"]);
+    await h.captures.answer({ request: h.captures.requests()[0]!.id, error: "stopped" });
+    expect(await Promise.all([b, c, d])).toEqual([{ ok: false, error: "stopped" }, { ok: false, error: "stopped" }, { ok: false, error: "stopped" }]);
+  });
+
+  test("one that waited is handed the deadline it would have had, so a page that doesn't draw comes back in the app's words", async () => {
+    // The daemon waits 1,000 ms, the app 800: the app has the last 200 to say why, queued or not.
+    const h = clocked({ limit: 1, timeoutMs: 1_000, renderMs: 800 });
+    const first = h.ask("first"), queued = h.ask("queued");
+    expect(h.captures.requests()[0]!.deadline).toBe(1_800);
+    h.advance(300);
+    await h.captures.answer({ request: h.captures.requests()[0]!.id, error: "stopped" });
+    await first;
+    const [request] = h.captures.requests();
+    expect(request).toMatchObject({ url: "https://acme.dev/queued", deadline: 1_800 });
+    await h.captures.answer({ request: request!.id, ack: true });
+    h.advance(500);
+    await h.captures.answer({ request: request!.id, error: "the page didn't finish loading", title: "Pricing", headings: ["Plans"] });
+    expect(await queued).toEqual({ ok: false, error: "the page didn't finish loading", seen: { title: "Pricing", headings: ["Plans"] } });
+  });
+
+  test("one whose wait left the app less than that last say is refused when its turn comes, and the app never sees it", async () => {
+    const h = clocked({ limit: 1, timeoutMs: 1_000, renderMs: 800 });
+    const first = h.ask("first"), late = h.ask("late");
+    h.advance(650);
+    await h.captures.answer({ request: h.captures.requests()[0]!.id, error: "stopped" });
+    await first;
+    expect(await h.settled(late)).toMatchObject({ ok: false });
+    expect(h.captures.requests()).toEqual([]);
+  });
+
+  test("an app known to be gone refuses at once; one that goes takes every waiting capture with it, at once", async () => {
+    let running = false;
+    const down = clocked({ appRunning: () => running });
+    expect(await down.ask("a")).toEqual({ ok: false, error: MAC_APP_DOWN });
+    expect(down.captures.requests()).toEqual([]);
+
+    running = true;
+    const h = clocked({ limit: 1, ackMs: 200, appRunning: () => running });
+    const asked = [h.ask("a"), h.ask("b"), h.ask("c")];
+    h.advance(200);
+    expect(await Promise.all(asked.map(h.settled))).toEqual([
+      { ok: false, error: MAC_APP_DOWN }, { ok: false, error: MAC_APP_DOWN }, { ok: false, error: MAC_APP_DOWN },
+    ]);
+    expect(h.captures.requests()).toEqual([]);
+
+    // Gone while one draws: when it is done, those waiting are refused rather than handed on.
+    const again = [h.ask("d"), h.ask("e")];
+    await h.captures.answer({ request: h.captures.requests()[0]!.id, ack: true });
+    running = false;
+    await h.captures.answer({ request: h.captures.requests()[0]!.id, error: "stopped" });
+    expect(await Promise.all(again)).toEqual([{ ok: false, error: "stopped" }, { ok: false, error: MAC_APP_DOWN }]);
+    expect(h.captures.requests()).toEqual([]);
+  });
+
+  test("one whose agent hangs up while it waits is dropped, and the next goes in its place", async () => {
+    const h = clocked({ limit: 1 });
+    const hangUp = new AbortController();
+    const first = h.ask("first"), dropped = h.ask("dropped", hangUp.signal), next = h.ask("next");
+    hangUp.abort();
+    expect(await h.settled(dropped)).toMatchObject({ ok: false });
+    await h.captures.answer({ request: h.captures.requests()[0]!.id, error: "stopped" });
+    await first;
+    expect(h.urls()).toEqual(["next"]);
+    await h.captures.answer({ request: h.captures.requests()[0]!.id, error: "stopped" });
+    await next;
   });
 });
 
@@ -272,14 +377,14 @@ describe("the socket's page-capture, checked again where it lands", () => {
 });
 
 /** A control server with the real service behind it, the way the daemon wires it, and a pretend Mac app. */
-async function served(options: { held?: SessionReview[]; versions?: Record<string, number>; verdict?: unknown } = {}) {
+async function served(options: { held?: SessionReview[]; versions?: Record<string, number>; verdict?: unknown; limit?: number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "cs-"));
   const socketPath = join(dir, "s.sock");
   const folder = captureFolder(join(dir, "captures"));
   const turns: TurnEvent[] = [];
   const resolved: unknown[] = [];
   let pruned = 0;
-  const captures = new PageCaptures({ publish: () => {}, folder: () => folder, now: Date.now, ackMs: 2_000, timeoutMs: 4_000 });
+  const captures = new PageCaptures({ publish: () => {}, folder: () => folder, now: Date.now, ackMs: 2_000, timeoutMs: 4_000, ...(options.limit ? { limit: options.limit } : {}) });
   const service = createPageCaptureService({
     captures,
     held: () => ({ reviews: options.held ?? [], versions: options.versions }),
@@ -317,7 +422,7 @@ async function served(options: { held?: SessionReview[]; versions?: Record<strin
     return path;
   };
   return {
-    socketPath, folder, turns, resolved, exchange, app, png, pruned: () => pruned,
+    socketPath, folder, turns, resolved, exchange, app, png, captures, pruned: () => pruned,
     close: async () => { await server.close(); rmSync(dir, { recursive: true, force: true }); },
   };
 }
@@ -435,6 +540,26 @@ describe("over the socket: the agent's request held open until the app has drawn
       ]);
       expect(refused).toEqual({ ok: true, reply: { kind: "page-capture-error", error: "the page didn't load: A server with the specified hostname could not be found." } });
       expect(await requestPageCapture(h.socketPath, message(), 5_000)).toEqual({ ok: true, reply: { kind: "page-capture-error", error: MAC_APP_DOWN } });
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("an agent that hangs up while its capture waits its turn takes it out of the queue", async () => {
+    const h = await served({ limit: 1 });
+    try {
+      const drawing = h.captures.ask({ url: "https://acme.dev/first", viewport: { width: 1440, height: 900 }, fullPage: false });
+      const client = connect({ path: h.socketPath, allowHalfOpen: true });
+      await new Promise<void>((resolve) => client.on("connect", () => resolve()));
+      client.write(`${JSON.stringify(message({ url: "https://acme.dev/waiting" }))}\n`);
+      // Past `prune`, the request is in the broker's queue.
+      while (h.pruned() < 1) await Bun.sleep(5);
+      client.destroy();
+      await Bun.sleep(100);
+      const first = h.captures.requests()[0]!.id;
+      await h.captures.answer({ request: first, error: "stopped" });
+      expect(await drawing).toEqual({ ok: false, error: "stopped" });
+      expect(h.captures.requests()).toEqual([]);
     } finally {
       await h.close();
     }

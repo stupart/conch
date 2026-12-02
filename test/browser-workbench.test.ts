@@ -49,6 +49,8 @@ const scratch = mkdtempSync(join(tmpdir(), "conch-workbench-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const fresh = (name: string) => mkdtempSync(join(scratch, `${name}-`));
 const WORK = "7d4e1c2a-9b3f-4a5e-8c6d-0f1e2d3c4b5a";
+/** The tab ids a refusal names, each once, in order. */
+const tabsNamed = (text: string) => [...new Set(text.match(/tab-[0-9a-f]{8}/g) ?? [])];
 
 /** A real PNG header (the daemon reads the size from it), then filler. */
 function pngBytes(width: number, height: number): Buffer {
@@ -253,7 +255,7 @@ describe("which session ran a process: walked up to the agent, as the MCP server
 });
 
 /** A control server with the Workbench behind it, as the daemon wires it, and a pretend Mac app reading the sessions file. */
-async function served(options: { appRunning?: () => boolean; ackMs?: number; timeoutMs?: number; binding?: CallerBinding; store?: string; live?: string[]; now?: () => number; signIns?: () => Map<string, BrowserProfileSignIns>; tell?: (sessionId: string, text: string) => void } = {}) {
+async function served(options: { appRunning?: () => boolean; ackMs?: number; timeoutMs?: number; binding?: CallerBinding; store?: string; live?: string[]; signIns?: () => Map<string, BrowserProfileSignIns>; tell?: (sessionId: string, text: string) => void; now?: () => number } = {}) {
   const dir = mkdtempSync("/tmp/conch-wb-");
   const socketPath = join(dir, "s.sock");
   const folder = captureFolder(join(dir, "captures"));
@@ -424,7 +426,7 @@ describe("an agent's command, held open until the Mac app has run it", () => {
       ]);
       expect(request).toMatchObject({ op: "open", url: "https://acme.dev/pricing", fresh: true, deadline: expect.any(Number) });
       if (!reply.ok || reply.reply.kind !== "browser-result") throw new Error(JSON.stringify(reply));
-      expect(reply.reply.tab).toEqual({ id: request.tab, url: "https://acme.dev/pricing", title: "Pricing · Acme", profile: "default", profileName: "Default", current: true });
+      expect(reply.reply.tab).toEqual({ id: request.tab, url: "https://acme.dev/pricing", title: "Pricing · Acme", profile: "default", profileName: "Default", current: true, openedBy: "agent" });
       expect(reply.reply.result).toEqual({ url: "https://acme.dev/pricing", title: "Pricing · Acme" });
       expect(h.sessionsFile().browserRequests).toBeUndefined();
       expect(h.sessionsFile().browserTabs[0]).toMatchObject({ id: request.tab, title: "Pricing · Acme" });
@@ -554,7 +556,7 @@ describe("an agent's command, held open until the Mac app has run it", () => {
       expect(await h.command({ sessionId: "session-1", op: "read", tab: theirs.tab.id }))
         .toMatchObject({ ok: true, reply: { kind: "browser-error" } });
       expect(await h.command({ sessionId: "session-3", op: "read" }))
-        .toEqual({ ok: true, reply: { kind: "browser-error", error: "this session has no browser tab yet; open one with browser_open" } });
+        .toMatchObject({ ok: true, reply: { kind: "browser-error" } });
       const tabs = await h.command({ sessionId: "session-1", op: "tabs" });
       expect(tabs).toMatchObject({ ok: true, reply: { kind: "browser-result", tabs: [{ id: first.tab.id, current: true }, { id: second.tab.id }] } });
       expect(await h.command({ sessionId: "session-1", op: "close", tab: second.tab.id }))
@@ -721,6 +723,35 @@ describe("Tyler's own tabs: opened from the Workdesk, shared with the session's 
     }
   });
 
+  test("an agent's open --tab and close leave his tab, and one waiting on its ask, alone; its tabs say whose each is", async () => {
+    const h = await served({ live: ["session-1"] });
+    try {
+      const { tabId: his } = await h.exchange({ kind: "browser-tab-open", sessionId: "session-1", url: "https://bank.example/" });
+      const asked = h.workbench.open("session-1", "https://mobbin.com/login", "default");
+      const done = h.workbench.open("session-1", "https://acme.dev/", "default");
+      if (!asked.ok || !done.ok) throw new Error("tab");
+      await h.command({ sessionId: "session-1", op: "ask", tab: asked.tab.id, reason: "Sign in to Mobbin" });
+      const tabs = await h.command({ sessionId: "session-1", op: "tabs" });
+      if (!tabs.ok || tabs.reply.kind !== "browser-result") throw new Error(JSON.stringify(tabs));
+      expect(tabs.reply.tabs!.map((tab) => [tab.id, tab.openedBy])).toEqual([[his, "user"], [asked.tab.id, "agent"], [done.tab.id, "agent"]]);
+      for (const tab of [his, asked.tab.id]) {
+        for (const op of ["open", "close"] as const) {
+          const sent = await h.command({ sessionId: "session-1", op, tab, ...(op === "open" ? { url: "https://elsewhere.example/" } : {}) });
+          if (!sent.ok || sent.reply.kind !== "browser-error") throw new Error(JSON.stringify(sent));
+          expect(tabsNamed(sent.reply.error)).toEqual([tab]);
+        }
+      }
+      expect(h.sessionsFile().browserRequests).toBeUndefined();
+      expect(await h.command({ sessionId: "session-1", op: "close", tab: done.tab.id }))
+        .toEqual({ ok: true, reply: { kind: "browser-result", op: "close", result: { closed: done.tab.id } } });
+      expect(h.workbench.tab(his)?.url).toBe("https://bank.example/");
+      expect(h.workbench.tab(asked.tab.id)?.ask).toMatchObject({ reason: "Sign in to Mobbin" });
+      expect(h.workbench.tab(asked.tab.id)?.ask?.done).toBeUndefined();
+    } finally {
+      await h.close();
+    }
+  });
+
   test("his tabs survive a restart, blank or paused, on their profile at their last address", () => {
     const file = join(fresh("tabs"), "browser-tabs.json");
     let now = 1_000_000;
@@ -813,7 +844,7 @@ describe("the tabs themselves", () => {
     let now = 1_000_000;
     const workbench = new BrowserWorkbench(options(undefined, () => now));
     for (let i = 0; i < BROWSER_TABS_PER_SESSION; i += 1) expect(workbench.open("s1", `https://a.dev/${i}`, "default").ok).toBe(true);
-    expect(workbench.open("s1", "https://a.dev/9", "default")).toEqual({ ok: false, error: "this session has 8 tabs open; close one (browser_close) first" });
+    expect(workbench.open("s1", "https://a.dev/9", "default")).toMatchObject({ ok: false });
     expect(workbench.open("s2", "https://b.dev/", "default").ok).toBe(true);
     workbench.pruneEnded(new Set(["s2"]));
     expect(workbench.tabs()).toHaveLength(9);
@@ -822,13 +853,118 @@ describe("the tabs themselves", () => {
     expect(workbench.tabs().map((tab) => tab.sessionId)).toEqual(["s2"]);
   });
 
+  test("at capacity an agent hears which idle tab the app reclaimed, or how to reuse the oldest", async () => {
+    let now = 1_000_000;
+    const h = await served({ now: () => now });
+    try {
+      const tabs: BrowserTab[] = [];
+      for (let i = 0; i < 8; i++) {
+        const opened = h.workbench.open("session-1", `https://example.com/${i}`, "default", i === 1 ? "user" : undefined);
+        if (!opened.ok) throw new Error(opened.error);
+        tabs.push(opened.tab);
+        now += 1_000;
+      }
+      now += 20 * 60_000;
+      const opening = h.service.handle({ kind: "browser-command", sessionId: "session-1", op: "open", url: "https://example.com/new" });
+      const decision = h.workbench.published().browserRequests?.[0];
+      expect(decision).toMatchObject({ op: "reclaim" });
+      // It names no tab: an app that doesn't know reclaims would wake and badge the one named before refusing.
+      expect(h.workbench.tab(decision!.tab)).toBeUndefined();
+      expect(decision!.candidates!.map((one) => one.id)).not.toContain(tabs[1]!.id);
+      expect(await h.service.handle({ kind: "browser-command", sessionId: "session-1", op: "close", tab: tabs[2]!.id }))
+        .toMatchObject({ kind: "browser-error" });
+      expect(h.workbench.tab(tabs[2]!.id)).toBeDefined();
+      await h.workbench.answer({ kind: "browser-answer", request: decision!.id, ack: true });
+      await h.workbench.answer({ kind: "browser-answer", request: decision!.id, result: { reclaimed: tabs[0]!.id } });
+      await Promise.resolve();
+      const load = h.workbench.published().browserRequests?.[0];
+      expect(load).toMatchObject({ op: "open", fresh: true });
+      await h.workbench.answer({ kind: "browser-answer", request: load!.id, result: { url: "https://example.com/new" } });
+      expect(await opening).toMatchObject({ kind: "browser-result", result: { reclaimed: tabs[0]!.id } });
+      expect(h.workbench.tab(tabs[0]!.id)).toBeUndefined();
+      expect(h.workbench.tab(tabs[1]!.id)?.opener).toBe("user");
+      expect(h.workbench.tabsOf("session-1")).toHaveLength(8);
+
+      // The app closes none: the agent is pointed at its own oldest tab, never the user's older one.
+      const refused = h.service.handle({ kind: "browser-command", sessionId: "session-1", op: "open", url: "https://example.com/again" });
+      const noRoom = h.workbench.published().browserRequests?.[0];
+      expect(noRoom).toMatchObject({ op: "reclaim" });
+      await h.workbench.answer({ kind: "browser-answer", request: noRoom!.id, result: {} });
+      const reply = await refused;
+      if (reply.kind !== "browser-error") throw new Error("expected refusal");
+      expect(tabsNamed(reply.error)).toEqual([tabs[2]!.id]);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("a tab whose ask was answered lately, or that the agent typed in since it last moved, is never one the app may close", async () => {
+    let now = 1_000_000;
+    const h = await served({ now: () => now });
+    try {
+      const tabs: BrowserTab[] = [];
+      for (let i = 0; i < BROWSER_TABS_PER_SESSION; i++) {
+        const opened = h.workbench.open("session-1", `https://example.com/${i}`, "default");
+        if (!opened.ok) throw new Error(opened.error);
+        tabs.push(opened.tab);
+      }
+      h.workbench.askUser(tabs[0]!.id, "Sign in to Example");
+      await Promise.all([
+        h.command({ sessionId: "session-1", op: "type", tab: tabs[1]!.id, target: { auto: "Note" }, text: "half a message" }),
+        h.app(() => ({ result: { url: "https://example.com/1", title: "Example", typed: "Note" } })),
+      ]);
+      now += 19 * 60_000;
+      h.workbench.answerAsk(tabs[0]!.id, "user");
+      now += 60_000;
+      const offered = async () => {
+        const opening = h.service.handle({ kind: "browser-command", sessionId: "session-1", op: "open", url: "https://example.com/new" });
+        const decision = h.workbench.published().browserRequests![0]!;
+        await h.workbench.answer({ kind: "browser-answer", request: decision.id, result: {} });
+        await opening;
+        return decision.candidates!.map((candidate) => candidate.id);
+      };
+      expect(await offered()).toEqual(tabs.slice(2).map((tab) => tab.id));
+      // The typed-in page moves on: what was typed went with it, and once idle again it may go.
+      await h.exchange({ kind: "browser-tab-event", tab: tabs[1]!.id, url: "https://example.com/sent" });
+      now += 20 * 60_000;
+      expect(await offered()).toEqual(tabs.map((tab) => tab.id));
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("at capacity the hint names only a tab of the agent's own that is free now, or none", async () => {
+    const workbench = new BrowserWorkbench(options());
+    const tabs: BrowserTab[] = [];
+    for (let i = 0; i < BROWSER_TABS_PER_SESSION; i++) {
+      const opened = workbench.open("s1", `https://a.dev/${i}`, "default", i === 0 ? "user" : undefined);
+      if (!opened.ok) throw new Error(opened.error);
+      tabs.push(opened.tab);
+    }
+    workbench.setPaused(tabs[1]!.id, true);
+    workbench.askUser(tabs[2]!.id, "Sign in to A");
+    // tabs[3] has a command running.
+    const running = workbench.ask(tabs[3]!, { op: "read" });
+    const named = async () => {
+      const opened = await workbench.openAgent("s1", "https://a.dev/new", "default");
+      if (opened.ok) throw new Error("expected refusal");
+      return tabsNamed(opened.error);
+    };
+    expect(await named()).toEqual([tabs[4]!.id]);
+    for (const tab of tabs.slice(4)) workbench.askUser(tab.id, "Pick an account");
+    expect(await named()).toEqual([]);
+    await workbench.answer({ kind: "browser-answer", request: workbench.published().browserRequests![0]!.id, error: "stopped" });
+    expect(await running).toEqual({ ok: false, error: "stopped" });
+    expect(await named()).toEqual([tabs[3]!.id]);
+  });
+
 });
 
 /**
  * An agent asking the user to act in a tab (`browser_ask`). Tyler, 2026-10-18, after an agent asked him in words to sign
  * in to Mobbin: "the tab didn't get any sort of emphasis and it was all the way on the left so i missed it". The ask is
  * the tab's own, on the sessions file while it waits (the Mac app's Needs you); Done, or a sign-in conch sees, answers it
- * and the agent is told; the agent's own click, type or open withdraws it; the tab closing takes it.
+ * and the agent is told; the agent's own click or type withdraws it; the tab closing takes it.
  */
 describe("browser_ask: the user asked to act in a tab, and the agent told when they have", () => {
   const mobbin = (signedIn: boolean) => new Map<string, BrowserProfileSignIns>([["default", { checkedAt: 5, sites: signedIn ? [{ domain: "mobbin.com" }] : [] }]]);
@@ -900,7 +1036,7 @@ describe("browser_ask: the user asked to act in a tab, and the agent told when t
     }
   });
 
-  test("the agent's own click, type or open withdraws it, and nobody is told; a read doesn't; closing the tab takes it", async () => {
+  test("the agent's own click or type withdraws it, and nobody is told; a read doesn't; closing the tab takes it", async () => {
     const told: string[] = [];
     const h = await served({ tell: (_, text) => told.push(text) });
     try {
@@ -930,7 +1066,7 @@ describe("browser_ask: the user asked to act in a tab, and the agent told when t
     const h = await served({ appRunning: () => false });
     try {
       expect(await h.command({ sessionId: "session-1", op: "ask", reason: "Sign in" }))
-        .toEqual({ ok: true, reply: { kind: "browser-error", error: "this session has no browser tab yet; open one with browser_open, then ask in it" } });
+        .toMatchObject({ ok: true, reply: { kind: "browser-error" } });
       const opened = h.workbench.open("session-1", "", "default", "user");
       if (!opened.ok) throw new Error("tab");
       h.workbench.setPaused(opened.tab.id, true);

@@ -28,6 +28,33 @@ final class WorkbenchTests: XCTestCase {
         XCTAssertNil(Workbench.shown(in: [], picked: "a"))
     }
 
+    func testReclaimKeepsTheUsersTabsAndAnyShownLoadingBusyOrRecentlyUsedTab() {
+        let tabs = [
+            tab("shown"), tab("loading"), tab("busy"), tab("recent"), tab("older"), tab("newer"),
+            Workbench.Tab(id: "user", sessionId: "s1", url: "https://example.com", openedByUser: true),
+            Workbench.Tab(id: "paused", sessionId: "s1", url: "https://example.com", paused: true),
+            Workbench.Tab(id: "asked", sessionId: "s1", url: "https://example.com", ask: .init(reason: "Sign in", at: 1)),
+        ]
+        let candidates = tabs.map { Workbench.ReclaimCandidate(id: $0.id, touched: $0.id == "newer" ? 2_000 : 1_000) }
+        let lastUse = ["recent": Date(timeIntervalSince1970: 10), "older": Date(timeIntervalSince1970: 3)]
+        let pick = Workbench.reclaimCandidate(candidates, tabs: tabs, shown: "shown", lastUse: lastUse,
+                                               busy: ["busy"], loading: ["loading"], before: 5_000)
+        XCTAssertEqual(pick, "newer", "the app's later touch makes older less idle")
+        XCTAssertNil(Workbench.reclaimCandidate(candidates, tabs: tabs, shown: "shown", lastUse: lastUse,
+                                                busy: ["busy", "older", "newer"], loading: ["loading"], before: 5_000))
+    }
+
+    /// A tab the user typed or clicked in since its page loaded may hold a form they haven't sent: never closed, however
+    /// long ago that was.
+    func testReclaimKeepsATabTheUserTypedOrClickedInSinceItLoaded() {
+        let tabs = [tab("handled"), tab("other")]
+        let candidates = [Workbench.ReclaimCandidate(id: "handled", touched: 1_000), Workbench.ReclaimCandidate(id: "other", touched: 2_000)]
+        XCTAssertEqual(Workbench.reclaimCandidate(candidates, tabs: tabs, shown: nil, lastUse: [:], busy: [], loading: [],
+                                                  handled: ["handled"], before: 5_000), "other")
+        XCTAssertNil(Workbench.reclaimCandidate(candidates, tabs: tabs, shown: nil, lastUse: [:], busy: [], loading: [],
+                                                handled: ["handled", "other"], before: 5_000))
+    }
+
     /// A tab opened while you look at its session comes to the front; one opened for another session, or long enough
     /// ago that the app wasn't looking (a relaunch), arrives quietly.
     func testOnlyANewTabOfTheSessionInViewComesToTheFront() {

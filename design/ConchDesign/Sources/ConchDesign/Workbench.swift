@@ -116,7 +116,33 @@ public enum Workbench {
     /// Said, word for word, to an agent whose command reaches a tab the user paused agents in: the daemon's own words
     /// (src/browser-workbench.ts `pausedRefusal`), for a command already on its way when the pause went on.
     public static func pausedRefusal(tab: String) -> String {
-        "the user has taken over this tab (\(tab)): Pause agents is on there, so conch won't run your commands in it. Ask them to hand it back, or open a tab of your own with browser_open"
+        "the user has taken over this tab (\(tab)): Pause agents is on there, so conch won't run your commands in it. Ask them to hand it back, or open a tab of your own with conch agent browser open <url>"
+    }
+
+    /// Pick the least recently used candidate the daemon offered, checking the app's more recent view of use and UI.
+    /// The daemon supplies the idle cutoff and page-move times; the app supplies its own touches and live state.
+    public struct ReclaimCandidate: Equatable, Sendable {
+        public let id: String
+        public let touched: Double
+        public init(id: String, touched: Double) { self.id = id; self.touched = touched }
+    }
+
+    /// `handled`: tabs the user typed or clicked in since their page last loaded, whose forms may hold what they haven't
+    /// sent, which are never closed (the daemon keeps out, on its own, tabs an agent typed in).
+    public static func reclaimCandidate(
+        _ candidates: [ReclaimCandidate], tabs: [Tab], shown: String?, lastUse: [String: Date],
+        busy: Set<String>, loading: Set<String>, handled: Set<String> = [], before: Double
+    ) -> String? {
+        var oldest: (id: String, touched: Double)?
+        for candidate in candidates {
+            guard let tab = tabs.first(where: { $0.id == candidate.id }), !tab.openedByUser, !tab.paused,
+                  tab.ask == nil, tab.id != shown, !busy.contains(tab.id), !loading.contains(tab.id),
+                  !handled.contains(tab.id) else { continue }
+            let touched = max(candidate.touched, tab.usedAt, (lastUse[tab.id]?.timeIntervalSince1970 ?? 0) * 1000)
+            guard touched <= before else { continue }
+            if oldest == nil || touched < oldest!.touched { oldest = (tab.id, touched) }
+        }
+        return oldest?.id
     }
 
     /// How long the Workdesk must have gone untouched before an agent's work in another tab of the session in view brings
@@ -206,6 +232,13 @@ public enum Workbench {
     /// (`WorkbenchPasskeys`): WebKit lets only browsers Apple has approved use passkeys. What to do instead, beside Open
     /// in Browser (2026-11-11, Tyler: "passkeys don't work in conch browser yet").
     public static let passkeyWords = "Passkeys don't work in conch's browser yet · sign in with your password or another way, or open this page in your browser"
+
+    /// Said under a session's tabs once conch has closed one of its agent's idle tabs to make room for a new one, at the
+    /// tab limit: what went, and where it was, until the user dismisses it. Only an agent's tab left idle a while, with no
+    /// ask of the user's waiting or answered lately and nothing typed in it, is ever closed (src/browser-workbench.ts).
+    public static func reclaimedWords(host: String) -> String {
+        "conch closed an idle agent tab · \(host.isEmpty ? "it" : host), to make room for the agent's new one"
+    }
 
     private static func quiet(since touched: Date?, now: Date) -> Bool {
         guard let touched else { return true }

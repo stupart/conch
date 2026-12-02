@@ -164,7 +164,7 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     group: "Browse for the user, in conch's browser, where they can watch",
     usage: "browser open <url> [--profile P] [--tab T]",
     summary: "a live tab in the user's Workdesk",
-    help: "Use conch's browser whenever you browse on the user's behalf, so they can see what you do and take over; other browser tools (Claude in Chrome, Playwright, computer use) are for when they ask for them or the task needs them. Tabs are signed in per account profile (--profile, by name or id; Default shares conch's review pane's sign-ins). Without --tab it opens a new tab; with it, goes to url in that tab. The answer: the tab's id, URL and title, and signedIn, whether that profile is signed in to the site (false with signedInOn naming the profiles that are). Not signed in: ask the user with browser ask before going on. Needs conch's Mac app open.",
+    help: "Use conch's browser whenever you browse on the user's behalf, so they can see what you do and take over; other browser tools are for when they ask or the task needs them. Tabs are signed in per account profile (--profile, by name or id; Default shares conch's review pane's sign-ins). Reuse a tab of yours with --tab (not one the user opened, nor one waiting on your browser ask); without it, open makes a new one, and at the tab limit conch may close one of your tabs left idle a while to make room. The answer: the tab's id, URL and title, and signedIn, whether that profile is signed in to the site (false with signedInOn naming the profiles that are). Not signed in: ask the user with browser ask before going on. Needs conch's Mac app open.",
   },
   {
     name: "browser read",
@@ -205,7 +205,7 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     group: "Browse for the user, in conch's browser, where they can watch",
     usage: "browser tabs",
     summary: "your session's tabs, and which is current",
-    help: "Each tab's id, URL, title, profile, signedIn, and which is current (the one a command naming no tab runs in). openedBy user marks a tab the user opened in the Workdesk, often to sign in for you: act in it once they say so. paused marks one they have taken over: your commands there are refused until they hand it back. ask is your last browser ask there and its state.",
+    help: "Each tab's id, URL, title, profile, signedIn, and which is current (the one a command naming no tab runs in). openedBy says whose it is: agent for your own, which you may reuse or close; user for one the user opened in the Workdesk, often to sign in for you: act in it once they say so, but never close it or send it elsewhere. paused marks one they have taken over: your commands there are refused until they hand it back. ask is your last browser ask there and its state.",
   },
   // 2026-10-18, Tyler, after an agent asked him in words to sign in to Mobbin in a tab: "the tab didn't get any sort of
   // emphasis and it was all the way on the left so i missed it". The ask is the tab's own, where he will act on it.
@@ -215,7 +215,7 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     group: "Browse for the user, in conch's browser, where they can watch",
     usage: "browser ask <reason> [--tab T]",
     summary: "ask the user to sign in (or pass a captcha, approve a consent) in a tab",
-    help: "The reason is one short line they read on the tab (\"Sign in to Mobbin\"). conch marks the tab Needs you, brings it forward in their Workdesk and shows the session as needing them, with Done under the address bar. Say in a line what you asked and stop: when they press Done, or conch sees the profile sign in, you get a message saying so. Your own click, type or open in the tab withdraws it.",
+    help: "The reason is one short line they read on the tab (\"Sign in to Mobbin\"). conch marks the tab Needs you, brings it forward in their Workdesk and shows the session as needing them, with Done under the address bar. Say in a line what you asked and stop: when they press Done, or conch sees the profile sign in, you get a message saying so. Your own click or type in the tab withdraws it; open --tab won't take it elsewhere while it waits.",
   },
   {
     name: "browser close",
@@ -223,7 +223,7 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     group: "Browse for the user, in conch's browser, where they can watch",
     usage: "browser close [<tab> | --tab T]",
     summary: "close one of your tabs",
-    help: "By its id, from browser tabs, either as a word or with --tab. A session may keep only a few tabs open: close the ones you are done with.",
+    help: "By its id, from browser tabs, either as a word or with --tab: one of your own (openedBy agent). A tab the user opened, or one waiting on your browser ask, is theirs, and is refused. A session may keep only a few tabs open: close the ones you are done with.",
   },
   // 2026-10-18 review: the tool returned the whole published state, 272K-455K characters, too large for every Claude Code
   // call; the compact list is one line a session here.

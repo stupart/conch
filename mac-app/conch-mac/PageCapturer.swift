@@ -187,7 +187,7 @@ final class PageCapturer: NSObject, WKNavigationDelegate, WKUIDelegate {
         for attempt in 0..<3 {
             let alignment = PageCapture.alignment(target: rect.size, viewport: spec.viewport)
             if attempt == 0 {
-                _ = try await call(Self.scroll, ["how": target.how, "what": target.what, "block": alignment.rawValue])
+                _ = try await call(AgentInk.finder, ["marks": [["target", target.how, target.what]], "scrollBlock": alignment.rawValue])
             } else {
                 // Moved off by a late layout shift: back by what it is off. (The first scroll handles a scrolling box
                 // inside the page; this one the page.)
@@ -380,8 +380,6 @@ final class PageCapturer: NSObject, WKNavigationDelegate, WKUIDelegate {
         var selectorValid: Bool
         /// How many elements a selector matches, drawn or not.
         var matches: Int
-        /// The words a quote names as the page has them, when they are there in another case or spacing.
-        var nearly: String?
     }
 
     private func signals(_ target: Target?) async -> Signals {
@@ -396,8 +394,7 @@ final class PageCapturer: NSObject, WKNavigationDelegate, WKUIDelegate {
         ))
         return Signals(
             url: url, title: title, loginWall: wall, headings: page["headings"] as? [String] ?? [],
-            selectorValid: page["selectorValid"] as? Bool ?? true, matches: (page["matches"] as? NSNumber)?.intValue ?? 0,
-            nearly: page["nearly"] as? String
+            selectorValid: page["selectorValid"] as? Bool ?? true, matches: (page["matches"] as? NSNumber)?.intValue ?? 0
         )
     }
 
@@ -411,7 +408,9 @@ final class PageCapturer: NSObject, WKNavigationDelegate, WKUIDelegate {
                 : page.matches == 0 ? "nothing on the page matches the selector \"\(selector)\""
                 : "the selector \"\(selector)\" matches \(page.matches == 1 ? "an element" : "\(page.matches) elements"), none of them drawn (hidden, or with no size)"
         case let .quote(quote):
-            missing = page.nearly.map { "the words \"\(quote)\" aren't on the page as written; it has \"\($0)\"" }
+            let answer = (try? await call(AgentInk.finder, ["marks": [["target", target.how, target.what]]])) as? [String: Any]
+            let candidates = (answer?["ambiguous"] as? [String: [String]])?["target"]
+            missing = candidates.map { "the words \"\(quote.prefix(80))\" match several places: \($0.prefix(3).map { "\"\($0)\"" }.joined(separator: "; ")); use a more specific quote or selector" }
                 ?? "the words \"\(quote)\" aren't visible on the page"
         }
         return try await failure(missing, page: page)
@@ -454,33 +453,6 @@ final class PageCapturer: NSObject, WKNavigationDelegate, WKUIDelegate {
         };
         """
 
-    /// Bring the target into view: a selector's element, or the element a quote's words start in, scrolled to `block`
-    /// by `scrollIntoView`, which also scrolls a scrolling box inside the page. The quote is looked for as `AgentInk.finder`
-    /// looks for it: the first place its words are visible.
-    static let scroll = """
-        let node = null;
-        if (how === "selector") { try { node = document.querySelector(what); } catch (_) {} }
-        else {
-            const root = document.body || document.documentElement;
-            const hidden = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/;
-            const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-                acceptNode: (n) => hidden.test(n.parentNode ? n.parentNode.nodeName : "") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
-            });
-            const nodes = [];
-            let text = "";
-            for (let n = walker.nextNode(); n; n = walker.nextNode()) { nodes.push([n, text.length]); text += n.data; }
-            for (let from = text.indexOf(what), tries = 0; from >= 0 && tries < 20 && !node; from = text.indexOf(what, from + 1), tries++) {
-                let i = nodes.length - 1;
-                while (i > 0 && nodes[i][1] > from) i--;
-                const element = nodes[i][0].parentElement;
-                if (element && element.getClientRects().length) node = element;
-            }
-        }
-        if (!node) return false;
-        node.scrollIntoView({ block, inline: "nearest", behavior: "instant" });
-        return true;
-        """
-
     /// What the page says about itself: where it ended up, its title and headings, visible password fields, whether a
     /// visible heading, button or label says sign in, and whether a selector is valid CSS at all.
     static let signalsScript = """
@@ -497,16 +469,9 @@ final class PageCapturer: NSObject, WKNavigationDelegate, WKUIDelegate {
         const headings = [...document.querySelectorAll("h1, h2, h3")].filter(visible)
             .map((heading) => String(heading.innerText || "").replace(/\\s+/g, " ").trim()).filter(Boolean).slice(0, 8)
             .map((text) => text.slice(0, 80));
-        let selectorValid = true, matches = 0, nearly = null;
+        let selectorValid = true, matches = 0;
         if (how === "selector") { try { matches = document.querySelectorAll(what).length; } catch (_) { selectorValid = false; } }
-        if (how === "quote") {
-            // The words in another case or spacing: what an agent misremembering a heading most often got wrong.
-            const fold = (text) => text.replace(/\\s+/g, " ").trim().toLowerCase();
-            const page = String((document.body && document.body.innerText) || "").replace(/\\s+/g, " ");
-            const at = page.toLowerCase().indexOf(fold(what));
-            if (at >= 0 && fold(what)) nearly = page.slice(at, at + fold(what).length).slice(0, 120);
-        }
-        return { href: location.href, title: document.title, passwords, says, headings, selectorValid, matches, nearly };
+        return { href: location.href, title: document.title, passwords, says, headings, selectorValid, matches };
         """
 
     // MARK: WKNavigationDelegate
