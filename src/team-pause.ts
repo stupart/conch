@@ -1,4 +1,4 @@
-import { projectTeam } from "./project-teams.ts";
+import { placeProjectMember, projectTeam } from "./project-teams.ts";
 import { provenCaller } from "./chief-route.ts";
 import { startedUnder, type LiveSession, type StartedSessions } from "./agent-close.ts";
 import type { CallerBinding } from "./caller-session.ts";
@@ -115,7 +115,7 @@ export interface TeamPauseDeps {
 }
 
 export type TeamPauseRequest =
-  | { action: "pause"; group: string; whenIdle?: true }
+  | { action: "pause"; group: string; whenIdle?: true; preview?: true }
   | { action: "resume"; group: string; preview?: true; host?: "terminal" | "background" }
   | { action: "fork"; group: string; name: string; newWorktrees?: true; host?: "terminal" | "background" };
 
@@ -126,6 +126,24 @@ export type TeamPauseRequest =
 export function recordedMember(layout: SidebarGroups, group: string, session: string): boolean {
   const placed = layout.placements[session];
   return (layout.groups.find((one) => one.id === group)?.pausedMembers ?? []).includes(session) && (placed === undefined || placed === group);
+}
+
+/**
+ * The layout with a started member placed in `group`, as its lead when `lead`: only while the layout still names the
+ * original session as that team's lead, so a lead cleared or replaced since is never put back.
+ */
+export function placeStarted(layout: SidebarGroups, group: string, original: PausedMember, session: string, lead: boolean): SidebarGroups {
+  let next = layout;
+  if (lead) {
+    const held = layout.groups.find((one) => one.id === group);
+    if (!held || held.lead !== parseWindowKey(original.sessionId).sessionId || original.conversationId !== parseWindowKey(original.sessionId).sessionId) {
+      throw new Error("the recorded lead no longer matches this team's lead");
+    }
+    next = { ...layout, groups: layout.groups.map((one) => one.id === group ? { ...one, lead: session } : one) };
+  }
+  const placed = placeProjectMember(next, group, session, lead);
+  if (!placed) throw new Error("the team or its lead changed while starting");
+  return placed;
 }
 
 /** The wire's claims are not authority: the app's signature or the chief's proved process is. */
@@ -227,6 +245,7 @@ export class TeamPause {
       // The initial pause may have installed its waiter while the resume waited for that close.
       cancel();
     }
+    if (request.action === "pause" && request.preview) return this.pausePreview(group.id, caller.by === "chief" ? caller.session : undefined);
     if (this.running.has(group.id)) return this.no("another operation is already running for this team");
     const task = request.action === "pause" ? this.pause(group.id, request.whenIdle === true, caller.by === "chief" ? caller.session : undefined)
       : request.action === "resume" ? this.resume(group.id, request.host)
@@ -281,24 +300,10 @@ export class TeamPause {
     for (const saved of snapshot.members) {
       if (waiter.cancelled) break;
       if (waiter.closed.has(saved.sessionId)) continue;
-      const current = await this.deps.member(group, saved.sessionId);
+      const verdict = await this.verdict(group, saved, allowed);
       if (waiter.cancelled) break;
-      if (!current) {
-        if (!this.deps.eligible(group, saved)) waiting.push({ id: saved.sessionId, label: saved.label, why: "no longer a member of this team" });
-        else waiter.closed.add(saved.sessionId);
-        continue;
-      }
-      if (current.belongs === false || !this.deps.eligible(group, saved)) {
-        waiting.push({ id: saved.sessionId, label: saved.label, why: "no longer a member of this team" }); continue;
-      }
-      if (current.protected) { waiting.push({ id: saved.sessionId, label: saved.label, why: "protected session" }); continue; }
-      if (allowed && !allowed.has(saved.sessionId)) { waiting.push({ id: saved.sessionId, label: saved.label, why: LEFT_RUNNING }); left += 1; continue; }
-      if (current.status !== "waiting" || current.backgroundWork) {
-        const why = current.backgroundWork ? "background work is running" : current.status === "working" ? "mid-turn"
-          : current.status === "needs" ? "waiting for the user" : "its current state is unknown";
-        waiting.push({ id: saved.sessionId, label: saved.label, why });
-        continue;
-      }
+      if (verdict.act === "stopped") { waiter.closed.add(saved.sessionId); continue; }
+      if (verdict.act === "leave") { waiting.push({ id: saved.sessionId, label: saved.label, why: verdict.why }); if (verdict.why === LEFT_RUNNING) left += 1; continue; }
       const result = await this.deps.close(group, saved.sessionId);
       if (result.closed) { waiter.closed.add(saved.sessionId); closed.push(saved.sessionId); }
       else waiting.push({ id: saved.sessionId, label: saved.label, why: result.why });
@@ -315,6 +320,38 @@ export class TeamPause {
       this.deps.changed();
     }
     return { closed, waiting, left };
+  }
+
+  /**
+   * What a pause does with one recorded member now: close it, leave it open and why, or nothing, since it has already
+   * stopped. `allowed`: what the chief may close (`chiefClosable`), when the chief is asking.
+   */
+  private async verdict(group: string, saved: PausedMember, allowed: ReadonlySet<string> | undefined): Promise<{ act: "close" | "stopped" } | { act: "leave"; why: string }> {
+    const current = await this.deps.member(group, saved.sessionId);
+    if (!current) return this.deps.eligible(group, saved) ? { act: "stopped" } : { act: "leave", why: "no longer a member of this team" };
+    if (current.belongs === false || !this.deps.eligible(group, saved)) return { act: "leave", why: "no longer a member of this team" };
+    if (current.protected) return { act: "leave", why: "protected session" };
+    if (allowed && !allowed.has(saved.sessionId)) return { act: "leave", why: LEFT_RUNNING };
+    if (current.status !== "waiting" || current.backgroundWork) {
+      return { act: "leave", why: current.backgroundWork ? "background work is running" : current.status === "working" ? "mid-turn"
+        : current.status === "needs" ? "waiting for the user" : "its current state is unknown" };
+    }
+    return { act: "close" };
+  }
+
+  /** What a pause would close and leave open now, for the app to ask before it closes anything. Changes nothing. */
+  private async pausePreview(group: string, chief?: string): Promise<Record<string, unknown>> {
+    if (this.deps.layout().groups.find((one) => one.id === group)?.paused) return this.no("that team is already paused");
+    const allowed = chief ? this.deps.chiefClosable(chief, group) : undefined;
+    const members = this.deps.store.get(group)?.members ?? (await this.deps.members(group)).filter((member) => !member.protected).map((member) => member.saved);
+    const close: Array<{ id: string; label: string }> = [];
+    const leave: Array<{ id: string; label: string; why: string }> = [];
+    for (const saved of members) {
+      const verdict = await this.verdict(group, saved, allowed);
+      if (verdict.act === "close") close.push({ id: saved.sessionId, label: saved.label });
+      else if (verdict.act === "leave") leave.push({ id: saved.sessionId, label: saved.label, why: verdict.why });
+    }
+    return { kind: "focus-groups", close, leave };
   }
 
   private schedule(group: string, waiter: Waiter): void {
@@ -376,7 +413,9 @@ export class TeamPause {
       const result = await this.deps.start(member, false, false, host);
       if ("error" in result) { reported.push({ id: member.sessionId, label: member.label, error: result.error }); continue; }
       try {
-        this.deps.place(group, member, result.sessionId, member.lead === true, false);
+        // Its lead again only while the layout still names it: one cleared or replaced while paused is an ordinary member.
+        const lead = member.lead === true && this.deps.layout().groups.find((one) => one.id === group)?.lead === parseWindowKey(member.sessionId).sessionId;
+        this.deps.place(group, member, result.sessionId, lead, false);
         started.set(member.sessionId, result.sessionId);
       } catch (error) {
         reported.push({ id: member.sessionId, label: member.label, error: `started as ${result.sessionId}, but ${error instanceof Error ? error.message : String(error)}` });

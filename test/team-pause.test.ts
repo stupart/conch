@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PausedTeams, type PausedMember } from "../src/paused-teams.ts";
-import { authorizeTeamPause, chiefClosable, recordedMember, starterRecords, TeamPause, type TeamPauseDeps, type TeamPauseMember } from "../src/team-pause.ts";
+import { authorizeTeamPause, chiefClosable, placeStarted, recordedMember, starterRecords, TeamPause, type TeamPauseDeps, type TeamPauseMember } from "../src/team-pause.ts";
 import type { SessionInfo } from "../src/sessions.ts";
 import type { SidebarGroups } from "../src/sidebar-groups.ts";
 
@@ -18,8 +18,8 @@ function world() {
   let layout: SidebarGroups = { v: 1, groups: [{ id: "group:a", name: "A", lead: "lead" }],
     placements: { worker: "group:a", lead: "group:a" }, rows: {}, sections: [] };
   const members = new Map<string, TeamPauseMember>([
-    ["worker", { saved: { sessionId: "worker", conversationId: "c-worker", backend: "codex", cwd: folder, label: "Worker", startedBy: "lead" }, status: "working" }],
-    ["lead", { saved: { sessionId: "lead", conversationId: "c-lead", backend: "claude", cwd: folder, label: "Lead", lead: true }, status: "waiting" }],
+    ["worker", { saved: { sessionId: "worker", conversationId: "worker", backend: "codex", cwd: folder, label: "Worker", startedBy: "lead" }, status: "working" }],
+    ["lead", { saved: { sessionId: "lead", conversationId: "lead", backend: "claude", cwd: folder, label: "Lead", lead: true }, status: "waiting" }],
   ]);
   const starts: string[] = [];
   // conch's record of who started whom (agent-close.ts): the chief started the lead, the lead its worker.
@@ -43,7 +43,10 @@ function world() {
       starts.push(member.sessionId);
       return member.cwd === "/missing" ? { error: "folder is missing" } : { sessionId: `new-${member.sessionId}` };
     },
-    place: (group, original, id) => { layout.placements[id] = group; members.set(id, { saved: { ...original, sessionId: id }, status: "waiting" }); },
+    place: (group, original, id, lead) => {
+      layout = placeStarted(layout, group, original, id, lead);
+      members.set(id, { saved: { ...original, sessionId: id }, status: "waiting" });
+    },
     restoreStarters: (_group, started) => { restored = [...started]; },
     newTeam: (name) => { layout.groups.push({ id: "group:fork", name }); return { id: "group:fork" }; },
     changed: () => {}, now: () => 1,
@@ -205,4 +208,25 @@ test("a fork's starter records point only at the fork's own sessions, a resume's
   expect(starterRecords(members, forked, true, known, running)).toEqual([{ sessionId: "fork-worker", by: "fork-lead" }]);
   expect(starterRecords(members, new Map([["worker", "worker"], ["helper", "helper"]]), false, known, running))
     .toEqual([{ sessionId: "worker", by: "lead" }, { sessionId: "helper", by: "chief" }]);
+});
+
+test("a lead cleared while its team was paused comes back as an ordinary member", async () => {
+  const w = world();
+  w.store.put({ group: "group:a", members: [w.members.get("lead")!.saved, w.members.get("worker")!.saved] });
+  w.deps.mark("group:a", { paused: true, members: ["lead", "worker"] });
+  w.members.clear();
+  const { lead: _cleared, ...team } = w.layout().groups[0]!;
+  w.layout().groups[0] = team;
+  expect(await w.desk.handle({ action: "resume", group: "A" }, app)).toMatchObject({ kind: "focus-groups", reported: [] });
+  expect(w.starts).toEqual(["lead", "worker"]);
+  expect(w.layout().groups[0]?.lead).toBeUndefined();
+  expect(w.layout().placements["new-lead"]).toBe("group:a");
+});
+
+test("a pause's preview says which members it would close and which mid-turn ones it would leave, and changes nothing", async () => {
+  const w = world();
+  expect(await w.desk.handle({ action: "pause", group: "A", preview: true }, app)).toMatchObject({ kind: "focus-groups",
+    close: [{ id: "lead", label: "Lead" }], leave: [{ id: "worker", label: "Worker" }] });
+  expect(w.store.get("group:a")).toBeUndefined();
+  expect([...w.members.keys()]).toEqual(["worker", "lead"]);
 });

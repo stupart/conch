@@ -178,7 +178,7 @@ import { startedSessionFor } from "./session-start-wait.ts";
 import { TeamDesk, teamDeskPaths, teamFolderExists } from "./team-desk.ts";
 import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACED_STARTER } from "./project-teams.ts";
 import { PausedTeams, type PausedMember } from "./paused-teams.ts";
-import { authorizeTeamPause, chiefClosable, recordedMember, starterRecords, TeamLiveness, TeamPause, type TeamPauseMember } from "./team-pause.ts";
+import { authorizeTeamPause, chiefClosable, placeStarted, recordedMember, starterRecords, TeamLiveness, TeamPause, type TeamPauseMember } from "./team-pause.ts";
 import { checkMemberStart } from "./team-member-start.ts";
 import { forkTeamWorktree, hasGitFile, memberWorktree, removeTeamWorktree, teamWorktree, type ForkedWorktree } from "./team-worktree.ts";
 import { teamAgentChoices } from "./teams.ts";
@@ -5344,9 +5344,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       return undefined;
     },
     // A paused team's members are those its pause recorded in the layout, not whatever the snapshot file now lists.
-    eligible: (group, member) => (pausedTeams.get(group) ? recordedMember(sidebarLayout, group, member.sessionId) : pauseMemberOf(group, member.sessionId))
-      && (!member.lead || (sidebarLayout.groups.find((one) => one.id === group)?.lead === parseWindowKey(member.sessionId).sessionId
-        && member.conversationId === parseWindowKey(member.sessionId).sessionId)),
+    eligible: (group, member) => pausedTeams.get(group) ? recordedMember(sidebarLayout, group, member.sessionId) : pauseMemberOf(group, member.sessionId),
     rememberStarters: (members) => {
       for (const member of members) if (member.startedBy && teamLiveness.state(member.sessionId).state === "live" && teamLiveness.state(member.startedBy).state === "live") keepStarter(member.sessionId, member.startedBy);
     },
@@ -5425,15 +5423,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       } catch (error) { return await failed(error instanceof Error ? error.message : String(error)); }
     },
     place: (group, original, id, lead, fork) => {
-      let layout = sidebarLayout;
-      if (lead) {
-        const held = layout.groups.find((one) => one.id === group);
-        if (!held || held.lead !== parseWindowKey(original.sessionId).sessionId || original.conversationId !== parseWindowKey(original.sessionId).sessionId) throw new Error("the recorded lead no longer matches this team's lead");
-        layout = { ...layout, groups: layout.groups.map((one) => one.id === group ? { ...one, lead: id } : one) };
-      }
-      const next = placeProjectMember(layout, group, id, lead);
-      if (!next) throw new Error("the team or its lead changed while starting");
-      const saved = saveLayout(next, "a resumed team member's place");
+      const saved = saveLayout(placeStarted(sidebarLayout, group, original, id, lead), "a resumed team member's place");
       if (!saved.ok) throw new Error(saved.error);
       if (lead) resumingLeads.set(group, { old: original.sessionId, next: id });
       if (!fork && original.conversationId === parseWindowKey(original.sessionId).sessionId

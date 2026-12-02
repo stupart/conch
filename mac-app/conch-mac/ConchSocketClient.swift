@@ -370,17 +370,23 @@ struct ConchTeamPauseRequest: Encodable, Sendable {
     var name: String? = nil
     var newWorktrees: Bool? = nil
     var host: String? = nil
+    /// A pause's preview: what it would close and leave open now, changing nothing.
+    var preview: Bool? = nil
 }
 
 struct ConchTeamPauseReply: Decodable, Sendable {
     struct Waiting: Decodable, Sendable { let id: String; let label: String; let why: String }
     struct Reported: Decodable, Sendable { let id: String; let label: String; let error: String }
+    struct Planned: Decodable, Sendable { let id: String; let label: String }
     let kind: String
     let done: String?
     let error: String?
     let waiting: [Waiting]?
     let reported: [Reported]?
     let invalidMembers: Int?
+    /// A pause preview's members it would close, and those it would leave open with why.
+    let close: [Planned]?
+    let leave: [Waiting]?
 }
 
 /// The daemon's answer to either: `elsewhere-done` / `sidebar-groups`, or an error naming what was wrong.

@@ -126,6 +126,7 @@ struct DashboardView: View {
                         onTeamPause: { action, group, whenIdle, name, worktrees, host in
                             await store.changeTeamPause(action, group: group, whenIdle: whenIdle, name: name, newWorktrees: worktrees, host: host)
                         },
+                        onTeamPausePlan: { await store.teamPausePlan(group: $0) },
                         onElsewhere: { await store.actOnElsewhere($0, action: $1, host: $2) },
                         onStartChief: { host in
                             switch await store.startSession(backend: .claude, host: host, resumeSessionId: nil,
@@ -691,6 +692,8 @@ private struct SessionLedger: View {
     /// Saves the sidebar's layout (StateStore `saveSidebarGroups`): nil when it was saved, else why not.
     var onSaveLayout: (SidebarLayout) async -> String? = { _ in "Not connected to conch" }
     var onTeamPause: (String, String, Bool, String?, Bool, String?) async -> String = { _, _, _, _, _, _ in "Not connected to conch" }
+    /// What pausing a team would close and leave open now (StateStore `teamPausePlan`), for the Pause dialog to say.
+    var onTeamPausePlan: (String) async -> StateStore.TeamPausePlan = { _ in StateStore.TeamPausePlan(message: "Not connected to conch", ok: false) }
     /// Not in conch's action on an agent, once asked (StateStore `actOnElsewhere`): nil when done, else why not.
     var onElsewhere: (ElsewhereAgent, ElsewhereAgent.Action, String) async -> String? = { _, _, _ in "Not connected to conch" }
     /// Start the stopped chief through the same daemon request as the New Session sheet.
@@ -730,6 +733,8 @@ private struct SessionLedger: View {
     /// Why the last change to the layout was undone, said under the list's top until the next change or a few seconds.
     @State private var layoutFailure: String?
     @State private var pausingTeam: SessionFolder?
+    /// The pause's preview for `pausingTeam`: whom it closes, and whom it leaves open mid-turn or asking.
+    @State private var pausePlan = ""
     @State private var resumingTeam: SessionFolder?
     @State private var teamPauseResult: String?
     @State private var forkingTeam: SessionFolder?
@@ -1301,9 +1306,8 @@ private struct SessionLedger: View {
         ), presenting: pausingTeam) { team in
             Button("Pause idle members") { Task { teamPauseResult = await onTeamPause("pause", team.id, false, nil, false, nil) } }
             Button("Pause when idle") { Task { teamPauseResult = await onTeamPause("pause", team.id, true, nil, false, nil) } }
-        } message: { team in
-            let names = state?.rows.filter { team.sessionIDs.contains($0.id) }.map(\.label).joined(separator: ", ") ?? ""
-            Text("Members: \(names.isEmpty ? "none" : names). Working members and those waiting for you stay open.")
+        } message: { _ in
+            Text(pausePlan)
         }
         .confirmationDialog(resumingTeam.map { "Resume \($0.name)?" } ?? "", isPresented: Binding(
             get: { resumingTeam != nil }, set: { if !$0 { resumingTeam = nil } }
@@ -1372,7 +1376,7 @@ private struct SessionLedger: View {
                 Button("Resume team…") { resumingTeam = folder }
             }
             if layout.group(folder.id)?.paused != true {
-                Button("Pause team…") { pausingTeam = folder }
+                Button("Pause team…") { planPause(folder) }
             }
             Button("Fork team…") { forkTeamName = "\(folder.name) copy"; forkingTeam = folder }
             if divided { Divider() }
@@ -1404,6 +1408,14 @@ private struct SessionLedger: View {
         Button("New Project Team…") {
             groupName = ""
             naming = GroupNaming(renaming: nil, placing: nil)
+        }
+    }
+
+    /// Ask the daemon what a pause would do before asking him: the dialog names whom it closes and whom it leaves open.
+    private func planPause(_ folder: SessionFolder) {
+        Task {
+            let plan = await onTeamPausePlan(folder.id)
+            if plan.ok { pausePlan = plan.message; pausingTeam = folder } else { teamPauseResult = plan.message }
         }
     }
 

@@ -318,7 +318,7 @@ export type FocusGroupsRequest = { kind: "focus-groups" } & (
   /** `session` null: the group has no lead now. `caller`, the session the CLI verified: only the chief of staff's is taken. */
   | { action: "lead"; group: string; session: string | null; caller: string }
   | { action: "lead-new"; group: string; item: string; caller: string }
-  | { action: "pause"; group: string; caller?: string; whenIdle?: true }
+  | { action: "pause"; group: string; caller?: string; whenIdle?: true; preview?: true }
   | { action: "resume"; group: string; caller?: string; item?: string; preview?: true; host?: "terminal" | "background" }
   | { action: "fork"; group: string; name: string; caller?: string; newWorktrees?: true; host?: "terminal" | "background" }
   /** Where a fresh lead starts (chief-leads.ts): an absolute folder that exists, set by the chief of staff alone, as `lead`. */
@@ -349,7 +349,9 @@ export function decodeFocusGroupsRequest(body: unknown): FocusGroupsRequest | { 
     const group = body.group as string;
     if (action === "pause") {
       if (body.whenIdle !== undefined && body.whenIdle !== true) return { error: "whenIdle must be true when present" };
-      return { kind: "focus-groups", action, group, ...caller, ...(body.whenIdle === true ? { whenIdle: true as const } : {}) };
+      if (body.preview !== undefined && body.preview !== true) return { error: "preview must be true when present" };
+      return { kind: "focus-groups", action, group, ...caller, ...(body.whenIdle === true ? { whenIdle: true as const } : {}),
+        ...(body.preview === true ? { preview: true as const } : {}) };
     }
     if (action === "resume") {
       if (body.item !== undefined && !sessionKey(body.item)) return { error: "item is the inbox item's id" };

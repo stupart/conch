@@ -473,7 +473,7 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
           if (rest.length < 2) fail(command, "name the team and the new team (quote a team name with spaces)");
           return defined({ action, group: rest[0], name: rest.slice(1).join(" "), newWorktrees: newWorktrees || undefined, host });
         default:
-          return fail(command, `teams is list, new, rename, priority, add, remove, lead or folder, not ${JSON.stringify(action)}`);
+          return fail(command, `teams is list, new, rename, priority, add, remove, lead, folder, pause, resume or fork, not ${JSON.stringify(action)}`);
       }
     },
   },
