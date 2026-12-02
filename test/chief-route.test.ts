@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +19,10 @@ import type { SidebarGroups } from "../src/sidebar-groups.ts";
 import { EMPTY_SIDEBAR_GROUPS } from "../src/sidebar-groups.ts";
 import { publishedChiefInbox } from "../src/chief-inbox-summary.ts";
 import { parseWindowKey } from "../src/window-key.ts";
+import { AppPeers } from "../src/app-peer.ts";
+import { userRouteControl } from "../src/chief-route-control.ts";
+import { createControlServer, phoneStamped, type ControlApplication } from "../src/control-server.ts";
+import { createPhoneBridgeApplication, forwardToDaemonSocket } from "../src/phone-bridge.ts";
 
 // 2026-11-29, Tyler: "routes my exact messages to the right team lead". A route names an item and a session; the daemon
 // types the item's own words, framed as his, after a delay in which "no" stops it.
@@ -87,6 +91,164 @@ function desk(items: InboxItem[], options: { stored?: ChiefInbox; now?: number; 
 }
 
 const heldFor = (reason: string): RouteDelivery => ({ delivered: false, why: `held: ${reason}`, reason });
+
+test("only a signed app or stamped phone can cancel or take back the displayed route", async () => {
+  const d = desk([item("i-1", "One request"), item("i-2", "Another request"), item("i-3", "Third request"), item("i-4", "Fourth request")]);
+  const root = mkdtempSync("/tmp/conch-user-route-");
+  const application: ControlApplication = {
+    configuration: () => ({ kind: "config-error", error: "stub" }), session: () => ({ kind: "session-error", error: "stub" }),
+    runtime: () => ({ kind: "app-error-ack" }), turn: () => {}, device: () => ({ kind: "ack" }),
+  };
+  const makeServer = (name: string, signed: boolean) => {
+    const peers = new AppPeers({ app: async () => ({ executable: realpathSync(process.execPath) }),
+      signature: async () => signed ? { ok: true } : { ok: false, why: "not signed as the app", settled: true } });
+    const path = join(root, `${name}.sock`);
+    const server = createControlServer({ socketPath: path, ownerDeviceId: "test-mac", log: () => {}, application,
+      sessions: { resolve: (value) => value, current: () => ({ published: false }) },
+      userRoute: userRouteControl({ peers, phoneProof: "daemon-secret", router: d.router }) });
+    return { path, server };
+  };
+  const app = makeServer("app", true);
+  const session = makeServer("session", false);
+  const ask = async (path: string, body: object) => {
+    const line = JSON.stringify(body);
+    return JSON.parse(await forwardToDaemonSocket(path, line, 5_000));
+  };
+  const phone = createPhoneBridgeApplication({ getState: () => null,
+    forwardControl: (line) => forwardToDaemonSocket(session.path, phoneStamped(line, "daemon-secret"), 5_000),
+    replyFor: async () => "", acceptUpload: async () => ({ received: 1, total: 1 }), log: () => {} }, { token: "test-token" });
+  const askPhone = async (body: object) => {
+    const response = await phone.handle(new Request("http://localhost/control", { method: "POST",
+      headers: { authorization: "Bearer test-token" }, body: JSON.stringify(body) }));
+    expect(response?.status).toBe(200);
+    return response!.json();
+  };
+  const cancel = (id: string, to = "lead-a") => ({ kind: "chief-route-cancel", item: id, to });
+  const back = (id: string, to = "lead-a") => ({ kind: "chief-route-take-back", item: id, to });
+  try {
+    expect(await app.server.start()).toBe(true);
+    expect(await session.server.start()).toBe(true);
+    d.route("i-1", "lead-a");
+    const initial = d.state.file;
+    expect(await ask(session.path, cancel("i-1"))).toMatchObject({ kind: "chief-route-error", code: "unauthorized" });
+    expect(await ask(session.path, { ...cancel("i-1"), phoneProof: "forged" })).toMatchObject({ kind: "chief-route-error", code: "unauthorized" });
+    expect(await ask(app.path, { ...cancel("i-1"), words: "forged" })).toMatchObject({ kind: "chief-route-error" });
+    expect(await ask(app.path, cancel("i-1", "lead-b"))).toMatchObject({ kind: "chief-route-error", code: "stale-route" });
+    expect(d.state.file).toBe(initial);
+    expect(await ask(app.path, cancel("i-1"))).toMatchObject({ kind: "chief-route-ok" });
+    expect(d.held("i-1")).toMatchObject({ status: "new", routeHistory: [{ to: "lead-a", cancelledAt: 10_000, cancelledBy: "user" }] });
+    expect(d.events).toContainEqual({ id: "i-1", kind: "route-cancelled-user" });
+    expect(new InboxFile("/virtual/reloaded", { read: () => d.state.file, write: () => {}, log: () => {}, now: () => d.world.now }).inbox.items[0]?.routeHistory?.[0]?.cancelledBy).toBe("user");
+    d.route("i-1", "lead-b");
+    expect(await ask(app.path, cancel("i-1"))).toMatchObject({ kind: "chief-route-error", code: "stale-route" });
+    expect(d.router.pendingForApps("i-1")?.to).toBe("lead-b");
+    expect(await ask(app.path, cancel("i-1", "lead-b"))).toMatchObject({ kind: "chief-route-ok" });
+
+    d.route("i-2", "lead-a");
+    await d.elapse();
+    expect(await ask(app.path, cancel("i-2"))).toMatchObject({ kind: "chief-route-error", code: "already-sent" });
+    expect(await ask(app.path, back("i-2", "lead-b"))).toMatchObject({ kind: "chief-route-error", code: "stale-route" });
+    expect(await ask(app.path, back("i-2"))).toMatchObject({ kind: "chief-route-ok" });
+    expect(d.held("i-2")).toMatchObject({ status: "new", routeHistory: [{ to: "lead-a", takenBackBy: "user" }] });
+    expect(d.held("i-2").owner).toBeUndefined();
+    // The lead had the item, framed as his, then conch's note naming it as taken back.
+    expect(d.typed.map(([to, text]) => [to, text.startsWith("<from-user-"), text.includes("i-2")])).toEqual([["lead-a", true, true], ["lead-a", false, true]]);
+    expect(d.events).toContainEqual({ id: "i-2", kind: "route-taken-back-user" });
+    expect(new InboxFile("/virtual/reloaded", { read: () => d.state.file, write: () => {}, log: () => {}, now: () => d.world.now }).inbox.items[1]?.routeHistory?.[0]?.takenBackBy).toBe("user");
+
+    d.route("i-3", "lead-a");
+    expect(await askPhone({ ...cancel("i-3"), phoneProof: "forged" })).toMatchObject({ kind: "chief-route-ok" });
+    d.route("i-4", "lead-a");
+    await d.elapse();
+    expect(await askPhone({ kind: "control-envelope", body: back("i-4") })).toMatchObject({ kind: "chief-route-ok" });
+    expect(d.held("i-4")).toMatchObject({ status: "new", routeHistory: [{ takenBackBy: "user" }] });
+  } finally {
+    await app.server.close();
+    await session.server.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the phone's stamp counts only on a connection the daemon itself opened", async () => {
+  const d = desk([item("i-1", "A request")]);
+  const root = mkdtempSync("/tmp/conch-user-route-");
+  const path = join(root, "daemon.sock");
+  const peers = new AppPeers({ app: async () => ({ executable: realpathSync(process.execPath) }),
+    signature: async () => ({ ok: false, why: "not signed as the app", settled: true }) });
+  const server = createControlServer({ socketPath: path, ownerDeviceId: "test-mac", log: () => {},
+    application: { configuration: () => ({ kind: "config-error", error: "stub" }), session: () => ({ kind: "session-error", error: "stub" }),
+      runtime: () => ({ kind: "app-error-ack" }), turn: () => {}, device: () => ({ kind: "ack" }) },
+    sessions: { resolve: (value) => value, current: () => ({ published: false }) },
+    userRoute: userRouteControl({ peers, phoneProof: "daemon-secret", router: d.router }) });
+  try {
+    expect(await server.start()).toBe(true);
+    d.route("i-1", "lead-a");
+    // Another process holding the stamp, as one would that had read it off the forwarder's connection.
+    const line = JSON.stringify({ kind: "chief-route-cancel", item: "i-1", to: "lead-a", phoneProof: "daemon-secret" });
+    const other = Bun.spawn([process.execPath, "-e",
+      `const { forwardToDaemonSocket } = await import(${JSON.stringify(join(import.meta.dir, "..", "src", "phone-bridge.ts"))});`
+      + `process.stdout.write(await forwardToDaemonSocket(${JSON.stringify(path)}, ${JSON.stringify(line)}, 5000));`],
+    { stdout: "pipe", stderr: "inherit" });
+    expect(JSON.parse(await new Response(other.stdout).text())).toMatchObject({ kind: "chief-route-error", code: "unauthorized" });
+    expect(d.router.pendingForApps("i-1")).toMatchObject({ to: "lead-a", state: "pending" });
+  } finally {
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a user cannot cancel after typing has begun, even before a delivery is recorded", async () => {
+  const d = desk([item("i-1", "A request")], { outcomes: [new Promise(() => {})] });
+  d.route("i-1", "lead-a");
+  await d.elapse();
+  expect(d.router.userCancel("i-1", "lead-a")).toMatchObject({ kind: "chief-route-error", code: "already-sent" });
+  expect(d.router.pendingForApps("i-1")).toMatchObject({ state: "routing", to: "lead-a" });
+});
+
+test("a route that may have been typed stays held until the chief checks it", async () => {
+  const d = desk([item("i-1", "A request")], { outcomes: [{ delivered: false, why: "No confirmation", uncertain: true }] });
+  d.route("i-1", "lead-a");
+  await d.elapse();
+  const before = d.state.file;
+  expect(d.router.userCancel("i-1", "lead-a")).toMatchObject({ kind: "chief-route-error", code: "already-sent" });
+  expect(await d.router.userTakeBack("i-1", "lead-a")).toMatchObject({ kind: "chief-route-error", code: "delivery-uncertain" });
+  expect(d.state.file).toBe(before);
+});
+
+test("a user's cancel of a route elsewhere keeps the word that an earlier one may have gone in", async () => {
+  const d = desk([item("i-1", "A request")], { outcomes: [{ delivered: false, why: "No confirmation", uncertain: true }] });
+  d.route("i-1", "lead-a");
+  await d.elapse();
+  d.route("i-1", "lead-b", "the Site work after all");
+  expect(d.router.userCancel("i-1", "lead-b")).toMatchObject({ kind: "chief-inbox" });
+  expect(d.held("i-1").held).toMatchObject({ to: "lead-a", uncertain: true });
+});
+
+test("the destination is checked after an app's asynchronous identity check", async () => {
+  const d = desk([item("i-1", "A request")]);
+  let confirm!: (refusal: string | undefined) => void;
+  const peers = { refusal: () => new Promise<string | undefined>((resolve) => { confirm = resolve; }) };
+  const control = userRouteControl({ peers, phoneProof: "secret", router: d.router });
+  d.route("i-1", "lead-a");
+  const tap = control({ kind: "chief-route-cancel", item: "i-1", to: "lead-a" }, null);
+  d.router.cancel({ kind: "chief-inbox", action: "cancel", caller: "chief", id: "i-1" });
+  d.route("i-1", "lead-b");
+  confirm(undefined);
+  expect(await tap).toMatchObject({ kind: "chief-route-error", code: "stale-route" });
+  expect(d.router.pendingForApps("i-1")?.to).toBe("lead-b");
+});
+
+test("taking back a legacy delivery records the user without inventing a route proposal", async () => {
+  const d = desk([item("i-1", "A request", { status: "routed", owner: { sessionId: "lead-a" },
+    deliveries: [{ to: "lead-a", at: 9_000, digest: "abc" }] })]);
+  expect(await d.router.userTakeBack("i-1", "lead-a")).toMatchObject({ kind: "chief-inbox" });
+  expect(d.held("i-1").deliveries).toEqual([{ to: "lead-a", at: 9_000, digest: "abc", takenBack: 10_000, takenBackBy: "user" }]);
+  expect(d.held("i-1").routeHistory).toBeUndefined();
+  const reloaded = new InboxFile("/virtual/reloaded", { read: () => d.state.file, write: () => {}, log: () => {}, now: () => d.world.now });
+  expect(reloaded.inbox.items[0]?.deliveries[0]?.takenBackBy).toBe("user");
+  const digest = answerChiefDigest(d.inbox(), { kind: "chief-inbox", action: "digest", caller: "chief", since: "1h" }, d.world.now) as { digest: { routes: unknown } };
+  expect(digest.digest.routes).toEqual({ proposed: 0, sent: 1, cancelled: 0, takenBack: 1, stood: 0, shareStood: 0 });
+});
 
 test("the app summary follows a route from delay through retry and delivery", async () => {
   const d = desk([item("i-1", "private words")], { outcomes: [heldFor("would-take-focus"), { delivered: true }] });

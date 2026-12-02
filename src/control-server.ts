@@ -8,6 +8,7 @@ import { decodeElsewhereRequest, type ElsewhereRequest } from "./elsewhere.ts";
 import { decodeFocusGroupsRequest, decodeSidebarGroupsRequest, type FocusGroupsRequest, type SidebarGroups } from "./sidebar-groups.ts";
 import { decodeAgentSessionsRequest, type AgentSessionsRequest } from "./agent-close.ts";
 import { decodeChiefInboxRequest, INBOX_LIMITS, type ChiefInboxRequest, type SendOrigin } from "./chief-inbox.ts";
+import { decodeUserRouteRequest, type UserRouteRequest } from "./chief-route-control.ts";
 import type { AccountToolsRequest, AccountToolsReply } from "./account-tools.ts";
 import { PROMPT_DIGEST } from "./delivery-evidence.ts";
 import { validAccountId, type ClaudeAccountRequest, type ClaudeAccountsReply } from "./claude-accounts.ts";
@@ -1048,15 +1049,15 @@ export function validateSocketTurnEvent(value: unknown): SocketTurnEventValidati
 }
 
 /**
- * A phone's control body with the daemon's secret on its inject, added by the daemon's own forwarder once the bridge
- * has authenticated the phone (daemon.ts `forwardControl`). Anything else goes through as it came.
+ * A phone's inject or route action with the daemon's secret, added by its forwarder once the bridge has authenticated
+ * the phone (daemon.ts `forwardControl`). Anything else goes through as it came.
  */
 export function phoneStamped(line: string, proof: string): string {
   try {
     const outer = JSON.parse(line) as unknown;
     const enveloped = socketRecord(outer) && outer.kind === "control-envelope";
     const body = enveloped ? outer.body : outer;
-    if (!socketRecord(body) || body.type !== "inject") return line;
+    if (!socketRecord(body) || (body.type !== "inject" && body.kind !== "chief-route-cancel" && body.kind !== "chief-route-take-back")) return line;
     const stamped = { ...body, phoneProof: proof };
     return JSON.stringify(enveloped ? { ...outer, body: stamped } : stamped);
   } catch {
@@ -1565,6 +1566,7 @@ export interface ControlServerOptions {
    * (socket-ownership.ts `askingPeer`), for the requests that must prove they are the chief's.
    */
   chiefInbox?(request: ChiefInboxRequest, peerPid: () => number | null): Record<string, unknown> | Promise<Record<string, unknown>>;
+  userRoute?(request: UserRouteRequest, peer: ConnectionPeer | null): Promise<Record<string, unknown>>;
   /**
    * A failure this server answered for itself, filed as the daemon files its own (`recordDaemonError`): an inject
    * refused before the voice loop saw it, whose refusal the Mac app's socket client drops unread.
@@ -1903,6 +1905,20 @@ export function createControlServer(options: ControlServerOptions): ControlServe
           const reply = "error" in agentSessions ? failed(agentSessions.error)
             : !options.agentSessions ? failed("This conch doesn't close sessions for agents.")
             : await options.agentSessions(agentSessions).catch(failed);
+          sock.end(encodeControlFrame(JSON.stringify(reply)));
+          return;
+        }
+        const userRoute = decodeUserRouteRequest(body);
+        if (userRoute) {
+          const failure = (error: string) => ({ kind: "chief-route-error", code: "refused", error });
+          let reply: Record<string, unknown>;
+          if ("error" in userRoute) reply = failure(userRoute.error);
+          else if (!options.userRoute) reply = failure("This conch cannot change routes from an app.");
+          else {
+            const peer = asking();
+            try { reply = peer && "changed" in peer ? failure(peer.changed) : await options.userRoute(userRoute, peer); }
+            catch (error) { reply = failure(error instanceof Error ? error.message : String(error)); }
+          }
           sock.end(encodeControlFrame(JSON.stringify(reply)));
           return;
         }

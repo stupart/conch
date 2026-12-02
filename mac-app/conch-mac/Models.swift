@@ -18,12 +18,14 @@ struct PublishedState: Decodable, Equatable, Sendable {
         /// daemon, which has no safe way to change them: the header then shows no picker.
         let sessionSettings: Int?
         let sessionHosts: Int?
+        let chiefRouteCancel: Int?
 
-        init(deliverables: Int? = nil, viewedState: Int? = nil, sessionSettings: Int? = nil, sessionHosts: Int? = nil) {
+        init(deliverables: Int? = nil, viewedState: Int? = nil, sessionSettings: Int? = nil, sessionHosts: Int? = nil, chiefRouteCancel: Int? = nil) {
             self.deliverables = deliverables
             self.viewedState = viewedState
             self.sessionSettings = sessionSettings
             self.sessionHosts = sessionHosts
+            self.chiefRouteCancel = chiefRouteCancel
         }
     }
 

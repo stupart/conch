@@ -40,6 +40,8 @@ struct PublishedState: Decodable, Equatable {
     var phoneSidebar: PhoneSidebar?
     var chief: ChiefJournal? { phoneSidebar?.chief }
     var teams: [TeamSummary] { phoneSidebar?.teams ?? [] }
+    /// The chief's inbox and the Mac's clock, for the chief's route strip (ChiefRouteStrip.swift).
+    var chiefRoutes: ChiefRoutesState?
 
     struct Restore: Decodable, Equatable {
         struct Session: Decodable, Equatable {
@@ -56,6 +58,7 @@ struct PublishedState: Decodable, Equatable {
         var sessionHosts: Int?
         /// `session-start` takes `help: true`: Help with conch, which the phone can't name a folder for.
         var helpSession: Int?
+        var chiefRouteCancel: Int?
     }
 
     struct Delivery: Decodable, Equatable {
@@ -502,6 +505,7 @@ struct PublishedState: Decodable, Equatable {
         }
         phoneSidebar = try? PhoneSidebar(from: decoder)
         sidebarGroups = phoneSidebar?.sidebarGroups
+        chiefRoutes = try? ChiefRoutesState(from: decoder)
         // Declared since deliverables were versioned and never read, so everything the daemon gates on
         // it (Background sessions, the viewed state) read as unsupported on every Mac.
         features = try? c.decodeIfPresent(Features.self, forKey: .features)

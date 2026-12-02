@@ -9,6 +9,7 @@ import UIKit
 @MainActor
 final class BridgeClient: ObservableObject {
     @Published private(set) var state: PublishedState?
+    private(set) var routeClockReceivedAt: Date?
     /// What the screen shows: true through a short blip, false after a real
     /// outage (`outageGrace`). The transport's own view is `linkUp`.
     @Published private(set) var isConnected = false
@@ -106,6 +107,7 @@ final class BridgeClient: ObservableObject {
             }
         }
         transport.onStateData = { [weak self] data in
+            let receivedAt = Date()
             Task { @MainActor [weak self] in
                 guard let self,
                       let decoded = try? JSONDecoder().decode(PublishedState.self, from: data) else { return }
@@ -117,6 +119,7 @@ final class BridgeClient: ObservableObject {
                     self.knownSessionNames = names
                     TalkController.learnSessionNames(names)
                 }
+                self.routeClockReceivedAt = receivedAt
                 self.state = decoded
                 if !decoded.deliveries.isEmpty { self.onDeliveries?(decoded.deliveries) }
             }
@@ -1307,6 +1310,14 @@ final class BridgeClient: ObservableObject {
             throw NSError(domain: "ConchTools", code: 1, userInfo: [NSLocalizedDescriptionKey: "Could not reach your Mac."])
         }
         return try JSONSerialization.data(withJSONObject: reply)
+    }
+
+    func userRouteAction(_ kind: String, item: String, to: String) async -> ChiefRouteActionResult {
+        guard let reply = await postControlRaw(["kind": kind, "item": item, "to": to]) else {
+            return .init(message: "Could not reach your Mac. Check the item before trying again.")
+        }
+        if reply["kind"] as? String == "chief-route-ok" { return .init(message: reply["notTold"] as? String) }
+        return .init(code: reply["code"] as? String, message: reply["error"] as? String ?? "The route could not be changed.")
     }
 
     private func postControlRaw(_ message: [String: Any], within limit: Duration = .seconds(30)) async -> [String: Any]? {

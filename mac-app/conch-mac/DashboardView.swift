@@ -122,6 +122,7 @@ struct DashboardView: View {
                         actions: actions,
                         chiefInboxOpen: state?.chiefInbox == nil ? nil : chiefInboxOpen,
                         onToggleChiefInbox: { chiefInboxOpen.toggle() },
+                        onRouteAction: { await store.userRouteAction($0, item: $1, to: $2) },
                         onSaveLayout: { await store.saveSidebarGroups($0) },
                         onTeamPause: { action, group, whenIdle, name, worktrees, host in
                             await store.changeTeamPause(action, group: group, whenIdle: whenIdle, name: name, newWorktrees: worktrees, host: host)
@@ -146,13 +147,14 @@ struct DashboardView: View {
                     }
 
                     if chiefInboxOpen, let state, let inbox = state.chiefInbox {
-                        let countingDown = inbox.items.contains { $0.status == "pending" && $0.pending?.dueAt != nil }
+                        let countingDown = inbox.items.contains { $0.pending?.dueAt != nil }
                         PeriodicClock(every: countingDown ? 1 : 10) { now in
                             ChiefInboxPane(inbox: inbox,
                                            labels: Dictionary(state.rows.map { ($0.id, $0.label) }, uniquingKeysWith: { first, _ in first }),
                                            now: now, onConversation: selectChiefConversation,
                                            linkTarget: chiefInboxLinkTarget(in: state),
-                                           onLink: openChiefInboxLink, onClose: { chiefInboxOpen = false })
+                                           onLink: openChiefInboxLink, onClose: { chiefInboxOpen = false },
+                                           onRouteAction: state.features?.chiefRouteCancel == 1 ? { await store.userRouteAction($0, item: $1, to: $2) } : nil)
                         }
                         .id(countingDown)
                         .frame(width: min(340, max(240, proxy.size.width * 0.32)))
@@ -685,6 +687,7 @@ private struct SessionLedger: View {
     /// Whether the chief's inbox is open, nil when this daemon publishes none; its control is on the chief's row.
     var chiefInboxOpen: Bool? = nil
     var onToggleChiefInbox: () -> Void = {}
+    var onRouteAction: (String, String, String) async -> ChiefRouteActionResult = { _, _, _ in .init(message: "Not connected to conch.") }
     /// Saves the sidebar's layout (StateStore `saveSidebarGroups`): nil when it was saved, else why not.
     var onSaveLayout: (SidebarLayout) async -> String? = { _ in "Not connected to conch" }
     var onTeamPause: (String, String, Bool, String?, Bool, String?) async -> String = { _, _, _, _, _, _ in "Not connected to conch" }
@@ -935,6 +938,7 @@ private struct SessionLedger: View {
             case let .start(starting):
                 VStack(alignment: .leading, spacing: 0) {
                     ChiefStoppedRow(state.chief, starting: starting, failure: chiefStartFailure, onStart: onStartChief)
+                    chiefRouteActions(state)
                     if let open = chiefInboxOpen {
                         ChiefInboxToggle(open: open, action: onToggleChiefInbox)
                             .padding(.horizontal, 10).padding(.bottom, 6)
@@ -944,6 +948,7 @@ private struct SessionLedger: View {
                 if let row = state.rows.first(where: { $0.id == id }) {
                     VStack(alignment: .leading, spacing: 3) {
                         dashboardRow(row, state: state, now: now, asks: browserAsks, plan: plan, isChief: true)
+                        chiefRouteActions(state)
                         chiefFailureLine
                     }
                 }
@@ -956,13 +961,37 @@ private struct SessionLedger: View {
                         SidebarRoleLabel("Chief")
                     }
                     if let journal = state.chief { ChiefRouteSummary(journal) }
+                    chiefRouteActions(state)
                     chiefFailureLine
                     if let open = chiefInboxOpen { ChiefInboxToggle(open: open, action: onToggleChiefInbox) }
                 }
                 .foregroundStyle(ConchPalette.textDim)
                 .padding(.horizontal, 10).padding(.vertical, 6)
                 .help(live == nil ? "Conch hasn't reported whether the chief is running." : "The chief is running, but its session is not available as a single sidebar row.")
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .contain)
+        }
+    }
+
+    @ViewBuilder
+    private func chiefRouteActions(_ state: PublishedState) -> some View {
+        if state.features?.chiefRouteCancel == 1, let inbox = state.chiefInbox {
+            PeriodicClock(every: 1) { now in
+                let active = inbox.items.filter { ChiefInboxPresentation.routeControl($0, now: now) != nil }
+                if !active.isEmpty {
+                    let rows = VStack(alignment: .leading, spacing: 4) {
+                        ForEach(active) { item in
+                            if let control = ChiefInboxPresentation.routeControl(item, now: now) {
+                                let key = ChiefInboxPresentation.uniqueSession(control.to, among: state.rows.map(\.id))
+                                let label = state.rows.first(where: { $0.id == key })?.label ?? control.to
+                                ChiefRouteActionView(item: item, now: now, destination: label, action: onRouteAction)
+                            }
+                        }
+                    }
+                    if active.count > 2 { ScrollView { rows }.frame(height: 120) }
+                    else { rows }
+                }
+            }
+            .padding(.horizontal, 10)
         }
     }
 
@@ -4285,6 +4314,7 @@ extension PublishedState {
             rows: rows,
             dismissed: [],
             dismissedRows: dismissedRows,
+            features: features,
             browserTabs: browserTabs?.filter { $0.ask != nil },
             // What sessions left running: the list draws it beside them (`StillRunningSection`).
             resources: resources,
@@ -4293,7 +4323,8 @@ extension PublishedState {
             // Not in conch, and Tyler's own groups and order: both drawn in the list.
             elsewhere: elsewhere,
             sidebarGroups: sidebarGroups,
-            chief: chief
+            chief: chief,
+            chiefInbox: chiefInbox
         )
     }
 }

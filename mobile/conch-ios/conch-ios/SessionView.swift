@@ -219,6 +219,7 @@ struct SessionView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            ChiefRouteStrip(bridge: bridge, sessionId: sessionId)
             // What a blocked session is asking, above everything. It reached
             // only the ledger's subtitle, so opening the session hid the one
             // thing it was waiting on.
