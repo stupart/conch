@@ -240,7 +240,7 @@ const keptDatabases = new Map<string, { db: Database; ino: number }>();
 /** Two databases per Codex home; a test's fixtures are let go oldest first. */
 const MAX_KEPT_DATABASES = 4;
 
-export function readCodexDatabase<T>(path: string, read: (db: Database) => T): T {
+export function readCodexDatabase<T>(path: string, read: (db: Database) => T, onImmutable?: () => void): T {
   let ino: number;
   try {
     ino = statSync(path).ino;
@@ -257,6 +257,9 @@ export function readCodexDatabase<T>(path: string, read: (db: Database) => T): T
   if (!kept) {
     const opened = openReadOnlyConnection(path);
     if (opened.immutable) {
+      // Told, so a caller deciding what is gone can say this read can't: `immutable=1` reads the file without its WAL,
+      // and so without whatever Codex wrote since its last checkpoint.
+      onImmutable?.();
       try {
         return read(opened.db);
       } finally {
@@ -331,15 +334,29 @@ export async function readCodexOpenThreadIds(
   codexHome: string,
   probe?: CodexThreadsOptions["lockProbe"],
 ): Promise<Map<string, number>> {
+  return (await readCodexLockHolders(codexHome, probe)).holders;
+}
+
+/**
+ * `readCodexOpenThreadIds`, saying whether a probe answered just now (`certain`). Only a certain answer can say a
+ * thread is closed: a lock directory that couldn't be listed, a probe that failed or ran out of time, or one standing on
+ * an earlier answer (`cachedLockProbe`) knows nothing of a lock taken since, so the listing it feeds is incomplete.
+ */
+export async function readCodexLockHolders(
+  codexHome: string,
+  probe?: CodexThreadsOptions["lockProbe"],
+): Promise<{ holders: Map<string, number>; certain: boolean }> {
   const dir = join(codexHome, "thread-writer-locks");
   let names: string[];
   try {
     names = readdirSync(dir)
       .filter((name) => name.endsWith(".lock") && !name.startsWith("."));
-  } catch {
-    return new Map();
+  } catch (error) {
+    // No directory is a Codex that has never locked a thread; anything else (no permission, no file descriptors left)
+    // says nothing about which are open.
+    return { holders: new Map(), certain: (error as NodeJS.ErrnoException).code === "ENOENT" };
   }
-  if (!names.length) return new Map();
+  if (!names.length) return { holders: new Map(), certain: true };
   const idOf = (name: string) => name.slice(0, -".lock".length);
 
   // A lock FILE is not a lock. Codex holds an exclusive lock for as long as the
@@ -352,13 +369,17 @@ export async function readCodexOpenThreadIds(
   // render path, and the count is small but the cost is not. The real probe is
   // shared and remembered (`cachedLockProbe`); an injected one is asked every
   // time, so a test's process table answers as it is now.
-  const held = await (probe ?? sharedLockProbe(dir))(names.map((name) => join(dir, name)));
+  const asked = probe ?? sharedLockProbe(dir);
+  const paths = names.map((name) => join(dir, name));
+  const { answer: held, certain } = isCachedLockProbe(asked)
+    ? await asked.certain(paths)
+    : await Promise.resolve(asked(paths)).then((answer) => ({ answer, certain: answer !== null }));
   if (held === null) {
     // The probe itself failed — lsof missing, or something unexpected — with
     // no earlier answer to stand on (`cachedLockProbe`). Fall back to the old
     // assumption rather than silently emptying the ledger: showing a session
     // that has gone is a smaller failure than hiding one that has not.
-    return new Map(names.map((name) => [idOf(name), 0]));
+    return { holders: new Map(names.map((name) => [idOf(name), 0])), certain: false };
   }
   // `lsof -F pn` names a process once (`p<pid>`), then each file it has open
   // (`n<path>`), so the holder comes from the same call as the list.
@@ -368,11 +389,14 @@ export async function readCodexOpenThreadIds(
     if (line.startsWith("p")) pid = Number(line.slice(1)) || 0;
     else if (line.startsWith("n")) holders.set(line.slice(1), pid);
   }
-  return new Map(
-    names
-      .filter((name) => held.includes(join(dir, name)))
-      .map((name) => [idOf(name), holders.get(join(dir, name)) ?? 0]),
-  );
+  return {
+    holders: new Map(
+      names
+        .filter((name) => held.includes(join(dir, name)))
+        .map((name) => [idOf(name), holders.get(join(dir, name)) ?? 0]),
+    ),
+    certain,
+  };
 }
 
 /** `lsof -F pn` over the lock paths some process currently holds open, or null if unknown. */
@@ -401,6 +425,21 @@ export const LOCK_PROBE_TTL_MS = 20_000;
 
 /** A lock probe: `lsof -F pn` text over some lock paths, or null when it could not say. */
 type LockProbe = (paths: string[]) => string | null | Promise<string | null>;
+
+/** A lock probe's answer, and whether a probe gave it just now rather than failing (null, or an older answer stood on). */
+export interface LockProbeAnswer {
+  answer: string | null;
+  certain: boolean;
+}
+
+/** A remembered lock probe (`cachedLockProbe`): its answer, or with `certain`, also whether a probe just gave it. */
+export type CachedLockProbe = ((paths: string[]) => Promise<string | null>) & {
+  certain(paths: string[]): Promise<LockProbeAnswer>;
+};
+
+function isCachedLockProbe(probe: LockProbe): probe is CachedLockProbe {
+  return typeof (probe as Partial<CachedLockProbe>).certain === "function";
+}
 
 export interface CachedLockProbeOptions {
   ttlMs?: number;
@@ -446,45 +485,50 @@ export interface CachedLockProbeOptions {
  *
  * Either way it is remembered for the window: a probe that timed out on a loaded
  * Mac is the one to stop re-running every 250 ms.
+ *
+ * What a failure stands on is still not an answer about now: a lock taken since, on a file it saw unheld, is missed. So
+ * `certain` says whether the answer is a probe's own, and the listing that reads it is incomplete when it isn't
+ * (`readCodexLockHolders`): shown as before, never taken as proof a thread has closed.
  */
 export function cachedLockProbe(
   probe: LockProbe,
   options: CachedLockProbeOptions = {},
-): (paths: string[]) => Promise<string | null> {
+): CachedLockProbe {
   const ttlMs = options.ttlMs ?? LOCK_PROBE_TTL_MS;
   const now = options.now ?? Date.now;
   const alive = options.alive ?? processAlive;
   const identity = options.identity ?? lockFileIdentity;
-  let answered: { key: string; at: number; answer: string | null; holders: number[] } | undefined;
+  let answered: { key: string; at: number; told: LockProbeAnswer; holders: number[] } | undefined;
   // The newest answer a probe actually gave: what a failed one stands on.
   let proven: { key: string; at: number; answer: string; holders: number[] } | undefined;
-  let running: { key: string; answer: Promise<string | null> } | undefined;
-  return (paths) => {
+  let running: { key: string; told: Promise<LockProbeAnswer> } | undefined;
+  const ask = (paths: string[]): Promise<LockProbeAnswer> => {
     const key = [...paths].sort().map((path) => `${path}\0${identity(path) ?? "gone"}`).join("\n");
     const at = now();
     if (
       answered && answered.key === key && at - answered.at < ttlMs
       && answered.holders.every((pid) => alive(pid))
-    ) return Promise.resolve(answered.answer);
-    if (running?.key === key) return running.answer;
+    ) return Promise.resolve(answered.told);
+    if (running?.key === key) return running.told;
     // Started on the next microtask, so `running` is set before the probe can
     // settle — even a probe that throws at once clears it rather than wedging it.
-    const answer: Promise<string | null> = Promise.resolve()
+    const told: Promise<LockProbeAnswer> = Promise.resolve()
       .then(() => probe(paths))
       .then((result) => {
         const stands = result === null && proven?.key === key && proven.holders.every((pid) => alive(pid));
-        const told = stands ? proven!.answer : result;
+        const said = { answer: stands ? proven!.answer : result, certain: result !== null };
         // The newest probe's answer wins; one that started earlier and finished later does not.
         if (result !== null && (!proven || proven.at <= at)) proven = { key, at, answer: result, holders: holderPids(result) };
-        if (!answered || answered.at <= at) answered = { key, at, answer: told, holders: holderPids(told) };
-        return told;
+        if (!answered || answered.at <= at) answered = { key, at, told: said, holders: holderPids(said.answer) };
+        return said;
       })
       .finally(() => {
-        if (running?.answer === answer) running = undefined;
+        if (running?.told === told) running = undefined;
       });
-    running = { key, answer };
-    return answer;
+    running = { key, told };
+    return told;
   };
+  return Object.assign((paths: string[]) => ask(paths).then((said) => said.answer), { certain: ask });
 }
 
 /** The pids an `lsof -F pn` answer names. */
@@ -516,8 +560,8 @@ function lockFileIdentity(path: string): string | null {
 }
 
 /** One remembered probe per lock directory, shared by every caller in this process. */
-const sharedLockProbes = new Map<string, (paths: string[]) => Promise<string | null>>();
-function sharedLockProbe(dir: string): (paths: string[]) => Promise<string | null> {
+const sharedLockProbes = new Map<string, CachedLockProbe>();
+function sharedLockProbe(dir: string): CachedLockProbe {
   let probe = sharedLockProbes.get(dir);
   if (!probe) sharedLockProbes.set(dir, probe = cachedLockProbe(probeHeldLocks));
   return probe;
@@ -1248,7 +1292,10 @@ async function codexThreadsPass(
     // An open thread is live no matter how long ago it was last touched; the
     // window only has to catch threads Codex has since closed. Asked before the
     // query, which reads the database in one synchronous step (`readCodexDatabase`).
-    const holders = await readCodexOpenThreadIds(codexHome, options.lockProbe);
+    // A probe that could not say (`certain`) still lists every lock it saw, but the pass is incomplete: no thread is gone
+    // on its strength. Nor on a read of the database without its WAL (`immutable`), which can miss a thread's newest write.
+    const { holders, certain } = await readCodexLockHolders(codexHome, options.lockProbe);
+    let immutable = false;
     const threads = readCodexDatabase(state, (db) => {
       const newest = db
         .query(
@@ -1292,7 +1339,7 @@ async function codexThreadsPass(
       }
       older.sort((a, b) => Number(b.updated_at_ms ?? 0) - Number(a.updated_at_ms ?? 0));
       return [...newest, ...older];
-    });
+    }, () => { immutable = true; });
 
     const listed = threads
       .filter((row) => {
@@ -1374,7 +1421,7 @@ async function codexThreadsPass(
     }) as CodexSessionEntry[];
     const started = await startedCodexThreads(codexHome, state, holders, options);
 
-    return { entries: [...entries, ...started], complete: true, available: true };
+    return { entries: [...entries, ...started], complete: certain && !immutable, available: true };
   } catch (error) {
     // A torn read, a schema change in a future Codex, an unopenable file —
     // report incomplete so liveness logic never concludes a session is GONE on
