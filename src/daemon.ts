@@ -324,7 +324,7 @@ import { publishedChiefInbox } from "./chief-inbox-summary.ts";
 import { ChiefNotesStore, chiefNotesHistoryDir } from "./chief-notes-store.ts";
 import { chiefInstructions } from "./chief-notes.ts";
 import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
-import { ChiefWake, closedOwnerEvents } from "./chief-notify.ts";
+import { ChiefWake, closedOwnerEvents, OwnersLive } from "./chief-notify.ts";
 import { buildRoster, ChiefRouter, liveRouteSessions, provenCaller, routeJournal, type RouteSession } from "./chief-route.ts";
 import { peerDeliveryReason } from "./peer-message-send.ts";
 import {
@@ -345,12 +345,13 @@ import {
   sessionLabel,
   renameSessionLabel,
   subagentSessions,
-  type RegistrySnapshot,
   type SessionInfo,
   claudeProcessesOn,
+  IncompleteReads,
 } from "./sessions.ts";
 import { claudeTranscriptGuess, readContinuedIn } from "./claude-title.ts";
 import {
+  FORGOTTEN_KEEP_MS,
   SessionLedger,
 } from "./session-ledger.ts";
 export { TurnEventOrder } from "./session-ledger.ts";
@@ -682,20 +683,6 @@ export function restoreDismissedSessionState(
   dismissedSessionIds: Set<string>,
 ): boolean {
   return dismissedSessionIds.delete(sessionId);
-}
-
-/** Transient command state dies only when a complete registry proves the session exited. */
-export function pruneSessionCommandSets(
-  snapshot: Pick<RegistrySnapshot, "complete" | "liveIds"> | null,
-  prioritizedSessionIds: Set<string>,
-  dismissedSessionIds: Set<string>,
-): void {
-  if (!snapshot?.complete) return;
-  for (const ids of [prioritizedSessionIds, dismissedSessionIds]) {
-    for (const sessionId of ids) {
-      if (!snapshot.liveIds.has(sessionId)) ids.delete(sessionId);
-    }
-  }
 }
 
 /**
@@ -1076,6 +1063,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   let holderExpiry: ReturnType<typeof setTimeout> | null = null;
   let shuttingDown = false;
   const ledger = new SessionLedger(REVIEWS_FILE, LEGACY_REVIEWS_FILE);
+  ledger.log = (line) => log(line);
   // Forks conch has started and not yet seen appear (`forkLiveSession`, `adoptForks`). Up here because every render
   // reads it, and the first renders run before the code that forks is reached.
   const pendingForks: PendingFork[] = [];
@@ -1213,6 +1201,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   let panelOrder: string[] = [];
   let panelLabels = new Map<string, string>();
   let panelSessions = new Map<string, SessionInfo>();
+  /** How long session reads have been incomplete, and which readers have been named for it (sessions.ts). */
+  const incompleteReads = new IncompleteReads();
+  /** What runs, as the chief's "owner closed" reads it: a session one read misses counted in for the grace. */
+  const ownersLive = new OwnersLive();
   /** The live sessions as the resource ledger reads them, from the last registry read (`reconcileSessionSnapshot`). */
   let resourceSessions: { sessions: LedgerSession[]; complete: boolean } | null = null;
   /**
@@ -3146,6 +3138,23 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
 
   function reconcileSessionSnapshot(snap: Awaited<ReturnType<typeof registrySnapshot>>): void {
     const registryLive = snap?.infos ?? [];
+    // Reads mostly incomplete stop forgetting and every check of what has gone: said, naming the reader (`IncompleteReads`).
+    const starved = incompleteReads.observe(snap, Date.now());
+    for (const reader of starved.readers) {
+      log(`${starved.incomplete} of the last ${starved.reads} session reads (five minutes) were incomplete, which forget no closed session: ${reader}`);
+    }
+    // A forgotten session seen again gets back what it held (session-ledger.ts `restoreForgotten`). First, so nothing below
+    // finds it holding nothing.
+    // What an incomplete read names isn't missing (session-ledger.ts `MissingClock`), and it was a read: the clocks of
+    // what it lacks run on. A complete one is `forgetGone`'s, below.
+    if (!snap?.complete) ledger.seen(snap ? stillLiveSessionIds(registryLive, snap.liveIds) : []);
+    if (snap) {
+      const named = stillLiveSessionIds(registryLive, snap.liveIds);
+      // Only a complete read brings back what a forgotten session held: an incomplete one names stale locks it can't rule out.
+      for (const back of snap.complete ? ledger.restoreForgotten(named) : []) {
+        log(`brought back ${back.deliverables} deliverable${back.deliverables === 1 ? "" : "s"} of "${labelForSessionId(back.sessionId)}" (${back.sessionId}), forgotten ${new Date(back.forgottenAt).toLocaleString()}: it runs again`);
+      }
+    }
     // Open projects' names are words dictation should spell as written.
     if (snap?.complete) setSessionVocabulary(registryLive);
     // The resource ledger's sessions: each with its processes, so what runs under one is that one's.
@@ -3207,15 +3216,21 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         try { writeStartedSessions(kept); } catch (error) { log(`couldn't save who started a session: ${(error as Error).message}`); }
       }
     }
-    pruneSessionCommandSets(snap, prioritizedSessionIds, dismissedSessionIds);
-    voice.releaseClosedWorkers(dismissedSessionIds);
-    saveDismissed(dismissedSessionIds);
     // Prune a latch only on a COMPLETE snapshot — a torn/unreadable file must not
-    // delete a live session's latch (e.g. a pending "needs"), which never re-fires.
+    // delete a live session's latch (e.g. a pending "needs"), which never re-fires. The dismissed and prioritized sets
+    // go the same way, after the same grace (`MISSING_GRACE_MS`): a session missing from one read is not gone yet.
     if (snap?.complete) {
       // Said, since it is where a closed session's deliverables go: after a long spell of incomplete reads it is many at once.
       const forgotten = ledger.forgetGone(stillLiveSessionIds(registryLive, snap.liveIds));
-      if (forgotten.length) log(`forgot ${forgotten.length} closed session${forgotten.length === 1 ? "" : "s"} and their deliverables: ${forgotten.map((one) => `"${labelForSessionId(one.sessionId)}" (${one.sessionId}, ${one.deliverables})`).join(", ")}`);
+      const one = forgotten.length === 1;
+      if (forgotten.length) log(`forgot ${forgotten.length} closed session${one ? "" : "s"}; ${one ? "its" : "their"} deliverables are kept for ${FORGOTTEN_KEEP_MS / 86_400_000} days, and come back if ${one ? "it" : "one"} runs again: ${forgotten.map((gone) => `"${labelForSessionId(gone.sessionId)}" (${gone.sessionId}, ${gone.deliverables})`).join(", ")}`);
+      // A closed session is watched for a resume while it is dismissed (agent-close.ts `resumedSinceClose`); once forgetting
+      // has let its dismissal go, there is nothing to put back.
+      for (const sessionId of [...closedByAgents.keys()]) if (!dismissedSessionIds.has(sessionId)) closedByAgents.delete(sessionId);
+    }
+    voice.releaseClosedWorkers(dismissedSessionIds);
+    saveDismissed(dismissedSessionIds);
+    if (snap?.complete) {
       // Every conversation running anywhere, so nothing is brought back while it still runs somewhere else. By
       // its process, not its registry file: an agent killed outright leaves its file behind, and that conversation
       // is not running. A row with no pid to check (an app-hosted Codex thread) counts as running. Its own process, by
@@ -3504,11 +3519,12 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       // numbered terminal actions remain derived from the filtered `live` list.
       // An incomplete registry is uncertainty, so merge what it proved instead
       // of discarding labels that only a later complete snapshot may prune.
+      const ownerIds = registryLive.map((session) => parseWindowKey(session.sessionId).sessionId);
       if (snap?.complete) {
+        // An owner one read misses hasn't closed until it has been missing for the grace (chief-notify.ts `OwnersLive`).
+        const owners = ownersLive.read(new Set(ownerIds), Date.now());
         if (sessionsRead && chiefWakeReady) {
-          const next = new Set(registryLive.map((session) => parseWindowKey(session.sessionId).sessionId));
-          const before = new Set([...panelSessions.keys()].map((id) => parseWindowKey(id).sessionId));
-          for (const event of closedOwnerEvents(before, next, chief.readable())) chiefWakeReady.event(event);
+          for (const event of closedOwnerEvents(owners.before, owners.after, chief.readable())) chiefWakeReady.event(event);
         }
         panelSessions = new Map(registryLive.map((session) => [session.sessionId, session]));
         // Who the chief of staff is follows what is running, from the first complete read on (chief-inbox.ts `tend`).
@@ -3520,6 +3536,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         if (metChief && metPid && metPid !== chiefWiringPid) void checkChiefWiring(metChief.sessionId, metPid, false);
         sessionSignIns.prune(snap.liveIds);
       } else {
+        ownersLive.named(ownerIds, Date.now());
         for (const session of registryLive) panelSessions.set(session.sessionId, session);
       }
       panelAgents = new Map(nested.map((agent) => [agent.sessionId, agent]));

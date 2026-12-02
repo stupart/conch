@@ -2,7 +2,7 @@ import { expect, test, describe } from "bun:test";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { AmbiguousSessionError, findSessionByName, findSessionBySpokenName, findSession, isEngageable, processConversation, registrySnapshot, setWorkingFolders, workingFolderOverrides, renameSessionLabel, sessionGoneFromSnapshot, sessionLabel, setLabelOverride } from "../src/sessions.ts";
+import { AmbiguousSessionError, findSessionByName, findSessionBySpokenName, findSession, IncompleteReads, INCOMPLETE_REPORT_AFTER_MS, INCOMPLETE_REPORT_EVERY_MS, isEngageable, processConversation, registrySnapshot, setWorkingFolders, workingFolderOverrides, renameSessionLabel, sessionGoneFromSnapshot, sessionLabel, setLabelOverride } from "../src/sessions.ts";
 import { activeSessionIdForRows, buildPanelRows } from "../src/panel.ts";
 import { setVoiceOverride, voiceFor } from "../src/speak.ts";
 import { loadConfig } from "../src/config.ts";
@@ -584,4 +584,21 @@ describe("processConversation — the conversation a process holds now, from its
       expect(await processConversation([], 5)).toBeUndefined();
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
+});
+
+test("reads mostly incomplete for five minutes name the reader saying so, once an hour each, with complete ones between", () => {
+  // An incomplete read forgets nothing: a reader failing four reads in five stops forgetting as surely as one always failing.
+  const watch = (complete: (at: number) => boolean) => {
+    const reads = new IncompleteReads();
+    const said: Array<[number, string[]]> = [];
+    for (let at = 0; at <= 90 * 60_000; at += 10_000) {
+      const { readers } = reads.observe(complete(at) ? { complete: true } : { complete: false, incomplete: ["codex threads"] }, at);
+      if (readers.length) said.push([at, readers]);
+    }
+    return said;
+  };
+  const first = INCOMPLETE_REPORT_AFTER_MS + 10_000;
+  expect(watch((at) => at % 50_000 === 0)).toEqual([[first, ["codex threads"]], [first + INCOMPLETE_REPORT_EVERY_MS, ["codex threads"]]]);
+  // One read in three incomplete is not most.
+  expect(watch((at) => at % 30_000 !== 0)).toEqual([]);
 });

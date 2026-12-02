@@ -253,11 +253,14 @@ describe("a snapshot goes with its deliverable", () => {
     ledger.saveReviews();
     expect(existsSync(oldest)).toBe(false);
 
-    // A session that is gone takes its snapshot with it.
+    // A session that is gone keeps its snapshot for as long as what it held is kept for it to come back to, then not.
     const gone = snapshot("gone.png");
     ledger.sessionStates.set("u", { label: "u", status: "waiting", at: 3, review: withPreview(filing("g", 3), gone), reviews: [withPreview(filing("g", 3), gone)] });
     ledger.saveReviews();
-    ledger.forget("u");
+    const forgotAt = Date.now();
+    ledger.forget("u", forgotAt);
+    expect(existsSync(gone)).toBe(true);
+    ledger.restoreForgotten(new Set(), forgotAt + 31 * 24 * 60 * 60_000);
     expect(existsSync(gone)).toBe(false);
 
     // One being taken, not yet on any review, is never deleted from under its capture.

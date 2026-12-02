@@ -51,6 +51,8 @@ export interface CodexSessionRegistryRead {
   complete: boolean;
   /** Whether the codex-sessions directory exists and could be enumerated. */
   available: boolean;
+  /** Why it isn't complete, when the reader can say: for the log once reads stay incomplete (sessions.ts `IncompleteReads`). */
+  incomplete?: string;
 }
 
 /** Resolve at call time so tests and hook subprocesses honor CONCH_CONFIG_DIR. */

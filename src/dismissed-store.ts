@@ -7,7 +7,7 @@ import { dirname } from "node:path";
  * Dismissal lived in the daemon's memory alone, so every restart — an update, a crash, the app relaunching its
  * daemon — brought every dismissed session back to the list (2026-10-02: four of them reappeared after one).
  * The ids are written here when the set changes, and read back at start. A dismissed session that has ended is
- * still pruned on a complete registry read (`pruneSessionCommandSets`), so this never grows past the live ones.
+ * still pruned on a complete registry read (session-ledger.ts `forgetGone`), so this never grows past the live ones.
  */
 export function loadDismissed(file: string): Set<string> {
   try {
