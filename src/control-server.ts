@@ -509,7 +509,7 @@ export async function trustedWorktreeTop(
   folder: string,
   trusted: (dir: string) => boolean | null,
   probe: WorktreeProbe,
-): Promise<{ top: string; folder: string } | undefined> {
+): Promise<{ top: string; folder: string; repo: string } | undefined> {
   const real = probe.realpath(folder);
   if (!real || UNSAFE_TRUST_PATH.test(real)) return undefined;
   const here = await probe.revParse(real, ["--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"]);
@@ -526,7 +526,7 @@ export async function trustedWorktreeTop(
   const main = dirname(commonDir);
   const mainSays = await probe.revParse(main, ["--path-format=absolute", "--show-toplevel", "--git-dir"]);
   if (!mainSays || mainSays.length !== 2 || probe.realpath(mainSays[0]!) !== main || probe.realpath(mainSays[1]!) !== commonDir) return undefined;
-  return trusted(main) === true ? { top, folder: real } : undefined;
+  return trusted(main) === true ? { top, folder: real, repo: main } : undefined;
 }
 
 /**
@@ -542,11 +542,11 @@ export async function startFolderTrust(
   backend: SessionBackend,
   folder: string,
   accountId?: string,
-): Promise<{ trusted: boolean | null; worktree?: string; folder?: string }> {
+): Promise<{ trusted: boolean | null; worktree?: string; folder?: string; repo?: string }> {
   const trusted = options.folderTrusted?.(backend, folder, accountId) ?? null;
   if (trusted === true || backend !== "codex" || !options.worktreeProbe) return { trusted };
   const worktree = await trustedWorktreeTop(folder, (dir) => options.folderTrusted?.(backend, dir, accountId) ?? null, options.worktreeProbe);
-  return worktree ? { trusted: true, worktree: worktree.top, folder: worktree.folder } : { trusted };
+  return worktree ? { trusted: true, worktree: worktree.top, folder: worktree.folder, repo: worktree.repo } : { trusted };
 }
 
 /** Apply a decoded runtime command using the daemon's process/UI operations. */
@@ -634,6 +634,8 @@ export async function applyRuntimeControlMessage(
       // Launched where it was decided: the canonical path, which is also the path the override names.
       const launch = trust?.worktree ? { ...message, cwd: trust.folder, trustFolder: true, trustedWorktree: trust.worktree } : message;
       options.log?.(sessionStartLine(launch, folder, ask));
+      // Said each time, so what the rule did can be read back.
+      if (trust?.worktree) options.log?.(`trusted ${trust.worktree} for this launch: a worktree of ${trust.repo}, which ${message.backend === "codex" ? "Codex" : "Claude Code"} trusts`);
       if (ask) return { kind: "session-needs-trust", backend: message.backend, cwd: folder };
       const launched = await options.start(launch);
       return {
