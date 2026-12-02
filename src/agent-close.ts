@@ -84,13 +84,14 @@ export function dropStarted(store: StartedSessions, sessionId: string): StartedS
 
 /**
  * The record once a session under the caller has closed: its own record goes (`dropStarted`), and what it started
- * passes up to the session that started it (its record's starter, else `by`), so a session still running under the one
- * that closed stays under the chain that started it, and its starter can still list and close it. `live` is read
- * before the close: while the closed session ran, its process tree said what it started, which a record may not yet.
+ * passes up to the session that started it, by `startedUnder`'s rule (its process tree's starter, then a record of this
+ * run; else `by`), so a session still running under the one that closed stays under the chain that started it, and its
+ * starter can still list and close it. `live` is read before the close, less any closed before it: while the closed
+ * session ran, its process tree said what it started, which a record may not yet.
  */
 export function closeStarted(store: StartedSessions, closed: { sessionId: string; by: string }, live: readonly LiveSession[], now: number): StartedSessions {
   const { sessionId } = closed;
-  const by = store.started.find((one) => one.sessionId === sessionId)?.by ?? closed.by;
+  const by = startersOf(live, store)(sessionId) ?? closed.by;
   let next: StartedSessions = {
     v: 1,
     started: store.started.flatMap((one) => one.sessionId === sessionId || (one.by === sessionId && one.sessionId === by) ? []
@@ -210,17 +211,7 @@ export interface StartedSession extends LiveSession { by: string }
  * to whoever started it.
  */
 export function startedUnder(caller: string, live: readonly LiveSession[], store: StartedSessions): StartedSession[] {
-  // A record is of one run: a session closed and resumed since (by the user, say) started after it, and is no longer
-  // its first starter's.
-  const startedAt = new Map(live.map((one) => [one.sessionId, one.startedAt]));
-  const recorded = new Map(store.started
-    .filter((one) => (startedAt.get(one.sessionId) ?? 0) <= one.at)
-    .map((one) => [one.sessionId, one.by]));
-  const fromTree = new Map(live.flatMap((one) => {
-    const by = treeStarter(one, live);
-    return by ? [[one.sessionId, by] as const] : [];
-  }));
-  const above = (sessionId: string) => fromTree.get(sessionId) ?? recorded.get(sessionId);
+  const above = startersOf(live, store);
   return live.flatMap((session) => {
     const by = above(session.sessionId);
     if (session.sessionId === caller || by === undefined) return [];
@@ -232,6 +223,23 @@ export function startedUnder(caller: string, live: readonly LiveSession[], store
     }
     return [];
   });
+}
+
+/**
+ * Who is directly above a session: the process tree's starter, else conch's record of a start, if it is of this run. A
+ * record is of one run: a session closed and resumed since (by the user, say) started after it, and is no longer its
+ * first starter's.
+ */
+function startersOf(live: readonly LiveSession[], store: StartedSessions): (sessionId: string) => string | undefined {
+  const startedAt = new Map(live.map((one) => [one.sessionId, one.startedAt]));
+  const recorded = new Map(store.started
+    .filter((one) => (startedAt.get(one.sessionId) ?? 0) <= one.at)
+    .map((one) => [one.sessionId, one.by]));
+  const fromTree = new Map(live.flatMap((one) => {
+    const by = treeStarter(one, live);
+    return by ? [[one.sessionId, by] as const] : [];
+  }));
+  return (sessionId) => fromTree.get(sessionId) ?? recorded.get(sessionId);
 }
 
 /**

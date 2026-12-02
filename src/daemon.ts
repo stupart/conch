@@ -4118,9 +4118,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       if (!session.end) {
         // Its process had already ended: only its row is left to take away.
         const row = takeRowAway(session, true, true);
-        gone.add(session.sessionId);
         // What it started, still running, stays under the chain that started it.
-        saveStartedSessions(closeStarted(startedSessions, session, live, Date.now()), "the close");
+        saveStartedSessions(closeStarted(startedSessions, session, live.filter((one) => !gone.has(one.sessionId)), Date.now()), "the close");
+        gone.add(session.sessionId);
         closed.push({ id: session.sessionId, label: session.label, ended: true, ...row });
         log(`dismissed "${session.label}" (${session.sessionId}), which had already ended, for "${labelForSessionId(request.caller)}" (${request.caller}), which started it`);
         continue;
@@ -4146,7 +4146,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         log(`${request.restart ? "restarted" : unconfirmed ? "asked Codex to close" : "closed"} "${session.label}" (${session.sessionId}) for "${labelForSessionId(request.caller)}" (${request.caller}), which started it${busy ? `: FORCED while ${busy}` : ""}`);
         // A restart is still its starter's: `closeLiveSession` stamps its record afresh (`refreshStarter`). One only
         // dismissed, still open in Codex, is still its starter's should it come back; one unconfirmed is still listed.
-        if (row.rowGone) saveStartedSessions(closeStarted(startedSessions, session, live, Date.now()), "the close");
+        if (row.rowGone) saveStartedSessions(closeStarted(startedSessions, session, live.filter((one) => !gone.has(one.sessionId)), Date.now()), "the close");
         if (row.rowGone || dismissed) gone.add(session.sessionId);
       } catch (error) {
         // A forced close asked a second time (the highlight was off Exit): in an agent's words, not the Close button's.

@@ -101,6 +101,20 @@ describe("an agent closes the sessions it started", () => {
       .map((one) => [one.sessionId, one.by])).toEqual([["worker-done", "lead"], ["helper", "lead"], ["asking", "lead"]]);
   });
 
+  // Second review, 2026-12-02: a record from an earlier run, which `startedUnder` no longer reads, decided whom the
+  // closed session's workers passed to, and they left the lead's chain until the next registry pass.
+  test("what a closed session started passes to its starter for this run, not to one an old record names", () => {
+    const running: LiveSession[] = [
+      ...live.filter((one) => one.sessionId !== "worker-done"),
+      { sessionId: "worker-done", label: "Fix round S2", status: "waiting", startedBy: "lead", startedAt: 50 },
+      { sessionId: "sub-worker", label: "Sub worker", status: "working" },
+    ];
+    const stale = [{ sessionId: "worker-done", by: "tylers", at: 1 }, { sessionId: "sub-worker", by: "worker-done", at: 60 }].reduce(recordStarted, store);
+    const closed = closeStarted(stale, { sessionId: "worker-done", by: "lead" }, running, 100);
+    const after = running.filter((one) => one.sessionId !== "worker-done");
+    expect(startedUnder("lead", after, closed).find((one) => one.sessionId === "sub-worker")?.by).toBe("lead");
+  });
+
   // 2026-12-01, Tyler: "don't forget for u and your agents to close old sessions in conch when done pls". A closed Codex
   // thread stayed on the sidebar for hours, and so did one whose process had ended by itself.
   test("a close takes the session off the sidebar as well as ending it, and a restart keeps it there", () => {
