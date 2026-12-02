@@ -23,9 +23,13 @@ checkout the daemon runs from, or drive the keyboard.
 The phone's `phone-token` and `relay-pairing.json` files are also readable by any shell running as the user. Anything
 the paired phone may do, a session with a shell may do too. The phone cannot change the Mac-only authority settings:
 `chief-leads`, `chief-route-delay`, `chief-route-delay-phone` (reserved), `lead-model`, `chief-model`,
-`bypass-permissions`, `failure-autofix`, or `app-signing-team`. It also cannot save the Mac's sidebar layout, start the
+`bypass-permissions`, `failure-autofix`, or `app-signing-team`; only the Mac app, known by its code signature, changes
+them over the socket (src/settings.ts `MAC_ONLY_SETTINGS`), and `conch set`, `conch agent config` and any other socket
+client are refused too. It also cannot save the Mac's sidebar layout, start the
 chief, edit team templates, use the Workbench, manage single-session sign-ins, run setup or updates, or handle failure tickets and
-notices. These restrictions do not prevent a shell from editing files and restarting the daemon.
+notices. These restrictions do not prevent a shell from editing files and restarting the daemon: `conch set` refusing
+is a courtesy, since a shell can write `settings.json` itself, or set a setting's environment variable, and either
+takes effect when conch next starts (the daemon never reloads the file while it runs).
 The phone's ordinary session-start request still accepts a per-session `bypass-permissions` option: restricting the
 global default does not prevent a phone or another socket caller from starting a non-chief session with prompts bypassed.
 

@@ -64,8 +64,16 @@ The defaults below are read from `src/settings.ts`; `conch settings` prints the 
 **Sessions**
 
 Settings marked **Mac app only** can be changed or reset only in conch's signed Mac app Settings, not by a phone,
-`conch set`, `conch unset`, an agent, or another socket client. Reading them is unchanged. File edits take effect on
-the next daemon start; an explicit change in the Mac app applies live unless the setting says otherwise.
+`conch set`, `conch unset`, an agent, or another socket client. Reading them is unchanged. A change in the Mac app
+applies live unless the setting says otherwise; the daemon never reloads settings.json while it runs, so an edit to the
+file takes effect only when conch restarts.
+
+The app can change them only where the daemon can tell it from other programs ([below](#a-mac-app-you-build-yourself)):
+a daemon the app started, or a terminal or launchd daemon run from the checkout the installed app declares. Anywhere
+else (no Mac app, a launchd daemon the app doesn't own, or a macOS on which conch can't tell which program is asking)
+nobody can change them through conch: edit `~/.config/conch/settings.json` (or set the variable) and restart conch.
+That is also what anything with a shell on this Mac can do, which is why it isn't refused ([threat
+model](chief-of-staff.md#threat-model)).
 
 | Setting | Variable | Default | What it does |
 |---|---|---|---|
@@ -105,7 +113,7 @@ the next daemon start; an explicit change in the Mac app applies live unless the
 ## A Mac app you build yourself
 
 Only conch's Mac app saves the sidebar's whole layout, makes a project team's lead with a template start, edits team
-templates and passes a team a task as your words. The daemon knows the app by the code signature of its running
+templates, passes a team a task as your words and changes the **Mac app only** settings. The daemon knows the app by the code signature of its running
 process (`codesign -v -R=<requirement> <pid>`): the bundle identifier `ai.blueprintstudio.conch`, signed through Apple by
 conch's team, `5DRS8F56M2`. A process that only sits at the app's path, an unsigned or ad-hoc build included, is not the
 app, and the daemon's log says why, once for each such process; there is no development mode. `conch team` in a
