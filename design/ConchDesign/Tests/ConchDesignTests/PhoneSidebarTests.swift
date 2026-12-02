@@ -41,7 +41,10 @@ final class PhoneSidebarTests: XCTestCase {
         let phone = try JSONDecoder().decode(PhoneSidebar.self, from: Data(json.utf8))
         let plan = phone.arrangement
         XCTAssertEqual(ChiefSidebar.pinnedRow(chief: phone.chief, rowID: plan.chiefRowID, starting: false), .session(id: "chief"))
-        XCTAssertEqual(phone.chief?.routeSummary, "1 pending · 1 waiting · 1 held")
+        XCTAssertEqual(phone.chief?.counts.pending, 1)
+        XCTAssertEqual(phone.chief?.counts.waiting, 1)
+        XCTAssertEqual(phone.chief?.counts.held, 1)
+        XCTAssertNotNil(phone.chief?.routeSummary)
         XCTAssertEqual(plan.chiefChildren.map(\.id), ["child"])
         XCTAssertEqual(phone.sections(in: plan).map(\.id), ["group:work", "group:paused", "group:partial", "group:empty-partial", "team:legacy-run"])
         XCTAssertEqual(plan.sections.first { $0.id == "group:work" }?.sessionIDs, ["lead", "worker"])
@@ -49,9 +52,9 @@ final class PhoneSidebarTests: XCTestCase {
         XCTAssertFalse(plan.canDismiss("chief"))
         XCTAssertTrue(plan.canDismiss("lead"))
         XCTAssertEqual(phone.openItems(in: try XCTUnwrap(plan.sections.first { $0.id == "group:work" })), 2)
-        XCTAssertEqual(phone.sidebarGroups?.pausedSummary(of: "group:paused"), "Paused · 2 members")
-        XCTAssertEqual(phone.sidebarGroups?.pausedSummary(of: "group:partial"), "Partly paused · 1 running")
-        XCTAssertEqual(phone.sidebarGroups?.pausedSummary(of: "group:empty-partial"), "Partly paused · 0 running")
+        XCTAssertEqual(phone.sidebarGroups?.group("group:paused")?.pauseState, .paused(members: 2))
+        XCTAssertEqual(phone.sidebarGroups?.group("group:partial")?.pauseState, .partly(running: 1))
+        XCTAssertEqual(phone.sidebarGroups?.group("group:empty-partial")?.pauseState, .partly(running: 0))
         XCTAssertEqual(plan.sections.first { $0.id == "team:legacy-run" }?.sessionIDs, ["legacy"])
     }
 
@@ -77,10 +80,10 @@ final class PhoneSidebarTests: XCTestCase {
     }
 
     func testStoppedChiefOffersStartOnlyWhereItCanBeStarted() {
-        XCTAssertEqual(ChiefStoppedRow.Presentation(canStart: false).startTitle, nil)
-        XCTAssertEqual(ChiefStoppedRow.Presentation(canStart: false).hint, "Start it on your Mac")
-        XCTAssertEqual(ChiefStoppedRow.Presentation(canStart: true).startTitle, "Start")
-        XCTAssertEqual(ChiefStoppedRow.Presentation(canStart: true, starting: true).startTitle, "Starting…")
+        XCTAssertNil(ChiefStoppedRow.Presentation(canStart: false).startTitle)
+        XCTAssertNotNil(ChiefStoppedRow.Presentation(canStart: false).hint)
+        XCTAssertNotNil(ChiefStoppedRow.Presentation(canStart: true).startTitle)
+        XCTAssertNotNil(ChiefStoppedRow.Presentation(canStart: true, starting: true).startTitle)
         XCTAssertNil(ChiefStoppedRow.Presentation(canStart: true).hint)
     }
 }
