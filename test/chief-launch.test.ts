@@ -145,3 +145,17 @@ test("the chief can point a team only at a git work tree where one of the team's
     { newId: () => "group:x", headOf: (id) => id, isChief: (id) => id === "chief", folderRefusal: (_group, folder) => teamFolderRefusal(folder, places) })
     .ok).toBe(false);
 });
+
+import { unwiredChiefAction } from "../src/chief-launch.ts";
+
+test("an old chief that isn't wired as conch launches one is closed only when that is safe", () => {
+  expect([
+    unwiredChiefAction({ status: "idle" }),
+    unwiredChiefAction({ status: "working" }),
+    unwiredChiefAction({ status: "needs" }),
+    unwiredChiefAction({ status: "idle", backgroundWork: true }),
+    unwiredChiefAction({}),
+    unwiredChiefAction({ status: "working", ended: true }),
+    unwiredChiefAction(undefined),
+  ]).toEqual(["close", "wait", "wait", "wait", "wait", "gone", "gone"]);
+});

@@ -318,7 +318,7 @@ import {
 import { transcriptFolder } from "./review-roots.ts";
 import { helpSessionDir } from "./help-session.ts";
 import { CHIEF_SESSION_LABEL, chiefConfigDir, chiefLaunchArgs, chiefLaunchPaths, chiefSessionDir, isChiefFolder, onChiefCoreRepaired, syncChiefHint, teamFolderRefusal } from "./chief-session.ts";
-import { atlasMcpServer, ChiefLaunchFiles, chiefLaunchFiles, chiefProfileInput, chiefReadFolders, chiefWiring } from "./chief-launch.ts";
+import { atlasMcpServer, chiefCommandLineProblems, ChiefLaunchFiles, chiefLaunchFiles, chiefProfileInput, chiefReadFolders, chiefWiring, unwiredChiefAction } from "./chief-launch.ts";
 import { answerChiefDigest, answerChiefInbox, ChiefCapture, chiefInboxPath, chiefRunning, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
 import { publishedChiefInbox } from "./chief-inbox-summary.ts";
 import { ChiefNotesStore, chiefNotesHistoryDir } from "./chief-notes-store.ts";
@@ -1376,8 +1376,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   let reportHintRepair: (() => void) | undefined;
   // Sessions whose SessionStart hook reached conch, newest last: a chief conch just started must be one (`checkChiefWiring`).
   const hookStarted = new Map<string, number>();
-  // The chief process whose wiring was last looked at, so each is looked at once.
+  // The chief process whose wiring was last looked at, so each is looked at once, and each process's command line:
+  // whether it was checked as conch's launch of the chief (chief-inbox.ts `checked`).
   let chiefWiringPid: number | undefined;
+  const chiefChecked = new Map<number, boolean>();
   const guardChiefHint = (sessionId: string | null, normalChange: boolean): void => {
     if (!syncChiefHint(sessionId)) return;
     if (!normalChange) {
@@ -1397,6 +1399,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     chiefTranscript: (sessionId) => [chiefSessionDir(), canonicalFolder(chiefSessionDir())]
       .map((dir) => claudeTranscriptGuess(cfg.claudeDir, dir, sessionId)).find((path) => path !== undefined && existsSync(path)),
     holders: (sessionId) => claudeProcessesOn(cfg.claudeDir, sessionId),
+    checked: (pid) => pid !== undefined && chiefChecked.get(pid) === true,
     continuedIn: (path) => readContinuedIn(path),
     // By the process tree, or by conch's own record of who started what (agent-close.ts).
     startedByAnother: (sessionId) => Boolean(panelSessions.get(sessionId)?.startedBySessionId)
@@ -3538,10 +3541,11 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         panelSessions = new Map(registryLive.map((session) => [session.sessionId, session]));
         // Who the chief of staff is follows what is running, from the first complete read on (chief-inbox.ts `tend`).
         sessionsRead = true;
-        chief.tend();
-        // A chief process conch hasn't checked yet (after a daemon restart, or one resumed by hand): wired as conch launches it?
+        const tended = chief.tend();
+        // A chief process conch hasn't checked yet (after a daemon restart, or one resumed by hand): wired as conch
+        // launches it? Until the check says so it isn't met (chief-inbox.ts `checked`), so this looks at the row it holds.
         const metChief = chief.inbox.chief;
-        const metPid = metChief && chief.met(metChief.sessionId) ? panelSessions.get(metChief.sessionId)?.pid ?? metChief.pid : undefined;
+        const metPid = metChief && "row" in tended ? tended.row.pid ?? metChief.pid : undefined;
         if (metChief && metPid && metPid !== chiefWiringPid) void checkChiefWiring(metChief.sessionId, metPid, false);
         sessionSignIns.prune(snap.liveIds);
       } else {
@@ -4463,34 +4467,64 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   /** The one start the chief's session may ask for: the fresh lead conch is starting for it now (`freshLeads`). */
   let freshLeadStart: unknown;
   /**
-   * Is the chief wired as conch launched it (chief-launch.ts `chiefWiring`)? Its command line names conch's settings, its
-   * conch MCP server reports in, and, just started, its SessionStart hook came. A chief missing any of these would go
-   * on half-wired: what the user says there unfiled, or no way to run conch's commands. So it is not the chief, and the
-   * user is told what is missing. Looked at for up to a minute, the time a cold start and its MCP server take.
+   * Is the chief wired as conch launched it (chief-launch.ts)? Its command line is checked first, at once: until it has
+   * been, the process isn't met and nothing said there is filed or routed (chief-inbox.ts `checked`), and one that isn't
+   * conch's profile (a chief started with the bypass setting, before) stops being the chief there and then. Then its
+   * conch MCP server must report in and, just started, its SessionStart hook come, within a minute. A chief that fails
+   * is dropped and closed when that is safe (`dropChief`).
    */
   async function checkChiefWiring(sessionId: string, pid: number | undefined, fresh: boolean): Promise<void> {
     if (!pid || chiefWiringPid === pid) return;
     chiefWiringPid = pid;
     const expected = chiefLaunchArgs(chiefLaunchPaths());
+    const args = await readProcessArgs(pid).catch(() => null);
+    const commandLine = args ? args.join(" ") : null;
+    chiefChecked.set(pid, commandLine !== null && !chiefCommandLineProblems(commandLine, expected).length);
+    for (const old of chiefChecked.keys()) { if (chiefChecked.size <= 8) break; chiefChecked.delete(old); }
+    if (!chiefChecked.get(pid)) return dropChief(sessionId, ["conch's launch settings"]);
     const until = Date.now() + 60_000;
     let verdict: ReturnType<typeof chiefWiring>;
     for (;;) {
-      const args = await readProcessArgs(pid).catch(() => null);
       verdict = chiefWiring({
-        commandLine: args ? args.join(" ") : null,
+        commandLine,
         mcp: readMcpServerReports().some((report) => report.sessionPid === pid),
         hook: fresh ? hookStarted.has(parseWindowKey(sessionId).sessionId) : undefined,
       }, expected);
       if (verdict.ok || Date.now() > until || chief.inbox.chief?.sessionId !== parseWindowKey(sessionId).sessionId) break;
       await Bun.sleep(2_000);
     }
-    if (verdict.ok || !chief.forget(sessionId, `it runs without ${verdict.missing.join(", ")}`)) return;
-    void notifier.notify({
-      title: "The chief of staff isn't set up as conch starts it",
-      body: `It runs without ${verdict.missing.join(" and ")}, so what you say there isn't filed and it can't route. Close it, then start it again with conch chief.`,
-      source: "conch",
-    }).catch((error: unknown) => log(`chief wiring notice: ${error}`));
+    if (!verdict.ok) dropChief(sessionId, verdict.missing);
+  }
+  /**
+   * A chief that isn't wired as conch launches one is no longer the chief, and conch, which started it, closes it with
+   * the ordinary safe close once it may (chief-launch.ts `unwiredChiefAction`), telling the user once: that it was
+   * closed, to be started again with few permissions; or, when it can't be closed safely within ten minutes, which
+   * session to close.
+   */
+  function dropChief(sessionId: string, missing: readonly string[]): void {
+    if (!chief.forget(sessionId, `it runs without ${missing.join(", ")}`)) return;
     void renderSessionPanel();
+    const label = labelForSessionId(sessionId);
+    const tell = (title: string, body: string) => void notifier.notify({ title, body, source: "conch" }).catch((error: unknown) => log(`chief wiring notice: ${error}`));
+    const until = Date.now() + 10 * 60_000;
+    const attempt = async (): Promise<void> => {
+      const id = parseWindowKey(sessionId).sessionId;
+      const action = unwiredChiefAction(liveForAgents().find((one) => parseWindowKey(one.sessionId).sessionId === id));
+      if (action === "gone") return;
+      if (action === "close") {
+        try {
+          await closeLiveSession(sessionId);
+          tell("The chief of staff was closed", `"${label}" ran without ${missing.join(" and ")}, so conch closed it. Start it again with conch chief: it runs with fewer permissions now.`);
+          return;
+        } catch (error) { log(`couldn't close "${label}", the old chief of staff: ${(error as Error).message}`); }
+      }
+      if (Date.now() > until || action === "close") {
+        tell("Close the old chief of staff", `"${label}" ran without ${missing.join(" and ")}, so it is no longer the chief, and conch couldn't close it safely. Close it, then start the chief again with conch chief.`);
+        return;
+      }
+      setTimeout(() => void attempt(), 5_000).unref?.();
+    };
+    void attempt();
   }
   const startChief = async (request: StartSessionRequest): ReturnType<typeof startLiveSession> => {
     if (!sessionsRead) throw new Error("conch has only just started and hasn't yet read which sessions are running. Try again in a moment.");

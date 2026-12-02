@@ -263,3 +263,15 @@ export function chiefWiring(seen: { commandLine: string | null; mcp: boolean; ho
   if (!seen.mcp) missing.push("conch's tools");
   return missing.length ? { ok: false, missing } : { ok: true };
 }
+
+/**
+ * What conch does with a session it recorded as the chief that doesn't run as conch launches one (a chief started with
+ * conch's bypass setting, before conch gave it few permissions): it is no longer the chief at once, and conch closes it
+ * with the ordinary safe close (`close`), never mid-turn, while it waits on the user, while background work runs or
+ * while its state is unknown (`wait`), and does nothing once it has `gone`.
+ */
+export function unwiredChiefAction(session: { status?: string; backgroundWork?: boolean; ended?: boolean } | undefined): "close" | "wait" | "gone" {
+  if (!session || session.ended) return "gone";
+  if (session.backgroundWork || session.status === undefined || session.status === "working" || session.status === "needs") return "wait";
+  return "close";
+}

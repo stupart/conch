@@ -589,6 +589,11 @@ export interface ChiefCaptureDeps {
   holders?(sessionId: string): number | null;
   /** Whether another session started this one, by the process tree or conch's own record (agent-close.ts). */
   startedByAnother?(sessionId: string): boolean;
+  /**
+   * Whether this process was checked as running the way conch launches the chief (daemon.ts: its command line is
+   * chief-launch.ts's profile). Until it has been, it is not met and nothing said there is filed. Absent: every process.
+   */
+  checked?(pid: number | undefined): boolean;
   /** Tells the chief's hook which session it is (chief-session.ts `writeChiefHint`), or that there is none. */
   hint(sessionId: string | null): void;
   log(line: string): void;
@@ -672,7 +677,8 @@ export class ChiefCapture {
     const id = parseWindowKey(sessionId).sessionId;
     if (!chief || chief.sessionId !== id || this.#met?.sessionId !== id) return false;
     const held = chiefHolder(chief, this.#deps.live());
-    return "row" in held && (this.#met.pid === undefined || held.row.pid === undefined || this.#met.pid === held.row.pid);
+    return "row" in held && (this.#met.pid === undefined || held.row.pid === undefined || this.#met.pid === held.row.pid)
+      && (this.#deps.checked?.(held.row.pid ?? this.#met.pid) ?? true);
   }
 
   /** The session conch just saw start as the chief (daemon.ts `startChief`). */
@@ -920,6 +926,7 @@ export class ChiefCapture {
     const written = await this.#evidence(sentWords(text), came, session);
     if (!written) return this.#unproven("the chief of staff's conversation never recorded a reported prompt as one typed into it");
     this.#handed.delete(written.id);
+    if (this.#deps.checked && !this.#deps.checked(held.row.pid)) return this.#unproven("the chief of staff's process isn't one conch has checked as its own launch");
     // From here to the save nothing waits: the sends are read and used up in one step.
     const at = this.#now();
     const verdict = captureVerdict({ text, at, sends: this.inbox.sends ?? [] });

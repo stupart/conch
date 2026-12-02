@@ -192,7 +192,7 @@ test("a digest that cannot fit a completed item's links says it omitted that ite
 });
 
 /** A chief on disk and in memory, a transcript the test writes prompts to, and the claims a hook would send. */
-function chiefOfStaff(options: { stored?: ChiefInbox; live?: LiveRow[] | null; startedByAnother?: boolean; sleep?: () => Promise<void> } = {}) {
+function chiefOfStaff(options: { stored?: ChiefInbox; live?: LiveRow[] | null; startedByAnother?: boolean; sleep?: () => Promise<void>; checked?: (pid: number | undefined) => boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "conch-chief-"));
   const transcript = join(dir, "chief.jsonl");
   writeFileSync(transcript, "");
@@ -217,6 +217,7 @@ function chiefOfStaff(options: { stored?: ChiefInbox; live?: LiveRow[] | null; s
     chiefTranscript: (sessionId) => (sessionId === "s-agent" ? undefined : transcript),
     holders: () => processes.count,
     startedByAnother: () => options.startedByAnother === true,
+    ...(options.checked ? { checked: options.checked } : {}),
     hint: (sessionId) => void hints.push(sessionId),
     log: () => {},
     sleep: options.sleep ?? (async () => {}),
@@ -238,6 +239,20 @@ function chiefOfStaff(options: { stored?: ChiefInbox; live?: LiveRow[] | null; s
 }
 
 describe("a hook's report of a prompt is a claim, filed only on the chief's own evidence", () => {
+  test("a chief process conch hasn't checked as its own launch isn't met, and nothing said there is filed until it is", async () => {
+    let checked = false;
+    const h = chiefOfStaff({ checked: (pid) => checked && pid === 500 });
+    try {
+      h.wrote("route the billing fix to Harbor");
+      await h.claimed("route the billing fix to Harbor");
+      expect([h.capture.met("chief"), h.items()]).toEqual([false, []]);
+      checked = true;
+      h.wrote("route the billing fix to Atlas");
+      await h.claimed("route the billing fix to Atlas");
+      expect([h.capture.met("chief"), h.items()]).toEqual([true, [["i-1", "route the billing fix to Atlas", "terminal"]]]);
+    } finally { h.done(); }
+  });
+
   test("typed at his keyboard and written down by the chief's conversation, it is filed as it arrived, once", async () => {
     const h = chiefOfStaff();
     try {
