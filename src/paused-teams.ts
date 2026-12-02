@@ -1,0 +1,141 @@
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
+import { conchHome } from "./home.ts";
+
+/** A pause records identities and launch choices, never a prompt, inbox item, config directory or permission setting. */
+export interface PausedMember {
+  sessionId: string;
+  conversationId?: string;
+  backend: "claude" | "codex";
+  cwd?: string;
+  worktree?: string;
+  label: string;
+  role?: string;
+  model?: string;
+  effort?: string;
+  accountId?: string;
+  signInId?: string;
+  startedBy?: string;
+  lead?: true;
+}
+
+export interface PausedTeam {
+  group: string;
+  members: PausedMember[];
+  /** Entries that could not be read. Their contents are never retained or replayed. */
+  invalidMembers?: number;
+}
+
+export const PAUSED_TEAM_LIMITS = { teams: 20, members: 50 } as const;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const text = (value: unknown, max = 200): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= max && !CONTROL.test(value);
+const path = (value: unknown): value is string => text(value, 4096) && isAbsolute(value);
+const groupId = (value: unknown): value is string => typeof value === "string" && /^group:[A-Za-z0-9-]{1,64}$/.test(value);
+
+export function pausedTeamsPath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(env.CONCH_CONFIG_DIR ?? join(conchHome(), ".config", "conch"), "paused-teams.json");
+}
+
+/** Decode each member independently and rebuild it from an allowlist. */
+export function decodePausedMember(value: unknown): PausedMember | undefined {
+  if (!object(value) || !text(value.sessionId) || !text(value.label, 300)
+    || (value.backend !== "claude" && value.backend !== "codex")) return undefined;
+  for (const key of ["conversationId", "role", "model", "effort", "accountId", "signInId", "startedBy"] as const) {
+    if (value[key] !== undefined && !text(value[key], key === "model" ? 300 : 200)) return undefined;
+  }
+  for (const key of ["cwd", "worktree"] as const) if (value[key] !== undefined && !path(value[key])) return undefined;
+  if (value.lead !== undefined && value.lead !== true) return undefined;
+  return {
+    sessionId: value.sessionId, backend: value.backend, label: value.label,
+    ...(typeof value.conversationId === "string" ? { conversationId: value.conversationId } : {}),
+    ...(typeof value.cwd === "string" ? { cwd: value.cwd } : {}),
+    ...(typeof value.worktree === "string" ? { worktree: value.worktree } : {}),
+    ...(typeof value.role === "string" ? { role: value.role } : {}),
+    ...(typeof value.model === "string" ? { model: value.model } : {}),
+    ...(typeof value.effort === "string" ? { effort: value.effort } : {}),
+    ...(typeof value.accountId === "string" ? { accountId: value.accountId } : {}),
+    ...(typeof value.signInId === "string" ? { signInId: value.signInId } : {}),
+    ...(typeof value.startedBy === "string" ? { startedBy: value.startedBy } : {}),
+    ...(value.lead === true ? { lead: true as const } : {}),
+  };
+}
+
+/** The store is independent of the sidebar: an invalid member never invalidates its team or any other team. */
+export function decodePausedTeams(value: unknown): { teams: PausedTeam[] } | { error: string } {
+  if (!object(value) || value.v !== 1 || !Array.isArray(value.teams)) return { error: "the paused teams file has an invalid format" };
+  if (value.teams.length > PAUSED_TEAM_LIMITS.teams) return { error: `at most ${PAUSED_TEAM_LIMITS.teams} paused teams can be kept` };
+  const teams: PausedTeam[] = [];
+  const groups = new Set<string>();
+  for (const raw of value.teams) {
+    if (!object(raw) || !groupId(raw.group) || groups.has(raw.group) || !Array.isArray(raw.members)) {
+      return { error: "the paused teams file has an invalid or duplicate team" };
+    }
+    if (raw.members.length > PAUSED_TEAM_LIMITS.members) return { error: `a paused team can have at most ${PAUSED_TEAM_LIMITS.members} members` };
+    const ids = new Set<string>();
+    const members: PausedMember[] = [];
+    let invalid = Number.isSafeInteger(raw.invalidMembers) && (raw.invalidMembers as number) > 0
+      ? Math.min(raw.invalidMembers as number, PAUSED_TEAM_LIMITS.members) : 0;
+    for (const candidate of raw.members) {
+      const member = decodePausedMember(candidate);
+      if (!member || ids.has(member.sessionId)) { invalid += 1; continue; }
+      ids.add(member.sessionId);
+      members.push(member);
+    }
+    groups.add(raw.group);
+    teams.push({ group: raw.group, members, ...(invalid ? { invalidMembers: invalid } : {}) });
+  }
+  return { teams };
+}
+
+/** Load once, refuse mutations if the file itself cannot be read, and atomically save each explicit pause or resume. */
+export class PausedTeams {
+  private teams: PausedTeam[] = [];
+  readonly error?: string;
+
+  constructor(private readonly path = pausedTeamsPath()) {
+    try {
+      const decoded = decodePausedTeams(JSON.parse(readFileSync(path, "utf8")));
+      if ("error" in decoded) this.error = decoded.error;
+      else this.teams = decoded.teams;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        this.error = `the paused teams file could not be read: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    }
+  }
+
+  get(group: string): PausedTeam | undefined {
+    const team = this.teams.find((one) => one.group === group);
+    return team ? structuredClone(team) : undefined;
+  }
+
+  put(team: PausedTeam): void {
+    if (this.error) throw new Error(this.error);
+    if (team.members.length > PAUSED_TEAM_LIMITS.members) throw new Error(`a team can have at most ${PAUSED_TEAM_LIMITS.members} members`);
+    const next = [...this.teams.filter((one) => one.group !== team.group), team];
+    const decoded = decodePausedTeams({ v: 1, teams: next });
+    if ("error" in decoded) throw new Error(decoded.error);
+    const checked = decoded.teams.find((one) => one.group === team.group);
+    if (!checked || checked.members.length !== team.members.length || checked.invalidMembers !== team.invalidMembers) {
+      throw new Error("a team member's identity or launch choices could not be saved");
+    }
+    this.save(decoded.teams);
+  }
+
+  delete(group: string): void {
+    if (this.error) throw new Error(this.error);
+    if (this.teams.some((one) => one.group === group)) this.save(this.teams.filter((one) => one.group !== group));
+  }
+
+  private save(teams: PausedTeam[]): void {
+    mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
+    const temp = `${this.path}.${process.pid}.${crypto.randomUUID()}.tmp`;
+    try {
+      writeFileSync(temp, JSON.stringify({ v: 1, teams }, null, 2) + "\n", { mode: 0o600 });
+      renameSync(temp, this.path);
+    } finally { try { unlinkSync(temp); } catch { /* renamed */ } }
+    this.teams = teams;
+  }
+}
