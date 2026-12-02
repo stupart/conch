@@ -442,7 +442,7 @@ export interface VoiceLoopDeps {
   /** Carries `lastTurn`, which both the loop and the daemon write. */
   ledger: SessionLedger;
   pause: PauseController;
-  queue: Pick<EventQueue, "consumeCancellation" | "busy" | "exclusive">;
+  queue: Pick<EventQueue, "consumeCancellation" | "busy" | "exclusive" | "pending" | "active" | "removePending">;
   speech: SpeechManager;
   /** Read-only here: the daemon owns the phone lease and the holder record. */
   audio: {
@@ -594,6 +594,11 @@ export interface VoiceLoop {
    * which has read it.
    */
   closeWorker(session: Readonly<{ sessionId: string; label: string }>): void;
+  /**
+   * Let go of each closed session (`closeWorker`) that is no longer dismissed (`stillDismissed`): restored, or forgotten
+   * once it is gone from the registry. Not while the queue holds anything of it, which the id still turns away.
+   */
+  releaseClosedWorkers(stillDismissed: ReadonlySet<string>): void;
   /** Space: the guaranteed stop. Drains and submits whatever was already captured. */
   stop(src: string): void;
   consumeStop(): boolean;
@@ -4726,9 +4731,18 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       dismissedHeldTurns.delete(sessionId);
       ledger.latestTurnBySession.delete(sessionId);
       if (ledger.lastTurn?.sessionId === sessionId) ledger.lastTurn = null;
-      // Its own `conch agent speak`, playing or waiting for the lane; one still in the queue is dropped when it comes up.
+      // Its own `conch agent speak`: playing or waiting for the lane, it stops; still queued, it is taken out, so nothing
+      // rests on the id outliving its registry file. One already taken from the queue meets the check in `handle`.
       for (const asked of askedSpeech) if (asked.askedBy === sessionId) asked.cancel();
+      eventQueue.removePending((event) => event.type === "speak" && event.askedBy === sessionId);
       log(`an agent closed "${label}" (${sessionId}): nothing more of it is said`);
+    },
+    releaseClosedWorkers: (stillDismissed) => {
+      const queued = [eventQueue.active, ...eventQueue.pending];
+      for (const sessionId of agentClosedSessionIds) {
+        if (stillDismissed.has(sessionId) || queued.some((event) => event?.sessionId === sessionId || event?.askedBy === sessionId)) continue;
+        agentClosedSessionIds.delete(sessionId);
+      }
     },
     stop,
     consumeStop: consumeStopKey,

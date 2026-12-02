@@ -380,6 +380,11 @@ function harness(options: Options = {}) {
     voice, cfg, ledger, lease, holder, speech, said, playing, cues, cueExits, violations, order, queue,
     logs, presented, latch, errors, texts, textPids, keys, keyPids, answered, commands, clipboard, gone, sessions, hooks,
     barges: () => barges,
+    /** The daemon's registry pass when only `live` are listed: what is gone is forgotten, and closed workers let go. */
+    registryPass: (live: string[]) => {
+      ledger.forgetGone(new Set(live));
+      voice.releaseClosedWorkers(ledger.dismissedSessionIds);
+    },
   };
 }
 
@@ -4885,6 +4890,14 @@ describe("a worker an agent closed", () => {
   const workerTurn = (over: Partial<TurnEvent> = {}): TurnEvent =>
     turnEnd({ sessionId: "worker", label: "Worker", announce: "Worker: fixed it.", ...over });
   const drained = (h: Harness) => waitFor("the queue to drain", () => !h.queue.busy() && h.queue.pending.length === 0);
+  const line = (announce: string, askedBy?: string): TurnEvent =>
+    ({ type: "speak", sessionId: "", label: "", announce, origin: askedBy ? "agent" : "user", ...(askedBy ? { askedBy } : {}) });
+  /** Its explicit speak played as the daemon's `handleControl` plays one. */
+  const speaking = (options: Options = {}): Harness => {
+    let h!: Harness;
+    h = harness({ ...options, control: (event) => h.voice.speak(h.cfg, event.announce, event.label, true, event.sessionId, event.askedBy) });
+    return h;
+  };
 
   // Review, 2026-12-02: the close took the worker's queued reply out before the loop filed its `conch:review`, which a
   // person's dismiss still files.
@@ -4929,11 +4942,7 @@ describe("a worker an agent closed", () => {
 
   // Review, 2026-12-02: a worker's `conch agent speak` never becomes the current turn, so its close left it talking.
   test("a line it asked for stops, playing or queued; yours and another session's still play", async () => {
-    let h!: Harness;
-    // As the daemon's `handleControl` plays an explicit speak.
-    h = harness({ holdSpeech: true, control: (event) => h.voice.speak(h.cfg, event.announce, event.label, true, event.sessionId, event.askedBy) });
-    const line = (announce: string, askedBy?: string): TurnEvent =>
-      ({ type: "speak", sessionId: "", label: "", announce, origin: askedBy ? "agent" : "user", ...(askedBy ? { askedBy } : {}) });
+    const h = speaking({ holdSpeech: true });
     void h.queue.submit(line("on it", "worker"));
     await waitFor("the worker's line", () => h.said.length === 1);
     void h.queue.submit(line("and one more thing", "worker"));
@@ -4948,5 +4957,21 @@ describe("a worker an agent closed", () => {
     expect([...h.said].sort()).toEqual(["on it", "the lead's line", "the line you asked for"]);
     expect(Object.fromEntries([...h.playing].map(([text, { cancelled }]) => [text, cancelled])))
       .toEqual({ "on it": true, "the line you asked for": false, "the lead's line": false });
+  });
+
+  // Second review, 2026-12-02: a Claude worker's registry file goes with its process, and the next registry pass let go
+  // of its id while its line still waited behind another session's reply, so the line played.
+  test("a line it asked for, still queued when the registry pass lets its id go, never plays", async () => {
+    const h = speaking();
+    const gate = deferred();
+    const busy = h.queue.exclusive(() => gate.promise);
+    void h.queue.submit(line("and one more thing", "worker"));
+    h.voice.closeWorker(worker);
+    h.registryPass([]);
+    expect(h.ledger.agentClosedSessionIds.has("worker")).toBe(false);
+    gate.resolve();
+    await busy;
+    await drained(h);
+    expect(h.said).toEqual([]);
   });
 });

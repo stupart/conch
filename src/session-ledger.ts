@@ -178,7 +178,8 @@ export class SessionLedger {
   readonly dismissedHeldTurns = new Map<string, TurnEvent>();
   /**
    * Sessions an agent closed, their rows taken away at once (voice-loop `closeWorker`): nothing each has still to say is
-   * said, and nothing held of it replays, until it runs again. What it published is still filed.
+   * said, and nothing held of it replays, until it runs again. What it published is still filed. Not cleared by
+   * forget(): kept until nothing of the session is left in the queue (voice-loop `releaseClosedWorkers`).
    */
   readonly agentClosedSessionIds = new Set<string>();
   readonly latestTurnBySession = new Map<string, TurnEvent>();
@@ -234,7 +235,6 @@ export class SessionLedger {
     this.dismissedSessionIds.delete(sessionId);
     this.sessionHeldTurns.delete(sessionId);
     this.dismissedHeldTurns.delete(sessionId);
-    this.agentClosedSessionIds.delete(sessionId);
     this.latestTurnBySession.delete(sessionId);
     this.pending.delete(sessionId);
     this.reportedMissingCodexPid.delete(sessionId);
@@ -708,7 +708,6 @@ export class SessionLedger {
       ...this.resumedSessionIds,
       ...this.sessionHeldTurns.keys(),
       ...this.dismissedHeldTurns.keys(),
-      ...this.agentClosedSessionIds,
       ...this.latestTurnBySession.keys(),
       ...this.pending.keys(),
       // A12: `closeLiveSession` adds on a failed close, so an id can live ONLY here.

@@ -3171,7 +3171,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       }
     }
     pruneSessionCommandSets(snap, prioritizedSessionIds, dismissedSessionIds);
-    for (const sessionId of ledger.agentClosedSessionIds) if (!dismissedSessionIds.has(sessionId)) ledger.agentClosedSessionIds.delete(sessionId);
+    voice.releaseClosedWorkers(dismissedSessionIds);
     saveDismissed(dismissedSessionIds);
     // Prune a latch only on a COMPLETE snapshot — a torn/unreadable file must not
     // delete a live session's latch (e.g. a pending "needs"), which never re-fires.
