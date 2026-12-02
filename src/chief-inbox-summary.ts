@@ -33,7 +33,12 @@ export interface PublishedChiefPending {
 }
 
 /** `more`: the open items left out by the caps. Closed ones past the most recent are never counted. */
-export interface PublishedChiefInbox { items: PublishedChiefInboxItem[]; more: number }
+export interface PublishedChiefInbox {
+  items: PublishedChiefInboxItem[];
+  more: number;
+  /** Conch's notes journal metadata only, never notes or the user's words. */
+  notesChanges?: Array<{ version: string; at: number; refused: boolean }>;
+}
 
 // The whole state is also sent to the phone. Bound both the count and the UTF-8 size; never cut a link in half.
 export const CHIEF_SUMMARY_LIMITS = { items: 100, recentClosed: 20, bytes: 128 * 1024 } as const;
