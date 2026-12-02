@@ -318,7 +318,7 @@ import { CHIEF_SESSION_LABEL, chiefSessionDir, clearChiefHint, readChiefHint, wr
 import { answerChiefDigest, answerChiefInbox, ChiefCapture, chiefInboxPath, chiefRunning, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
 import { publishedChiefInbox } from "./chief-inbox-summary.ts";
 import { ChiefWake, closedOwnerEvents } from "./chief-notify.ts";
-import { buildRoster, ChiefRouter, provenCaller, routeJournal, type RouteSession } from "./chief-route.ts";
+import { buildRoster, ChiefRouter, liveRouteSessions, provenCaller, routeJournal, type RouteSession } from "./chief-route.ts";
 import { peerDeliveryReason } from "./peer-message-send.ts";
 import {
   acceptStarter, checkAgentClose, discardClosedAgentTurns, dropStarted, finishAgentCloseRow, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose,
@@ -5060,14 +5060,15 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   });
   teamDeskReady = teamDesk;
   /** The rows a route may name: every live one conch publishes, with its label and status. */
-  const routeSessions = (): RouteSession[] => (lastPublishedPanelState?.rows ?? []).flatMap((row) => {
+  const routeSessions = (): RouteSession[] => liveRouteSessions((lastPublishedPanelState?.rows ?? []).flatMap((row): RouteSession[] => {
     const session = panelSessions.get(row.id);
     if (!session || dismissedSessionIds.has(row.id)) return [];
     return [{
       id: row.id, label: row.label, ...(row.status ? { status: row.status } : {}), ...(session.cwd ? { cwd: session.cwd } : {}),
       ...(session.parentSessionId ? { parentSessionId: session.parentSessionId } : {}),
+      ...(sessionProcessEnded(session) ? { ended: true as const } : {}),
     }];
-  });
+  }));
   const isHelpSession = (session: RouteSession) => session.cwd !== undefined && canonicalFolder(session.cwd) === canonicalFolder(helpSessionDir());
   const deliverChiefMessage = async (target: RouteSession, text: string, origin: "route" | "conch") => {
     const session = panelSessions.get(target.id);

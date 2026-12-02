@@ -11,6 +11,8 @@ import { sessionForCallerPid } from "../src/caller-session.ts";
 import { buildRoster, ChiefRouter, provenCaller, routedFrame, routeJournal, type RouteDelivery, type RouteSession } from "../src/chief-route.ts";
 import { promptDigest } from "../src/delivery-evidence.ts";
 import type { SessionInfo } from "../src/sessions.ts";
+import { sessionProcessEnded } from "../src/daemon.ts";
+import { CODEX_THREAD_CLOSED } from "../src/codex-threads.ts";
 import { parseSetting } from "../src/settings.ts";
 import { socketPeerPid } from "../src/socket-ownership.ts";
 import type { SidebarGroups } from "../src/sidebar-groups.ts";
@@ -777,6 +779,25 @@ describe("a take-back's note is tried again as a route is", () => {
 });
 
 describe("the roster", () => {
+  test("closed threads are left out of both grouped and ungrouped routing choices", () => {
+    const layout: SidebarGroups = {
+      v: 1, groups: [{ id: "group:one", name: "One", lead: "closed-lead" }],
+      placements: { "closed-lead": "group:one", live: "group:one" }, rows: {}, sections: [],
+    };
+    const closed = sessionProcessEnded({ backend: "codex", pid: 0, noTerminal: CODEX_THREAD_CLOSED });
+    const hosted = sessionProcessEnded({ backend: "codex", pid: 0, noTerminal: "hosted by codex app-server (pid 123)" });
+    const sessions: RouteSession[] = [
+      { id: "closed-lead", label: "Old lead", cwd: "/work", ...(closed ? { ended: true as const } : {}) },
+      { id: "closed-other", label: "Old thread", cwd: "/work", ...(closed ? { ended: true as const } : {}) },
+      { id: "live", label: "Live", status: "waiting", cwd: "/work" },
+      { id: "hosted", label: "Hosted", status: "waiting", cwd: "/work", ...(hosted ? { ended: true as const } : {}) },
+    ];
+    const roster = buildRoster({ layout, sessions, inbox: { v: 1, items: [] }, signIns: [], isChief: () => false, isHelp: () => false });
+    expect(roster.groups[0]?.lead).toBeNull();
+    expect(roster.groups[0]?.sessions.map((row) => row.id)).toEqual(["live"]);
+    expect(roster.ungrouped.flatMap((folder) => folder.sessions.map((row) => row.id))).toEqual(["hosted"]);
+  });
+
   test("each focus group in his order with its lead and other sessions, then the rest by folder, then the sign-ins; as --json", () => {
     const layout: SidebarGroups = {
       v: 1,

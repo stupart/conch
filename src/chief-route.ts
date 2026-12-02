@@ -76,6 +76,13 @@ export interface RouteSession {
   cwd?: string;
   /** A subagent's row: nothing can be typed into it. */
   parentSessionId?: string;
+  /** The process or Codex thread has ended, although its sidebar row still shows. */
+  ended?: true;
+}
+
+/** A closed row can still be inspected, but it is no destination for a route. */
+export function liveRouteSessions(sessions: readonly RouteSession[]): RouteSession[] {
+  return sessions.filter((row) => !row.ended);
 }
 
 /**
@@ -842,7 +849,7 @@ export function buildRoster(world: {
   isChief(sessionId: string): boolean;
   isHelp(session: RouteSession): boolean;
 }): Roster {
-  const live = world.sessions.filter((row) => !row.parentSessionId && !world.isChief(row.id) && !world.isHelp(row));
+  const live = liveRouteSessions(world.sessions).filter((row) => !row.parentSessionId && !world.isChief(row.id) && !world.isHelp(row));
   const owned = new Map<string, number>();
   for (const item of world.inbox.items) {
     if (item.owner && open(item)) owned.set(item.owner.sessionId, (owned.get(item.owner.sessionId) ?? 0) + 1);
