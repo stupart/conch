@@ -15,14 +15,34 @@ import {
   userRespondedSince,
   parseReviewRequest,
   checkReviewLink,
+  checkLocalFile,
+  checkLocalFolder,
   parsePublishableReview,
   TRANSCRIPT_READ_CHUNK_BYTES,
   type TranscriptSource,
 } from "../src/snippet.ts";
+import { parseAgentCommand, splitCommandLine } from "../src/agent-commands.ts";
 import { wavFromRawPcm } from "../src/transcribe.ts";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+
+test("an outside deliverable suggests a usable working-folder command without changing the link checks", async () => {
+  const root = process.cwd();
+  const file = join(root, "package.json");
+  const folder = join(root, "test");
+  for (const check of [() => checkLocalFile(file, [join(root, "src")]), () => checkLocalFolder(folder, [join(root, "src")])]) {
+    const refused = await check();
+    expect(refused.ok).toBe(false);
+    if (refused.ok) throw new Error("expected an outside link");
+    const command = refused.reason.match(/conch agent folders <dir>/)?.[0];
+    expect(command).toBeDefined();
+    const parsed = parseAgentCommand(splitCommandLine(command!.replace("<dir>", root)));
+    expect(parsed).toMatchObject({ kind: "run", args: { folders: [root] } });
+  }
+  expect((await checkLocalFile(file, [root])).ok).toBe(true);
+  expect((await checkLocalFolder(folder, [root])).ok).toBe(true);
+});
 
 interface TranscriptReadRange {
   offset: number;
