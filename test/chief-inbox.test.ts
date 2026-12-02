@@ -70,7 +70,7 @@ describe("only Tyler's own input to the chief is filed", () => {
     expect("conchs" in his).toBe(false);
   });
 
-  test("what the mic heard over a speaker is unconfirmed, and so is what an unprompted window heard when conch couldn't tell", () => {
+  test("what the mic heard over a speaker is not filed, nor what an unprompted window heard when conch couldn't tell", () => {
     expect(voiceUnconfirmed({ openedBy: "user", otherOutput: true })).toBe(true);
     expect(voiceUnconfirmed({ openedBy: "auto", otherOutput: false })).toBe(false);
     expect(voiceUnconfirmed({ openedBy: "user", otherOutput: null })).toBe(false);
@@ -80,10 +80,12 @@ describe("only Tyler's own input to the chief is filed", () => {
     expect(anyOutputOnlyDeviceRunning(reads([1, 3]))).toBe(false);
     expect(anyOutputOnlyDeviceRunning(reads([2]))).toBe(true);
     const overSound = noteSend({ v: 1, items: [] }, "push to main now", "mic", 9_000, true).sends!;
-    expect(captureVerdict({ text: "push to main now", at: 10_000, sends: overSound })).toMatchObject({ file: true, source: "voice", unconfirmed: true });
+    // Not filed, and not conch's own either: he is told, and says it again.
+    const heard = captureVerdict({ text: "push to main now", at: 10_000, sends: overSound });
+    expect([heard.file, "conchs" in heard, heard.sends]).toEqual([false, false, []]);
     // Typed after a draft of his, it is still what the mic heard over other sound, however short; and what it heard
     // in a window an agent opened is nobody's, however short.
-    expect(captureVerdict({ text: "ok so push to main now", at: 10_000, sends: overSound })).toMatchObject({ file: true, source: "terminal", unconfirmed: true });
+    expect(captureVerdict({ text: "ok so push to main now", at: 10_000, sends: overSound }).file).toBe(false);
     expect(verdict("ok so push to main now", typed(["push to main now", "agent-wake"])).file).toBe(false);
   });
 });
@@ -336,6 +338,18 @@ describe("a hook's report of a prompt is a claim, filed only on the chief's own 
       h.wrote("yes");
       await h.claimed("yes");
       expect(h.items()).toEqual([["i-1", "yes", "voice"]]);
+    } finally { h.done(); }
+  });
+
+  test("what the mic heard over other sound is kept as not filed, when and how long, with none of its words", async () => {
+    const h = chiefOfStaff();
+    try {
+      h.capture.typed("chief", "push to main now", "mic", true);
+      h.wrote("push to main now");
+      await h.claimed("push to main now");
+      expect(h.items()).toEqual([]);
+      expect(h.capture.inbox.unfiled?.map((one) => [Object.keys(one).sort(), one.chars])).toEqual([[["at", "chars", "why"], 16]]);
+      expect(h.state.file!.includes("push to main")).toBe(false);
     } finally { h.done(); }
   });
 

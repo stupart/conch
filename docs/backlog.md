@@ -281,8 +281,10 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   Edited between daemon runs, it can change a verified item's owner, status, deliveries, links, notes, held and
   not-told marks, its route's reason, a stored route's destination, and the ledger of what conch typed. It can also
   clear "unconfirmed" from a voice item by giving it a made-up delivery (`decodeInbox` reads a voice item as
-  unconfirmed only while it has no delivery), which is then routable as the user's confirmed words. Each of these
-  waits on the key: a file that doesn't verify against it is not read back.
+  unconfirmed only while it has no delivery), which is then routable as the user's confirmed words. Since 2026-12-02
+  what the mic heard over other sound is not filed at all, only noted as unfiled with no words, so that applies only
+  to unconfirmed items filed before. All of it waits on the key (a file that doesn't verify against it is not read
+  back), and so does filing such words again, with a control for the user to confirm one.
 - **open, for Tyler to decide after real use** — project leads still start with conch's `bypass-permissions`
   setting, as before; only the chief of staff runs with its own few permissions (chief-launch.ts, 2026-12-02). The
   question left: a lead profile with deny rules for the riskiest outward actions (pushing to a default branch,

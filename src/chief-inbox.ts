@@ -22,7 +22,8 @@ import { parseWindowKey } from "./window-key.ts";
  * - An item is made only from Tyler's own input to the chief session: his voice, the Mac's or the phone's composer, or
  *   his keyboard. A hook's report of a prompt is only a claim (`ChiefCapture`): it is filed when the chief's own
  *   transcript holds those words as a prompt, one process holds the conversation, and nothing conch or an agent typed
- *   there is in them (`captureVerdict`). What isn't filed is said, without its words (`Unfiled`).
+ *   there is in them (`captureVerdict`), nor what the mic heard while other audio played, which may be a speaker's
+ *   words. What isn't filed is said, without its words (`Unfiled`), so he can say it again.
  * - The daemon's memory is the inbox. The file is its copy, kept outside the chief's working folder, and one changed
  *   by anyone else is said and ignored, never read back (`InboxFile`).
  * - What an agent is shown of an item says whether it was routed to that agent (`showItem`), so his words copied into
@@ -35,7 +36,8 @@ import { parseWindowKey } from "./window-key.ts";
  * are taken as read. So a process that edits the file and restarts the daemon (probed in the sandbox, 2026-12-02) can
  * change a verified item's owner, status, deliveries, links, notes, held and not-told marks and its route's reason; a
  * stored route's destination (it is resumed once the item verifies and the recorded chief is met, to wherever the file
- * says); delete ledger entries; and clear "unconfirmed" from a voice item by giving it a delivery. It cannot add words
+ * says); delete ledger entries; and clear "unconfirmed" from a voice item by giving it a delivery, which matters only
+ * for one filed before 2026-12-02, as nothing heard over other sound has been filed since. It cannot add words
  * or change an item's words (struck from the ledger, conch's own prompts still back no item), and it cannot name a
  * chief: a chief named in an edit is dropped, and with it the chief there was. Until the file is signed with a key
  * the Mac app holds (docs/backlog.md), the inbox is only as safe as the files of the user it runs as, and a new route
@@ -458,7 +460,7 @@ export function noteSend(inbox: ChiefInbox, words: string, origin: SendOrigin, a
  * the daemon typed no part of came from the keyboard.
  */
 export function captureVerdict(prompt: { text: string; at: number; sends: readonly DaemonSend[] }):
-  ({ file: true; source: ItemSource; unconfirmed?: true } | { file: false; why: string; conchs?: true }) & { sends: DaemonSend[] } {
+  ({ file: true; source: ItemSource } | { file: false; why: string; conchs?: true }) & { sends: DaemonSend[] } {
   const words = sentWords(prompt.text);
   const whole = sha(words);
   const live = (send: DaemonSend) => send.at <= prompt.at && prompt.at - send.at <= heldFor(send);
@@ -486,8 +488,10 @@ export function captureVerdict(prompt: { text: string; at: number; sends: readon
   if (words.startsWith("/")) return { ...no("it is a command"), conchs: true as const };
   const wording = notHisWording(prompt.text);
   if (wording) return no(wording);
-  const unconfirmed = mine?.unconfirmed || unsure.length ? { unconfirmed: true as const } : {};
-  return { file: true, source: mine ? TYLERS[mine.origin]! : "terminal", ...unconfirmed, sends };
+  // Until he has a way to confirm it and the file a key (docs/backlog.md), what the mic heard over other sound may be
+  // the speaker's words: it is not filed, and he is told to say it again.
+  if (mine?.unconfirmed || unsure.length) return no("it was heard while other audio played");
+  return { file: true, source: mine ? TYLERS[mine.origin]! : "terminal", sends };
 }
 
 /** One more item, newest last; past the cap the oldest finished ones go first, and an open one is never dropped. */
@@ -972,8 +976,8 @@ export class ChiefCapture {
     }
     const id = this.#deps.newId?.() ?? `i-${crypto.randomUUID().slice(0, 8)}`;
     this.#verified.add(id);
-    this.#save(fileItem(used, { id, text, at, source: verdict.source, ...(verdict.unconfirmed ? { unconfirmed: true as const } : {}), evidence: { session, record: written.id } }));
-    this.#deps.log(`inbox: filed ${id} (${verdict.source}${verdict.unconfirmed ? ", unconfirmed" : ""}, ${text.length} chars)`);
+    this.#save(fileItem(used, { id, text, at, source: verdict.source, evidence: { session, record: written.id } }));
+    this.#deps.log(`inbox: filed ${id} (${verdict.source}, ${text.length} chars)`);
   }
 }
 
