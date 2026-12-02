@@ -4901,13 +4901,13 @@ describe("a worker an agent closed", () => {
 
   // Review, 2026-12-02: the close took the worker's queued reply out before the loop filed its `conch:review`, which a
   // person's dismiss still files.
-  test("its queued reply's deliverable is filed, and nothing of the reply is said, held or listened for", async () => {
+  test("a reply of its that reaches the queue after the close is filed, and nothing of it is said, held or listened for", async () => {
     const h = harness();
     const gate = deferred();
     const busy = h.queue.exclusive(() => gate.promise);
     const review = { summary: "the stale-id fix" };
-    void h.queue.submit(accepted(h, workerTurn({ eventAt: 1_000, review })));
     h.voice.closeWorker(worker);
+    void h.queue.submit(accepted(h, workerTurn({ eventAt: 1_000, review })));
     gate.resolve();
     await busy;
     await drained(h);
@@ -4915,6 +4915,26 @@ describe("a worker an agent closed", () => {
     expect(h.said).toEqual([]);
     expect(h.sessions).toEqual([]);
     expect([...h.ledger.pending.keys(), ...h.ledger.sessionHeldTurns.keys(), ...h.ledger.dismissedHeldTurns.keys()]).toEqual([]);
+  });
+
+  // Second review, 2026-12-02: a Claude worker's registry file goes with its process, so when the queue reached its
+  // reply the session read as gone and was forgotten before the reply was filed.
+  test("its queued reply's deliverable is filed before its process ends, though by the queue's turn it is gone", async () => {
+    let ended = false;
+    const h = harness({ sessionGone: async (sessionId) => ended && sessionId === "worker" });
+    const gate = deferred();
+    const busy = h.queue.exclusive(() => gate.promise);
+    const review = { summary: "the stale-id fix" };
+    void h.queue.submit(accepted(h, workerTurn({ eventAt: 1_000, review })));
+    // The close, as the daemon makes it: filed while listed, then the process ends, then the row goes.
+    await h.voice.fileQueuedReplies("worker");
+    ended = true;
+    h.voice.closeWorker(worker);
+    gate.resolve();
+    await busy;
+    await drained(h);
+    expect(h.ledger.sessionStates.get("worker")?.review).toEqual(filedAs("worker", { ...review, at: 1_000 }));
+    expect(h.said).toEqual([]);
   });
 
   test("its reply being read stops there, opens no mic, and is not kept to replay", async () => {

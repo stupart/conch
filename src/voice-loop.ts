@@ -595,6 +595,13 @@ export interface VoiceLoop {
    */
   closeWorker(session: Readonly<{ sessionId: string; label: string }>): void;
   /**
+   * An agent is about to close this session: file the `conch:review` of each reply of its still in the queue now,
+   * while the session is listed, before its process ends. Once a Claude session's process has ended its registry file
+   * is gone, and a reply the queue reached then would find the session gone and be forgotten unfiled. Each is still
+   * said as usual should the close not happen; `closeWorker` takes them out once it does.
+   */
+  fileQueuedReplies(sessionId: string): Promise<void>;
+  /**
    * Let go of each closed session (`closeWorker`) that is no longer dismissed (`stillDismissed`): restored, or forgotten
    * once it is gone from the registry. Not while the queue holds anything of it, which the id still turns away.
    */
@@ -714,6 +721,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
   let recitingEvent: TurnEvent | null = null;
   let handlingEvent: TurnEvent | null = null;
   let handlingPauseGeneration: number | null = null;
+  /** Replies an agent's close filed while they waited in the queue (`fileQueuedReplies`): not filed again. */
+  const filedAtClose = new WeakSet<TurnEvent>();
   /** Lines a session asked for itself (`askedBy`), playing or waiting in the speech lane: its close stops them. */
   const askedSpeech = new Set<{ askedBy: string; cancel(): void }>();
 
@@ -1819,6 +1828,36 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     }
   }
 
+  /**
+   * A finished turn's row state and its `conch:review`, filed: false when the row already has something newer, and
+   * nothing was. A marker's review keeps its summary when its link is refused, as the hook's own check does,
+   * and says why where the link would be (`linkRefused`): the hook's reason, or the daemon's own.
+   * A link in a temp folder is filed as conch's own copy, as a publication's is (`storedReview`). A
+   * turn held for manual mode is handled again when it replays: one already filed against a copy is
+   * filed as it was (the same link, so the same deliverable), not vetted again, since the copy sits
+   * in conch's hidden store, which the link check refuses by design.
+   */
+  async function fileTurn(event: TurnEvent): Promise<boolean> {
+    let markerCopy: string | undefined;
+    if (event.review && !copiedMarkers.has(event)) {
+      const { link: _unchecked, linkRefused, ...rest } = event.review;
+      const scope = event.review.link === undefined ? undefined : await linkScope(event);
+      const vetted = scope && await vettedReviewLink(event, scope);
+      if (vetted?.ok) {
+        const { review, stored } = await storedReview(event.sessionId, rest, vetted, scope!);
+        markerCopy = stored.dir;
+        if (stored.dir) copiedMarkers.add(event);
+        event.review = { ...review, roots: await filedRoots(event, scope!, review.link, undefined) };
+      } else {
+        event.review = { ...rest, roots: undefined, ...(vetted ? { linkRefused: vetted.note } : linkRefused ? { linkRefused } : {}) };
+      }
+    }
+    if (setSessionState(event.sessionId, event.label, "waiting", event.review?.summary, event.eventAt, event.review)) return true;
+    // Older than what the row has: nothing was filed, so its copy is nobody's.
+    if (markerCopy) discardStoredCopy(markerCopy);
+    return false;
+  }
+
   async function handleTurn(event: TurnEvent, pauseGeneration: number): Promise<void> {
     const interruptedByPause = (): boolean => pause.interrupted(pauseGeneration);
     if (!eventOrder.isCurrent(event)) return;
@@ -1898,38 +1937,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       setSessionState(event.sessionId, event.label, "needs", kind, event.eventAt);
       if (!approval) return; // stripped: no bell, no announcement, no permission mic
     }
-    // A marker's review keeps its summary when its link is refused, as the hook's own check does,
-    // and says why where the link would be (`linkRefused`): the hook's reason, or the daemon's own.
-    // A link in a temp folder is filed as conch's own copy, as a publication's is (`storedReview`). A
-    // turn held for manual mode is handled again when it replays: one already filed against a copy is
-    // filed as it was (the same link, so the same deliverable), not vetted again, since the copy sits
-    // in conch's hidden store, which the link check refuses by design.
-    let markerCopy: string | undefined;
-    if (event.type === "turn-end" && event.review && !copiedMarkers.has(event)) {
-      const { link: _unchecked, linkRefused, ...rest } = event.review;
-      const scope = event.review.link === undefined ? undefined : await linkScope(event);
-      const vetted = scope && await vettedReviewLink(event, scope);
-      if (vetted?.ok) {
-        const { review, stored } = await storedReview(event.sessionId, rest, vetted, scope!);
-        markerCopy = stored.dir;
-        if (stored.dir) copiedMarkers.add(event);
-        event.review = { ...review, roots: await filedRoots(event, scope!, review.link, undefined) };
-      } else {
-        event.review = { ...rest, roots: undefined, ...(vetted ? { linkRefused: vetted.note } : linkRefused ? { linkRefused } : {}) };
-      }
-    }
-    if (event.type === "turn-end" && !setSessionState(
-      event.sessionId,
-      event.label,
-      "waiting",
-      event.review?.summary,
-      event.eventAt,
-      event.review,
-    )) {
-      // Older than what the row has: nothing was filed, so its copy is nobody's.
-      if (markerCopy) discardStoredCopy(markerCopy);
-      return;
-    }
+    // Filed already by an agent's close of its session, before it ended the process (`fileQueuedReplies`).
+    if (event.type === "turn-end" && !filedAtClose.delete(event) && !(await fileTurn(event))) return;
 
     if (eventQueue.consumeCancellation(event)) {
       return log(`cancelled queued ${event.type} for "${event.label}"`);
@@ -4734,8 +4743,20 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       // Its own `conch agent speak`: playing or waiting for the lane, it stops; still queued, it is taken out, so nothing
       // rests on the id outliving its registry file. One already taken from the queue meets the check in `handle`.
       for (const asked of askedSpeech) if (asked.askedBy === sessionId) asked.cancel();
-      eventQueue.removePending((event) => event.type === "speak" && event.askedBy === sessionId);
+      // So are its replies, once filed (`fileQueuedReplies`), and what else it would have said. One with a deliverable
+      // not yet filed stays, to be filed when it comes up.
+      eventQueue.removePending((event) => (event.type === "speak" && event.askedBy === sessionId) || (event.sessionId === sessionId
+        && (event.type === "working" || event.type === "needs-you" || (event.type === "turn-end" && (!event.review || filedAtClose.has(event))))));
       log(`an agent closed "${label}" (${sessionId}): nothing more of it is said`);
+    },
+    fileQueuedReplies: async (sessionId) => {
+      // Not the one being handled now, which files itself.
+      const queued = [eventQueue.active, ...eventQueue.pending].filter((event): event is TurnEvent => !!event && event !== handlingEvent
+        && event.type === "turn-end" && event.sessionId === sessionId && !!event.review && !filedAtClose.has(event) && eventOrder.isCurrent(event));
+      for (const event of queued) {
+        filedAtClose.add(event);
+        if (!(await fileTurn(event))) filedAtClose.delete(event);
+      }
     },
     releaseClosedWorkers: (stillDismissed) => {
       const queued = [eventQueue.active, ...eventQueue.pending];

@@ -4113,6 +4113,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       return { rowGone: true };
     };
     for (const session of checked.close) {
+      // Its replies still queued are filed while it is listed: once its process has ended, the queue would find it gone.
+      if (session.dismiss) await voice.fileQueuedReplies(session.sessionId);
       if (!session.end) {
         // Its process had already ended: only its row is left to take away.
         const row = takeRowAway(session, true, true);
