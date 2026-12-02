@@ -221,9 +221,9 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     name: "browser close",
     tool: "browser_close",
     group: "Browse for the user, in conch's browser, where they can watch",
-    usage: "browser close <tab>",
+    usage: "browser close [<tab> | --tab T]",
     summary: "close one of your tabs",
-    help: "By its id, from browser tabs. A session may keep only a few tabs open: close the ones you are done with.",
+    help: "By its id, from browser tabs, either as a word or with --tab. A session may keep only a few tabs open: close the ones you are done with.",
   },
   // 2026-10-18 review: the tool returned the whole published state, 272K-455K characters, too large for every Claude Code
   // call; the compact list is one line a session here.

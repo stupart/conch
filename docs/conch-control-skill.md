@@ -477,7 +477,7 @@ conch refused (the message says why and what to do instead).
     shows to conch's capture folder and prints its path, which `review_to_front`
     can publish.
   - `conch agent browser tabs` lists your tabs (with each one's last `ask`);
-    `conch agent browser close <tab>` closes one.
+    `conch agent browser close <tab>` (or `--tab <tab>`) closes one.
   - conch's Mac app must be open.
 - **Show an Atlas page** — `conch agent atlas <path> --file <markdown file>
   [--summary LINE]` (`--file -` reads stdin). Atlas, the user's wiki, has no

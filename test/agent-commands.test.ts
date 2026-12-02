@@ -71,6 +71,15 @@ describe("the commands are the contract's", () => {
 });
 
 describe("words to arguments", () => {
+  test("browser close accepts a tab flag and common mistaken flags point to the supported form", () => {
+    expect(run(["browser", "close", "--tab", "t2"]).args).toEqual({ tab: "t2" });
+    expect(refused(["browser", "close", "t1", "--tab", "t2"])).toBeInstanceOf(AgentUsageError);
+    expect(refused(["capture", "https://example.test", "--width", "300"]).hint).toEqual({ flag: "size" });
+    expect(refused(["capture", "https://example.test", "--height", "300"]).hint).toEqual({ flag: "size" });
+    expect(refused(["tail", "Build", "--lines", "5"]).hint).toEqual({ flag: "sentences" });
+    expect(refused(["browser", "screenshot", "--out", "image.png"]).hint).toEqual({ pathInAnswer: true });
+    expect(refused(["tail", "Build", "--width", "5"]).hint).toBeUndefined();
+  });
   test("publish: a summary and a link, made absolute against the shell's folder, and the scene from its flags", () => {
     expect(run(["publish", "The pricing page", "dist/pricing.html"])).toMatchObject({
       tool: "review_to_front",
