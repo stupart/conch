@@ -5960,6 +5960,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   const controlServer = createControlServer({
     ownership,
     configAuthority: appPeers,
+    // A send that says it is the Mac app's composer is his only from the app, proved by its signature.
+    macAppProof: appPeers,
     socketPath: cfg.socketPath,
     ownerDeviceId,
     log,
@@ -5986,11 +5988,11 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       }),
       session: (message, delivered) => applySessionCommand(message, sessionCommandDispatchOptions, delivered),
       runtime: (message) => applyRuntimeControlMessage(message, runtimeControlDispatchOptions),
-      turn: (incoming) => {
+      turn: (incoming, sender) => {
         // The chief of staff's own words go to its inbox and no further: nothing past here logs, queues or publishes
         // them. Before the dispatch, which turns a dismissed session's events away: what he says to a chief he
         // dismissed from conch's sidebar is still said to it.
-        const { prompt: said, ...event } = socketSendOrigin(incoming, phoneProof);
+        const { prompt: said, ...event } = socketSendOrigin(incoming, phoneProof, sender);
         if (event.type === "working" && (said !== undefined || event.promptDigest)) {
           void chief.claim({ sessionId: event.sessionId, ...(event.pid ? { pid: event.pid } : {}), ...(said !== undefined ? { prompt: said } : {}), ...(event.promptDigest ? { promptDigest: event.promptDigest } : {}) });
         }

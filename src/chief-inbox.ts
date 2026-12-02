@@ -379,13 +379,15 @@ export class InboxFile {
  * Mac's composer, the phone's, and the composer of conch's own terminal dashboard (`dashboard`: keys read from the
  * terminal the daemon runs in); everything else is conch or an agent, whatever the words look like. `agent-wake` is
  * what the mic heard in a window an agent opened. `mac-app` is a send of the Mac app's that didn't say it was the
- * composer's: a prompt the app worded, or the composer of an app from before it said so. `unknown` is a send nothing
- * named the sender of, and so never his: a path nobody classified files nothing.
+ * composer's: a prompt the app worded, or the composer of an app from before it said so. `unverified` is a send that
+ * said it was the Mac app's, from a process conch couldn't verify as the app (control-server.ts `InjectSender`): never
+ * his, and he is told why. `unknown` is a send nothing named the sender of, and so never his: a path nobody classified
+ * files nothing.
  */
-export type SendOrigin = "mic" | "mac-composer" | "phone-composer" | "dashboard" | "peer" | "team" | "route" | "conch" | "mac-app" | "agent-wake" | "unknown";
+export type SendOrigin = "mic" | "mac-composer" | "phone-composer" | "dashboard" | "peer" | "team" | "route" | "conch" | "mac-app" | "unverified" | "agent-wake" | "unknown";
 
 const TYLERS: Readonly<Partial<Record<SendOrigin, ItemSource>>> = { mic: "voice", "mac-composer": "composer", "phone-composer": "phone", dashboard: "terminal" };
-const ORIGINS: ReadonlySet<string> = new Set(["mic", "mac-composer", "phone-composer", "dashboard", "peer", "team", "route", "conch", "mac-app", "agent-wake", "unknown"]);
+const ORIGINS: ReadonlySet<string> = new Set(["mic", "mac-composer", "phone-composer", "dashboard", "peer", "team", "route", "conch", "mac-app", "unverified", "agent-wake", "unknown"]);
 
 /**
  * A prompt the daemon typed into the chief session, and whose it was. `sha` is of its whole words as a prompt is
@@ -482,12 +484,15 @@ export function captureVerdict(prompt: { text: string; at: number; sends: readon
   if (!words) return no("it is empty");
   if (others.length) {
     const origins = [...new Set(others.map((send) => send.origin))];
-    // The Mac app's send that didn't say it was the composer's may be his, from an app that doesn't say so yet.
+    // The Mac app's send that didn't say it was the composer's may be his, from an app that doesn't say so yet; one that
+    // said it was the app's from a process that couldn't be verified as the app may be his too, or a forgery.
     const why = origins.every((origin) => origin === "mac-app")
       ? "it came from a part of conch's Mac app that isn't a session's composer, or from a Mac app older than this conch"
+      : origins.every((origin) => origin === "unverified") ? "conch couldn't verify this came from its Mac app"
       : `it holds words conch typed (${origins.join(", ")})`;
     // `conchs`: nothing of his was in it (conch's own send, whole), so there is nothing to tell him of.
-    return { ...no(why), ...(others.some((send) => send.sha === whole && send.origin !== "mac-app") ? { conchs: true as const } : {}) };
+    const maybeHis = (send: DaemonSend) => send.origin === "mac-app" || send.origin === "unverified";
+    return { ...no(why), ...(others.some((send) => send.sha === whole && !maybeHis(send)) ? { conchs: true as const } : {}) };
   }
   if (prompt.text.length > INBOX_LIMITS.text) return no("it is longer than an item holds");
   // A command is the session's own, with nothing to tell him; a prompt that only starts with a slash is his to say again.
