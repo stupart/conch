@@ -22,6 +22,7 @@ import { validateRuntimeControlMessage, type RuntimeControlMessage } from "../sr
 import { STARTER_TEAM_TYPES, type TeamType } from "../src/teams.ts";
 import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACED_STARTER } from "../src/project-teams.ts";
 import { EMPTY_SIDEBAR_GROUPS, type SidebarGroups } from "../src/sidebar-groups.ts";
+import { PEER_PROOF_UNAVAILABLE, setPeerProofUnavailable } from "../src/socket-ownership.ts";
 
 // 2026-11-12, Tyler: "… and then i can spin up or pass tasks to team types." The daemon's desk, with the daemon's own
 // start, delivery and caller lookup faked: nothing here starts a session or touches a running conch.
@@ -114,6 +115,17 @@ test("with no app to tell, conch team in a Terminal keeps an agent's rights; a r
   expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Build", cwd: "/work/app" }, 555)).toMatchObject({
     code: "refused", error: expect.stringContaining("pid 555 runs 2 sessions"),
   });
+});
+
+test("while this Mac's kernel can't say who is asking, the Mac app's start is refused, saying so, and nothing starts", async () => {
+  const w = world();
+  setPeerProofUnavailable("proc_pidinfo didn't answer");
+  try {
+    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Build", cwd: "/work/app" }, MAC_APP)).toMatchObject({
+      kind: "team-error", code: "refused", error: expect.stringContaining(PEER_PROOF_UNAVAILABLE),
+    });
+    expect(w.starts).toEqual([]);
+  } finally { setPeerProofUnavailable(undefined); }
 });
 
 describe("a team's members are their lead's to close", () => {

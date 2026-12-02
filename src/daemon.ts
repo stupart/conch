@@ -177,6 +177,7 @@ import { startedSessionFor } from "./session-start-wait.ts";
 import { TeamDesk, teamDeskPaths, teamFolderExists } from "./team-desk.ts";
 import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACED_STARTER } from "./project-teams.ts";
 import { APP_UNAVAILABLE, AppPeers, appSigningTeams } from "./app-peer.ts";
+import { verifyPeerProof } from "./socket-ownership.ts";
 import { authorizeProjectEdit, FreshLeads, NotLaunched, type LeadStart } from "./chief-leads.ts";
 import { lastTabLines, tabAgentState, terminalTabCommands } from "./agent-alive.ts";
 import { MCP_TOOL_NAMES } from "./mcp-toolset.ts";
@@ -2304,6 +2305,12 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     mac: macNotices,
     log,
     now: Date.now,
+  });
+  // Whether this Mac's kernel says who is asking on the socket (socket-ownership.ts `verifyPeerProof`): when it doesn't,
+  // every proof is refused, saying so, and the user is told once.
+  void verifyPeerProof({
+    log,
+    notify: (body) => { void notifier.notify({ title: "conch can't verify who is asking", body, source: "conch" }).catch((error: unknown) => log(`peer proof notice: ${error}`)); },
   });
   /** The socket's notice requests (control-server.ts `notices`): the Mac app's push setup and answers, and `conch_notify`. */
   async function handleNoticeRequest(request: NoticeRequest): Promise<unknown> {

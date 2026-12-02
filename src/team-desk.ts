@@ -4,7 +4,7 @@ import { adapterFor, type SessionBackend } from "./agent-adapter.ts";
 import { PROJECT_TEAM_LEAD } from "./agent-instructions.ts";
 import { resolveSessionSignIn, type ClaudeSessionSignIn } from "./claude-session-sign-ins.ts";
 import { conchHome } from "./home.ts";
-import type { ConnectionPeer } from "./socket-ownership.ts";
+import { PEER_PROOF_UNAVAILABLE, peerProofUnavailable, type ConnectionPeer } from "./socket-ownership.ts";
 import { writeSettingsFileAtomic } from "./settings.ts";
 import { isSidebarGroupId } from "./sidebar-groups.ts";
 import { parseWindowKey } from "./window-key.ts";
@@ -503,6 +503,8 @@ export class TeamDesk {
    */
   private async origin(request: { callerPid?: number; fromAgent?: true }, connection: ConnectionPeer | null): Promise<Origin | TeamErrorReply> {
     const cant = (why?: string) => refused(`conch can't tell which session is asking${why ? ` (${why})` : ""}`);
+    // This Mac's kernel didn't answer the daemon's start-up check (socket-ownership.ts `verifyPeerProof`): nobody is proven.
+    if (peerProofUnavailable() !== undefined) return refused(`${PEER_PROOF_UNAVAILABLE}: conch can't tell which session or app is asking, so this is refused`);
     if (connection === null) return cant("the connection didn't say which process opened it");
     const peer = connection.pid;
     const found = await this.lookUp(peer);

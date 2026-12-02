@@ -3,13 +3,23 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { askingPeer, connectionPeer, PEER_CHANGED, processImage, type ConnectionPeer } from "../src/socket-ownership.ts";
+import { realpathSync } from "node:fs";
+import { AppPeers } from "../src/app-peer.ts";
+import { provenCaller } from "../src/chief-route.ts";
+import type { SessionInfo } from "../src/sessions.ts";
+import {
+  askingPeer, checkPeerProof, connectionPeer, PEER_CHANGED, PEER_PROOF_UNAVAILABLE, peerProofUnavailable, processImage,
+  setPeerProofUnavailable, verifyPeerProof, type ConnectionPeer,
+} from "../src/socket-ownership.ts";
 
 // 2026-12-02 review: a process could connect, write a request and exec conch's Mac app, keeping its pid and start time.
 // The kernel, asked on a real socket, says the program on the connection is no longer the one that connected.
 
 const cleanup: Array<() => void> = [];
-afterEach(() => { for (const done of cleanup.splice(0)) done(); });
+afterEach(() => {
+  for (const done of cleanup.splice(0)) done();
+  setPeerProofUnavailable(undefined);
+});
 
 /** A scratch socket, and the first connection to it with who connected, as the daemon reads it on accept. */
 async function listen(): Promise<{ path: string; accepted: Promise<{ socket: Socket; connected: ConnectionPeer | null }> }> {
@@ -56,4 +66,29 @@ test("a forked child writing on the socket it inherited is not the process that 
   socket.write("go\n");
   await until(() => wrote);
   expect(askingPeer(socket, connected)).toEqual({ changed: PEER_CHANGED });
+});
+
+test("on this Mac the daemon's start-up check finds the daemon itself on its own connection", async () => {
+  expect(await checkPeerProof()).toBeUndefined();
+});
+
+test("when the kernel can't say what a process runs, the daemon says so, and no app, chief or asker is proven", async () => {
+  const logs: string[] = [];
+  const told: string[] = [];
+  expect(await verifyPeerProof({ log: (line) => logs.push(line), notify: (body) => told.push(body), check: () => checkPeerProof({ image: () => null }) })).toBe(false);
+  expect(peerProofUnavailable()).toEqual(expect.any(String));
+  expect([logs.length, told.length]).toEqual([1, 1]);
+  // This process, at the app's path, signed, still running what it would have connected with: not the app.
+  const self: ConnectionPeer = { pid: process.pid, ...processImage(process.pid)! };
+  const peers = new AppPeers({ app: async () => ({ executable: realpathSync(process.execPath) }), signature: async () => ({ ok: true }) });
+  expect(await peers.isApp(self)).toBe(false);
+  expect(await peers.refusal(self)).toStartWith(PEER_PROOF_UNAVAILABLE);
+  // The chief, walked up to its own session: not proven either.
+  const chief = { status: "verified", session: { sessionId: "chief" } as SessionInfo } as const;
+  expect(await provenCaller("chief", process.pid, { walk: async () => chief, isChief: () => true, chiefOnly: true })).toEqual({ error: expect.stringContaining(PEER_PROOF_UNAVAILABLE) });
+  // A real connection's asker: nobody.
+  const { path, accepted } = await listen();
+  perl(path, "sleep 5");
+  const { socket, connected } = await accepted;
+  expect(askingPeer(socket, connected)).toBeNull();
 });

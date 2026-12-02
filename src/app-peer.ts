@@ -5,7 +5,7 @@ import { startedByFromEnv } from "./daemon-identity.ts";
 import { INSTALLED_APP_PATH } from "./installed-app.ts";
 import { probeCommand } from "./probe.ts";
 import { readProcessIdentity, type ProcessIdentityProbe } from "./process-identity.ts";
-import { PEER_CHANGED, processImage, sameProgram, type ConnectionPeer, type ProcessImageProbe } from "./socket-ownership.ts";
+import { PEER_CHANGED, PEER_PROOF_UNAVAILABLE, peerProofUnavailable, processImage, sameProgram, type ConnectionPeer, type ProcessImageProbe } from "./socket-ownership.ts";
 
 /**
  * Whether a process talking to the daemon is conch's own Mac app (2026-12-02 security reviews). Only the app speaks for
@@ -65,6 +65,8 @@ export function appSigningTeams(settings: Readonly<Record<string, unknown>>, log
   return [CONCH_APP_TEAM];
 }
 
+/** Said while this Mac's kernel can't say who is asking (socket-ownership.ts `verifyPeerProof`). */
+const APP_PROOF_UNAVAILABLE = `${PEER_PROOF_UNAVAILABLE}: only conch's Mac app may do this, and conch can't tell it is the app`;
 /** Said when this daemon has no app to check a connection against. */
 export const APP_UNAVAILABLE = "this conch daemon wasn't started by conch's Mac app, so it can't tell the app from other programs: stop the daemon and open conch.app; for launchd, choose ‘Let the app own it’ in conch Settings";
 /** Said when it has one, and the process that asked isn't it. */
@@ -223,12 +225,15 @@ export class AppPeers {
 
   /** Why the process on a connection may not do what only the app does, or nothing when it is the app. */
   async refusal(peer: ConnectionPeer | null): Promise<string | undefined> {
+    if (peerProofUnavailable() !== undefined) return APP_PROOF_UNAVAILABLE;
     const app = await this.appOf();
     if (!app) return APP_UNAVAILABLE;
     return peer ? this.why(peer, app) : APP_UNVERIFIED;
   }
 
   private async why(peer: ConnectionPeer, app?: ConchApp): Promise<string | undefined> {
+    // This Mac's kernel didn't answer the daemon's start-up check: no peer is proven, whatever it seems to be.
+    if (peerProofUnavailable() !== undefined) return APP_PROOF_UNAVAILABLE;
     app ??= await this.appOf();
     if (!app || !Number.isSafeInteger(peer.pid) || peer.pid <= 1) return app ? APP_UNVERIFIED : APP_UNAVAILABLE;
     if (!sameProgram(peer, this.image)) return PEER_CHANGED;

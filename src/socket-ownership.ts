@@ -1,5 +1,8 @@
 import { dlopen, FFIType } from "bun:ffi";
-import { closeSync, constants, fchmodSync, openSync } from "node:fs";
+import { closeSync, constants, fchmodSync, openSync, readFileSync, unlinkSync } from "node:fs";
+import { createServer, connect, type Socket } from "node:net";
+import { release, tmpdir } from "node:os";
+import { join } from "node:path";
 
 export interface SocketOwnership {
   readonly socketPath: string;
@@ -116,6 +119,18 @@ export function processImage(pid: number): ProcessImage | null {
 /** Said when the process asking on a connection isn't running what it connected with. */
 export const PEER_CHANGED = "the program on this connection changed since it connected";
 
+/**
+ * Said in place of any other reason, by every refusal that rests on knowing who is asking, while this Mac's kernel
+ * doesn't answer the daemon's start-up check (`verifyPeerProof`): the other reasons would name the wrong cause.
+ */
+export const PEER_PROOF_UNAVAILABLE = "this Mac's conch can't verify which program is asking (process information unavailable on this macOS)";
+
+let proofUnavailable: string | undefined;
+
+/** What the start-up check found failing, or nothing. While it is set no connection proves anyone (`askingPeer`). */
+export function peerProofUnavailable(): string | undefined { return proofUnavailable; }
+export function setPeerProofUnavailable(why: string | undefined): void { proofUnavailable = why; }
+
 /** Whether `peer` still runs the program it connected with: the same pid version and executable. */
 export function sameProgram(peer: ConnectionPeer, now: ProcessImageProbe = processImage): boolean {
   const current = now(peer.pid);
@@ -128,12 +143,95 @@ export function sameProgram(peer: ConnectionPeer, now: ProcessImageProbe = proce
  * null when the kernel can't say, which proves nothing.
  */
 export function askingPeer(socket: unknown, connected: ConnectionPeer | null, now: ProcessImageProbe = processImage, lastUser = socketPeerPid): ConnectionPeer | { changed: string } | null {
+  return proofUnavailable === undefined ? holdsTo(socket, connected, now, lastUser) : null;
+}
+
+function holdsTo(socket: unknown, connected: ConnectionPeer | null, now: ProcessImageProbe, lastUser: (socket: unknown) => number | null): ConnectionPeer | { changed: string } | null {
   if (!connected) return null;
   const pid = lastUser(socket);
   if (pid === null) return null;
   const current = now(connected.pid);
   if (!current) return null;
   return pid === connected.pid && current.version === connected.version && current.image === connected.image ? connected : { changed: PEER_CHANGED };
+}
+
+export interface PeerProofProbes {
+  connected?: (socket: unknown) => ConnectionPeer | null;
+  image?: ProcessImageProbe;
+  lastUser?: (socket: unknown) => number | null;
+}
+
+/**
+ * Whether this Mac's kernel says who is asking, as the daemon reads it (`connectionPeer`, `processImage`,
+ * `askingPeer`): the daemon connects to a scratch socket of its own and must find itself, its pid, pid version and
+ * executable UUID all read and agreeing. What failed, or nothing when it works.
+ */
+export async function checkPeerProof(probes: PeerProofProbes = {}, dir = tmpdir(), timeoutMs = 3_000): Promise<string | undefined> {
+  if (process.platform !== "darwin") return "this isn't macOS";
+  const connected = probes.connected ?? connectionPeer, image = probes.image ?? processImage, lastUser = probes.lastUser ?? socketPeerPid;
+  const path = join(dir, `conch-peer-check-${process.pid}-${crypto.randomUUID().slice(0, 8)}.sock`);
+  return new Promise((resolve) => {
+    let client: Socket | undefined;
+    let done = false;
+    const finish = (why?: string): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      client?.destroy();
+      server.close();
+      try { unlinkSync(path); } catch { /* gone */ }
+      resolve(why);
+    };
+    const timer = setTimeout(() => finish(`its own test connection wasn't answered within ${timeoutMs / 1000} s`), timeoutMs);
+    const server = createServer((socket) => {
+      socket.on("error", () => {});
+      const at = connected(socket);
+      socket.once("data", () => {
+        const self = image(process.pid);
+        if (!at) return finish("getsockopt LOCAL_PEERTOKEN or LOCAL_PEERUUID didn't answer for its own test connection");
+        if (!self) return finish("proc_pidinfo PROC_PIDUNIQIDENTIFIERINFO didn't answer for the daemon itself");
+        if (at.pid !== process.pid || at.version !== self.version || at.image !== self.image) {
+          return finish(`its own test connection named pid ${at.pid}, version ${at.version}, executable ${at.image}, and proc_pidinfo pid ${process.pid}, version ${self.version}, executable ${self.image}`);
+        }
+        const asking = holdsTo(socket, at, image, lastUser);
+        finish(asking && "pid" in asking ? undefined : "asked again, its own test connection didn't hold to the daemon itself");
+      });
+    });
+    server.on("error", (error) => finish(`its test socket failed (${error.message})`));
+    server.listen(path, () => {
+      client = connect(path, () => client!.write("x"));
+      client.on("error", (error) => finish(`its test connection failed (${error.message})`));
+    });
+  });
+}
+
+/** This Mac's macOS version, for the log; Darwin's when it can't be read. */
+function macOSVersion(): string {
+  try {
+    const plist = readFileSync("/System/Library/CoreServices/SystemVersion.plist", "utf8");
+    const version = /<key>ProductVersion<\/key>\s*<string>([^<]+)<\/string>/.exec(plist)?.[1];
+    if (version) return `macOS ${version}`;
+  } catch { /* below */ }
+  return `Darwin ${release()}`;
+}
+
+/**
+ * The daemon's start-up check (`checkPeerProof`). When it fails, every proof of who is asking is refused, saying so
+ * (`PEER_PROOF_UNAVAILABLE`), never allowed: the log says what failed and on which macOS, and the user is told once,
+ * since the chief of staff's routing, team leads, team templates and layout saves are all refused until it is fixed.
+ */
+export async function verifyPeerProof(deps: {
+  log(line: string): void;
+  notify?(body: string): void;
+  check?: () => Promise<string | undefined>;
+}): Promise<boolean> {
+  const why = await (deps.check ?? (() => checkPeerProof()))();
+  setPeerProofUnavailable(why);
+  if (why === undefined) return true;
+  deps.log(`PEER PROOF UNAVAILABLE on ${macOSVersion()}: ${why}. conch can't verify which program is asking on its socket, so it refuses `
+    + "everything that needs to know: the chief of staff's routes and item changes, team leads and templates, project team edits, layout saves");
+  deps.notify?.(`${PEER_PROOF_UNAVAILABLE}. Until conch is updated for this macOS, the chief of staff's routes, team leads and sidebar layout saves are refused.`);
+  return false;
 }
 
 /** Keep the lock file: unlinking it would let two owners lock different inodes. */
