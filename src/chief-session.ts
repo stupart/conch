@@ -19,8 +19,8 @@ export const CHIEF_NOTES_HEADING = "# Your own working notes: preferences and co
 
 /**
  * How long a route waits before it is sent (settings `chief-route-delay`), so the user sees where it is going and can
- * say no. Never less than this: sending at once would act on an item's owner and status, which until the Mac app holds
- * the inbox's key are only as safe as the user's own files (chief-inbox.ts).
+ * say no. Never less than this: sending at once would act on an item's owner and status, which are only as safe as the
+ * user's own files (docs/chief-of-staff.md, Threat model).
  */
 export const CHIEF_ROUTE_DELAY = { min: 3, default: 8, max: 120 } as const;
 

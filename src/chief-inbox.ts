@@ -22,21 +22,19 @@ import { parseWindowKey } from "./window-key.ts";
  * - An item is made only from Tyler's own input to the chief session: his voice, the Mac's or the phone's composer, or
  *   his keyboard. A hook's report of a prompt is only a claim (`ChiefCapture`): it is filed when the chief's own
  *   transcript holds those words as a prompt, one process holds the conversation, and nothing conch or an agent typed
- *   there is in them (`captureVerdict`). What isn't filed is said, without its words (`Unfiled`).
+ *   there is in them (`captureVerdict`), nor what the mic heard while other audio played, which may be a speaker's
+ *   words. What isn't filed is said, without its words (`Unfiled`), so he can say it again.
  * - The daemon's memory is the inbox. The file is its copy, kept outside the chief's working folder, and one changed
  *   by anyone else is said and ignored, never read back (`InboxFile`).
  * - What an agent is shown of an item says whether it was routed to that agent (`showItem`), so his words copied into
  *   a page or a message somewhere else are not his asking again.
  *
  * What is read back from the file at start is believed as little as it can be: an item is shown only once its words
- * are found again in the chief's own conversation (`ChiefCapture.verify`), a voice item nobody has been given yet is
- * read as unconfirmed, and the chief it names is the chief only once met (`tend`). The accepted residue: an item's
- * deliveries, owner and status are taken as read (they only ever attach to an item whose words verified as his), and
- * so is the ledger of what conch typed. So a process that edits the file and restarts the daemon can change a verified
- * item's owner, status, deliveries or stored route (including its destination), and delete ledger entries; it cannot
- * add words, clear "unconfirmed", or name a chief. A stored route is never resumed until the item verifies and the
- * recorded chief is met, but its destination is part of that residue. Until the file is signed with a key the Mac app
- * holds, the inbox is only as safe as the files of the user it runs as, and a new route always has a visible delay.
+ * are found again in the chief's own conversation as a prompt typed there, in no wording that is never his
+ * (`ChiefCapture.verify`, `notHisWording`), and the chief it names is the chief only once met (`tend`). The rest of a
+ * verified item, the ledger of what conch typed and the records it declined to file are taken as read, so an edit can
+ * turn a prompt conch declined into an item: what a process with a shell can change by editing the file and restarting
+ * the daemon, and what it can't, is in docs/chief-of-staff.md (Threat model).
  */
 
 /** Where Tyler's words came in. */
@@ -395,6 +393,32 @@ export interface DaemonSend { origin: SendOrigin; at: number; sha: string; text?
 /** A frame some machine wrote, not a person, anywhere in the words: another session's message, a notice, a routed message. */
 export const MACHINE_FRAMES = /<\/?(cross-session-message|teammate-message|task-notification|system-reminder|from-user|local-command-|command-name|command-message|command-args|bash-input|bash-stdout|bash-stderr)\b/i;
 
+/**
+ * What conch types into a session in its own fixed wording, as the words alone show it: a chief notice (chief-notify.ts),
+ * a usage-limit carry-on (limit-recovery.ts `resumeMessage`), an approval (review-approval.ts `approvedMessage`), an
+ * answered browser ask (browser-workbench.ts `askAnsweredMessage`) and a team's task (team-desk.ts). Its other sends
+ * are framed (`MACHINE_FRAMES`: a route, another session's message) or commands. The ledger of what conch typed is the
+ * file's and can be edited between runs; these words can't be, so a prompt in them is never his, whatever the ledger
+ * says. One of his that only starts the same way is not filed either, and he is told so and says it again.
+ */
+const CONCH_WORDING = /^(?:conch inbox: |From conch: |Approved: |New task for (?:the|your) team \([^()\s]+\): )|\(conch's browser, [^()\s]+\)\.$/;
+
+/**
+ * A command, as Claude Code 2.1.334 tells one: a slash and a word of letters, digits, `_`, `:` and `-`. Input led by a
+ * slash whose first word isn't one (a path: `/Users/me/x is broken`) it submits as a prompt, and so it does one whose
+ * word names something at the root (`/tmp is full`), which conch, not looking, still takes for a command.
+ */
+const COMMAND = /^\/[A-Za-z0-9_][\w:-]*(?:\s|$)/;
+
+/** Why words are never his by their wording alone, or undefined: led by a slash, a machine's frame, or conch's own wording. */
+function notHisWording(text: string): string | undefined {
+  const words = sentWords(text);
+  if (words.startsWith("/")) return COMMAND.test(words) ? "it is a command" : "it starts with a slash, as a command does";
+  if (MACHINE_FRAMES.test(unwrapPastedContent(text))) return "it holds a message a machine framed";
+  if (CONCH_WORDING.test(words)) return "it is worded as conch's own messages are, so it can't be told from one";
+  return undefined;
+}
+
 /** How long before a prompt's submission a send of Tyler's can have been typed and still be that prompt. */
 export const SEND_MATCH_MS = 10 * 60_000;
 /** How long a send that wasn't Tyler's is held against a late submission of the same words: a queued prompt's longest wait. */
@@ -436,8 +460,7 @@ export function noteSend(inbox: ChiefInbox, words: string, origin: SendOrigin, a
  * the daemon typed no part of came from the keyboard.
  */
 export function captureVerdict(prompt: { text: string; at: number; sends: readonly DaemonSend[] }):
-  ({ file: true; source: ItemSource; unconfirmed?: true } | { file: false; why: string; conchs?: true }) & { sends: DaemonSend[] } {
-  const plain = unwrapPastedContent(prompt.text);
+  ({ file: true; source: ItemSource } | { file: false; why: string; conchs?: true }) & { sends: DaemonSend[] } {
   const words = sentWords(prompt.text);
   const whole = sha(words);
   const live = (send: DaemonSend) => send.at <= prompt.at && prompt.at - send.at <= heldFor(send);
@@ -462,10 +485,14 @@ export function captureVerdict(prompt: { text: string; at: number; sends: readon
     return { ...no(why), ...(others.some((send) => send.sha === whole && send.origin !== "mac-app") ? { conchs: true as const } : {}) };
   }
   if (prompt.text.length > INBOX_LIMITS.text) return no("it is longer than an item holds");
-  if (words.startsWith("/")) return { ...no("it is a command"), conchs: true as const };
-  if (MACHINE_FRAMES.test(plain)) return no("it holds a message a machine framed");
-  const unconfirmed = mine?.unconfirmed || unsure.length ? { unconfirmed: true as const } : {};
-  return { file: true, source: mine ? TYLERS[mine.origin]! : "terminal", ...unconfirmed, sends };
+  // A command is the session's own, with nothing to tell him; a prompt that only starts with a slash is his to say again.
+  if (COMMAND.test(words)) return { ...no("it is a command"), conchs: true as const };
+  const wording = notHisWording(prompt.text);
+  if (wording) return no(wording);
+  // What the mic heard over other sound may be a speaker's words, and nothing he can do confirms it: it is not filed,
+  // and he is told to say it again (docs/chief-of-staff.md).
+  if (mine?.unconfirmed || unsure.length) return no("it was heard while other audio played");
+  return { file: true, source: mine ? TYLERS[mine.origin]! : "terminal", sends };
 }
 
 /** One more item, newest last; past the cap the oldest finished ones go first, and an open one is never dropped. */
@@ -768,10 +795,11 @@ export class ChiefCapture {
       for (const item of items) {
         const record = item.evidence?.record;
         const words = sentWords(item.text);
-        // His: a typed prompt of the chief's with these words, that no other item stands on, and that conch's ledger
-        // doesn't know as its own typing (an approval, a team's task: typed by keys, so recorded as typed).
+        // His: a typed prompt of the chief's with these words, that no other item stands on, that conch's ledger
+        // doesn't know as its own typing (an approval, a team's task: typed by keys, so recorded as typed), and that
+        // isn't in a wording that is never his, which no edit of the ledger can change (`notHisWording`).
         const his = record !== undefined && !records.has(record) && !conchs.has(record) && !typed.has(sha(words))
-          && found.get(record) === words && !MACHINE_FRAMES.test(unwrapPastedContent(item.text));
+          && found.get(record) === words && notHisWording(item.text) === undefined;
         if (his) { this.#verified.add(item.id); records.add(record); } else drop.add(item.id);
       }
     }
@@ -923,7 +951,7 @@ export class ChiefCapture {
     // Everything a report can be turned away for is asked before any waiting.
     const text = event.prompt;
     if (text === undefined) return this.#unproven("a prompt's words didn't come with it: it was too long to send, or its hook didn't know it was the chief's");
-    if (sentWords(text).startsWith("/")) return;
+    if (COMMAND.test(sentWords(text))) return;
     const held = this.tend();
     if (!("row" in held)) return this.#unproven(held.why);
     if (event.pid && held.row.pid && event.pid !== held.row.pid) return this.#unproven("a prompt was reported from a process that isn't the chief of staff's");
@@ -949,8 +977,8 @@ export class ChiefCapture {
     }
     const id = this.#deps.newId?.() ?? `i-${crypto.randomUUID().slice(0, 8)}`;
     this.#verified.add(id);
-    this.#save(fileItem(used, { id, text, at, source: verdict.source, ...(verdict.unconfirmed ? { unconfirmed: true as const } : {}), evidence: { session, record: written.id } }));
-    this.#deps.log(`inbox: filed ${id} (${verdict.source}${verdict.unconfirmed ? ", unconfirmed" : ""}, ${text.length} chars)`);
+    this.#save(fileItem(used, { id, text, at, source: verdict.source, evidence: { session, record: written.id } }));
+    this.#deps.log(`inbox: filed ${id} (${verdict.source}, ${text.length} chars)`);
   }
 }
 

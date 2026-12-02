@@ -4730,7 +4730,7 @@ describe("what conch types into the chief is his only when he sent it", () => {
       typed: ((_sessionId, words, origin, unconfirmed) => { inbox = noteSend(inbox, words, origin, 1_000, unconfirmed); }) as NonNullable<VoiceLoopDeps["typed"]>,
       filed: (words: string) => {
         const verdict = captureVerdict({ text: words, at: 2_000, sends: inbox.sends ?? [] });
-        return verdict.file ? `${verdict.source}${verdict.unconfirmed ? " (unconfirmed)" : ""}` : false;
+        return verdict.file ? verdict.source : false;
       },
     };
   }
@@ -4758,14 +4758,14 @@ describe("what conch types into the chief is his only when he sent it", () => {
     }
   });
 
-  test("what he said to do instead at a permission prompt is judged as any transcript is: unconfirmed when conch couldn't tell what else played", async () => {
+  test("what he said to do instead at a permission prompt is judged as any transcript is: not filed when conch couldn't tell what else played", async () => {
     const path = pendingBash();
     try {
       const kept = ledger();
       const h = harness({ heard: [["no, use main instead"]], typed: kept.typed, otherOutput: () => null });
       await h.voice.handle(accepted(h, permission(path)));
       expect(h.texts).toEqual(["use main instead"]);
-      expect(kept.filed("use main instead")).toBe("voice (unconfirmed)");
+      expect(kept.filed("use main instead")).toBe(false);
     } finally { rmSync(join(path, ".."), { recursive: true, force: true }); }
   });
 });
