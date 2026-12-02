@@ -87,7 +87,7 @@ export interface TeamPauseMember {
 }
 
 export interface TeamPauseDeps {
-  store: Pick<PausedTeams, "get" | "put" | "delete" | "error">;
+  store: Pick<PausedTeams, "get" | "put" | "delete" | "error" | "skippedGroups">;
   layout(): SidebarGroups;
   members(group: string): Promise<TeamPauseMember[]>;
   /** Find a session even if it moved out; neither an old snapshot nor a label is authority to close. */
@@ -166,7 +166,7 @@ export class TeamPause {
     if (this.deps.store.error) return this.no(this.deps.store.error);
     if (request.action === "resume" && request.preview) {
       const snapshot = this.deps.store.get(group.id);
-      if (!snapshot) return this.no("that team is not paused");
+      if (!snapshot) return this.stuck(group.id) ? { kind: "focus-groups", planned: 0 } : this.no("that team is not paused");
       let planned = 0;
       for (const member of snapshot.members) {
         if (!this.deps.eligible(group.id, member)) continue;
@@ -288,8 +288,22 @@ export class TeamPause {
     });
   }
 
+  /** Marked paused in the layout with no snapshot to resume from (one never saved, or one that couldn't be read). */
+  private stuck(group: string): boolean {
+    const held = this.deps.layout().groups.find((one) => one.id === group);
+    return Boolean(held?.paused || held?.pausedMembers?.length);
+  }
+
   private async resume(group: string, host?: "terminal" | "background"): Promise<Record<string, unknown>> {
     const snapshot = this.deps.store.get(group);
+    if (!snapshot && this.stuck(group)) {
+      // Nothing to start; left as it was, the team could neither be paused again nor resumed.
+      const unread = this.deps.store.skippedGroups.has(group);
+      this.deps.mark(group, {});
+      this.deps.changed();
+      return { kind: "focus-groups", done: unread ? "the team's saved members couldn't be read, so nothing was started; it is no longer paused"
+        : "the team had no saved members, so nothing was started; it is no longer paused", planned: 0, started: [], reported: [] };
+    }
     if (!snapshot) return this.no("that team is not paused");
     const order = [...snapshot.members].sort((a, b) => Number(b.lead === true) - Number(a.lead === true));
     const existing = new Map<string, TeamPauseMember>();

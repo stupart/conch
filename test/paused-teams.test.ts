@@ -42,3 +42,24 @@ test("the snapshot store refuses limits without discarding saved teams", () => {
   expect(new PausedTeams(path).get("group:g0")).toEqual({ group: "group:g0", members: [] });
   expect(new PausedTeams(path).get("group:g19")).toEqual({ group: "group:g19", members: [] });
 });
+
+test("a team entry that can't be read is skipped and reported, and every other team still pauses and resumes", () => {
+  const path = file();
+  const member = (sessionId: string) => ({ sessionId, conversationId: sessionId, backend: "claude" as const, label: "Worker" });
+  writeFileSync(path, JSON.stringify({ v: 1, teams: [
+    { group: "not a group", members: [] },
+    { group: "group:a", members: [member("one")] },
+    { group: "group:a", members: [member("two")] },
+    { group: "group:big", members: Array.from({ length: 51 }, (_, i) => member(`s${i}`)) },
+    { group: "group:b", members: [] },
+  ] }));
+  const store = new PausedTeams(path);
+  expect(store.error).toBeUndefined();
+  expect(store.get("group:a")).toEqual({ group: "group:a", members: [member("one")] });
+  expect(store.get("group:b")).toEqual({ group: "group:b", members: [] });
+  expect(store.get("group:big")).toBeUndefined();
+  expect(store.skipped).toHaveLength(3);
+  expect([...store.skippedGroups]).toEqual(["group:big"]);
+  store.put({ group: "group:c", members: [] });
+  expect(new PausedTeams(path).get("group:c")).toEqual({ group: "group:c", members: [] });
+});

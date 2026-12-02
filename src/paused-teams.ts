@@ -62,17 +62,24 @@ export function decodePausedMember(value: unknown): PausedMember | undefined {
   };
 }
 
-/** The store is independent of the sidebar: an invalid member never invalidates its team or any other team. */
-export function decodePausedTeams(value: unknown): { teams: PausedTeam[] } | { error: string } {
+/**
+ * The store is independent of the sidebar, and each team in it of the others: a team entry that can't be read (no such
+ * group id, a second entry for one group, more members or teams than are kept) is skipped and said in `skipped`, never
+ * any other team, as an invalid member never invalidates its team. Only a file that isn't this store at all is an error.
+ */
+export function decodePausedTeams(value: unknown): { teams: PausedTeam[]; skipped: string[]; skippedGroups: string[] } | { error: string } {
   if (!object(value) || value.v !== 1 || !Array.isArray(value.teams)) return { error: "the paused teams file has an invalid format" };
-  if (value.teams.length > PAUSED_TEAM_LIMITS.teams) return { error: `at most ${PAUSED_TEAM_LIMITS.teams} paused teams can be kept` };
   const teams: PausedTeam[] = [];
+  const skipped: string[] = [];
+  const skippedGroups: string[] = [];
   const groups = new Set<string>();
   for (const raw of value.teams) {
-    if (!object(raw) || !groupId(raw.group) || groups.has(raw.group) || !Array.isArray(raw.members)) {
-      return { error: "the paused teams file has an invalid or duplicate team" };
-    }
-    if (raw.members.length > PAUSED_TEAM_LIMITS.members) return { error: `a paused team can have at most ${PAUSED_TEAM_LIMITS.members} members` };
+    const group = object(raw) && groupId(raw.group) ? raw.group : undefined;
+    const skip = (why: string) => { skipped.push(why); if (group && !groups.has(group)) skippedGroups.push(group); };
+    if (!object(raw) || !group || !Array.isArray(raw.members)) { skip("a paused team entry that can't be read"); continue; }
+    if (groups.has(group)) { skip(`a second entry for ${group}`); continue; }
+    if (raw.members.length > PAUSED_TEAM_LIMITS.members) { skip(`${group} has more than ${PAUSED_TEAM_LIMITS.members} members`); continue; }
+    if (teams.length >= PAUSED_TEAM_LIMITS.teams) { skip(`${group} is past the ${PAUSED_TEAM_LIMITS.teams} paused teams kept`); continue; }
     const ids = new Set<string>();
     const members: PausedMember[] = [];
     let invalid = Number.isSafeInteger(raw.invalidMembers) && (raw.invalidMembers as number) > 0
@@ -83,22 +90,30 @@ export function decodePausedTeams(value: unknown): { teams: PausedTeam[] } | { e
       ids.add(member.sessionId);
       members.push(member);
     }
-    groups.add(raw.group);
-    teams.push({ group: raw.group, members, ...(invalid ? { invalidMembers: invalid } : {}) });
+    groups.add(group);
+    teams.push({ group, members, ...(invalid ? { invalidMembers: invalid } : {}) });
   }
-  return { teams };
+  return { teams, skipped, skippedGroups: skippedGroups.filter((group) => !groups.has(group)) };
 }
 
 /** Load once, refuse mutations if the file itself cannot be read, and atomically save each explicit pause or resume. */
 export class PausedTeams {
   private teams: PausedTeam[] = [];
   readonly error?: string;
+  /** Why each team entry the file held was skipped, for the log; nothing of its contents. */
+  readonly skipped: string[] = [];
+  /** The teams whose entry was skipped: a resume of one says its saved members couldn't be read. */
+  readonly skippedGroups = new Set<string>();
 
   constructor(private readonly path = pausedTeamsPath()) {
     try {
       const decoded = decodePausedTeams(JSON.parse(readFileSync(path, "utf8")));
       if ("error" in decoded) this.error = decoded.error;
-      else this.teams = decoded.teams;
+      else {
+        this.teams = decoded.teams;
+        this.skipped = decoded.skipped;
+        this.skippedGroups = new Set(decoded.skippedGroups);
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
         this.error = `the paused teams file could not be read: ${error instanceof Error ? error.message : String(error)}`;
@@ -115,8 +130,10 @@ export class PausedTeams {
     if (this.error) throw new Error(this.error);
     if (team.members.length > PAUSED_TEAM_LIMITS.members) throw new Error(`a team can have at most ${PAUSED_TEAM_LIMITS.members} members`);
     const next = [...this.teams.filter((one) => one.group !== team.group), team];
+    if (next.length > PAUSED_TEAM_LIMITS.teams) throw new Error(`at most ${PAUSED_TEAM_LIMITS.teams} paused teams can be kept`);
     const decoded = decodePausedTeams({ v: 1, teams: next });
     if ("error" in decoded) throw new Error(decoded.error);
+    if (decoded.skipped.length) throw new Error("a paused team couldn't be saved");
     const checked = decoded.teams.find((one) => one.group === team.group);
     if (!checked || checked.members.length !== team.members.length || checked.invalidMembers !== team.invalidMembers) {
       throw new Error("a team member's identity or launch choices could not be saved");
@@ -126,6 +143,7 @@ export class PausedTeams {
 
   delete(group: string): void {
     if (this.error) throw new Error(this.error);
+    this.skippedGroups.delete(group);
     if (this.teams.some((one) => one.group === group)) this.save(this.teams.filter((one) => one.group !== group));
   }
 

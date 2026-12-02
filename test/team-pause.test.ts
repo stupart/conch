@@ -164,3 +164,12 @@ test("resume starts only the sessions the pause recorded in the layout, whatever
     started: [{ from: "lead", session: "new-lead" }], reported: [{ id: "intruder" }] });
   expect(w.starts).toEqual(["lead"]);
 });
+
+test("a team marked paused with no snapshot resumes to an ordinary team with nothing started, and can pause again", async () => {
+  const w = world();
+  w.deps.mark("group:a", { paused: true, members: ["worker", "lead"] });
+  expect(await w.desk.handle({ action: "resume", group: "A" })).toMatchObject({ kind: "focus-groups", planned: 0, started: [] });
+  expect(w.starts).toEqual([]);
+  expect(w.layout().groups[0]).toEqual({ id: "group:a", name: "A", lead: "lead" });
+  expect(await w.desk.handle({ action: "pause", group: "A" })).toMatchObject({ kind: "focus-groups", closed: ["lead"] });
+});

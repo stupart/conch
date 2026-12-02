@@ -1108,6 +1108,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   let sidebarLayout: SidebarGroups = readSidebarGroups(undefined, log);
   const pausedTeams = new PausedTeams();
   if (pausedTeams.error) log(`paused teams: ${pausedTeams.error}`);
+  for (const why of pausedTeams.skipped) log(`paused teams: skipped ${why}; the other paused teams are kept`);
   const projectStarts = new Set<string>();
   /**
    * Every write of the layout the daemon makes, fitted and checked first (sidebar-groups.ts `layoutForSave`), so the file
