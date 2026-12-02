@@ -551,6 +551,22 @@ describe("an open Codex thread stays listed however idle", () => {
     }
   });
 
+  test("an open thread older than two hundred newer closed ones is still listed", async () => {
+    const home = homeWith(
+      [
+        ...Array.from({ length: 205 }, (_, index) => ({ id: `closed${index}`, updated_at_ms: NOW - 1_000 * (index + 1) })),
+        { id: "open", name: "asset generator", updated_at_ms: NOW - 48 * 3_600_000 },
+      ],
+      ["open"],
+    );
+    try {
+      const listed = (await readCodexThreads({ codexHome: home, now: NOW, lockProbe: (paths) => paths.join("\n") })).entries.map((e) => e.sessionId);
+      expect(listed).toEqual(["closed0", "closed1", "closed2", "closed3", "closed4", "closed5", "open"]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   test("a long-idle thread with no lock is gone", async () => {
     const home = homeWith(
       [{ id: "closed", name: "yesterday", updated_at_ms: NOW - 12 * 3_600_000 }],
