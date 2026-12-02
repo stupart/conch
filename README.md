@@ -200,7 +200,7 @@ applies it live where it can. Every setting, its default, and the environment va
 git clone https://github.com/stupart/conch.git && cd conch
 bun install
 bun link                    # puts `conch` on your PATH, running from source
-scripts/build-app.sh        # builds and installs conch.app
+scripts/build-app.sh        # builds, installs and opens conch.app
 conch setup                 # sees the app and leaves the daemon to it
 ```
 

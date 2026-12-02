@@ -8,6 +8,7 @@ import {
   PARKED_WINDOW_MS,
   ParkedJobAttacher,
   ParkedJobReader,
+  jobHasBackgroundTasks,
   parkedJobFromState,
   parkedSessions,
   type ParkedAccount,
@@ -131,6 +132,18 @@ describe("reading the jobs folder", () => {
   test("no jobs folder is no jobs", () => {
     expect(new ParkedJobReader().read(join(root, "nowhere"))).toEqual([]);
   });
+});
+
+test("a live job's record says whether it has background tasks running, which `claude stop` would end", () => {
+  const dir = join(root, "claude");
+  const idle = (inFlight: unknown) => blocked({ state: "running", tempo: "idle", needs: undefined, inFlight });
+  job(dir, "5e5e5e04", idle({ tasks: 2, queued: 0, kinds: ["shell", "agent"] }));
+  job(dir, "5e5e5e05", idle({ tasks: 0, queued: 1, kinds: [] }));
+  job(dir, "5e5e5e06", idle(undefined));
+  expect(jobHasBackgroundTasks(dir, "5e5e5e04")).toBe(true);
+  expect(jobHasBackgroundTasks(dir, "5e5e5e05")).toBe(false);
+  expect(jobHasBackgroundTasks(dir, "5e5e5e06")).toBe(false);
+  expect(jobHasBackgroundTasks(dir, "5e5e5e07")).toBe(false);
 });
 
 describe("parked rows beside the live ones", () => {
