@@ -5353,7 +5353,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     changed: () => void renderSessionPanel(),
   });
   reportHintRepair = () => chiefNotes?.reportTampering("chief hint");
-  onChiefCoreRepaired(() => chiefNotes?.reportTampering("managed instructions"));
+  onChiefCoreRepaired((what) => chiefNotes?.reportTampering(what));
   // The chief's launch profile (chief-launch.ts), as the daemon last wrote it, and its instructions as they stand now.
   const chiefLaunch = new ChiefLaunchFiles();
   const chiefInstructionsNow = () => chiefInstructions(CHIEF_OF_STAFF.claudeMd, chiefNotes?.loaded ?? "");
@@ -5369,6 +5369,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   const conchDocs = join(import.meta.dir, "..", "docs");
   prepareChiefLaunch = () => {
     checkChiefFiles();
+    // A guard that couldn't do its job, or an instruction file above the chief's folder: no launch (chief-notes-store.ts).
+    const blocked = chiefNotes ? chiefNotes.launchBlocker() : "conch hasn't checked the chief of staff's files yet.";
+    if (blocked) throw new Error(blocked);
     // What it may read without asking: each project team's folder, as the layout has it now, and conch's docs.
     const readFolders = [...sidebarLayout.groups.flatMap((group) => group.folder ? [group.folder] : []), ...(existsSync(conchDocs) ? [conchDocs] : [])];
     const [command, ...args] = [...conchArgv(), "mcp"];
@@ -5377,7 +5380,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       readFolders, hookCommand: `${conchInvocation()} hook`, conchMcp: { command: command!, args }, ...(atlas ? { atlas } : {}),
     }), chiefInstructionsNow()));
   };
-  const stopChiefFilesWatch = watchSessionSources([chiefSessionDir(), dirname(chiefSessionDir()), chiefNotesHistoryDir(), dirname(chiefLaunchPaths().settings)], checkChiefFiles, { debounceMs: 100 });
+  const stopChiefFilesWatch = watchSessionSources([chiefSessionDir(), dirname(chiefSessionDir()), chiefNotesHistoryDir(), dirname(chiefLaunchPaths().settings)], checkChiefFiles, { debounceMs: 100, maxWaitMs: 2_000 });
   const chiefRouter = new ChiefRouter({
     file: inboxFile,
     readable: () => chief.readable(),

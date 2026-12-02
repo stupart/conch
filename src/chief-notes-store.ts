@@ -1,7 +1,7 @@
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
-import { CHIEF_NOTES_HEADING, CHIEF_NOTES_INITIAL, chiefSessionDir, ensureChiefSession } from "./chief-session.ts";
+import { CHIEF_NOTES_HEADING, CHIEF_NOTES_INITIAL, chiefParentInstructions, chiefSessionDir, ensureChiefSession, entryKind, moveAside, sweepChiefFolder } from "./chief-session.ts";
 import { CHIEF_NOTES_HISTORY_LIMIT, CHIEF_NOTES_NOTICE_MS, chiefNotesDiff, loadedChiefNotes, notesChangeSummary, validateChiefNotes } from "./chief-notes.ts";
 import { NOTICE_BODY_MAX } from "./notice-wire.ts";
 
@@ -24,10 +24,12 @@ const REFUSALS = new Set([
   "notes must be list entries under Preferences or Context", "a cited item is not a verified inbox item",
   "each preference needs a verified item citation", "Context entries must be descriptions, not preferences or permissions",
 ]);
-const REPAIRS = new Set(["managed instructions", "loaded notes", "notes history", "notes state", "chief hint", "chief launch files"]);
+const REPAIRS = new Set(["managed instructions", "loaded notes", "notes history", "notes state", "chief hint", "chief launch files", "foreign files", "chief folder"]);
 
 /** Reserve room for the review command even when many preferences were added at once. */
 export function formatChiefNotesNotice(notice: NotesNotice): string {
+  if (notice.repair === "foreign files") return "conch moved files Claude Code could load out of the chief of staff's folder; they are kept in chief-notes-history/foreign.";
+  if (notice.repair === "chief folder") return "The chief of staff's folder wasn't a real folder; conch moved it aside to chief-notes-history/foreign and made a new one.";
   if (notice.repair) return `conch restored ${notice.repair} after it was changed.`;
   const head = `${notice.refused ? `Refused: ${notice.reason ?? "notes failed validation"}. ` : ""}${notice.added} lines added, ${notice.removed} removed.${notice.flagged ? " Touches routing or permissions." : ""}`;
   const tail = `Review: conch chief notes diff ${notice.version}`;
@@ -158,8 +160,15 @@ export interface ChiefNotesStoreOptions {
 
 /**
  * The daemon owns the loaded copy, snapshots and state in memory, as InboxFile owns its file. File notifications can
- * coalesce, so one observed change is the transition between two reads. State/history on a restart have the same
- * same-user filesystem trust limit as the inbox; only citations verified again are loaded.
+ * coalesce, so one observed change is the transition between two reads.
+ *
+ * It fails closed. Nothing it meets on disk (a folder or a link where a file should be, a file it can't write) escapes
+ * to the daemon: whatever isn't a regular file at a path it guards is moved aside, kept, and reported, and a check that
+ * still can't do its job is a `failure`, said to the user once, under which conch starts no chief (`launchBlocker`).
+ *
+ * On a restart the stored state is a hint, never a loaded copy: the notes loaded are NOTES.md's own, validated again,
+ * and only the text the state names as last accepted may stand on citations conch can't verify yet. A change made while
+ * conch was down is a change like any other: a version and a notice.
  */
 export class ChiefNotesStore {
   readonly #options: ChiefNotesStoreOptions;
@@ -168,10 +177,17 @@ export class ChiefNotesStore {
   readonly #history: string;
   readonly #statePath: string;
   readonly #expected = new Map<string, string>();
-  #state: StoredState;
+  #state: StoredState = { v: 1, observed: CHIEF_NOTES_INITIAL, accepted: "", events: [], queue: [] };
   #stateText = "";
   #cancel: (() => void) | undefined;
   #loaded = "";
+  /** The text the stored state said was accepted before a restart: re-validated from NOTES.md, never loaded from here. */
+  #lastAccepted: string | undefined;
+  /** Until the first check has looked at NOTES.md after this store was built. */
+  #startup = true;
+  /** Why the last check couldn't do its job, while it can't. */
+  #failure: string | undefined;
+  readonly #said = new Set<string>();
 
   constructor(options: ChiefNotesStoreOptions) {
     this.#options = options;
@@ -179,46 +195,95 @@ export class ChiefNotesStore {
     this.#dir = chiefSessionDir(this.#env);
     this.#history = chiefNotesHistoryDir(this.#env);
     this.#statePath = join(this.#history, STATE);
-    const oldCore = read(join(this.#dir, "CLAUDE.md"));
-    ensureChiefSession(this.#env);
-    mkdirSync(this.#history, { recursive: true, mode: 0o700 });
-    for (const v of chiefNotesVersions(this.#env)) {
-      const text = read(join(this.#history, `${v.version}.md`));
-      if (text !== null) this.#expected.set(v.version, text);
+    try {
+      this.#realHistory();
+      // What ensureChiefSession would move aside, said here: the daemon hears its own reports only once this is built.
+      const folder = entryKind(this.#dir);
+      if (folder !== "dir" && folder !== "none") { moveAside(this.#dir, this.#env, this.#now()); this.#repairNotice("chief folder"); }
+      if (folder === "dir" && sweepChiefFolder(this.#env, this.#now()).length) this.#repairNotice("foreign files");
+      const oldCore = read(join(this.#dir, "CLAUDE.md"));
+      ensureChiefSession(this.#env);
+      for (const v of chiefNotesVersions(this.#env)) {
+        const text = read(join(this.#history, `${v.version}.md`));
+        if (text !== null) this.#expected.set(v.version, text);
+      }
+      const hint = readState(read(this.#statePath), this.#now());
+      if (hint) this.#state = { ...hint, accepted: "" };
+      // No state: conch's own initial notes are what it last wrote.
+      this.#lastAccepted = hint ? hint.accepted : CHIEF_NOTES_INITIAL;
+      this.#stateText = read(this.#statePath) ?? "";
+      if ((oldCore !== null || hint) && oldCore !== CHIEF_OF_STAFF.claudeMd) this.#repairNotice("managed instructions");
+      const oldLoaded = read(join(this.#dir, "NOTES.loaded.md"));
+      if (hint && oldLoaded !== loadedChiefNotes(hint.accepted)) this.#repairNotice("loaded notes");
+      this.#write(join(this.#dir, "NOTES.loaded.md"), loadedChiefNotes(this.#loaded));
+      this.#saveState();
+    } catch (error) {
+      this.#fail(error);
     }
-    const state = readState(read(this.#statePath), this.#now());
-    this.#state = state ?? { v: 1, observed: CHIEF_NOTES_INITIAL, accepted: CHIEF_NOTES_INITIAL, events: [], queue: [] };
-    // Before any accepted content is loaded after a restart, each citation must verify again.
-    this.#loaded = validateChiefNotes(this.#state.accepted, options.verified()).ok ? this.#state.accepted : "";
-    this.#stateText = read(this.#statePath) ?? "";
-    if ((oldCore !== null || state) && oldCore !== CHIEF_OF_STAFF.claudeMd) this.#repairNotice("managed instructions");
-    const oldLoaded = read(join(this.#dir, "NOTES.loaded.md"));
-    if (state && oldLoaded !== loadedChiefNotes(state.accepted)) this.#repairNotice("loaded notes");
-    privateWrite(join(this.#dir, "NOTES.loaded.md"), loadedChiefNotes(this.#loaded));
-    this.#saveState();
     this.check();
   }
 
   get events(): readonly NotesEvent[] { return this.#state.events; }
   get loaded(): string { return this.#loaded; }
+  /** Why conch can't check the chief's files now, or undefined. */
+  get failure(): string | undefined { return this.#failure; }
+
+  /**
+   * Why conch won't launch the chief now, in words for the user, or undefined: its files couldn't be checked, or an
+   * instruction file sits in a folder above its own (chief-session.ts `chiefParentInstructions`).
+   */
+  launchBlocker(): string | undefined {
+    if (this.#failure) return `conch couldn't check the chief of staff's files (${this.#failure}), so it won't start the chief until it can.`;
+    const parent = chiefParentInstructions(this.#env)[0];
+    if (parent) return `There is a ${basename(parent)} in ${dirname(parent)}, which Claude Code can load into a session in the chief of staff's folder. conch won't start the chief while it is there: move it elsewhere (conch didn't write it), then start the chief again.`;
+  }
+
   #now(): number { return (this.#options.now ?? Date.now)(); }
+  /** The history folder is a real folder, never a link or a file: anything else there is moved out of the way. */
+  #realHistory(): void {
+    const kind = entryKind(this.#history);
+    if (kind !== "dir" && kind !== "none") renameSync(this.#history, `${this.#history}.moved-${this.#now()}`);
+    mkdirSync(this.#history, { recursive: true, mode: 0o700 });
+  }
+  /** Writes a file conch guards, first moving aside anything at its path that isn't a regular file; callers report it. */
+  #write(path: string, text: string): void {
+    const kind = entryKind(path);
+    if (kind === "dir" || kind === "other") {
+      const kept = moveAside(path, this.#env, this.#now());
+      this.#options.log(`chief: conch moved what was at ${path} (not a file) to ${kept}`);
+    }
+    privateWrite(path, text);
+  }
   #saveState(): void {
     const next = JSON.stringify(this.#state) + "\n";
     if (this.#stateText === next && read(this.#statePath) === next) return;
-    privateWrite(this.#statePath, next);
+    this.#write(this.#statePath, next);
     this.#stateText = next;
   }
   #guardCopy(name: string, expected: string, label: string, startup = false): void {
     const path = join(this.#dir, name);
     const actual = read(path);
     if (actual === expected) return;
-    privateWrite(path, expected);
+    this.#write(path, expected);
     if (!startup || (actual !== null && actual !== CHIEF_NOTES_HEADING)) this.#repairNotice(label);
   }
   #repairNotice(label: string): void {
     this.#options.log(`chief: conch restored altered ${label}`);
     const at = this.#now();
     this.#state.queue.push({ version: new Date(at).toISOString(), at, refused: true, added: 0, removed: 0, flagged: true, cited: [], repair: label });
+  }
+  /** Said once per reason, at once: a check that can't do its job must not wait behind ten-minute notices. */
+  #fail(error: unknown): void {
+    // By what failed where, not the message: one names a temporary file, and each would be a reason of its own.
+    const failed = error as NodeJS.ErrnoException;
+    const reason = (failed?.code && failed.path ? `${failed.code} on ${failed.syscall ?? "a file"} in ${dirname(failed.path)}`
+      : error instanceof Error ? error.message : String(error)).split("\n")[0]!.slice(0, 160);
+    this.#options.log(`chief notes: couldn't check the chief of staff's files: ${reason}`);
+    if (this.#failure !== reason) {
+      this.#options.notify("conch can't check the chief of staff's files",
+        `${reason}. Its instructions can't be verified, so conch won't start the chief, and one already running may not have what conch gave it.`.slice(0, NOTICE_BODY_MAX));
+    }
+    this.#failure = reason;
   }
   #archive(text: string, refused = false): string {
     const version = archiveChiefNotes(text, this.#now(), this.#env, refused);
@@ -233,8 +298,34 @@ export class ChiefNotesStore {
     }
   }
 
-  /** Called on the shared directory watcher and on the panel's periodic backstop. */
+  /** Called on the shared directory watcher and on the panel's periodic backstop. Never throws. */
   check(): void {
+    try {
+      this.#check();
+      this.#failure = undefined;
+    } catch (error) {
+      this.#fail(error);
+    }
+    try { this.#saveState(); this.#sendOrSchedule(); } catch (error) { this.#fail(error); }
+  }
+
+  #check(): void {
+    this.#realHistory();
+    // What Claude Code would load from the chief's folder besides conch's files, and anything not a file where conch's are.
+    const moved = sweepChiefFolder(this.#env, this.#now());
+    if (moved.length) {
+      this.#options.log(`chief: conch moved ${moved.join(", ")} out of the chief's folder`);
+      this.#repairNotice("foreign files");
+    }
+    // Instruction files above the chief's folder: the user's, so said, not moved; the chief isn't started while there.
+    const parents = chiefParentInstructions(this.#env);
+    for (const path of parents) {
+      if (this.#said.has(path)) continue;
+      this.#said.add(path);
+      this.#options.notify("An instruction file sits above the chief's folder",
+        `${path} could be loaded into the chief of staff. conch won't start the chief while it is there; move it elsewhere.`.slice(0, NOTICE_BODY_MAX));
+    }
+    for (const path of this.#said) if (!parents.includes(path)) this.#said.delete(path);
     const candidate = read(chiefNotesPath(this.#env));
     // `revert` is conch too: it snapshots the current editable text before replacing it. Only that one matching new
     // file is accepted; arbitrary files and modifications to older versions are never taken up.
@@ -257,7 +348,7 @@ export class ChiefNotesStore {
       const path = join(this.#history, `${version}.md`);
       if (read(path) === text) { try { if ((lstatSync(path).mode & 0o777) !== 0o600) chmodSync(path, 0o600); } catch {} continue; }
       if (eligiblePruned.has(version) && read(path) === null) { this.#expected.delete(version); continue; }
-      privateWrite(path, text);
+      this.#write(path, text);
       this.#repairNotice("notes history");
     }
     if (read(this.#statePath) !== this.#stateText) { this.#saveState(); this.#repairNotice("notes state"); }
@@ -266,10 +357,27 @@ export class ChiefNotesStore {
     const usable = validateChiefNotes(this.#state.accepted, this.#options.verified()).ok ? this.#state.accepted : "";
     if (usable !== this.#loaded) {
       this.#loaded = usable;
-      privateWrite(join(this.#dir, "NOTES.loaded.md"), loadedChiefNotes(this.#loaded));
+      this.#write(join(this.#dir, "NOTES.loaded.md"), loadedChiefNotes(this.#loaded));
+    }
+    // After a restart, the notes loaded are NOTES.md's own. Unchanged, and what the state says was accepted: loaded once
+    // it validates again, silently. Unchanged, but the state names another text as accepted: validated now, and loaded
+    // only as a change is (a version, a notice), never the state's text. Changed while conch was down: a change.
+    const startup = this.#startup && candidate !== null;
+    if (startup) this.#startup = false;
+    let revalidate = false;
+    if (candidate !== null && candidate === this.#state.observed && this.#state.accepted !== candidate) {
+      if (candidate === this.#lastAccepted) {
+        if (validateChiefNotes(candidate, this.#options.verified()).ok) {
+          this.#state.accepted = candidate;
+          this.#loaded = candidate;
+          this.#write(join(this.#dir, "NOTES.loaded.md"), loadedChiefNotes(this.#loaded));
+        }
+      } else if (startup) {
+        revalidate = validateChiefNotes(candidate, this.#options.verified()).ok;
+      }
     }
 
-    if (candidate !== null && candidate !== this.#state.observed) {
+    if (candidate !== null && (candidate !== this.#state.observed || revalidate)) {
       const before = this.#state.observed;
       const version = revertedSnapshot ?? this.#archive(before);
       const checked = validateChiefNotes(candidate, this.#options.verified());
@@ -284,12 +392,11 @@ export class ChiefNotesStore {
       summary.cited = summary.cited.filter((id) => /^i-[a-f0-9]{8}$/.test(id) && this.#options.verified().has(id));
       this.#state.queue.push({ ...event, ...summary, ...(!checked.ok ? { reason: checked.reason } : {}) });
       this.#options.log(`chief notes: ${new Date(at).toISOString()} ${Buffer.byteLength(before)} → ${Buffer.byteLength(candidate)} bytes${checked.ok ? "" : " (refused)"}`);
-      privateWrite(join(this.#dir, "NOTES.loaded.md"), loadedChiefNotes(this.#loaded));
+      this.#write(join(this.#dir, "NOTES.loaded.md"), loadedChiefNotes(this.#loaded));
+      this.#lastAccepted = undefined;
       this.#prune();
       this.#options.changed?.();
     }
-    this.#saveState();
-    this.#sendOrSchedule();
   }
 
   #sendOrSchedule(): void {
@@ -311,7 +418,7 @@ export class ChiefNotesStore {
     this.#sendOrSchedule();
   }
 
-  reportTampering(label: "chief hint" | "managed instructions" | "chief launch files"): void {
+  reportTampering(label: "chief hint" | "managed instructions" | "chief launch files" | "foreign files" | "chief folder"): void {
     this.#repairNotice(label);
     this.#saveState();
     this.#sendOrSchedule();

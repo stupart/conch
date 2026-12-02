@@ -41,6 +41,18 @@ test("a burst of filesystem events re-renders the panel once", async () => {
   stop();
 });
 
+test("with a ceiling, a change runs at once and a steady stream of changes can't hold it off past the ceiling", async () => {
+  const { watchFn, listeners } = fakeWatch();
+  let runs = 0;
+  const stop = watchSessionSources(["/chief"], () => runs++, { debounceMs: 50, maxWaitMs: 100, watchFn });
+  // A file touched every 5 ms for 300 ms: a debounce alone never fires while it lasts.
+  const spam = setInterval(() => listeners[0]!(), 5);
+  await Bun.sleep(300);
+  clearInterval(spam);
+  expect(runs).toBeGreaterThanOrEqual(2);
+  stop();
+});
+
 test("both backends are watched, and either one alone triggers a render", async () => {
   const { watchFn, listeners } = fakeWatch();
   let renders = 0;

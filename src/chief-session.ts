@@ -1,5 +1,5 @@
 import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
 import { conchHome } from "./home.ts";
 
@@ -24,9 +24,10 @@ export const CHIEF_NOTES_HEADING = "# Your own working notes: preferences and co
 export const CHIEF_ROUTE_DELAY = { min: 3, default: 8, max: 120 } as const;
 
 type Env = Readonly<Record<string, string | undefined>>;
-let onCoreRepaired: (() => void) | undefined;
+export type ChiefFolderRepair = "managed instructions" | "foreign files" | "chief folder";
+let onCoreRepaired: ((what: ChiefFolderRepair) => void) | undefined;
 /** The running daemon records a repair even if a concurrent session start gets to the file before its watcher. */
-export function onChiefCoreRepaired(handler: (() => void) | undefined): void { onCoreRepaired = handler; }
+export function onChiefCoreRepaired(handler: ((what: ChiefFolderRepair) => void) | undefined): void { onCoreRepaired = handler; }
 
 export function chiefConfigDir(env: Env = process.env): string {
   return env.CONCH_CONFIG_DIR ?? join(conchHome(), ".config", "conch");
@@ -92,10 +93,82 @@ export const CHIEF_AGENT_COMMANDS: ReadonlySet<string> = new Set([
 ]);
 export const CHIEF_MCP_PROFILE = "chief";
 
-/** Create the folder and write its CLAUDE.md (agent-instructions.ts `CHIEF_OF_STAFF`), rewritten only when it differs (as `ensureHelpSession`). */
+/** What is at a path, never following a link: nothing, a regular file, a real folder, or something else. */
+export function entryKind(path: string): "none" | "file" | "dir" | "other" {
+  try {
+    const stat = lstatSync(path);
+    return stat.isFile() ? "file" : stat.isDirectory() ? "dir" : "other";
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR" ? "none" : "other";
+  }
+}
+
+/** Where conch keeps what it moved out of the chief's way, beside the notes' history (outside the chief's folder). */
+export function chiefForeignDir(env: Env = process.env): string {
+  return join(configDir(env), "chief-notes-history", "foreign");
+}
+
+/**
+ * Moves whatever is at `path` (a file, a folder, a link) into the foreign folder, kept for the user to look at, and
+ * returns where it went. Throws when it can't: a guard that can't clear its path must not carry on as if it had.
+ */
+export function moveAside(path: string, env: Env = process.env, now = Date.now()): string {
+  const history = dirname(chiefForeignDir(env));
+  if (entryKind(history) !== "dir" && entryKind(history) !== "none") renameSync(history, `${history}.moved-${now}`);
+  mkdirSync(chiefForeignDir(env), { recursive: true, mode: 0o700 });
+  const name = basename(path).replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\./, "dot");
+  const target = join(chiefForeignDir(env), `${new Date(now).toISOString().replaceAll(":", "-")}-${name}-${crypto.randomUUID().slice(0, 8)}`);
+  renameSync(path, target);
+  return target;
+}
+
+/**
+ * What Claude Code loads from a project's folder besides CLAUDE.md (instructions, rules, settings, commands, agents,
+ * skills, MCP servers). The chief is launched without its folder's files (`chiefLaunchArgs`), and its folder holds
+ * none of them either: only conch's CLAUDE.md and NOTES.loaded.md, and its NOTES.md.
+ */
+export const CHIEF_FOLDER_LOADED = ["CLAUDE.local.md", "AGENTS.md", ".mcp.json", ".claude"] as const;
+const CHIEF_FOLDER_OWN = ["CLAUDE.md", "NOTES.loaded.md", "NOTES.md"] as const;
+export type ChiefFolderName = (typeof CHIEF_FOLDER_LOADED)[number] | (typeof CHIEF_FOLDER_OWN)[number];
+
+/** Moves aside everything Claude Code would load from the chief's folder, and anything not a file where conch's are. */
+export function sweepChiefFolder(env: Env = process.env, now = Date.now()): ChiefFolderName[] {
+  const dir = chiefSessionDir(env);
+  const moved: ChiefFolderName[] = [];
+  for (const name of CHIEF_FOLDER_LOADED) {
+    if (entryKind(join(dir, name)) !== "none") { moveAside(join(dir, name), env, now); moved.push(name); }
+  }
+  for (const name of CHIEF_FOLDER_OWN) {
+    const kind = entryKind(join(dir, name));
+    if (kind === "dir" || kind === "other") { moveAside(join(dir, name), env, now); moved.push(name); }
+  }
+  return moved;
+}
+
+/**
+ * Instruction files above the chief's folder that Claude Code loads from a project's parents when it reads a project's
+ * own (`~/.config/conch`, `~/.config`). Not conch's to move: they may be the user's. The chief isn't started while one
+ * is there (daemon.ts `prepareChiefLaunch`).
+ */
+export function chiefParentInstructions(env: Env = process.env): string[] {
+  const config = configDir(env);
+  return [config, dirname(config)].flatMap((dir) => ["CLAUDE.md", "CLAUDE.local.md"].map((name) => join(dir, name)))
+    .filter((path) => entryKind(path) !== "none");
+}
+
+/**
+ * Create the folder and write its CLAUDE.md (agent-instructions.ts `CHIEF_OF_STAFF`), rewritten only when it differs (as
+ * `ensureHelpSession`); first move aside anything Claude Code would load there, or that isn't a file where conch's are
+ * (`sweepChiefFolder`). Each change is reported (`onChiefCoreRepaired`); a path it can't clear throws.
+ */
 export function ensureChiefSession(env: Env = process.env): string {
   const dir = chiefSessionDir(env);
-  mkdirSync(dir, { recursive: true });
+  // The folder itself: a real one, never a link to somewhere else.
+  if (entryKind(dir) !== "dir" && entryKind(dir) !== "none") { moveAside(dir, env); onCoreRepaired?.("chief folder"); }
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const moved = sweepChiefFolder(env);
+  if (moved.length) onCoreRepaired?.("foreign files");
   for (const [name, text] of [["NOTES.md", CHIEF_NOTES_INITIAL], ["NOTES.loaded.md", CHIEF_NOTES_HEADING]] as const) {
     try { writeFileSync(join(dir, name), text, { flag: "wx", mode: 0o600 }); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
@@ -107,7 +180,7 @@ export function ensureChiefSession(env: Env = process.env): string {
     const temp = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
     try { writeFileSync(temp, CHIEF_OF_STAFF.claudeMd, { flag: "wx", mode: 0o600 }); renameSync(temp, path); }
     finally { rmSync(temp, { force: true }); }
-    onCoreRepaired?.();
+    onCoreRepaired?.("managed instructions");
   }
   return dir;
 }
