@@ -279,28 +279,27 @@ export function checkAgentClose(
   return refused.length ? { ok: false, error: `refused, and nothing was closed: ${refused.join("; ")}` } : { ok: true, close };
 }
 
-/** What the person's Close does to a session's row: it leaves now, once its last reply has been heard, or stays. */
+/** What a close does to a session's row: it leaves now, once its last reply has been heard, or stays. */
 export type RowAfterClose = "now" | "once-heard" | "stays";
 
 /**
- * The person's Close of a session, and its row after it. Only a Codex thread's row is taken away: Codex lists a thread
- * no process has open as closed, by recency, for hours after, where a Claude session's row goes with its process. It
- * goes only once the close is confirmed (the process ended, or Codex's server unloaded it with nothing to say), never on
- * a restart, and comes back if the thread runs again (`resumedSinceClose`). A reply the user hasn't heard yet would be
- * cut off by the dismissal, so the row waits for it (`heardSinceClose`). An agent's close removes its worker now.
+ * A close of a session, and its row after it. The row goes only once the close is confirmed (the process ended, or
+ * Codex's server unloaded it with nothing to say), never on a restart, and comes back if the session runs again
+ * (`resumedSinceClose`). Unconfirmed (Codex's server never confirmed the unload, or conch could only dismiss it), the
+ * row stays as it was, and so does what the session has still to say.
+ *
+ * The person's Close takes away only a Codex thread's row: Codex lists a thread no process has open as closed, by
+ * recency, for hours after, where a Claude session's row goes with its process. A reply the user hasn't heard yet would
+ * be cut off by the dismissal, so the row waits for it (`heardSinceClose`).
+ *
+ * An agent's close (`byAgent`) of a session it started takes the row away now, whatever runs it, unheard reply and all:
+ * a worker's last reply was for the agent that started it, which has read it (daemon.ts `agentSessions`).
  */
 export function rowAfterClose(close: { backend?: SessionBackend; restart: boolean; confirmed: boolean; unheard: boolean; byAgent?: boolean }): RowAfterClose {
-  if (close.byAgent) return close.restart ? "stays" : "now";
-  if (close.backend !== "codex" || close.restart || !close.confirmed) return "stays";
+  if (close.restart || !close.confirmed) return "stays";
+  if (close.byAgent) return "now";
+  if (close.backend !== "codex") return "stays";
   return close.unheard ? "once-heard" : "now";
-}
-
-/** One decision controls both the published row and the answer to an agent's close. */
-export function finishAgentCloseRow(restart: boolean, remove: () => void): { rowGone?: true } {
-  const row = rowAfterClose({ byAgent: true, restart, confirmed: true, unheard: false });
-  if (row !== "now") return {};
-  remove();
-  return { rowGone: true };
 }
 
 /** Drop a closed worker's unfinished announcements, wherever a quiet mode or resume put them. */

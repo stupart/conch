@@ -3,11 +3,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  acceptStarter, checkAgentClose, closeStarted, discardClosedAgentTurns, finishAgentCloseRow, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose, rowAfterClose, startedUnder, writeStartedSessions,
+  acceptStarter, checkAgentClose, closeStarted, discardClosedAgentTurns, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose, rowAfterClose, startedUnder, writeStartedSessions,
   type LiveSession, type StartedSessions,
 } from "../src/agent-close.ts";
-import { AGENT_COMMANDS } from "../src/agent-instructions.ts";
-import { renderAgentAnswer } from "../src/agent-commands.ts";
 import { EventQueue } from "../src/event-queue.ts";
 import type { TurnEvent } from "../src/hook.ts";
 import { PauseController } from "../src/pause-controller.ts";
@@ -231,6 +229,16 @@ describe("an agent closes the sessions it started", () => {
     expect(rowAfterClose({ backend: "claude", restart: false, confirmed: true, unheard: false })).toBe("stays");
   });
 
+  // Review, 2026-12-02: an agent's close of a hosted Codex thread that Codex never confirmed closing still took its row
+  // away, and dropped what the thread had still to say.
+  test("an agent's close: its row goes now once the close is confirmed, unheard reply and all, and stays when it isn't", () => {
+    const agent = { restart: false, byAgent: true };
+    expect(rowAfterClose({ ...agent, backend: "claude", confirmed: true, unheard: true })).toBe("now");
+    expect(rowAfterClose({ ...agent, backend: "codex", confirmed: true, unheard: false })).toBe("now");
+    expect(rowAfterClose({ ...agent, backend: "codex", confirmed: false, unheard: false })).toBe("stays");
+    expect(rowAfterClose({ ...agent, backend: "codex", restart: true, confirmed: true, unheard: false })).toBe("stays");
+  });
+
   test("an agent's close removes its row and drops unheard turns, including a resume already in progress", async () => {
     const turn = (sessionId: string, type: "turn-end" | "speak" = "turn-end"): TurnEvent =>
       ({ type, sessionId, label: sessionId, announce: "private words", transcriptPath: "/tmp/fixture", mark: 1 });
@@ -260,16 +268,8 @@ describe("an agent closes the sessions it started", () => {
     void queue.submit(turn("worker"));
     void queue.submit(turn("worker", "speak"));
     void queue.submit(turn("other"));
-    const hidden = new Set<string>();
     const session = { sessionId: "worker", label: "Worker" };
-    const result = finishAgentCloseRow(false, () => {
-      discardClosedAgentTurns(session, { pause, queue, sessionHeld, dismissedHeld, current: [active], log: (line) => logs.push(line) });
-      hidden.add(session.sessionId);
-    });
-    expect(result).toEqual({ rowGone: true });
-    expect(hidden.has("worker")).toBe(true);
-    const close = AGENT_COMMANDS.find((command) => command.name === "close")!;
-    expect(renderAgentAnswer(close, { closed: [{ id: "worker", label: "Worker", ...result }], sessions: [] }, false)).toContain("row is gone");
+    discardClosedAgentTurns(session, { pause, queue, sessionHeld, dismissedHeld, current: [active], log: (line) => logs.push(line) });
     expect(interrupted).toBe(true);
     expect(sessionHeld.size).toBe(0);
     expect(dismissedHeld.size).toBe(0);
@@ -282,9 +282,6 @@ describe("an agent closes the sessions it started", () => {
     await busy;
     await Promise.resolve();
     expect(played.map((event) => event.sessionId)).toEqual(["other", "other"]);
-    expect(rowAfterClose({ backend: "codex", restart: false, confirmed: true, unheard: true, byAgent: true })).toBe("now");
-    expect(finishAgentCloseRow(true, () => { hidden.clear(); })).toEqual({});
-    expect(hidden.has("worker")).toBe(true);
 
     // Dequeued but still waiting for TTS startup, the turn is not yet the voice loop's current event.
     let warmUp!: () => void;
