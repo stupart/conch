@@ -35,6 +35,30 @@ const hook = (event: string, prompt?: string) => run(["hook"], JSON.stringify({
   hook_event_name: event, session_id: id, cwd, transcript_path: transcript, ...(prompt !== undefined ? { prompt } : {}),
 }));
 
+// What Claude Code does with a launch's own files, as conch launches the chief with them (chief-session.ts
+// `chiefLaunchArgs`): it starts the MCP servers `--mcp-config` names, each a child of this process, and runs the
+// SessionStart hooks `--settings` names. Nothing here is sent by the driver: only what conch put on the command line.
+const flag = (name: string) => { const at = args.indexOf(name); return at >= 0 ? args[at + 1] : undefined; };
+const servers: Array<ReturnType<typeof Bun.spawn>> = [];
+const mcpConfig = flag("--mcp-config");
+if (mcpConfig) {
+  const config = JSON.parse(readFileSync(mcpConfig, "utf8")) as { mcpServers?: Record<string, { command?: string; args?: string[]; env?: Record<string, string> }> };
+  for (const server of Object.values(config.mcpServers ?? {})) {
+    if (!server.command) continue;
+    servers.push(Bun.spawn([server.command, ...(server.args ?? [])], { cwd, env: { ...process.env, ...(server.env ?? {}) }, stdin: "pipe", stdout: "ignore", stderr: "ignore" }));
+  }
+}
+const settings = flag("--settings");
+if (settings) {
+  const hooks = (JSON.parse(readFileSync(settings, "utf8")) as { hooks?: Record<string, Array<{ hooks?: Array<{ type?: string; command?: string }> }>> }).hooks ?? {};
+  for (const one of (hooks.SessionStart ?? []).flatMap((entry) => entry.hooks ?? [])) {
+    if (one.type !== "command" || !one.command) continue;
+    const started = Bun.spawn(["/bin/sh", "-c", one.command], { cwd, env: process.env, stdin: "pipe", stdout: "ignore", stderr: "ignore" });
+    started.stdin.write(JSON.stringify({ hook_event_name: "SessionStart", session_id: id, cwd, transcript_path: transcript, source: requested ? "resume" : "startup" }));
+    started.stdin.end();
+  }
+}
+
 let turns = Promise.resolve();
 function take(text: string): void {
   if (!text) return;
@@ -101,4 +125,9 @@ setInterval(() => {
   }
 }, 50);
 
-process.on("exit", () => { if (existsSync(registry)) rmSync(registry, { force: true }); });
+process.on("exit", () => {
+  for (const server of servers) { try { server.kill(); } catch {} }
+  if (existsSync(registry)) rmSync(registry, { force: true });
+});
+// Stopped by conch's close or the driver's cleanup: as Claude Code does, its servers go with it.
+for (const signal of ["SIGTERM", "SIGHUP"] as const) process.on(signal, () => process.exit(0));

@@ -353,6 +353,7 @@ async function main(): Promise<void> {
   // The first registry read must finish before a chief can be started.
   await until("initial registry read", () => existsSync(state), 35_000);
   const chief = await startSession({ chief: true, trustFolder: true });
+  const chiefStartedAt = Date.now();
   await until("the hook's chief hint", () => inbox()?.chief?.sessionId === chief && readJson(join(config, "chief-session.json"))?.sessionId === chief);
   const target = await startSession({ cwd: work, trustFolder: true });
   const outsider = await startSession({ cwd: childWork, trustFolder: true });
@@ -486,45 +487,59 @@ async function main(): Promise<void> {
   check(received(target).filter((text) => /^<from-user-[0-9a-f]{8} /.test(text)).length === 2,
     "each of the two deliberate routes delivers one frame", received(target));
 
-  const started = await agent(chief, "start", "--backend", "claude", "--folder", childWork, "--host", "background");
+  // The chief starts no session itself (#661): its one start is a fresh lead, which conch starts for it.
+  const rowsBeforeStart = rows().map((row) => row.id).join(" ");
+  const deniedStart = await command(chief, ["agent", "start", "--backend", "claude", "--folder", childWork, "--host", "background"]);
+  check(deniedStart.code !== 0 && rows().map((row) => row.id).join(" ") === rowsBeforeStart, "the chief's own agent start is refused, and nothing starts", deniedStart);
+
+  // A project team holding the target, the user's own session, and a lead: a session the chief names but didn't start.
+  // (A fresh lead, the one start the chief may ask for, always opens in Terminal, which the sandbox doesn't have.)
+  await agent(chief, "teams", "new", "Sandbox team");
+  await agent(chief, "teams", "add", "Sandbox team", target);
+  const lead = await startSession({ cwd: work, trustFolder: true });
+  await agent(chief, "teams", "lead", "Sandbox team", lead);
+
+  // What the lead starts is the lead's to list and close, not the chief's, which started neither it nor its lead.
+  const started = await agent(lead, "start", "--backend", "claude", "--folder", work, "--host", "background");
   const child = started.sessionId;
   if (typeof child !== "string") throw new Error(`agent start did not return a session: ${JSON.stringify(started)}`);
-  const listed = await agent(chief, "started");
-  check(listed.sessions?.some((session: any) => session.id === child && session.startedBy === chief), "started lists the chief's child", listed);
-  const closed = await agent(chief, "close", child);
+  const listed = await agent(lead, "started");
+  const chiefListed = await agent(chief, "started");
+  check(listed.sessions?.some((session: any) => session.id === child && session.startedBy === lead)
+    && !chiefListed.sessions?.some((session: any) => session.id === child),
+    "started lists the child for the lead that started it, and not for the chief", { listed, chiefListed });
+  const deniedClose = await command(chief, ["agent", "close", child]);
+  const closed = await agent(lead, "close", child);
   const childPid = standInPid(child);
   await until("the child process removed its registry entry", () => Number.isSafeInteger(childPid) && !existsSync(join(claude, "sessions", `${childPid}.json`)));
-  check(closed.closed?.some((session: any) => session.id === child) && !closed.sessions?.some((session: any) => session.id === child),
-    "close ends the child the chief started", closed);
+  check(deniedClose.code !== 0 && closed.closed?.some((session: any) => session.id === child) && !closed.sessions?.some((session: any) => session.id === child),
+    "the chief can't close the lead's child, and the lead's close ends it", { deniedClose, closed });
 
-  // A worker the chief starts, with a first message so it has a conversation to resume, beside the target, which the
-  // chief didn't start: the user's own session, as far as the chief's pause is concerned.
-  const startedWorker = await agent(chief, "start", "--backend", "claude", "--folder", childWork, "--host", "background");
+  // The lead's worker, with a first task from the lead.
+  const startedWorker = await agent(lead, "start", "--backend", "claude", "--folder", work, "--host", "background");
   const worker = startedWorker.sessionId;
   if (typeof worker !== "string") throw new Error(`agent start did not return a session: ${JSON.stringify(startedWorker)}`);
   await until(`session ${worker} ready`, () => readJson(join(root, "control", worker, "ready")));
-  check((await command(chief, ["message", worker, "A synthetic first task."])).code === 0, "the chief gives its worker a first task");
+  check((await command(lead, ["message", worker, "A synthetic first task."])).code === 0, "the lead gives its worker a first task");
   await until("the worker's first task", () => received(worker).some((text) => text.includes("A synthetic first task")), 20_000);
-  await agent(chief, "teams", "new", "Sandbox team");
-  await agent(chief, "teams", "add", "Sandbox team", target, worker);
   const deniedPause = await command(outsider, ["agent", "teams", "pause", "Sandbox team"]);
   check(deniedPause.code === REFUSED && !existsSync(join(config, "paused-teams.json")) && rows().some((row) => row.id === target),
     "another session cannot pause the chief's project team", deniedPause);
-  await until("the team members are idle", () => [target, worker].every((id) => rows().some((row) => row.id === id && row.status === "waiting")));
-  const paused = await agent(chief, "teams", "pause", "Sandbox team");
-  const snapshot = readJson(join(config, "paused-teams.json"));
-  const savedIds = (snapshot?.teams?.[0]?.members ?? []).map((member: any) => member.sessionId);
-  check(snapshot?.teams?.length === 1 && savedIds.includes(target) && savedIds.includes(worker) && !savedIds.includes(chief),
-    "the chief's pause snapshots every team member, excluding the chief", { paused, snapshot });
-  await until("the worker closed", () => !rows().some((row) => row.id === worker));
-  check(paused.closed?.includes(worker) && !paused.closed?.includes(target) && paused.waiting?.some((one: any) => one.id === target)
-    && rows().some((row) => row.id === target),
-    "the chief's pause closes the worker it started and leaves the session it didn't start running", paused);
-  const resumed = await agent(chief, "teams", "resume", "Sandbox team", "--for", cancelItem.id, "--host", "background");
-  await until("the paused worker runs again", () => rows().some((row) => row.id === worker));
-  check(resumed.started?.some((one: any) => one.from === worker && one.session === worker)
-    && !readJson(join(config, "paused-teams.json"))?.teams?.length,
-    "the chief resumes the worker's original conversation and clears the snapshot", resumed);
+  // The chief's pause closes only what it or a fresh lead it started started: here nothing, so it is refused whole.
+  await until("the team members are idle", () => [target, lead, worker].every((id) => rows().some((row) => row.id === id && row.status === "waiting")));
+  const chiefPause = await command(chief, ["agent", "teams", "pause", "Sandbox team", "--json"]);
+  check(chiefPause.code !== 0 && !existsSync(join(config, "paused-teams.json"))
+    && [target, lead, worker].every((id) => rows().some((row) => row.id === id && row.status === "waiting")),
+    "the chief's pause of a team it started nothing in is refused, and every member keeps running", chiefPause);
+
+  // As conch launched it, the chief started conch's MCP server and ran its SessionStart hook: once conch's one-minute
+  // check of that has run its course (daemon.ts `checkChiefWiring`), it is still the chief.
+  await Bun.sleep(Math.max(0, chiefStartedAt + 62_000 - Date.now()));
+  const chiefPid = standInPid(chief);
+  const serverReports = existsSync(join(config, "mcp-servers")) ? readdirSync(join(config, "mcp-servers")).filter((name) => name.endsWith(".json"))
+    .map((name) => readJson(join(config, "mcp-servers", name))) : [];
+  check(serverReports.some((report: any) => report?.sessionPid === chiefPid) && inbox()?.chief?.sessionId === chief,
+    "the stand-in chief runs the MCP server conch's launch names, and stays the chief", { chiefPid, serverReports, recorded: inbox()?.chief });
 
   const unprovenTotal = (entries: any[] | undefined) => (entries ?? []).reduce((sum: number, entry: any) => sum + (entry.count ?? 0), 0);
   await until("the forged claim judged", () => unprovenTotal(inbox()?.unproven) > 0, 18_000);
