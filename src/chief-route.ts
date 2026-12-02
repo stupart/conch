@@ -76,6 +76,13 @@ export interface RouteSession {
   cwd?: string;
   /** A subagent's row: nothing can be typed into it. */
   parentSessionId?: string;
+  /** The process or Codex thread has ended, although its sidebar row still shows. */
+  ended?: true;
+}
+
+/** A closed row can still be inspected, but it is no destination for a route. */
+export function liveRouteSessions(sessions: readonly RouteSession[]): RouteSession[] {
+  return sessions.filter((row) => !row.ended);
 }
 
 /**
@@ -849,6 +856,17 @@ export interface Roster {
   ungrouped: Array<{ folder: string; sessions: RosterSession[] }>;
   /** The Claude sign-ins a session can start on, by label. */
   signIns: string[];
+  /**
+   * How many open items of the inbox are owned by sessions that have ended (closed, or gone from the registry), which no
+   * line above counts: the chief's to route again. Absent when none are.
+   */
+  ownedByEnded?: number;
+  /**
+   * How many are owned by sessions hidden from the sidebar but still running (the person dismissed them, or a close
+   * could only dismiss a Codex thread): still at work on them, so not to be routed again, and no route reaches them
+   * while hidden (daemon.ts `deliverChiefMessage`). Absent when none are.
+   */
+  ownedByHidden?: number;
 }
 
 /**
@@ -864,8 +882,10 @@ export function buildRoster(world: {
   teams?: ReadonlyArray<{ group?: string; members: ReadonlyArray<{ sessionId?: string; roleName: string }> }>;
   isChief(sessionId: string): boolean;
   isHelp(session: RouteSession): boolean;
+  /** Sessions hidden from the sidebar whose process still runs: no route reaches them, but they haven't ended. */
+  hidden?: readonly string[];
 }): Roster {
-  const live = world.sessions.filter((row) => !row.parentSessionId && !world.isChief(row.id) && !world.isHelp(row));
+  const live = liveRouteSessions(world.sessions).filter((row) => !row.parentSessionId && !world.isChief(row.id) && !world.isHelp(row));
   const owned = new Map<string, number>();
   for (const item of world.inbox.items) {
     if (item.owner && open(item)) owned.set(item.owner.sessionId, (owned.get(item.owner.sessionId) ?? 0) + 1);
@@ -894,7 +914,15 @@ export function buildRoster(world: {
     folders.set(folder, [...(folders.get(folder) ?? []), line(row)]);
   }
   const ungrouped = [...folders].sort(([a], [b]) => a.localeCompare(b)).map(([folder, sessions]) => ({ folder, sessions }));
-  return { groups, ungrouped, signIns: [...world.signIns] };
+  const running = new Set(liveRouteSessions(world.sessions).map((row) => bare(row.id)));
+  const hidden = new Set((world.hidden ?? []).map(bare));
+  const unlisted = world.inbox.items.flatMap((item) => item.owner && open(item) && !running.has(item.owner.sessionId) ? [item.owner.sessionId] : []);
+  const ownedByHidden = unlisted.filter((owner) => hidden.has(owner)).length;
+  const ownedByEnded = unlisted.length - ownedByHidden;
+  return {
+    groups, ungrouped, signIns: [...world.signIns],
+    ...(ownedByEnded ? { ownedByEnded } : {}), ...(ownedByHidden ? { ownedByHidden } : {}),
+  };
 }
 
 /**

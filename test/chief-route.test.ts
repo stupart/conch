@@ -11,6 +11,8 @@ import { sessionForCallerPid } from "../src/caller-session.ts";
 import { buildRoster, ChiefRouter, provenCaller, routedFrame, routeJournal, type RouteDelivery, type RouteSession } from "../src/chief-route.ts";
 import { promptDigest } from "../src/delivery-evidence.ts";
 import type { SessionInfo } from "../src/sessions.ts";
+import { sessionProcessEnded } from "../src/daemon.ts";
+import { CODEX_THREAD_CLOSED } from "../src/codex-threads.ts";
 import { parseSetting } from "../src/settings.ts";
 import { socketPeerPid } from "../src/socket-ownership.ts";
 import type { SidebarGroups } from "../src/sidebar-groups.ts";
@@ -807,6 +809,49 @@ describe("a take-back's note is tried again as a route is", () => {
 });
 
 describe("the roster", () => {
+  test("closed threads are left out of both grouped and ungrouped routing choices", () => {
+    const layout: SidebarGroups = {
+      v: 1, groups: [{ id: "group:one", name: "One", lead: "closed-lead" }],
+      placements: { "closed-lead": "group:one", live: "group:one" }, rows: {}, sections: [],
+    };
+    const closed = sessionProcessEnded({ backend: "codex", pid: 0, noTerminal: CODEX_THREAD_CLOSED });
+    const hosted = sessionProcessEnded({ backend: "codex", pid: 0, noTerminal: "hosted by codex app-server (pid 123)" });
+    const sessions: RouteSession[] = [
+      { id: "closed-lead", label: "Old lead", cwd: "/work", ...(closed ? { ended: true as const } : {}) },
+      { id: "closed-other", label: "Old thread", cwd: "/work", ...(closed ? { ended: true as const } : {}) },
+      { id: "live", label: "Live", status: "waiting", cwd: "/work" },
+      { id: "hosted", label: "Hosted", status: "waiting", cwd: "/work", ...(hosted ? { ended: true as const } : {}) },
+    ];
+    const roster = buildRoster({ layout, sessions, inbox: { v: 1, items: [] }, signIns: [], isChief: () => false, isHelp: () => false });
+    expect(roster.groups[0]?.lead).toBeNull();
+    expect(roster.groups[0]?.sessions.map((row) => row.id)).toEqual(["live"]);
+    expect(roster.ungrouped.flatMap((folder) => folder.sessions.map((row) => row.id))).toEqual(["hosted"]);
+  });
+
+  // Review, 2026-12-02: an item whose owner had ended dropped out of every count, so the chief never saw it was stranded.
+  // Second review: one owned by a session the person hid, which still runs, was counted as ended, and so routed twice.
+  test("ends with how many open items are owned by sessions that have ended, and by hidden ones still running", () => {
+    const layout: SidebarGroups = { v: 1, groups: [], placements: {}, rows: {}, sections: [] };
+    const sessions: RouteSession[] = [...SESSIONS, { id: "closed-worker", label: "Closed worker", cwd: "/work/site", ended: true }];
+    const inbox: ChiefInbox = { v: 1, items: [
+      item("i-1", "a", { status: "working", owner: { sessionId: "lead-a" } }),
+      item("i-2", "b", { status: "routed", owner: { sessionId: "closed-worker" } }),
+      item("i-3", "c", { status: "working", owner: { sessionId: "gone" } }),
+      item("i-4", "d", { status: "done", owner: { sessionId: "gone" } }),
+      item("i-5", "e"),
+      item("i-6", "f", { status: "working", owner: { sessionId: "hidden-lead" } }),
+    ] };
+    const roster = buildRoster({
+      layout, sessions, inbox, signIns: ["Default"], hidden: ["hidden-lead"],
+      isChief: (id) => id === "chief", isHelp: (session) => session.cwd === "/conch/help",
+    });
+    const roster_ = AGENT_COMMANDS.find((command) => command.name === "roster")!;
+    expect(JSON.parse(renderAgentAnswer(roster_, roster, true))).toMatchObject({ ownedByEnded: 2, ownedByHidden: 1 });
+    expect(renderAgentAnswer(roster_, roster, false).split("\n").slice(-2).map((line) => line.split(" ")[0])).toEqual(["2", "1"]);
+    expect(buildRoster({ layout, sessions: SESSIONS, inbox: { v: 1, items: inbox.items.slice(0, 1) }, signIns: [], isChief: () => false, isHelp: () => false }))
+      .not.toHaveProperty("ownedByEnded");
+  });
+
   test("each focus group in his order with its lead and other sessions, then the rest by folder, then the sign-ins; as --json", () => {
     const layout: SidebarGroups = {
       v: 1,

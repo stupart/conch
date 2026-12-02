@@ -280,6 +280,21 @@ describe("PauseController", () => {
     expect(h.spoken).toEqual([]);
   });
 
+  // An agent closed the worker while the resume was still checking what to replay (voice-loop `closeWorker`).
+  test("a session discarded while a resume checks its held turns is not replayed; another session's is", async () => {
+    const worker = turn({ sessionId: "worker", announce: "worker: finished" });
+    const other = turn({ sessionId: "other", announce: "other: finished" });
+    const live = deferred<ReadonlySet<string> | null>();
+    const h = harness({ initialPaused: true, liveSessionIds: () => live.promise });
+    h.pending.set(worker.sessionId, worker);
+    h.pending.set(other.sessionId, other);
+    const resume = h.controller.setPaused(false, { announce: false });
+    h.controller.discardSession(worker.sessionId);
+    live.resolve(new Set([worker.sessionId, other.sessionId]));
+    await resume;
+    expect(h.enqueued).toEqual([other]);
+  });
+
   test("a newer same-session hold supersedes the interrupted turn before replay", async () => {
     const original = turn();
     const newer = turn({

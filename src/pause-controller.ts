@@ -147,6 +147,7 @@ export class PauseController {
   #resumeInFlight: {
     held: TurnEvent[];
     cancelled: boolean;
+    discarded: Set<string>;
   } | null = null;
 
   constructor(options: PauseControllerOptions) {
@@ -282,6 +283,7 @@ export class PauseController {
     const resume = {
       held,
       cancelled: false,
+      discarded: new Set<string>(),
     };
     this.#resumeInFlight = resume;
     return this.#finishResume(resume);
@@ -310,10 +312,17 @@ export class PauseController {
     if (announce) await this.announceResumed(result);
   }
 
+  /** Forget a closed worker's held turn, including one a resume is still checking. */
+  discardSession(sessionId: string): void {
+    this.#pending.delete(sessionId);
+    this.#resumeInFlight?.discarded.add(sessionId);
+  }
+
   async #finishResume(
     resume: {
       held: TurnEvent[];
       cancelled: boolean;
+      discarded: Set<string>;
     },
   ): Promise<PauseResumeResult> {
     const { held } = resume;
@@ -328,6 +337,7 @@ export class PauseController {
     if (resume.cancelled) return { replayed: 0, dropped: 0, cancelled: true };
     const fresh: TurnEvent[] = [];
     for (const event of held) {
+      if (resume.discarded.has(event.sessionId)) continue;
       if (liveIds && !liveIds.has(event.sessionId)) continue;
       let responded = false;
       try {
@@ -336,21 +346,22 @@ export class PauseController {
         // A transcript read failure is uncertainty, not evidence of a reply.
       }
       if (resume.cancelled) return { replayed: 0, dropped: 0, cancelled: true };
-      if (responded) continue;
+      if (responded || resume.discarded.has(event.sessionId)) continue;
       fresh.push(event);
     }
 
     if (resume.cancelled) return { replayed: 0, dropped: 0, cancelled: true };
     if (this.#resumeInFlight === resume) this.#resumeInFlight = null;
-    const dropped = held.length - fresh.length;
+    const replay = fresh.filter((event) => !resume.discarded.has(event.sessionId));
+    const dropped = held.length - replay.length;
     this.#options.log(
-      `auto mode — ${fresh.length} session(s) waited while you were away`
+      `auto mode — ${replay.length} session(s) waited while you were away`
       + (dropped ? ` (${dropped} stale, dropped)` : ""),
     );
     // This preserves the existing race:
     // a newer same-session event accepted during filtering supersedes this one.
-    for (const event of fresh) this.#options.enqueue(event);
-    return { replayed: fresh.length, dropped, cancelled: false };
+    for (const event of replay) this.#options.enqueue(event);
+    return { replayed: replay.length, dropped, cancelled: false };
   }
 
   #cancelResume(): void {
@@ -360,7 +371,7 @@ export class PauseController {
     this.#resumeInFlight = null;
     // A newer same-session event already held by the new pause wins.
     for (const event of resume.held) {
-      if (!this.#pending.has(event.sessionId)) this.#pending.set(event.sessionId, event);
+      if (!resume.discarded.has(event.sessionId) && !this.#pending.has(event.sessionId)) this.#pending.set(event.sessionId, event);
     }
     this.#options.render();
   }

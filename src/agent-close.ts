@@ -83,6 +83,29 @@ export function dropStarted(store: StartedSessions, sessionId: string): StartedS
 }
 
 /**
+ * The record once a session under the caller has closed: its own record goes (`dropStarted`), and what it started
+ * passes up to the session that started it, by `startedUnder`'s rule (its process tree's starter, then a record of this
+ * run; else `by`), so a session still running under the one that closed stays under the chain that started it, and its
+ * starter can still list and close it. `live` is read before the close, less any closed before it: while the closed
+ * session ran, its process tree said what it started, which a record may not yet.
+ */
+export function closeStarted(store: StartedSessions, closed: { sessionId: string; by: string }, live: readonly LiveSession[], now: number): StartedSessions {
+  const { sessionId } = closed;
+  const by = startersOf(live, store)(sessionId) ?? closed.by;
+  let next: StartedSessions = {
+    v: 1,
+    started: store.started.flatMap((one) => one.sessionId === sessionId || (one.by === sessionId && one.sessionId === by) ? []
+      : one.by === sessionId ? [{ ...one, by }] : [one]),
+  };
+  for (const one of live) {
+    if (one.ended || one.startedBy !== sessionId || one.sessionId === by) continue;
+    if (next.started.some((record) => record.sessionId === one.sessionId && record.by === by)) continue;
+    next = recordStarted(next, { sessionId: one.sessionId, by, at: now });
+  }
+  return next;
+}
+
+/**
  * How long a session may read ended, or be missing from a listing, and still be the run it was when seen running again:
  * a restart's new process registering, a Codex thread's lock passing to the new window, one listing that missed it.
  */
@@ -188,17 +211,7 @@ export interface StartedSession extends LiveSession { by: string }
  * to whoever started it.
  */
 export function startedUnder(caller: string, live: readonly LiveSession[], store: StartedSessions): StartedSession[] {
-  // A record is of one run: a session closed and resumed since (by the user, say) started after it, and is no longer
-  // its first starter's.
-  const startedAt = new Map(live.map((one) => [one.sessionId, one.startedAt]));
-  const recorded = new Map(store.started
-    .filter((one) => (startedAt.get(one.sessionId) ?? 0) <= one.at)
-    .map((one) => [one.sessionId, one.by]));
-  const fromTree = new Map(live.flatMap((one) => {
-    const by = treeStarter(one, live);
-    return by ? [[one.sessionId, by] as const] : [];
-  }));
-  const above = (sessionId: string) => fromTree.get(sessionId) ?? recorded.get(sessionId);
+  const above = startersOf(live, store);
   return live.flatMap((session) => {
     const by = above(session.sessionId);
     if (session.sessionId === caller || by === undefined) return [];
@@ -213,6 +226,23 @@ export function startedUnder(caller: string, live: readonly LiveSession[], store
 }
 
 /**
+ * Who is directly above a session: the process tree's starter, else conch's record of a start, if it is of this run. A
+ * record is of one run: a session closed and resumed since (by the user, say) started after it, and is no longer its
+ * first starter's.
+ */
+function startersOf(live: readonly LiveSession[], store: StartedSessions): (sessionId: string) => string | undefined {
+  const startedAt = new Map(live.map((one) => [one.sessionId, one.startedAt]));
+  const recorded = new Map(store.started
+    .filter((one) => (startedAt.get(one.sessionId) ?? 0) <= one.at)
+    .map((one) => [one.sessionId, one.by]));
+  const fromTree = new Map(live.flatMap((one) => {
+    const by = treeStarter(one, live);
+    return by ? [[one.sessionId, by] as const] : [];
+  }));
+  return (sessionId) => fromTree.get(sessionId) ?? recorded.get(sessionId);
+}
+
+/**
  * A session a close may close, and what the close does: `end` its process (not one that has already ended), and
  * `dismiss` its row (2026-12-01, Tyler: "don't forget for u and your agents to close old sessions in conch when done"),
  * as the Mac's Dismiss does, so it leaves the sidebar and the phone at once and its conversation stays resumable. A
@@ -223,8 +253,7 @@ export interface AgentClose extends StartedSession { end: boolean; dismiss: bool
 /**
  * Whether `caller` may close every session it named, now: all of them, or none with why. A session that isn't under the
  * caller is refused whatever its state; one that is busy is refused unless forced. One that has already ended is busy
- * with nothing. One with a reply the user hasn't heard (`unheard`) closes, and keeps its row until they have
- * (`heardSinceClose`).
+ * with nothing. An agent's close removes the row even if its reply has not been heard.
  */
 export function checkAgentClose(
   caller: string,
@@ -255,18 +284,26 @@ export function checkAgentClose(
   return refused.length ? { ok: false, error: `refused, and nothing was closed: ${refused.join("; ")}` } : { ok: true, close };
 }
 
-/** What the person's Close does to a session's row: it leaves now, once its last reply has been heard, or stays. */
+/** What a close does to a session's row: it leaves now, once its last reply has been heard, or stays. */
 export type RowAfterClose = "now" | "once-heard" | "stays";
 
 /**
- * The person's Close of a session, and its row after it. Only a Codex thread's row is taken away: Codex lists a thread
- * no process has open as closed, by recency, for hours after, where a Claude session's row goes with its process. It
- * goes only once the close is confirmed (the process ended, or Codex's server unloaded it with nothing to say), never on
- * a restart, and comes back if the thread runs again (`resumedSinceClose`). A reply the user hasn't heard yet would be
- * cut off by the dismissal, so the row waits for it (`heardSinceClose`), as it does for an agent's close.
+ * A close of a session, and its row after it. The row goes only once the close is confirmed (the process ended, or
+ * Codex's server unloaded it with nothing to say), never on a restart, and comes back if the session runs again
+ * (`resumedSinceClose`). Unconfirmed (Codex's server never confirmed the unload, or conch could only dismiss it), the
+ * row stays as it was, and so does what the session has still to say.
+ *
+ * The person's Close takes away only a Codex thread's row: Codex lists a thread no process has open as closed, by
+ * recency, for hours after, where a Claude session's row goes with its process. A reply the user hasn't heard yet would
+ * be cut off by the dismissal, so the row waits for it (`heardSinceClose`).
+ *
+ * An agent's close (`byAgent`) of a session it started takes the row away now, whatever runs it, unheard reply and all:
+ * a worker's last reply was for the agent that started it, which has read it (daemon.ts `agentSessions`).
  */
-export function rowAfterClose(close: { backend?: SessionBackend; restart: boolean; confirmed: boolean; unheard: boolean }): RowAfterClose {
-  if (close.backend !== "codex" || close.restart || !close.confirmed) return "stays";
+export function rowAfterClose(close: { backend?: SessionBackend; restart: boolean; confirmed: boolean; unheard: boolean; byAgent?: boolean }): RowAfterClose {
+  if (close.restart || !close.confirmed) return "stays";
+  if (close.byAgent) return "now";
+  if (close.backend !== "codex") return "stays";
   return close.unheard ? "once-heard" : "now";
 }
 
@@ -294,7 +331,7 @@ export function resumedSinceClose(
 }
 
 /**
- * The closed sessions (an agent's close, or the person's Close of a Codex thread) whose rows wait for the user to hear a
+ * The person's closed Codex threads whose rows wait for the user to hear a
  * reply they hadn't at the close: the rows to take away now, heard since, and those still waiting. One run again since (resumed) or no longer listed waits no more,
  * and its row stays. `waiting` maps a session to whether it has been seen ended (`resumedSinceClose`); so does each one
  * to take away.
