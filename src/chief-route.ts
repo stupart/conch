@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { ChiefEvent } from "./chief-notify.ts";
+import type { PublishedChiefPending } from "./chief-inbox-summary.ts";
 import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
 import { unverified, type CallerBinding } from "./caller-session.ts";
 import {
@@ -423,6 +424,19 @@ export class ChiefRouter {
     return {
       to: bare(pending.to.id), toLabel: this.#toLabel(pending), inSeconds: seconds(pending.stored || pending.announcing ? this.#now() + this.#resumeMs(pending) : pending.due),
       ...(pending.waiting ? { waiting: { why: pending.waiting.why, tries: pending.waiting.tries, untilSeconds: seconds(pending.waiting.since + ROUTE_RETRY.forMs) } } : {}),
+    };
+  }
+
+  /** The route's public metadata, without the words being delivered. A restart has no running deadline yet. */
+  pendingForApps(id: string): PublishedChiefPending | undefined {
+    const pending = this.#pending.get(id);
+    if (!pending) return undefined;
+    const paused = pending.stored || pending.announcing;
+    const state = pending.sending ? "routing" : pending.waiting || paused ? "waiting" : "pending";
+    return {
+      to: bare(pending.to.id), why: pending.why, state,
+      ...(!paused && !pending.sending ? { dueAt: pending.due, inSeconds: Math.max(0, Math.ceil((pending.due - this.#now()) / 1_000)) } : {}),
+      ...(paused ? { waitingWhy: "Waiting for the chief to be told the route resumed" } : pending.waiting ? { waitingWhy: pending.waiting.why } : {}),
     };
   }
 

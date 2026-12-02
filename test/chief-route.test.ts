@@ -14,6 +14,8 @@ import type { SessionInfo } from "../src/sessions.ts";
 import { parseSetting } from "../src/settings.ts";
 import { socketPeerPid } from "../src/socket-ownership.ts";
 import type { SidebarGroups } from "../src/sidebar-groups.ts";
+import { EMPTY_SIDEBAR_GROUPS } from "../src/sidebar-groups.ts";
+import { publishedChiefInbox } from "../src/chief-inbox-summary.ts";
 import { parseWindowKey } from "../src/window-key.ts";
 
 // 2026-11-29, Tyler: "routes my exact messages to the right team lead". A route names an item and a session; the daemon
@@ -83,6 +85,27 @@ function desk(items: InboxItem[], options: { stored?: ChiefInbox; now?: number; 
 }
 
 const heldFor = (reason: string): RouteDelivery => ({ delivered: false, why: `held: ${reason}`, reason });
+
+test("the app summary follows a route from delay through retry and delivery", async () => {
+  const d = desk([item("i-1", "private words")], { outcomes: [heldFor("would-take-focus"), { delivered: true }] });
+  const summary = () => publishedChiefInbox(d.inbox(), EMPTY_SIDEBAR_GROUPS, (id) => d.router.pendingForApps(id)).items[0]!;
+  d.route("i-1", "lead-a");
+  expect(summary()).toMatchObject({ status: "pending", pending: { to: "lead-a", inSeconds: 8, dueAt: 18_000 }, routeWhy: "it is the Harbor work" });
+  await d.elapse();
+  expect(summary()).toMatchObject({ status: "waiting", pending: { to: "lead-a", inSeconds: 15, waitingWhy: '"Harbor lead" runs in a Terminal window, which conch doesn\'t bring forward while the user is at the Mac' } });
+  await d.elapse();
+  expect(summary()).toMatchObject({ status: "routed", owner: { sessionId: "lead-a", projectTeam: { id: "group:harbor" } }, routeWhy: "it is the Harbor work" });
+  expect(JSON.stringify(summary())).not.toContain("private words");
+});
+
+test("a route being typed and one waiting to resume do not promise a countdown", async () => {
+  const d = desk([item("i-1", "private words")], { outcomes: [new Promise(() => {})] });
+  d.route("i-1", "lead-a");
+  const restarted = desk([], { stored: JSON.parse(d.state.file) });
+  expect(restarted.router.pendingForApps("i-1")).toEqual({ to: "lead-a", why: "it is the Harbor work", state: "waiting", waitingWhy: "Waiting for the chief to be told the route resumed" });
+  await d.elapse();
+  expect(d.router.pendingForApps("i-1")).toEqual({ to: "lead-a", why: "it is the Harbor work", state: "routing" });
+});
 
 describe("routes survive a daemon restart", () => {
   test("a route read back waits for the chief and the item to be verified, then for its notice to land, then its full delay", async () => {
