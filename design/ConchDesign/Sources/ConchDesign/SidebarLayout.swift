@@ -13,12 +13,10 @@ import SwiftUI
 // its place, by its id), a subagent or a started session (it goes wherever the session above it goes), and a drop on a
 // folder that isn't the session's own (refused: it would say the session runs somewhere it doesn't).
 //
-// 2026-11-23, Tyler: "Maybe we call them "focus groups" … i can have certain ones have different priorities like "top"
-// "working" "shelf" and in that case it would always return me to any top ones first and then working if all top is
-// busy?" His groups are focus groups where they are named, and each has a priority (`FocusPriority`), which the daemon
-// hands sessions off by (src/event-queue.ts). The list keeps his order: a priority never moves a section.
+// Project teams have a priority (`FocusPriority`) which the daemon uses for the hand-off (src/event-queue.ts). The
+// list keeps the user's order: a priority never moves a section.
 
-/// A focus group's priority, in the order the daemon hands its sessions off: a waiting Top session is taken first, then
+/// A project team's priority, in the order the daemon hands its sessions off: a waiting Top session is taken first, then
 /// Working, then Shelf (src/sidebar-groups.ts `FOCUS_RANK`). Working is the default, and a session in no group's.
 public enum FocusPriority: String, Codable, CaseIterable, Sendable {
     case top, working, shelf
@@ -55,7 +53,7 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
 
         private enum CodingKeys: String, CodingKey { case id, name, priority, lead }
 
-        /// A priority this build doesn't know, or none (a daemon from before focus groups' priorities), is Working: the
+        /// A priority this build doesn't know, or none (a daemon from before project teams' priorities), is Working: the
         /// group still draws.
         public init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -114,7 +112,7 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
         groups.first { $0.id == id }
     }
 
-    /// A section's priority: its focus group's, or nil for a folder or a team, which have none of their own.
+    /// A section's priority: its project team's, or nil for a folder or a team, which have none of their own.
     public func priority(of sectionID: String) -> FocusPriority? {
         group(sectionID)?.priority
     }
@@ -123,13 +121,13 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
     /// (`renaming` passes its own id, so a group can keep its name).
     public func nameProblem(_ name: String, renaming id: String? = nil) -> String? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "Give the focus group a name." }
-        if trimmed.count > Self.maxNameLength { return "A focus group's name is at most \(Self.maxNameLength) characters." }
-        if trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) { return "A focus group's name is one line of text." }
+        if trimmed.isEmpty { return "Give the project team a name." }
+        if trimmed.count > Self.maxNameLength { return "A project team's name is at most \(Self.maxNameLength) characters." }
+        if trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) { return "A project team's name is one line of text." }
         if groups.contains(where: { $0.id != id && $0.name.lowercased() == trimmed.lowercased() }) {
-            return "There's already a focus group called \(trimmed)."
+            return "There's already a project team called \(trimmed)."
         }
-        if id == nil, groups.count >= Self.maxGroups { return "That's as many focus groups as conch keeps." }
+        if id == nil, groups.count >= Self.maxGroups { return "That's as many project teams as conch keeps." }
         return nil
     }
 
@@ -310,7 +308,7 @@ public struct SidebarMove: Equatable, Sendable, Identifiable {
     public var accessibilityName: String {
         switch kind {
         case .group: return "Move to \(title)"
-        case .newGroup: return "Move to a New Focus Group"
+        case .newGroup: return "Move to a New Project Team"
         case .folder, .up, .down: return title
         }
     }
@@ -343,7 +341,7 @@ public struct SidebarMove: Equatable, Sendable, Identifiable {
         if let current, SidebarLayout.isGroup(current), let folder, !folder.id.isEmpty {
             moves.append(SidebarMove(kind: .folder(folder.id), title: "Back to \(folder.name)"))
         }
-        if layout.groups.count < SidebarLayout.maxGroups { moves.append(SidebarMove(kind: .newGroup, title: "New Focus Group…")) }
+        if layout.groups.count < SidebarLayout.maxGroups { moves.append(SidebarMove(kind: .newGroup, title: "New Project Team…")) }
         let siblings = shown.first { $0.id == current }?.sessionIDs.filter(topLevel.contains) ?? []
         if let index = siblings.firstIndex(of: session) {
             if index > 0 { moves.append(SidebarMove(kind: .up, title: "Move Up")) }
@@ -472,7 +470,7 @@ public struct SidebarDropLine: View {
     }
 }
 
-/// A focus group's priority on its header, quietly: "Top" or "Shelf" in a hairline capsule, and nothing for Working,
+/// A project team's priority on its header, quietly: "Top" or "Shelf" in a hairline capsule, and nothing for Working,
 /// the default, so a list he never prioritized looks as it did. The Mac's sidebar and the phone's list draw the same.
 public struct FocusPriorityLabel: View {
     let priority: FocusPriority

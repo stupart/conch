@@ -1,7 +1,7 @@
 import ConchDesign
 import SwiftUI
 
-// Settings › Teams (2026-11-12, Teams.swift): the page with a running team and the types, the editor open on a role, the
+// Settings › Team templates (2026-11-12, Teams.swift): the page with a running team and the types, the editor open on a role, the
 // start sheet as it opens and when the folder needs trusting, Pass task…, and the sidebar with a team's group above a
 // folder's. Names, folders and tasks are made up.
 
@@ -193,19 +193,19 @@ struct TeamsGallerySidebar: View {
 func renderTeams() throws {
     let fixtures = TeamsGalleryFixtures.self
     try render("teams-settings", width: 820) {
-        Heading(title: "Settings › Teams", note: "Two running teams (one member still starting, one that couldn't start), and three team types")
+        Heading(title: "Settings › Team templates", note: "Two running teams (one member still starting, one that couldn't start), and three team templates")
         TeamsView(store: TeamsStore(preview: fixtures.list), home: fixtures.home)
             .frame(width: 720)
             .clipShape(RoundedRectangle(cornerRadius: 12))
     }
     try render("teams-settings-empty", width: 820) {
-        Heading(title: "Settings › Teams, nothing running", note: "The starter types deleted but one: Add back offers them")
+        Heading(title: "Settings › Team templates, nothing running", note: "The starter templates deleted but one: Add back offers them")
         TeamsView(store: TeamsStore(preview: TeamsList(types: [fixtures.designCrit], agents: fixtures.agents, missingStarters: 2)), home: fixtures.home)
             .frame(width: 720)
             .clipShape(RoundedRectangle(cornerRadius: 12))
     }
     try render("teams-editor", width: 760) {
-        Heading(title: "Edit team type", note: "Open on the builder: every field a role has")
+        Heading(title: "Edit team template", note: "Open on the builder: every field a role has")
         TeamTypeEditor(type: fixtures.buildReview, isNew: false, agents: fixtures.agents, signIns: TeamsGalleryFixtures.list.signIns,
                        expandedRole: "builder", save: { _ in nil }, done: {})
             .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -215,7 +215,7 @@ func renderTeams() throws {
     broken.roles[1].reportsTo = "reviewer"
     let problem = Teams.problem(in: broken, agents: fixtures.agents)
     try render("teams-editor-problem", width: 760) {
-        Heading(title: "Edit team type, refused", note: "A loop that never reaches the lead: said under the role and in the footer")
+        Heading(title: "Edit team template, refused", note: "A loop that never reaches the lead: said under the role and in the footer")
         TeamTypeEditor(type: broken, isNew: false, agents: fixtures.agents, signIns: [], expandedRole: problem?.roleIndex.map { broken.roles[$0].id },
                        problem: problem, save: { _ in nil }, done: {})
             .clipShape(RoundedRectangle(cornerRadius: 12))

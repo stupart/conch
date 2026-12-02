@@ -87,7 +87,7 @@ public enum ChiefSidebar {
         public let sections: [SessionFolder]
         /// The actual arrangement before the chief and leads are projected; used to save moves.
         public let underlyingSections: [SessionFolder]
-        /// Only leads actually drawn in their focus group, by section id.
+        /// Only leads actually drawn in their project team, by section id.
         public let leads: [String: String]
         public let topLevel: Set<String>
         public let homes: [String: SessionFolder]

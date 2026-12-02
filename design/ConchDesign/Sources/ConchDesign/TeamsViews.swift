@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Settings › Teams, its sheets, and the sidebar's team header (2026-11-12, Teams.swift has the why). Laid out as Settings ›
+// Settings › Team templates, its sheets, and the sidebar's team header (2026-11-12, Teams.swift has the why). Laid out as Settings ›
 // Failures is: Settings' header, blocks with a mark and a count, cards with hairlines between rows, Setup's buttons.
 //
 // The pictures (the design gallery, the render tests) are drawn by ImageRenderer, which can't draw a text field, a menu, a
@@ -8,7 +8,7 @@ import SwiftUI
 
 // MARK: - The section
 
-/// Settings › Teams: the running teams with Pass task… and End, then every team type as a card of its own, its roles in
+/// Settings › Team templates: the running teams with Pass task… and End, then every team template as a card of its own, its roles in
 /// their hierarchy, with Start…, Edit, Duplicate and Delete. `chooseFolder` is the Mac's folder picker for a start.
 public struct TeamsView: View {
     @StateObject private var store: TeamsStore
@@ -76,15 +76,15 @@ public struct TeamsView: View {
         }
         .confirmationDialog(ending.map { "End \($0.name)?" } ?? "", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }),
                             presenting: ending) { team in
-            Button("End team", role: .destructive) { Task { await store.end(team.id) } }
+            Button("End project team", role: .destructive) { Task { await store.end(team.id) } }
         } message: { _ in
-            Text("Its sessions keep running; they just stop being grouped as a team. Close them from the sidebar.")
+            Text("Its sessions keep running; they just stop being grouped as a project team. Close them from the sidebar.")
         }
         .confirmationDialog(deleting.map { "Delete \($0.name)?" } ?? "", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             presenting: deleting) { type in
             Button("Delete", role: .destructive) { Task { await store.delete(type.id) } }
         } message: { _ in
-            Text("Teams already running keep going. A starter type can be added back later.")
+            Text("Project teams already running keep going. A starter template can be added back later.")
         }
     }
 
@@ -96,12 +96,12 @@ public struct TeamsView: View {
     /// Settings' own header (the Mac's `SettingsSectionHeader`): the title on a 26-point line, the line under it.
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Teams")
+            Text("Team templates")
                 .font(ConchType.title)
                 .foregroundStyle(ConchColor.textPrimary)
                 .accessibilityAddTraits(.isHeader)
                 .frame(height: 26)
-            Text("A team type is a lead and the agents who report to it, each with a role, and the rules they work by. Start one on a task; conch starts its sessions, groups them in the sidebar, and hands every member its role and the rules.")
+            Text("A team template is a lead and the agents who report to it, each with a role, and the rules they work by. Start a project team from one; conch starts its sessions, groups them in the sidebar, and hands every member its role and the rules.")
                 .font(ConchType.secondary)
                 .foregroundStyle(ConchColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -132,7 +132,7 @@ public struct TeamsView: View {
         return VStack(alignment: .leading, spacing: 24) {
             if !list.running.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
-                    TeamsBlockHeading(title: "Running", symbol: "play.circle", count: list.running.count)
+                    TeamsBlockHeading(title: "Running project teams", symbol: "play.circle", count: list.running.count)
                     OnboardingCard {
                         ForEach(Array(list.running.enumerated()), id: \.element.id) { index, team in
                             if index > 0 { FailureHairline() }
@@ -144,14 +144,14 @@ public struct TeamsView: View {
                 FailureHairline()
             }
             VStack(alignment: .leading, spacing: 12) {
-                TeamsBlockHeading(title: "Team types", symbol: "person.3", count: list.types.count) {
-                    Button("Add a team type") { editing = TeamEditDraft(type: Teams.newType(existing: list.types), previousId: nil) }
+                TeamsBlockHeading(title: "Team templates", symbol: "person.3", count: list.types.count) {
+                    Button("Add a team template") { editing = TeamEditDraft(type: Teams.newType(existing: list.types), previousId: nil) }
                         .buttonStyle(.plain)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(ConchColor.textSecondary)
                 }
                 if list.types.isEmpty {
-                    Text("No team types yet. Add one, or add back conch's starter types.")
+                    Text("No team templates yet. Add one, or add back conch's starter templates.")
                         .foregroundStyle(ConchColor.textSecondary)
                 }
                 ForEach(list.types) { type in
@@ -164,7 +164,7 @@ public struct TeamsView: View {
                     )
                 }
                 if list.missingStarters > 0 {
-                    OnboardingButton(list.missingStarters == 1 ? "Add back conch's starter type" : "Add back conch's \(list.missingStarters) starter types",
+                    OnboardingButton(list.missingStarters == 1 ? "Add back conch's starter template" : "Add back conch's \(list.missingStarters) starter templates",
                                      systemImage: "arrow.uturn.backward", style: .quiet) {
                         Task { await store.restoreStarters() }
                     }
@@ -379,9 +379,9 @@ struct TeamsFlow: Layout {
     }
 }
 
-// MARK: - A team type
+// MARK: - A team template
 
-/// One team type as a card: its name and summary with Edit, Start… and the rest beside them; its roles in their tree,
+/// One team template as a card: its name and summary with Edit, Start… and the rest beside them; its roles in their tree,
 /// each with what it runs as; and its rules.
 public struct TeamTypeCard: View {
     let type: TeamType
@@ -431,7 +431,7 @@ public struct TeamTypeCard: View {
                             more
                             OnboardingButton("Edit", style: .row, action: onEdit)
                             OnboardingButton("Start…", style: .action, action: onStart)
-                                .help("Start this team on a task")
+                                .help("Start a project team from this template")
                         }
                     }
                 }
@@ -545,7 +545,7 @@ struct TeamRoleLine: View {
 
 // MARK: - The editor
 
-/// A team type, edited: its name and summary, its roles (each opens to every field it has), and its rules. Save checks
+/// A team template, edited: its name and summary, its roles (each opens to every field it has), and its rules. Save checks
 /// what the daemon would refuse (`Teams.problem`) and says it beside the field; the daemon's own refusal is said there too.
 public struct TeamTypeEditor: View {
     @State private var draft: TeamType
@@ -579,7 +579,7 @@ public struct TeamTypeEditor: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            Text(isNew ? "New team type" : "Edit team type")
+            Text(isNew ? "New team template" : "Edit team template")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(ConchColor.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -779,7 +779,7 @@ public struct TeamTypeEditor: View {
             Spacer(minLength: 0)
             if saving { ProgressView().controlSize(.small) }
             OnboardingButton("Cancel", style: .row, action: done)
-            OnboardingButton(isNew ? "Add team type" : "Save", style: .action) {
+            OnboardingButton(isNew ? "Add team template" : "Save", style: .action) {
                 Task {
                     saving = true
                     let refused = await save(draft)

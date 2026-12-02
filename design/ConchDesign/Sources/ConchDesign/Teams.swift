@@ -5,10 +5,10 @@ import SwiftUI
 // specialized agents, rules for how they'll work together, and a hierarchy and then i can spin up or pass tasks to team
 // types."
 //
-// A team type is a set of roles, one of them the lead and the rest reporting up to it, and rules: plain-language
+// A team template is a set of roles, one of them the lead and the rest reporting up to it, and rules: plain-language
 // instructions conch hands every member. A running team is one instance of a type, on one task: its members are sessions
 // conch started, grouped together in the sidebar under the team's header. The daemon's desk (src/team-desk.ts) owns the
-// types and the running teams; Settings › Teams asks for them over the socket (`teams`), and the published state carries
+// types and the running teams; Settings › Team templates asks for them over the socket (`teams`), and the published state carries
 // only the running teams (`teams`), for the sidebar.
 
 // MARK: - What the daemon sends
@@ -40,7 +40,7 @@ public enum TeamWorkspace: String, Codable, CaseIterable, Identifiable, Sendable
     public var id: String { rawValue }
 }
 
-/// One role of a team type: who it is, the agent it runs on, what it is told, its limits, and whom it reports to.
+/// One role of a team template: who it is, the agent it runs on, what it is told, its limits, and whom it reports to.
 public struct TeamRole: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var name: String
@@ -116,7 +116,7 @@ public struct TeamRole: Codable, Equatable, Identifiable, Sendable {
     public var limit: Int { maxConcurrent ?? 1 }
 }
 
-/// A team type: its roles in their hierarchy, and the rules for working together that conch hands each member.
+/// A team template: its roles in their hierarchy, and the rules for working together that conch hands each member.
 public struct TeamType: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var name: String
@@ -392,7 +392,7 @@ struct TeamsReply: Decodable {
 
 // MARK: - How it reads
 
-/// The rules Settings › Teams and the sidebar read teams by: pure, so they are tested rather than looked at.
+/// The rules Settings › Team templates and the sidebar read teams by: pure, so they are tested rather than looked at.
 public enum Teams {
     /// The daemon's limits, mirrored so the editor says what is wrong before Save does.
     public static let maxRoles = 8
@@ -528,7 +528,7 @@ public enum Teams {
     /// (`cleaned`), with the agents' choices when they are known.
     public static func problem(in type: TeamType, agents: [String: TeamAgentChoices] = [:]) -> Problem? {
         let name = type.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if name.isEmpty { return Problem(field: "name", message: "A team type needs a name.") }
+        if name.isEmpty { return Problem(field: "name", message: "A team template needs a name.") }
         if name.count > maxTypeNameLength { return Problem(field: "name", message: "At most \(maxTypeNameLength) characters.") }
         if type.summary.count > maxSummaryLength { return Problem(field: "summary", message: "At most \(maxSummaryLength) characters.") }
         if type.roles.isEmpty { return Problem(field: "roles", message: "A team needs at least its lead.") }
@@ -783,7 +783,7 @@ public enum Teams {
 
 // MARK: - The store
 
-/// Settings › Teams' state: the list as the daemon last answered, what is being done, and what went wrong where.
+/// Settings › Team templates' state: the list as the daemon last answered, what is being done, and what went wrong where.
 @MainActor
 public final class TeamsStore: ObservableObject {
     public enum Phase: Equatable {

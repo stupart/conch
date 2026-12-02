@@ -94,8 +94,8 @@ enum PaletteCatalog {
         ))
         // Teams (2026-11-12): start one on a task, or edit its roles and rules.
         out.append(PaletteCommand(
-            id: "teams", section: .session, title: "Teams…",
-            detail: "Team types with a lead, roles and rules: start one on a task, or pass a running one its next",
+            id: "teams", section: .session, title: "Team templates…",
+            detail: "Edit templates, start a project team, or give a running team its next task",
             action: .settings(.teams)
         ))
         // Typing needs a pane the daemon can reach, which is what `revealable` says.
