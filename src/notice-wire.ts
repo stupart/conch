@@ -30,6 +30,8 @@ export interface Notice {
   sessionId?: string;
   link?: string;
   target?: NoticeTarget;
+  /** Conch's own Mac notification action; never accepted on an agent's notify request. */
+  macAction?: "start-chief";
   /** Epoch ms. */
   at: number;
   source: "agent" | "conch";

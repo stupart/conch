@@ -176,7 +176,7 @@ import { awaitForkStart, FORK_ADOPT_WITHIN_MS, forkRequest, inheritedState, pend
 import { startedSessionFor } from "./session-start-wait.ts";
 import { TeamDesk, teamDeskPaths, teamFolderExists } from "./team-desk.ts";
 import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACED_STARTER } from "./project-teams.ts";
-import { APP_UNAVAILABLE, AppPeers, appSigningTeams } from "./app-peer.ts";
+import { APP_UNAVAILABLE, AppPeers, appPeerRefusal, appSigningTeams } from "./app-peer.ts";
 import { tellOfUnreviewedBuild } from "./build-provenance.ts";
 import { verifyPeerProof } from "./socket-ownership.ts";
 import { authorizeProjectEdit, FreshLeads, NotLaunched, type LeadStart } from "./chief-leads.ts";
@@ -4536,7 +4536,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     if (!chief.forget(sessionId, `it runs without ${missing.join(", ")}`)) return;
     void renderSessionPanel();
     const label = labelForSessionId(sessionId);
-    const tell = (title: string, body: string) => void notifier.notify({ title, body, source: "conch" }).catch((error: unknown) => log(`chief wiring notice: ${error}`));
+    const tell = (title: string, body: string) => void notifier.notify({ title, body, source: "conch", macAction: "start-chief" }).catch((error: unknown) => log(`chief wiring notice: ${error}`));
     const until = Date.now() + 10 * 60_000;
     const attempt = async (): Promise<void> => {
       const id = parseWindowKey(sessionId).sessionId;
@@ -4545,12 +4545,12 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       if (action === "close") {
         try {
           await closeLiveSession(sessionId);
-          tell("The chief of staff was closed", `"${label}" ran without ${missing.join(" and ")}, so conch closed it. Start it again with conch chief: it runs with fewer permissions now.`);
+          tell("The chief of staff was closed", `Start it from your Mac. Start it from conch's sidebar, or with conch chief. "${label}" ran without ${missing.join(" and ")}, so conch closed it; a new chief runs with fewer permissions.`);
           return;
         } catch (error) { log(`couldn't close "${label}", the old chief of staff: ${(error as Error).message}`); }
       }
       if (Date.now() > until || action === "close") {
-        tell("Close the old chief of staff", `"${label}" ran without ${missing.join(" and ")}, so it is no longer the chief, and conch couldn't close it safely. Close it, then start the chief again with conch chief.`);
+        tell("Close the old chief of staff", `Close the old chief first. Start it from your Mac. Start it from conch's sidebar, or with conch chief. "${label}" ran without ${missing.join(" and ")}, so conch couldn't close it safely.`);
         return;
       }
       setTimeout(() => void attempt(), 5_000).unref?.();
@@ -5781,6 +5781,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     resources,
     teams: teamDesk,
     elsewhere: { act: actOnElsewhere },
+    appChiefStart: (peer) => appPeerRefusal(appPeers, peer),
     sidebarGroups: {
       save: appLayoutSave({ peers: appPeers, held: () => sidebarLayout, save: (layout) => saveLayout(layout, "the Mac's change") }),
       edit: (request, peerPid) => authorizeProjectEdit(request, peerPid(), {
