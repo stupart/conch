@@ -111,43 +111,103 @@ public enum AgentInk {
     /// Where a selector's element or a quote's words are in a page, run by the Mac and the phone alike. It reads the page
     /// and changes nothing: no element, attribute, style, selection or scroll is touched, and nothing is
     /// left behind (it runs in conch's own content world, whose names the page never sees). A selector is
-    /// `querySelector`'s first match; a quote is the first place its words are visible, measured with a detached Range.
-    /// The strings are passed as arguments, never spliced into the source.
+    /// `querySelector`'s first match; a quote's first exact match, or its only folded match, measured with a detached
+    /// Range. Ambiguous folded matches are returned as candidates, never guessed. `scrollBlock`, when supplied, brings
+    /// that same target into view. The strings are passed as arguments, never spliced into the source.
     public static let finder = """
         const vv = window.visualViewport;
         const viewport = { left: vv ? vv.offsetLeft : 0, top: vv ? vv.offsetTop : 0, scale: vv ? vv.scale : 1, width: window.innerWidth };
         const hidden = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/;
         function words(quote) {
             const root = document.body || document.documentElement;
-            if (!root) return null;
+            if (!root || !quote) return {};
             const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
                 acceptNode: (node) => hidden.test(node.parentNode ? node.parentNode.nodeName : "") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
             });
             const nodes = [];
             let text = "";
             for (let node = walker.nextNode(); node; node = walker.nextNode()) { nodes.push([node, text.length]); text += node.data; }
+            if (!nodes.length) return {};
             // Where an offset falls; an end on a boundary belongs to the node it ends, not the next one.
             const at = (offset, end) => { let i = nodes.length - 1; while (i > 0 && (end ? nodes[i][1] >= offset : nodes[i][1] > offset)) i--; return [nodes[i][0], offset - nodes[i][1]]; };
-            for (let from = text.indexOf(quote), tries = 0; from >= 0 && tries < 20; from = text.indexOf(quote, from + 1), tries++) {
+            const measure = (from, to) => {
                 const range = document.createRange();
-                const [startNode, startOffset] = at(from, false), [endNode, endOffset] = at(from + quote.length, true);
+                const [startNode, startOffset] = at(from, false), [endNode, endOffset] = at(to, true);
                 range.setStart(startNode, startOffset);
                 range.setEnd(endNode, endOffset);
                 const rect = range.getBoundingClientRect();
-                if (rect.width > 0 && rect.height > 0) return rect;
+                return rect.width > 0 && rect.height > 0 ? { rect, node: startNode, offset: startOffset } : null;
+            };
+            for (let from = text.indexOf(quote); from >= 0; from = text.indexOf(quote, from + 1)) {
+                const match = measure(from, from + quote.length);
+                if (match) return match;
             }
-            return null;
+            // Build folded text with a map back to the original UTF-16 offsets, including inserted block/line breaks.
+            const fold = (s) => s.replace(/[‘’‚‛]/g, "'").replace(/[“”„‟]/g, '\\"').replace(/[–—]/g, "-").toLowerCase();
+            let folded = "", starts = [], ends = [];
+            const add = (s, start, end) => {
+                for (const ch of fold(s)) {
+                    const piece = /\\s/u.test(ch) ? " " : ch;
+                    if (piece === " " && folded.endsWith(" ")) { ends[ends.length - 1] = end; continue; }
+                    folded += piece;
+                    for (let i = 0; i < piece.length; i++) { starts.push(start); ends.push(end); }
+                }
+            };
+            const block = (node) => {
+                let element = node.parentElement;
+                while (element && element !== root) {
+                    if (/^(block|flow-root|list-item|flex|grid|table|table-row|table-cell)/.test(getComputedStyle(element).display)) return element;
+                    element = element.parentElement;
+                }
+                return root;
+            };
+            for (let i = 0; i < nodes.length; i++) {
+                const [node, start] = nodes[i];
+                if (i) {
+                    const previous = nodes[i - 1][0];
+                    let lineBreak = block(previous) !== block(node);
+                    if (!lineBreak) {
+                        const between = document.createRange();
+                        between.setStart(previous, previous.data.length);
+                        between.setEnd(node, 0);
+                        lineBreak = !!(between.cloneContents && between.cloneContents().querySelector("br"));
+                    }
+                    if (lineBreak) add(" ", start, start);
+                }
+                let offset = start;
+                for (const ch of node.data) { add(ch, offset, offset + ch.length); offset += ch.length; }
+            }
+            const sought = fold(quote).replace(/\\s+/g, " ").trim();
+            if (!sought) return {};
+            const candidates = [];
+            for (let from = folded.indexOf(sought); from >= 0; from = folded.indexOf(sought, from + 1)) {
+                const match = measure(starts[from], ends[from + sought.length - 1]);
+                if (!match) continue;
+                candidates.push(match);
+                if (candidates.length === 5) break;
+            }
+            if (candidates.length === 1) return candidates[0];
+            if (candidates.length > 1) return { ambiguous: candidates.map(({ node, offset, rect }) =>
+                `${node.data.slice(Math.max(0, offset - 20), offset + 40).replace(/\\s+/g, " ").trim()} (${Math.round(rect.left)}, ${Math.round(rect.top)})`) };
+            return {};
         }
-        const found = {};
+        const found = {}, ambiguous = {};
         for (const [id, how, what] of marks) {
-            let rect = null;
+            let rect = null, node = null;
             try {
-                if (how === "selector") { const element = document.querySelector(what); if (element) rect = element.getBoundingClientRect(); }
-                else rect = words(what);
+                if (how === "selector") { node = document.querySelector(what); if (node) rect = node.getBoundingClientRect(); }
+                else {
+                    const match = words(what);
+                    rect = match.rect; node = match.node && match.node.parentElement;
+                    if (match.ambiguous) ambiguous[id] = match.ambiguous;
+                }
+                if (rect && rect.width > 0 && rect.height > 0 && node && typeof scrollBlock !== "undefined") {
+                    node.scrollIntoView({ block: scrollBlock, inline: "nearest", behavior: "instant" });
+                }
             } catch (_) {}
             if (rect && rect.width > 0 && rect.height > 0) found[id] = [rect.left, rect.top, rect.width, rect.height];
         }
-        return { viewport, found };
+        return { viewport, found, ambiguous };
         """
 
     /// What a page says about its own viewport, for turning its client rects into the web view's points.
