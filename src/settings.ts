@@ -76,41 +76,86 @@ export function macOnlySettingRefusal(key: string, options: { why?: string; sett
  * The requests whose writes are the Mac app's alone, by the same proof as `MAC_ONLY_SETTINGS`: putting a backed-up file
  * back (`config-rollback` takes any path with a conch backup beside it: an older settings.json would turn an authority
  * setting back on), and switching what sessions load (a plugin or MCP server for the next session, an account's
- * plugins and MCP servers in Settings › Tools, a skill added or switched in Settings › Skills). Their reads stay open:
- * a toggle's preview, the Tools list, a skill's preview. Published with the settings, for the phone to show its
- * switches as the Mac's.
+ * plugins and MCP servers, a skill added or switched). Their reads stay open: a toggle's preview, the Plugins & MCP
+ * list, a skill's preview. Published with the settings, for the phone to show those controls as the Mac's.
  */
 export const MAC_ONLY_REQUESTS = ["config-rollback", "config-toggle", "account-tools", "skills-library"] as const;
 
-/**
- * What a request would do and where the user does it instead, when it is one only the Mac app may send
- * (`MAC_ONLY_REQUESTS`); nothing when anyone may. The app has no control that puts a backup back: switching back what
- * was switched is the undo, and a backup is a file anyone at the Mac can copy.
- */
-export function macOnlyRequest(value: unknown): { what: string; where: string } | undefined {
+/** Settings' sections as the Mac app names them: design/ConchDesign SettingsPage.swift `SettingsSection.title`. */
+export const MAC_SETTINGS_SECTIONS = { tools: "Plugins & MCP", skills: "Skills" } as const;
+
+/** What does a Mac-only request's job without conch, where conch can't: each is said in words by `macOnlyRefusal`. */
+export type MacOnlyFallback = "claude-plugin" | "claude-mcp" | "codex-mcp" | "copy-skill" | "copy-backup";
+
+export interface MacOnlyRequest {
+  /** What it would do. */
+  what: string;
+  /** Where the Mac app does it, by the names its menus and Settings show. */
+  inApp: string;
+  /** Whether the app does every such request. It puts a backup back only right after a switch it made, so a backup's
+   * by-hand way is said whoever asks. */
+  appDoesAll: boolean;
+  /** What does it without conch. */
+  fallbacks: readonly MacOnlyFallback[];
+  /** The file a rollback names. */
+  file?: string;
+}
+
+const PLUGIN_AND_MCP_FALLBACKS: readonly MacOnlyFallback[] = ["claude-plugin", "claude-mcp", "codex-mcp"];
+
+/** A request only the Mac app may send (`MAC_ONLY_REQUESTS`), or nothing when anyone may. */
+export function macOnlyRequest(value: unknown): MacOnlyRequest | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const request = value as Record<string, unknown>;
   switch (request.kind) {
     case "config-rollback":
-      return { what: "put back a file conch backed up", where: "Switch back what was switched in the Mac app, or copy the backup over the file yourself" };
+      return { what: "put back a file conch backed up", inApp: "Put back the previous version, shown after it switches a plugin or MCP server",
+        appDoesAll: false, fallbacks: ["copy-backup"], ...(typeof request.file === "string" ? { file: request.file } : {}) };
     // Only a preview the request says is one is a read: anything else might write.
     case "config-toggle":
-      return request.preview === true ? undefined
-        : { what: "switch a plugin or MCP server for the next session", where: "Do it in the Mac app, from the session's capabilities" };
+      return request.preview === true ? undefined : { what: "switch a plugin or MCP server for the next session",
+        inApp: "a session's menu › What this session carries…", appDoesAll: true, fallbacks: PLUGIN_AND_MCP_FALLBACKS };
     case "account-tools":
-      return request.action === "list" ? undefined
-        : { what: "change an account's plugins or MCP servers", where: "Do it in the Mac app, Settings › Tools" };
+      return request.action === "list" ? undefined : { what: "change an account's plugins or MCP servers",
+        inApp: `Settings › ${MAC_SETTINGS_SECTIONS.tools}`, appDoesAll: true, fallbacks: PLUGIN_AND_MCP_FALLBACKS };
     case "skills-library":
-      return request.action === "add" || request.action === "toggle"
-        ? { what: "add or switch a skill", where: "Do it in the Mac app, Settings › Skills" } : undefined;
+      return request.action === "add" || request.action === "toggle" ? { what: "add or switch a skill",
+        inApp: `Settings › ${MAC_SETTINGS_SECTIONS.skills}`, appDoesAll: true, fallbacks: ["copy-skill"] } : undefined;
   }
   return undefined;
 }
 
-/** Why such a request was refused, and where it is done instead. */
-export function macOnlyRequestRefusal(request: { what: string; where: string }, why?: string): string {
-  return `Only conch's Mac app can ${request.what}${why ? `, and this request isn't proved to come from it: ${why}` : ""}. `
-    + `${request.where}.`;
+/** Said by conch's CLI, which can't know whether the daemon can prove its app: where the app does it, and what else does. */
+export function macOnlyCliRefusal(request: MacOnlyRequest): string {
+  return `Only conch's Mac app can ${request.what}: ${request.inApp}. Where it can't (no Mac app, or a daemon it doesn't own), `
+    + `${request.fallbacks.map((fallback) => fallbackWords(fallback, request.file)).join("; or ")}.`;
+}
+
+function fallbackWords(fallback: MacOnlyFallback, file?: string): string {
+  switch (fallback) {
+    case "claude-plugin": return "run `claude plugin enable|disable|install|uninstall <name@marketplace>`";
+    case "claude-mcp": return "run `claude mcp add|remove <name>`";
+    case "codex-mcp": return "run `codex mcp add|remove <name>`";
+    case "copy-skill": return "copy the skill's folder into the account's skills folder (~/.claude/skills) by hand";
+    case "copy-backup": return `copy the newest ${file ?? "<file>"}.conch-backup-<n> (the largest n) over ${file ?? "the file"} by hand`;
+  }
+}
+
+/**
+ * Why a Mac-only request was refused, from what the check found: `why` it isn't the app, and whether this daemon can
+ * prove its Mac app at all (`provable`: no app for it, or a macOS on which it can't tell, is a setup where nobody can do
+ * this through conch, the Mac app included). Where the app does it, it is said where; where it can't, or doesn't for
+ * every such request, what does it without conch comes first (`fallbacks`, also in the reply).
+ */
+export function macOnlyRefusal(request: MacOnlyRequest, check: { why: string; provable: boolean }): { error: string; fallbacks: MacOnlyFallback[] } {
+  const fallbacks = !check.provable || !request.appDoesAll ? [...request.fallbacks] : [];
+  if (fallbacks.length === 0) {
+    return { fallbacks, error: `Only conch's Mac app can ${request.what}, and this request isn't proved to come from it: ${check.why}. Do it there: ${request.inApp}.` };
+  }
+  const instead = `Instead, ${fallbacks.map((fallback) => fallbackWords(fallback, request.file)).join("; or ")}.`;
+  return { fallbacks, error: check.provable
+    ? `${instead} Through conch, only its Mac app can ${request.what} (${request.inApp}).`
+    : `${instead} conch can't ${request.what} for anyone on this setup, its Mac app included: it can't verify its Mac app (${check.why}).` };
 }
 
 export const SETTING_KEYS = [

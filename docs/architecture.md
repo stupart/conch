@@ -77,8 +77,12 @@ own `<file>.lock`, `<file>.conch-backup-<ms>` kept to the newest three, and a
 readback that refuses and restores the previous bytes when the file does not
 parse or lacks the change. An apply and a rollback are conch's Mac app's alone,
 proved by its signature before dispatch (`MAC_ONLY_REQUESTS` in `settings.ts`);
-a preview is anyone's. `conch config-toggle` previews only, and `conch
-config-rollback` says how to put a backup back by hand. It is the first message that changes something
+a preview is anyone's. The Mac inspector offers Put back the previous version
+right after a switch it wrote; `conch config-toggle` previews only, and `conch
+config-rollback` prints the copy that puts the newest backup back by hand.
+Where the daemon can't prove any Mac app (no app, a launchd daemon it doesn't
+own), the refusal names what does the job without conch (`claude plugin`,
+`claude mcp`, `codex mcp`, a copy by hand) and lists them in `fallbacks`. It is the first message that changes something
 outside conch, so its refusals cross the wire in the module's own words, the
 apply carries the preview's hash so a file that moved in between is refused
 rather than overwritten, and every surface that offers it says "next session",

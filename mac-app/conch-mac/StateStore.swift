@@ -706,6 +706,20 @@ final class StateStore: ObservableObject {
         }
     }
 
+    /// Put back the previous version of a file a switch wrote: nil once it is back, else the daemon's own words.
+    func putBackConfig(file: String) async -> String? {
+        struct Restored: Decodable { let kind: String }
+        switch await socketClient.request(ConchConfigRollbackRequest(file: file), timeout: Self.sessionLifecycleTimeout) {
+        case let .reply(data):
+            if let error = try? JSONDecoder().decode(ConchSessionErrorReply.self, from: data) { return error.error }
+            return (try? JSONDecoder().decode(Restored.self, from: data))?.kind == "config-rollback" ? nil : "invalid reply from daemon"
+        case .connectFailed:
+            return "daemon not running"
+        case .timeout:
+            return "daemon did not reply"
+        }
+    }
+
     func resumableSessions(query: String) async -> [ResumableSession] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let outcome = await socketClient.request(

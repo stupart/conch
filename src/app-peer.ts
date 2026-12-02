@@ -232,6 +232,15 @@ export class AppPeers {
     return await this.why(peer, app) === undefined;
   }
 
+  /**
+   * Whether this daemon can tell its Mac app from other programs at all: this Mac's kernel says who is asking, and the
+   * daemon knows which app it runs for. Where it can't (no Mac app, a launchd daemon the app doesn't own), nobody does
+   * what only the app does, the app included.
+   */
+  async canProve(): Promise<boolean> {
+    return peerProofUnavailable() === undefined && await this.appOf() !== undefined;
+  }
+
   /** Why the process on a connection may not do what only the app does, or nothing when it is the app. */
   async refusal(peer: ConnectionPeer | null): Promise<string | undefined> {
     if (peerProofUnavailable() !== undefined) return peerProofText();

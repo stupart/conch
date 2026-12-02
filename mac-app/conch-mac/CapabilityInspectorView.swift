@@ -34,6 +34,8 @@ struct CapabilityInspectorView: View {
     /// Previews or writes a plugin / MCP server switch through the daemon (B3).
     /// nil hides the toggles, for captures with no daemon.
     var onToggle: (@Sendable (ConchConfigToggleRequest) async -> StateStore.ConfigToggleOutcome)? = nil
+    /// Puts back the file a switch just wrote, from its backup; nil when it can't, else the daemon's refusal.
+    var onPutBack: (@Sendable (String) async -> String?)? = nil
     /// A switch was written; the owner re-reads the inventory.
     var onToggled: (() -> Void)? = nil
     /// Restarts the session onto the installed version; nil where conch can't (no terminal).
@@ -86,6 +88,7 @@ struct CapabilityInspectorView: View {
                     agent: context.backend,
                     projectDir: context.cwd,
                     send: onToggle,
+                    putBack: onPutBack,
                     onApplied: { onToggled?() },
                     onDone: { pendingToggle = nil }
                 )
@@ -620,6 +623,8 @@ struct ConfigTogglePreview: View {
     let agent: String
     let projectDir: String
     let send: @Sendable (ConchConfigToggleRequest) async -> StateStore.ConfigToggleOutcome
+    /// Puts the written file's backup back (`config-rollback`): nil once it is back, else why not.
+    let putBack: (@Sendable (String) async -> String?)?
     let onApplied: () -> Void
     let onDone: () -> Void
     @State private var scope: String
@@ -627,6 +632,8 @@ struct ConfigTogglePreview: View {
     @State private var message: String?
     @State private var busy = false
     @State private var applied = false
+    /// What Apply wrote, while its backup can be put back.
+    @State private var written: ConchConfigToggleReply?
 
     init(
         entity: AgentCapabilities.Entity,
@@ -634,6 +641,7 @@ struct ConfigTogglePreview: View {
         agent: String,
         projectDir: String,
         send: @escaping @Sendable (ConchConfigToggleRequest) async -> StateStore.ConfigToggleOutcome,
+        putBack: (@Sendable (String) async -> String?)? = nil,
         onApplied: @escaping () -> Void,
         onDone: @escaping () -> Void
     ) {
@@ -642,6 +650,7 @@ struct ConfigTogglePreview: View {
         self.agent = agent
         self.projectDir = projectDir
         self.send = send
+        self.putBack = putBack
         self.onApplied = onApplied
         self.onDone = onDone
         let perProject = agent == "claude" && entity.kind == "mcp-server"
@@ -704,6 +713,10 @@ struct ConfigTogglePreview: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
+                if let putBack, let written, written.backup != nil {
+                    Button("Put back the previous version") { putBackPrevious(written.file, with: putBack) }
+                        .disabled(busy)
+                }
                 Spacer()
                 Button(applied ? "Done" : "Cancel", role: .cancel, action: onDone)
                     .keyboardShortcut(.cancelAction)
@@ -747,11 +760,26 @@ struct ConfigTogglePreview: View {
             switch await send(request(preview: false)) {
             case let .plan(plan):
                 applied = true
+                written = plan
                 message = "Written to \(plan.file)"
                     + (plan.backup.map { " (backup \($0))" } ?? "")
                     + " — applies to the next session."
                 onApplied()
             case let .refused(error): message = error
+            }
+            busy = false
+        }
+    }
+
+    private func putBackPrevious(_ file: String, with putBack: @escaping @Sendable (String) async -> String?) {
+        busy = true
+        Task { @MainActor in
+            if let error = await putBack(file) {
+                message = error
+            } else {
+                written = nil
+                message = "Put back \(file) as it was before."
+                onApplied()
             }
             busy = false
         }
@@ -797,6 +825,7 @@ struct CapabilityInspectorSheet: View {
             expandAll: expandAll,
             onSetModel: { model in await store.setModel(id: row.id, model: model) },
             onToggle: { request in await store.toggleCapability(request) },
+            onPutBack: { file in await store.putBackConfig(file: file) },
             onToggled: { reloads += 1 },
             onRestart: row.noTerminal == nil ? {
                 store.closeSession(row, restart: true)

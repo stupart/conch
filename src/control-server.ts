@@ -56,8 +56,8 @@ import { refusedVerdict, REVIEW_FILING_WAIT_MS, REVIEW_VERDICT_WAIT_MS, verdictW
 import { isMacAppPing } from "./surfaces.ts";
 import {
   isMacOnlySetting,
+  macOnlyRefusal,
   macOnlyRequest,
-  macOnlyRequestRefusal,
   macOnlySettingRefusal,
   isControlMessageCandidate,
   validateControlMessage,
@@ -1506,7 +1506,11 @@ export interface ControlServerOptions {
   sessions: LocalControlSessions;
   application: ControlApplication;
   /** Only a peer proved to be the signed Mac app may change authority settings. */
-  configAuthority?: { refusal(peer: ConnectionPeer | null): Promise<string | undefined> };
+  configAuthority?: {
+    refusal(peer: ConnectionPeer | null): Promise<string | undefined>;
+    /** Whether this daemon can prove its Mac app at all (app-peer.ts `canProve`); taken for no when absent. */
+    canProve?(): Promise<boolean>;
+  };
   /** How long an `awaitDelivery` inject is held open. Tests shorten it. */
   deliveryWaitMs?: number;
   /** How long an `awaitVerdict` publication is held open for its filing (`REVIEW_VERDICT_WAIT_MS`). Tests shorten it. */
@@ -1678,18 +1682,23 @@ export function createControlServer(options: ControlServerOptions): ControlServe
      * Answered within the 3 s the app waits (SettingsProtocol.swift), as a layout save is (sidebar-groups.ts
      * `APP_CHECK_MS`); a check that can't run refuses.
      */
-    const appRefusal = async (): Promise<string | undefined> => {
+    const appRefusal = async (): Promise<{ why: string; provable: boolean } | undefined> => {
       const peer = asking();
+      const authority = options.configAuthority;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<string>((resolve) => {
-        timer = setTimeout(() => resolve("conch took too long to make sure this came from conch's Mac app; try again"), 2_000);
+      const late = new Promise<{ why: string; provable: boolean }>((resolve) => {
+        timer = setTimeout(() => resolve({ why: "conch took too long to make sure this came from conch's Mac app; try again", provable: true }), 2_000);
       });
-      return Promise.race([
-        options.configAuthority?.refusal(peer && "pid" in peer ? peer : null)
-          .catch((error: unknown) => `conch couldn't check which program asked (${error instanceof Error ? error.message : String(error)})`)
-          ?? Promise.resolve("this conch can't check which program asked"),
-        late,
-      ]).finally(() => clearTimeout(timer));
+      const checked = (async () => {
+        if (!authority) return { why: "this conch can't check which program asked", provable: false };
+        const why = await authority.refusal(peer && "pid" in peer ? peer : null);
+        if (why === undefined) return undefined;
+        // Whether any process could have been proved here: no app for this daemon is a setup, not a wrong caller.
+        return { why, provable: await (authority.canProve?.() ?? Promise.resolve(false)) };
+      })().catch((error: unknown) => ({
+        why: `conch couldn't check which program asked (${error instanceof Error ? error.message : String(error)})`, provable: true,
+      }));
+      return Promise.race([checked, late]).finally(() => clearTimeout(timer));
     };
     const frame = new ControlFrameReader();
     let handled = false;
@@ -2086,7 +2095,7 @@ export function createControlServer(options: ControlServerOptions): ControlServe
         if (macOnly !== undefined) {
           const refusal = await appRefusal();
           if (refusal !== undefined) {
-            sock.end(JSON.stringify({ kind: "session-error", code: "mac-only", error: macOnlyRequestRefusal(macOnly, refusal) }) + "\n");
+            sock.end(JSON.stringify({ kind: "session-error", code: "mac-only", ...macOnlyRefusal(macOnly, refusal) }) + "\n");
             return;
           }
         }
@@ -2103,7 +2112,7 @@ export function createControlServer(options: ControlServerOptions): ControlServe
               && isMacOnlySetting(value.key)) {
               const refusal = await appRefusal();
               if (refusal !== undefined) {
-                const error = macOnlySettingRefusal(String(value.key), { why: refusal });
+                const error = macOnlySettingRefusal(String(value.key), { why: refusal.why });
                 sock.end(JSON.stringify({ kind: "config-error", code: "mac-only-setting", error }) + "\n");
                 return;
               }

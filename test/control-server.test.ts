@@ -284,6 +284,28 @@ describe("control server over a real Unix socket", () => {
     }
   });
 
+  test("where no Mac app can be proved, a refusal names what does it without conch; where one can, only a backup's by-hand way", async () => {
+    const requests = [
+      { kind: "config-toggle", agent: "claude", scope: "user", capability: "plugin", id: "tool@market", enabled: true },
+      { kind: "account-tools", backend: "claude", accountId: "default", requestId: "r1", action: "add-mcp", id: "server", url: "https://mcp.invalid" },
+      { kind: "skills-library", action: "add", entryId: "entry", agent: "claude", accountId: "default", planHash: "0".repeat(64) },
+      { kind: "config-rollback", file: "/tmp/conch-nowhere/settings.json" },
+    ];
+    const fallbacks = async (server: Awaited<ReturnType<typeof fixture>>) => Promise.all(requests.map(async (body) => {
+      const reply = JSON.parse(await server.request(body));
+      expect(reply).toMatchObject({ kind: "session-error", code: "mac-only" });
+      return reply.fallbacks;
+    }));
+    // No app for this daemon (a launchd daemon the app doesn't own, or no Mac app at all): nobody, the app included.
+    const unprovable = await fixture({ configAuthority: new AppPeers({ app: async () => undefined }) });
+    expect(await fallbacks(unprovable)).toEqual([
+      ["claude-plugin", "claude-mcp", "codex-mcp"], ["claude-plugin", "claude-mcp", "codex-mcp"], ["copy-skill"], ["copy-backup"],
+    ]);
+    // An app this daemon can prove, and a caller that isn't it.
+    const provable = await fixture({ configAuthority: signedApp().peers });
+    expect(await fallbacks(provable)).toEqual([[], [], [], ["copy-backup"]]);
+  });
+
   test("the daemon's layout save refuses a connection that isn't conch's signed Mac app, and saves the app's", async () => {
     const held: SidebarGroups = { v: 1, groups: [{ id: "group:one", name: "One" }], placements: {}, rows: {}, sections: [] };
     let layout = held;

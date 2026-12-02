@@ -12,8 +12,8 @@ import { CONCH_VERSION } from "./version.ts";
 import { openDashboard } from "./dashboard-attach.ts";
 import {
   isMacOnlySetting,
+  macOnlyCliRefusal,
   macOnlyRequest,
-  macOnlyRequestRefusal,
   macOnlySettingRefusal,
   SETTING_DESCRIPTORS,
   configSnapshotEntry,
@@ -513,7 +513,7 @@ switch (command) {
     // A preview reads; writing the switch is the Mac app's (settings.ts `MAC_ONLY_REQUESTS`), which the daemon enforces.
     const refused = macOnlyRequest({ kind: "config-toggle", preview: flags.has("--preview") });
     if (refused) {
-      console.error(`[conch] ${macOnlyRequestRefusal(refused)} --preview still shows the change here.`);
+      console.error(`[conch] ${macOnlyCliRefusal(refused)} --preview still shows the change here.`);
       process.exit(1);
     }
     const result = await sendControlMessage(cfg.socketPath, {
@@ -549,9 +549,16 @@ switch (command) {
       process.exit(1);
     }
     // Putting a backup back is the Mac app's (settings.ts `MAC_ONLY_REQUESTS`): an older file can turn an authority
-    // setting back on, and the daemon refuses anyone else. The app has no such control; this says what to do instead.
-    console.error(`[conch] ${macOnlyRequestRefusal(macOnlyRequest({ kind: "config-rollback" })!)} `
-      + `Its backups are ${file}.conch-backup-<n>, the newest with the largest n.`);
+    // setting back on, and the daemon refuses anyone else. What can be done is said first: the exact copy, by hand.
+    const { backupsFor } = await import("./config-write.ts");
+    const { resolve } = await import("node:path");
+    const target = resolve(file);
+    const newest = backupsFor(target).at(-1);
+    const quoted = (path: string) => `'${path.replaceAll("'", "'\\''")}'`;
+    const app = "Through conch, only its Mac app puts one back: Put back the previous version, shown after it switches a plugin or MCP server.";
+    console.error(newest
+      ? `[conch] To put back ${target}'s previous version, copy its newest conch backup over it: cp ${quoted(newest)} ${quoted(target)}. ${app}`
+      : `[conch] There is no conch backup beside ${target}. ${app}`);
     process.exit(1);
   }
   case "pause":
