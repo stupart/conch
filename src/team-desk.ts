@@ -357,7 +357,7 @@ export class TeamDesk {
       const member = this.newMember(existing, role, existing.task, undefined);
       member.state = "running";
       member.sessionId = session;
-      member.label = `Lead · ${name}`.slice(0, 80);
+      member.label = PROJECT_TEAM_LEAD.label(name);
       existing.members.push(member);
       const path = teamBriefPath(this.deps.configDir, existing.id, member.key);
       mkdirSync(dirname(path), { recursive: true });
@@ -370,7 +370,7 @@ export class TeamDesk {
     this.counters.lead = number;
     const at = this.deps.now();
     const task = goal ?? "Project team work";
-    const member: TeamMember = { key: "lead-1", roleId: "lead", roleName: "Lead", label: `Lead · ${name}`.slice(0, 80), state: "running", sessionId: session, startedAt: at };
+    const member: TeamMember = { key: "lead-1", roleId: "lead", roleName: "Lead", label: PROJECT_TEAM_LEAD.label(name), state: "running", sessionId: session, startedAt: at };
     const team: TeamInstance = { id: `lead-${number}`, typeId: "lead", name, task, cwd, group, startedAt: at, type, members: [member], tasks: [] };
     const path = teamBriefPath(this.deps.configDir, team.id, member.key);
     mkdirSync(dirname(path), { recursive: true });

@@ -86,8 +86,7 @@ export class FreshLeads {
     const item = this.deps.readable().items.find((one) => one.id === request.item);
     if (!item || item.status === "done" || item.status === "dropped" || item.unconfirmed) return no("--for must name a verified, open, confirmed inbox item");
     if (item.links.length >= INBOX_LIMITS.links) return no("the inbox item has no room for a link to the new session");
-    const name = group.name.replace(/[\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, " ");
-    const launch: LeadStart = { cwd: folder, prompt: PROJECT_TEAM_LEAD.brief(name, group.goal), label: `Lead · ${group.name}`.slice(0, 80),
+    const launch: LeadStart = { cwd: folder, prompt: PROJECT_TEAM_LEAD.brief(group.name, group.goal), label: PROJECT_TEAM_LEAD.label(group.name),
       model: this.deps.model(), startedBy: request.caller };
     // What the socket would refuse is refused here, before anything is counted: a start that can't launch uses nothing.
     const invalid = this.deps.check(launch);

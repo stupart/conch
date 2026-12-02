@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PROJECT_TEAM_LEAD } from "../src/agent-instructions.ts";
 import { authorizeProjectEdit, FreshLeads, NotLaunched, type FreshLeadDeps } from "../src/chief-leads.ts";
 import { decodeInbox, InboxFile, type ChiefInbox } from "../src/chief-inbox.ts";
 import { applyRuntimeControlMessage } from "../src/control-server.ts";
@@ -188,4 +189,14 @@ test("a team with no folder gets the chief's folder, or the one checkout its run
   expect(decodeFocusGroupsRequest({ kind: "focus-groups", action: "folder", group: "b", folder: "relative", caller: "chief" })).toHaveProperty("error");
   expect(await authorizeProjectEdit(ask(link), 1, deps)).toEqual({ kind: "focus-groups" });
   expect(w.layout().groups.find((group) => group.id === "group:b")?.folder).toBe(elsewhere);
+});
+
+test("a lead's brief and label stay one bounded first line, without bidi controls, whatever the team's name and goal hold", () => {
+  const name = '\u202eevil"name'.padEnd(60, '"');
+  const goal = '"'.repeat(200);
+  for (const prompt of [PROJECT_TEAM_LEAD.brief(name, goal), PROJECT_TEAM_LEAD.brief(name)]) {
+    expect(validateRuntimeControlMessage({ kind: "session-start", backend: "claude", cwd: "/tmp", prompt, label: PROJECT_TEAM_LEAD.label(name), wait: true }).ok).toBe(true);
+    expect(prompt).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/);
+  }
+  expect(PROJECT_TEAM_LEAD.label(name)).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/);
 });
