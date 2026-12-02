@@ -564,7 +564,8 @@ struct SessionView: View {
             perform(action)
         }) {
             if let row {
-                CommandsSheet(bridge: bridge, row: row, everythingQuiet: bridge.state?.mode.paused ?? false) { chosenCommand = $0 }
+                CommandsSheet(bridge: bridge, row: row, everythingQuiet: bridge.state?.mode.paused ?? false,
+                              canDismiss: bridge.state?.phoneSidebar?.arrangement.canDismiss(row.id) ?? true) { chosenCommand = $0 }
             }
         }
         .sheet(isPresented: $showingCapabilities, onDismiss: {

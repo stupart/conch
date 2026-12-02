@@ -36,10 +36,12 @@ struct PublishedState: Decodable, Equatable {
     var elsewhere: [ElsewhereAgent] = []
     /// Tyler's own sidebar groups and order, arranged on the Mac (src/sidebar-groups.ts): the list draws them the same.
     var sidebarGroups: SidebarLayout?
-    var chief: ChiefJournal?
-    var chiefInbox: PublishedChiefInbox?
-    /// Mac clock at the phone bridge's transmission, including when the snapshot itself is older.
-    var phoneNow: Double?
+    /// The chief, running teams and row item ids, decoded with the shared sidebar projection.
+    var phoneSidebar: PhoneSidebar?
+    var chief: ChiefJournal? { phoneSidebar?.chief }
+    var teams: [TeamSummary] { phoneSidebar?.teams ?? [] }
+    /// The chief's inbox and the Mac's clock, for the chief's route strip (ChiefRouteStrip.swift).
+    var chiefRoutes: ChiefRoutesState?
 
     struct Restore: Decodable, Equatable {
         struct Session: Decodable, Equatable {
@@ -254,6 +256,8 @@ struct PublishedState: Decodable, Equatable {
         var stillRunning: Int?
         /// What it uses all told, when yellow or red (src/resource-load.ts): the dot before that line.
         var resourceLevel: String?
+        /// Open items routed to this session, ids only. Absent on older Macs.
+        var inboxItems: [String] = []
 
         /// What a working agent is doing right now: its running step, or its words from the last minute.
         struct Activity: Decodable, Equatable {
@@ -364,7 +368,7 @@ struct PublishedState: Decodable, Equatable {
             case cwd, workDirs, parentSessionId, startedBySessionId, waitingOnAgents, approval, settings
             case activity
             case stillRunning
-            case resourceLevel
+            case resourceLevel, inboxItems
         }
 
         init() {}
@@ -407,6 +411,7 @@ struct PublishedState: Decodable, Equatable {
             activity = try? c.decodeIfPresent(Activity.self, forKey: .activity)
             stillRunning = try? c.decodeIfPresent(Int.self, forKey: .stillRunning)
             resourceLevel = try? c.decodeIfPresent(String.self, forKey: .resourceLevel)
+            inboxItems = (try? c.decodeIfPresent([String].self, forKey: .inboxItems)) ?? []
         }
     }
 
@@ -439,7 +444,7 @@ struct PublishedState: Decodable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case v, ts, mode, live, rows, dismissed, dismissedRows, reply, conversations
         case ownerDeviceId, deliveries, sessionSettings, naturalVoices, speechEngine, features, restore
-        case elsewhere, sidebarGroups, chief, chiefInbox, phoneNow
+        case elsewhere, sidebarGroups
     }
 
     init() {}
@@ -498,10 +503,9 @@ struct PublishedState: Decodable, Equatable {
                 if let agent = try? agents.decode(ElsewhereAgent.self) { elsewhere.append(agent) } else { _ = try? agents.decode(AnyIgnored.self) }
             }
         }
-        sidebarGroups = try? c.decodeIfPresent(SidebarLayout.self, forKey: .sidebarGroups)
-        chief = try? c.decodeIfPresent(ChiefJournal.self, forKey: .chief)
-        chiefInbox = try? c.decodeIfPresent(PublishedChiefInbox.self, forKey: .chiefInbox)
-        phoneNow = try? c.decodeIfPresent(Double.self, forKey: .phoneNow)
+        phoneSidebar = try? PhoneSidebar(from: decoder)
+        sidebarGroups = phoneSidebar?.sidebarGroups
+        chiefRoutes = try? ChiefRoutesState(from: decoder)
         // Declared since deliverables were versioned and never read, so everything the daemon gates on
         // it (Background sessions, the viewed state) read as unsupported on every Mac.
         features = try? c.decodeIfPresent(Features.self, forKey: .features)

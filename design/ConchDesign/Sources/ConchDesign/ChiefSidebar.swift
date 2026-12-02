@@ -108,6 +108,9 @@ public enum ChiefSidebar {
         fileprivate let layout: SidebarLayout
         fileprivate let order: [String]
 
+        /// Dismissing the pinned chief would hide it from both devices' lists.
+        public func canDismiss(_ id: String) -> Bool { id != chiefRowID }
+
         /// The chief's family, a lead, and a running team's members cannot be dragged away.
         public func canDrag(_ id: String) -> Bool {
             topLevel.contains(id) && !leads.values.contains(id)
@@ -284,12 +287,23 @@ public struct ChiefRouteSummary: View {
 
 /// No chief is running; a recorded journal, if present, is still held.
 public struct ChiefStoppedRow: View {
+    /// The Mac can start a chief here; the phone can only say where to start it.
+    public struct Presentation: Equatable, Sendable {
+        public let startTitle: String?
+        public let hint: String?
+
+        public init(canStart: Bool, starting: Bool = false) {
+            startTitle = canStart ? (starting ? "Starting…" : "Start") : nil
+            hint = canStart ? nil : "Start it on your Mac"
+        }
+    }
+
     private let journal: ChiefJournal?
     private let starting: Bool
     private let failure: String?
-    private let onStart: () -> Void
+    private let onStart: (() -> Void)?
 
-    public init(_ journal: ChiefJournal?, starting: Bool = false, failure: String? = nil, onStart: @escaping () -> Void) {
+    public init(_ journal: ChiefJournal?, starting: Bool = false, failure: String? = nil, onStart: (() -> Void)? = nil) {
         self.journal = journal
         self.starting = starting
         self.failure = failure
@@ -297,6 +311,7 @@ public struct ChiefStoppedRow: View {
     }
 
     public var body: some View {
+        let presentation = Presentation(canStart: onStart != nil, starting: starting)
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Text("Chief of staff")
@@ -304,16 +319,21 @@ public struct ChiefStoppedRow: View {
                     .foregroundStyle(ConchColor.textPrimary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Button(action: onStart) {
-                    Text(starting ? "Starting…" : "Start")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(ConchColor.textSecondary)
-                        .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(ConchColor.surface, in: RoundedRectangle(cornerRadius: 5))
-                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(ConchColor.hairlineStrong, lineWidth: 1))
+                if let onStart, let title = presentation.startTitle {
+                    Button(action: onStart) {
+                        Text(title)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(ConchColor.textSecondary)
+                            .padding(.horizontal, 7).padding(.vertical, 3)
+                            .background(ConchColor.surface, in: RoundedRectangle(cornerRadius: 5))
+                            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(ConchColor.hairlineStrong, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(starting)
                 }
-                .buttonStyle(.plain)
-                .disabled(starting)
+            }
+            if let hint = presentation.hint {
+                Text(hint).font(.system(size: 11)).foregroundStyle(ConchColor.textSecondary)
             }
             if let failure {
                 Text(failure).font(.system(size: 11)).foregroundStyle(ConchColor.textSecondary)
@@ -322,6 +342,6 @@ public struct ChiefStoppedRow: View {
             if let journal { ChiefRouteSummary(journal) }
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
-        .help("Start a chief of staff.")
+        .help(presentation.hint ?? "Start a chief of staff.")
     }
 }

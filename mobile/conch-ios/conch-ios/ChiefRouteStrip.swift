@@ -1,6 +1,21 @@
 import ConchDesign
 import SwiftUI
 
+/// What the route strip reads from the published state, decoded on its own (`PublishedState.chiefRoutes`): the chief's
+/// inbox, and the Mac's clock as the bridge sent the frame (`phoneNow`), which the countdown is corrected by.
+struct ChiefRoutesState: Decodable, Equatable {
+    var inbox: PublishedChiefInbox?
+    var macNow: Double?
+
+    private enum CodingKeys: String, CodingKey { case chiefInbox, phoneNow }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        inbox = try? c.decodeIfPresent(PublishedChiefInbox.self, forKey: .chiefInbox)
+        macNow = try? c.decodeIfPresent(Double.self, forKey: .phoneNow)
+    }
+}
+
 /// A small route strip in the chief's conversation; no inbox words travel in its controls.
 struct ChiefRouteStrip: View {
     @ObservedObject var bridge: BridgeClient
@@ -10,7 +25,7 @@ struct ChiefRouteStrip: View {
         if let state = bridge.state, state.features?.chiefRouteCancel == 1,
            let chief = state.chief,
            ChiefInboxPresentation.uniqueSession(chief.sessionId, among: state.rows.map(\.id)) == sessionId,
-           let inbox = state.chiefInbox, let macTime = state.phoneNow, let receivedAt = bridge.routeClockReceivedAt {
+           let inbox = state.chiefRoutes?.inbox, let macTime = state.chiefRoutes?.macNow, let receivedAt = bridge.routeClockReceivedAt {
             TimelineView(.periodic(from: .now, by: 1)) { timeline in
                 let now = ChiefInboxPresentation.macNow(localNow: timeline.date, macAtReceipt: macTime, receivedAt: receivedAt)
                 let active = inbox.items.filter { ChiefInboxPresentation.routeControl($0, now: now) != nil || $0.notTold != nil }
