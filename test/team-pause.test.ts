@@ -64,8 +64,9 @@ function world() {
       [{ sessionId: "chief", label: "Chief" }, ...[...members.values()].map((member) => ({ sessionId: member.saved.sessionId, label: member.saved.label }))], started),
     mark: (group, state) => { layout = { ...layout, groups: layout.groups.map((one) => {
       if (one.id !== group) return one;
-      const { paused: _paused, pausedMembers: _members, ...rest } = one;
-      return { ...rest, ...(state.paused ? { paused: true as const } : {}), ...(state.members?.length ? { pausedMembers: state.members } : {}) };
+      const { paused: _paused, pausedMembers: _members, pausedClosed: _closed, ...rest } = one;
+      return { ...rest, ...(state.paused ? { paused: true as const } : {}), ...(state.members?.length ? { pausedMembers: state.members } : {}),
+        ...(state.closed?.length ? { pausedClosed: state.closed } : {}) };
     }) }; },
     start: async (member, fork) => {
       starts.push(member.sessionId);
@@ -162,7 +163,7 @@ test("a resume racing the first close cancels the waiter installed by that pause
 test("resume keeps the snapshot while a member may still be running but cannot be checked", async () => {
   const w = world();
   w.store.put({ group: "group:a", members: [...w.members.values()].map((member) => member.saved) });
-  w.deps.mark("group:a", { paused: true, members: ["worker", "lead"] });
+  w.deps.mark("group:a", { paused: true, members: ["worker", "lead"], closed: ["worker", "lead"] });
   w.members.get("worker")!.status = "unknown";
   expect(await w.desk.handle({ action: "resume", group: "A" }, app)).toMatchObject({ kind: "focus-groups-error" });
   expect(w.store.get("group:a")?.members).toHaveLength(2);
@@ -176,7 +177,7 @@ test("resume starts the lead first, reports a member whose conversation's folder
   const worker: PausedMember = { ...w.members.get("worker")!.saved, cwd: gone };
   const lead = w.members.get("lead")!.saved;
   w.store.put({ group: "group:a", members: [worker, lead] });
-  w.deps.mark("group:a", { paused: true, members: ["worker", "lead"] });
+  w.deps.mark("group:a", { paused: true, members: ["worker", "lead"], closed: ["worker", "lead"] });
   w.members.clear();
   expect(await w.desk.handle({ action: "resume", group: "A" }, app)).toMatchObject({ kind: "focus-groups", planned: 2,
     started: [{ from: "lead", session: "new-lead" }], reported: [{ id: "worker" }] });
@@ -200,7 +201,7 @@ test("resume starts only the sessions the pause recorded in the layout, whatever
   const lead = w.members.get("lead")!.saved;
   const added: PausedMember = { sessionId: "intruder", conversationId: "intruder", backend: "claude", cwd: w.folder, label: "Added later" };
   w.store.put({ group: "group:a", members: [lead, added] });
-  w.deps.mark("group:a", { paused: true, members: ["lead"] });
+  w.deps.mark("group:a", { paused: true, members: ["lead"], closed: ["lead"] });
   w.members.clear();
   expect(await w.desk.handle({ action: "resume", group: "A" }, app)).toMatchObject({ kind: "focus-groups",
     started: [{ from: "lead", session: "new-lead" }], reported: [{ id: "intruder" }] });
@@ -247,7 +248,7 @@ test("a fork's starter records point only at the fork's own sessions, a resume's
 test("a lead cleared while its team was paused comes back as an ordinary member", async () => {
   const w = world();
   w.store.put({ group: "group:a", members: [w.members.get("lead")!.saved, w.members.get("worker")!.saved] });
-  w.deps.mark("group:a", { paused: true, members: ["lead", "worker"] });
+  w.deps.mark("group:a", { paused: true, members: ["lead", "worker"], closed: ["lead", "worker"] });
   w.members.clear();
   const { lead: _cleared, ...team } = w.layout().groups[0]!;
   w.layout().groups[0] = team;
@@ -271,4 +272,18 @@ test("a pause the snapshot store refuses at its limit says which limit, and leav
   expect(await w.desk.handle({ action: "pause", group: "A" }, app)).toMatchObject({ kind: "focus-groups-error", code: "too-many-teams" });
   expect(w.layout().groups[0]).toEqual({ id: "group:a", name: "A", lead: "lead" });
   expect([...w.members.keys()]).toEqual(["worker", "lead"]);
+});
+
+test("a resume starts only what the pause closed, not a session it left running that the user closed since", async () => {
+  const w = world();
+  w.members.get("worker")!.status = "waiting";
+  w.members.set("own", { saved: { sessionId: "own", conversationId: "own", backend: "claude", cwd: w.work, label: "Own" }, status: "waiting" });
+  w.record("own", "claude", w.work);
+  w.layout().placements.own = "group:a";
+  const chief = { by: "chief", session: "chief" } as const;
+  expect(await w.desk.handle({ action: "pause", group: "A" }, chief)).toMatchObject({ closed: ["worker", "lead"], waiting: [{ id: "own" }] });
+  w.members.delete("own");
+  expect(await w.desk.handle({ action: "resume", group: "A" }, chief)).toMatchObject({ kind: "focus-groups", planned: 2, reported: [{ id: "own" }] });
+  expect(w.starts).toEqual(["lead", "worker"]);
+  expect(w.members.has("own")).toBe(false);
 });

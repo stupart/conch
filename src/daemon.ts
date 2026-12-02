@@ -5367,8 +5367,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     mark: (group, state) => {
       const next = { ...sidebarLayout, groups: sidebarLayout.groups.map((one) => {
         if (one.id !== group) return one;
-        const { paused: _paused, pausedMembers: _members, ...rest } = one;
-        return { ...rest, ...(state.paused ? { paused: true as const } : {}), ...(state.members?.length ? { pausedMembers: state.members } : {}) };
+        const { paused: _paused, pausedMembers: _members, pausedClosed: _closed, ...rest } = one;
+        return { ...rest, ...(state.paused ? { paused: true as const } : {}), ...(state.members?.length ? { pausedMembers: state.members } : {}),
+          ...(state.closed?.length ? { pausedClosed: state.closed } : {}) };
       }) };
       const saved = saveLayout(next, "a team pause");
       if (!saved.ok) throw new Error(saved.error);

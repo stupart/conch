@@ -17,6 +17,8 @@ export interface PausedMember {
   signInId?: string;
   startedBy?: string;
   lead?: true;
+  /** This pause closed it, or saw it stop while it waited: a hint beside the layout's own record (`pausedClosed`). */
+  closed?: true;
 }
 
 export interface PausedTeam {
@@ -54,6 +56,7 @@ export function decodePausedMember(value: unknown): PausedMember | undefined {
   }
   for (const key of ["cwd", "worktree"] as const) if (value[key] !== undefined && !path(value[key])) return undefined;
   if (value.lead !== undefined && value.lead !== true) return undefined;
+  if (value.closed !== undefined && value.closed !== true) return undefined;
   return {
     sessionId: value.sessionId, backend: value.backend, label: value.label,
     ...(typeof value.conversationId === "string" ? { conversationId: value.conversationId } : {}),
@@ -66,6 +69,7 @@ export function decodePausedMember(value: unknown): PausedMember | undefined {
     ...(typeof value.signInId === "string" ? { signInId: value.signInId } : {}),
     ...(typeof value.startedBy === "string" ? { startedBy: value.startedBy } : {}),
     ...(value.lead === true ? { lead: true as const } : {}),
+    ...(value.closed === true ? { closed: true as const } : {}),
   };
 }
 

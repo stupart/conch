@@ -101,8 +101,11 @@ export interface TeamPauseDeps {
   close(group: string, session: string): Promise<{ closed: true } | { closed: false; why: string }>;
   /** The members the chief's pause may close now (`chiefClosable`). */
   chiefClosable(chief: string, group: string): ReadonlySet<string>;
-  /** Save the team's pause in the layout: whether it is paused, and the sessions its pause recorded (`recordedMember`). */
-  mark(group: string, state: { paused?: true; members?: string[] }): void;
+  /**
+   * Save the team's pause in the layout: whether it is paused, the sessions its pause recorded (`recordedMember`), and
+   * those of them it closed, the only ones a resume starts.
+   */
+  mark(group: string, state: { paused?: true; members?: string[]; closed?: string[] }): void;
   start(member: PausedMember, fork: boolean, newWorktrees: boolean, host?: "terminal" | "background"): Promise<{ sessionId: string } | { error: string }>;
   place(group: string, original: PausedMember, started: string, lead: boolean, fork: boolean): void;
   /** Record who started whom among the started sessions (`starterRecords`). */
@@ -144,6 +147,11 @@ export function placeStarted(layout: SidebarGroups, group: string, original: Pau
   const placed = placeProjectMember(next, group, session, lead);
   if (!placed) throw new Error("the team or its lead changed while starting");
   return placed;
+}
+
+/** The members a team's pause closed, or saw stop while it waited, as the layout records them: what a resume may start. */
+function closedByPause(layout: SidebarGroups, group: string): Set<string> {
+  return new Set(layout.groups.find((one) => one.id === group)?.pausedClosed ?? []);
 }
 
 /** The wire's claims are not authority: the app's signature or the chief's proved process is. */
@@ -204,7 +212,11 @@ export function starterRecords(members: readonly PausedMember[], started: Readon
 /** Said of a member the chief's pause leaves open; the app's pause can close it. */
 const LEFT_RUNNING = "left running: not started by the chief or its lead";
 
-interface Waiter { cancelled: boolean; expires: number; closed: Set<string>; chief?: string; cancelTimer?: () => void }
+/**
+ * A pause underway. `done`: members it has dealt with. `mayClose`: every member the chief's pause was allowed to close in
+ * any pass, so one that stops while it waits counts as closed by it only if the pause would have closed it.
+ */
+interface Waiter { cancelled: boolean; expires: number; done: Set<string>; mayClose: Set<string>; chief?: string; cancelTimer?: () => void }
 const WAIT_MS = 10 * 60_000;
 const POLL_MS = 5_000;
 
@@ -226,11 +238,12 @@ export class TeamPause {
       const snapshot = this.deps.store.get(group.id);
       if (!snapshot) return this.stuck(group.id) ? { kind: "focus-groups", planned: 0 } : this.no("that team is not paused");
       let planned = 0;
+      const closedSet = closedByPause(this.deps.layout(), group.id);
       for (const member of snapshot.members) {
         if (!this.deps.eligible(group.id, member)) continue;
         const current = await this.deps.member(group.id, member.sessionId);
         if (current?.status === "unknown") return this.no("a member may still be running, but conch can't check it yet; try again");
-        if (!current) planned += 1;
+        if (!current && closedSet.has(member.sessionId)) planned += 1;
       }
       return { kind: "focus-groups", planned };
     }
@@ -283,8 +296,8 @@ export class TeamPause {
       this.deps.mark(group, { members: snapshot.members.map((member) => member.sessionId) });
       try { this.deps.store.put(snapshot); } catch (error) { this.deps.mark(group, {}); throw error; }
     }
-    const waiter: Waiter = { cancelled: false, expires: this.deps.now() + WAIT_MS, closed: new Set(), ...(chief ? { chief } : {}) };
-    const outcome = await this.closeIdle(group, snapshot, waiter);
+    const waiter: Waiter = { cancelled: false, expires: this.deps.now() + WAIT_MS, done: new Set(), mayClose: new Set(), ...(chief ? { chief } : {}) };
+    const outcome = await this.closeIdle(group, snapshot, waiter, false);
     if (outcome.waiting.length > outcome.left && whenIdle && !waiter.cancelled) {
       this.waiting.set(group, waiter);
       this.schedule(group, waiter);
@@ -295,23 +308,33 @@ export class TeamPause {
       ...(reported.length ? { reported } : {}), ...(snapshot.invalidMembers ? { invalidMembers: snapshot.invalidMembers } : {}) };
   }
 
-  private async closeIdle(group: string, snapshot: PausedTeam, waiter: Waiter): Promise<{
+  /** `waited`: a later pass of a `--when-idle` pause, not the pause's own. */
+  private async closeIdle(group: string, snapshot: PausedTeam, waiter: Waiter, waited: boolean): Promise<{
     closed: string[]; waiting: Array<{ id: string; label: string; why: string }>; left: number;
   }> {
     const waiting: Array<{ id: string; label: string; why: string }> = [];
     const closed: string[] = [];
     // Read before any close: one member's close mustn't change what the chief may close of the rest.
     const allowed = waiter.chief ? this.deps.chiefClosable(waiter.chief, group) : undefined;
+    for (const id of allowed ?? []) waiter.mayClose.add(id);
+    const before = closedByPause(this.deps.layout(), group);
+    const closedNow = new Set(before);
     let left = 0;
     for (const saved of snapshot.members) {
       if (waiter.cancelled) break;
-      if (waiter.closed.has(saved.sessionId)) continue;
+      if (waiter.done.has(saved.sessionId)) continue;
       const verdict = await this.verdict(group, saved, allowed);
       if (waiter.cancelled) break;
-      if (verdict.act === "stopped") { waiter.closed.add(saved.sessionId); continue; }
+      if (verdict.act === "stopped") {
+        waiter.done.add(saved.sessionId);
+        // Stopped while this pause waited for it, and the pause would have closed it: this pause's to start again. One
+        // that stopped before, or that the chief's pause left running, the user closed, and a resume leaves closed.
+        if (waited && (!waiter.chief || waiter.mayClose.has(saved.sessionId))) closedNow.add(saved.sessionId);
+        continue;
+      }
       if (verdict.act === "leave") { waiting.push({ id: saved.sessionId, label: saved.label, why: verdict.why }); if (verdict.why === LEFT_RUNNING) left += 1; continue; }
       const result = await this.deps.close(group, saved.sessionId);
-      if (result.closed) { waiter.closed.add(saved.sessionId); closed.push(saved.sessionId); }
+      if (result.closed) { waiter.done.add(saved.sessionId); closedNow.add(saved.sessionId); closed.push(saved.sessionId); }
       else waiting.push({ id: saved.sessionId, label: saved.label, why: result.why });
     }
     // A session added while closing was never snapshotted and must not be hidden by a paused team.
@@ -321,8 +344,16 @@ export class TeamPause {
         waiting.push({ id: member.saved.sessionId, label: member.saved.label, why: "joined after the snapshot" });
       }
     }
-    if (!waiting.length && !waiter.cancelled) {
-      this.deps.mark(group, { paused: true, members: snapshot.members.map((member) => member.sessionId) });
+    // What was closed is recorded even when a resume cancelled the rest: that resume starts it again.
+    const complete = !waiting.length && !waiter.cancelled;
+    const closedMore = [...closedNow].some((id) => !before.has(id));
+    if (complete || closedMore) {
+      const members = snapshot.members.map((member) => member.sessionId);
+      this.deps.mark(group, { ...(complete ? { paused: true as const } : {}), members, closed: members.filter((id) => closedNow.has(id)) });
+      if (closedMore) {
+        this.deps.store.put({ ...snapshot, members: snapshot.members.map(({ closed: _closed, ...member }) =>
+          closedNow.has(member.sessionId) ? { ...member, closed: true as const } : member) });
+      }
       this.deps.changed();
     }
     return { closed, waiting, left };
@@ -370,7 +401,7 @@ export class TeamPause {
       if (this.running.has(group)) { this.schedule(group, waiter); return; }
       const snapshot = this.deps.store.get(group);
       if (!snapshot) { this.waiting.delete(group); return; }
-      const task = this.closeIdle(group, snapshot, waiter);
+      const task = this.closeIdle(group, snapshot, waiter, true);
       this.running.set(group, task);
       void task.then((result) => {
         if (!waiter.cancelled && result.waiting.length > result.left && this.waiting.get(group) === waiter) this.schedule(group, waiter);
@@ -399,6 +430,8 @@ export class TeamPause {
     }
     if (!snapshot) return this.no("that team is not paused");
     const order = [...snapshot.members].sort((a, b) => Number(b.lead === true) - Number(a.lead === true));
+    // Only what the pause closed is started: a member it left running stays as its user left it.
+    const closedSet = closedByPause(this.deps.layout(), group);
     const existing = new Map<string, TeamPauseMember>();
     for (const member of order) {
       const current = await this.deps.member(group, member.sessionId);
@@ -409,13 +442,16 @@ export class TeamPause {
     }
     const started = new Map<string, string>();
     const reported: Array<{ id: string; label: string; error: string }> = [];
-    const toStart = order.filter((member) => !existing.has(member.sessionId)).length;
+    const toStart = order.filter((member) => !existing.has(member.sessionId) && closedSet.has(member.sessionId) && this.deps.eligible(group, member)).length;
     for (const member of order) {
       if (!this.deps.eligible(group, member) || existing.get(member.sessionId)?.belongs === false) {
         reported.push({ id: member.sessionId, label: member.label, error: "no longer a member of this team" }); continue;
       }
       const already = existing.get(member.sessionId);
       if (already) { started.set(member.sessionId, already.saved.sessionId); continue; }
+      if (!closedSet.has(member.sessionId)) {
+        reported.push({ id: member.sessionId, label: member.label, error: "the pause left it running and didn't close it, so a resume doesn't start it" }); continue;
+      }
       const result = await this.deps.start(member, false, false, host);
       if ("error" in result) { reported.push({ id: member.sessionId, label: member.label, error: result.error }); continue; }
       try {
