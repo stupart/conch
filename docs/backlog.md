@@ -281,6 +281,9 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   setting, as before; only the chief of staff runs with its own few permissions (chief-launch.ts, 2026-12-02). The
   question left: a lead profile with deny rules for the riskiest outward actions (pushing to a default branch,
   deploying, publishing, sending messages), so a lead fed a bad page asks before them.
+- **open, phase 4** — the chief of staff reads Atlas and no longer writes it (chief-launch.ts, 2026-12-02: Atlas is the one
+  path off this Mac). Its Atlas index page is to be written by conch from the inbox's state in a fixed shape, or through a
+  conch command taking structured fields under one path, never free text.
 - **open** — MCP servers accumulate per Codex session: 15 alive, **756 MB** combined (2026-09-21).
   One per long-lived session is the design; `pgrep -f 'cli.ts mcp'` shows pid `92162` owning
   FOUR (Sep 19, 14:50, 15:20, 16:13) and `54952` owning two. Measured while checking whether

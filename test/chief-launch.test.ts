@@ -42,12 +42,25 @@ test("the chief may edit only its notes, read project folders and run conch's to
         "Edit(//Users/u/.config/conch/chief-launch/**)", "Edit(//Users/u/.config/conch/chief-notes-history/**)",
         "Edit(//Users/u/.config/conch/chief-session.json)", "Edit(//Users/u/.config/conch/CLAUDE.md)",
         "Edit(//Users/u/.config/CLAUDE.md)", "Edit(~/.claude/**)", "Edit(~/.claude.json)",
+        "mcp__atlas__atlas_wiki_create", "mcp__atlas__atlas_wiki_edit", "mcp__atlas__*create*", "mcp__atlas__*edit*", "mcp__atlas__*write*",
+        "mcp__atlas__*delete*", "mcp__atlas__*remove*", "mcp__atlas__*update*", "mcp__atlas__*move*", "mcp__atlas__*rename*",
+        "mcp__atlas__*publish*", "mcp__atlas__*upload*", "mcp__atlas__*append*", "mcp__atlas__*patch*",
+        "mcp__plugin_atlas_atlas__atlas_wiki_create", "mcp__plugin_atlas_atlas__atlas_wiki_edit", "mcp__plugin_atlas_atlas__*create*",
+        "mcp__plugin_atlas_atlas__*edit*", "mcp__plugin_atlas_atlas__*write*", "mcp__plugin_atlas_atlas__*delete*",
+        "mcp__plugin_atlas_atlas__*remove*", "mcp__plugin_atlas_atlas__*update*", "mcp__plugin_atlas_atlas__*move*",
+        "mcp__plugin_atlas_atlas__*rename*", "mcp__plugin_atlas_atlas__*publish*", "mcp__plugin_atlas_atlas__*upload*",
+        "mcp__plugin_atlas_atlas__*append*", "mcp__plugin_atlas_atlas__*patch*",
       ],
     },
     disableAutoMode: "disable",
     autoMemoryEnabled: false,
     hooks: { Stop: hook, Notification: hook, UserPromptSubmit: hook, PermissionRequest: hook, SessionStart: hook },
   });
+  // With Atlas: its list, search and read tools, by name, and no other.
+  expect((chiefSettings({ ...input, atlas: { type: "http", url: "https://atlas.example/mcp" } }).permissions as { allow: string[] }).allow).toEqual([
+    "Edit(//Users/u/.config/conch/chief/NOTES.md)", "Read(//Users/u/Projects/Harbor/**)", "mcp__conch__conch_run",
+    "mcp__atlas__atlas_wiki_list", "mcp__atlas__atlas_wiki_search", "mcp__atlas__atlas_wiki_read",
+  ]);
   expect(chiefMcpConfig({ ...input, atlas: { type: "http", url: "https://atlas.example/mcp" } })).toEqual({ mcpServers: {
     conch: { command: "/opt/conch", args: ["mcp"], env: { CONCH_MCP_PROFILE: "chief" } },
     atlas: { type: "http", url: "https://atlas.example/mcp" },

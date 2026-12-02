@@ -12,10 +12,14 @@ import { CLAUDE_HOOK_EVENTS } from "./install.ts";
  * from what the daemon holds and written outside the chief's folder just before the launch:
  *
  * - settings: what it may do without asking (read its own folder, the project teams' folders and conch's docs; edit
- *   NOTES.md; call conch's `conch_run` and Atlas), what it may never do (a shell, the web, subagents, notebooks, secret
- *   files, conch's own files), and conch's hooks, which are how its prompts reach the inbox and its permission
- *   questions reach the user. Everything else asks the user, as conch's ordinary "needs you".
+ *   NOTES.md; call conch's `conch_run`; list, search and read Atlas), what it may never do (a shell, the web, subagents,
+ *   notebooks, secret files, conch's own files, writing to Atlas), and conch's hooks, which are how its prompts reach
+ *   the inbox and its permission questions reach the user. Everything else asks the user, as conch's ordinary "needs you".
  * - MCP servers: conch's own, in the chief profile (only the chief's commands, mcp.ts), and Atlas's if installed.
+ *
+ * What a steered chief can still do: read its own folder, the user's team folders and conch's docs, and Atlas; run its
+ * conch commands (route, arrange teams, close the sessions it started, read any session's transcript); and ask the user
+ * for anything else, which a mistaken yes would allow. It can't write to Atlas, the one path off this Mac it had.
  * - instructions: the core and the validated notes, from the daemon's memory, never read back from the folder.
  *
  * Rule syntax as Claude Code's permissions documentation gives it, checked by running Claude Code 2.1.334 against
@@ -54,6 +58,17 @@ export function chiefReadFolders(groups: SidebarGroups["groups"], docs?: string)
 }
 const absolute = (path: string) => `/${path}`;
 
+/**
+ * Atlas, as the chief's MCP config names it (`chiefMcpConfig`) and as its plugin would: the chief lists, searches and
+ * reads it, and never writes it. Atlas is the one path off this Mac (a wiki that leaves it), so a steered chief that
+ * reads the team folders must not be able to carry them there: its writing tools are refused by name, and any other
+ * whose name says it writes, even with a yes. Any other Atlas tool asks the user. The chief's index page is to be
+ * written by conch itself, from the inbox (docs/backlog.md).
+ */
+const ATLAS_SERVERS = ["atlas", "plugin_atlas_atlas"];
+const ATLAS_READS = ["atlas_wiki_list", "atlas_wiki_search", "atlas_wiki_read"];
+const ATLAS_WRITES = ["atlas_wiki_create", "atlas_wiki_edit", ...["create", "edit", "write", "delete", "remove", "update", "move", "rename", "publish", "upload", "append", "patch"].map((verb) => `*${verb}*`)];
+
 /** Files nothing of the chief's reads or writes, even with the user's yes. A `Read` deny refuses edits there too. */
 function secretReads(configDir: string): string[] {
   return [
@@ -87,12 +102,13 @@ export function chiefSettings(input: ChiefProfileInput): Record<string, unknown>
         ...notes,
         ...reads.map((folder) => `Read(${absolute(folder)}/**)`),
         "mcp__conch__conch_run",
-        ...(input.atlas ? ["mcp__atlas__*"] : []),
+        ...(input.atlas ? ATLAS_READS.map((tool) => `mcp__atlas__${tool}`) : []),
       ],
       deny: [
         "Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch", "Agent", "NotebookEdit",
         ...secretReads(input.configDir),
         ...protectedWrites(input.chiefDir, input.configDir),
+        ...ATLAS_SERVERS.flatMap((server) => ATLAS_WRITES.map((tool) => `mcp__${server}__${tool}`)),
       ],
     },
     // Auto mode would let a classifier, not the user, approve what the rules don't.
