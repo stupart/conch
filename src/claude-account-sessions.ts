@@ -21,15 +21,20 @@ export async function accountRegistrySnapshot(
   runs: readonly ClaudeSwapRun[] = [],
 ): Promise<RegistrySnapshot | null> {
   const combined: RegistrySnapshot = { infos: [], liveIds: new Set(), complete: true };
+  const incomplete: string[] = [];
+  const merge = (snapshot: RegistrySnapshot) => {
+    combined.complete &&= snapshot.complete;
+    incomplete.push(...snapshot.incomplete ?? []);
+  };
   let available = false;
   /** Accounts whose registry could be read: only there can a job be known not to be running. */
   const read: ClaudeAccount[] = [];
   for (const account of accounts) {
     const snapshot = await registrySnapshot(account.configDir, { skipCodex: codexAccounts !== undefined || account.id !== "default", processParents: async () => null });
-    if (!snapshot) { combined.complete = false; continue; }
+    if (!snapshot) { combined.complete = false; incomplete.push(`${account.label}'s session registry couldn't be read`); continue; }
     available = true;
     read.push(account);
-    combined.complete &&= snapshot.complete;
+    merge(snapshot);
     for (const id of snapshot.liveIds) combined.liveIds.add(id);
     combined.infos.push(...snapshot.infos.map((session) => session.backend === "codex" ? session : {
       ...session, claudeAccountId: account.id, claudeConfigDir: account.configDir,
@@ -47,7 +52,7 @@ export async function accountRegistrySnapshot(
     const snapshot = await registrySnapshot(run.configDir, { skipCodex: true, processParents: async () => null });
     if (!snapshot) continue;
     available = true;
-    combined.complete &&= snapshot.complete;
+    merge(snapshot);
     const live = snapshot.infos.filter((session) => [session.pid, session.agentPid].some((pid) => pid && defaultIsPidAlive(pid)));
     for (const session of live) combined.liveIds.add(session.sessionId);
     combined.infos.push(...live.map((session) => ({
@@ -58,7 +63,7 @@ export async function accountRegistrySnapshot(
   for (const account of codexAccounts ?? []) {
     const snapshot = await codexRegistrySnapshot(account.configDir, { processParents: async () => null });
     available = true;
-    combined.complete &&= snapshot.complete;
+    merge(snapshot);
     for (const id of snapshot.liveIds) combined.liveIds.add(id);
     combined.infos.push(...snapshot.infos.map(session => ({ ...session, codexAccountId: account.id, codexHome: account.configDir, accountLabel: account.label })));
   }
@@ -77,7 +82,7 @@ export async function accountRegistrySnapshot(
   for (const info of combined.infos) counts.set(info.sessionId, (counts.get(info.sessionId) ?? 0) + 1);
   combined.infos = combined.infos.map((info) => {
     if (counts.get(info.sessionId) === 1) return info;
-    if (!info.pid) { combined.complete = false; return undefined; }
+    if (!info.pid) { combined.complete = false; incomplete.push("two profiles hold one conversation and one has no process to tell it by"); return undefined; }
     const sessionId = windowKey(info.agentSessionId ?? info.sessionId, info.pid, true);
     combined.liveIds.add(sessionId);
     return { ...info, sessionId, agentSessionId: info.agentSessionId ?? info.sessionId };
@@ -94,6 +99,7 @@ export async function accountRegistrySnapshot(
     const parents = await processParentTableWith(combined.infos.flatMap(info => [info.pid, info.agentPid]).filter((pid): pid is number => !!pid && pid > 0));
     if (parents) combined.infos = withStartedBy(combined.infos, parents, (pid, procStart) => registryProcessAlive(pid, procStart));
   }
+  if (incomplete.length) combined.incomplete = [...new Set(incomplete)];
   return available ? combined : null;
 }
 

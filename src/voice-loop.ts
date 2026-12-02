@@ -1916,7 +1916,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       && await sessionGone(event.sessionId)
     ) {
       log(`skipping "${event.label}" — session closed`);
-      ledger.forget(event.sessionId);
+      // Only skipped: what the session holds is forgotten by complete reads that keep missing it (session-ledger.ts
+      // `forgetGone`), never on this one read, which may fall in a host's restart.
       if (ledger.lastTurn?.sessionId === event.sessionId) ledger.lastTurn = null;
       void renderSessionPanel();
       return;

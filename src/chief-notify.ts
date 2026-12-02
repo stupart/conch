@@ -1,5 +1,6 @@
 import type { ChiefInbox } from "./chief-inbox.ts";
 import { ROUTE_RETRY, TRANSIENT_ROUTE_REASONS, routeJournal, type RouteDelivery, type RouteSession } from "./chief-route.ts";
+import { MissingClock } from "./session-ledger.ts";
 import { parseWindowKey } from "./window-key.ts";
 
 /**
@@ -42,6 +43,29 @@ export interface ChiefEvent {
 
 /** One notice to the chief: its line, the changes it names, and how many older ones it only counts. */
 export interface ChiefNotice { line: string; events: Array<{ id: string; kind: ChiefEventKind }>; older: number }
+
+/**
+ * What runs, as "owner closed" reads it: each complete read's sessions, and one it misses counted in until complete reads
+ * have found it missing for the grace (session-ledger.ts `MissingClock`). A host restarting lets go of its sessions for a
+ * moment, and a chief told an owner closed in it re-routes the user's item while the owner works on.
+ */
+export class OwnersLive {
+  #live = new Set<string>();
+  readonly #clock = new MissingClock();
+
+  /** An incomplete read at `now` named these: they run, though what it lacks proves nothing. */
+  named(ids: readonly string[], now: number): void {
+    for (const id of ids) this.#live.add(id);
+    this.#clock.named(ids, now);
+  }
+
+  /** After a complete read at `now` naming `named`: what ran before it and what runs now, for `closedOwnerEvents`. */
+  read(named: ReadonlySet<string>, now: number): { before: ReadonlySet<string>; after: ReadonlySet<string> } {
+    const before = this.#live;
+    this.#live = this.#clock.view(before, named, now);
+    return { before, after: this.#live };
+  }
+}
 
 /** The owners that disappeared from a complete snapshot, only for items still with them. */
 export function closedOwnerEvents(before: ReadonlySet<string>, after: ReadonlySet<string>, inbox: ChiefInbox): ChiefEvent[] {

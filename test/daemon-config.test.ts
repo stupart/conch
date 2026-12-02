@@ -16,7 +16,6 @@ import {
   takeNextQueuedEvent,
   TurnEventOrder,
   withoutDismissedSessions,
-  pruneSessionCommandSets,
   stillLiveSessionIds,
 } from "../src/daemon.ts";
 import { DictationReducer } from "../src/dictation-reducer.ts";
@@ -303,30 +302,15 @@ describe("daemon config controller", () => {
     expect(queue).toEqual([normalNewest]);
   });
 
-  test("dismiss filtering and transient-set pruning use complete registry truth", () => {
+  test("dismissed sessions are filtered out of the list", () => {
     const sessions = [
       { sessionId: "visible", name: "visible" },
       { sessionId: "hidden", name: "hidden" },
     ];
-    const prioritized = new Set(["visible", "gone"]);
     const dismissed = new Set(["hidden", "gone"]);
 
     expect(withoutDismissedSessions(sessions, dismissed).map((session) => session.sessionId))
       .toEqual(["visible"]);
-
-    pruneSessionCommandSets({
-      complete: false,
-      liveIds: new Set(["visible"]),
-    }, prioritized, dismissed);
-    expect(prioritized).toEqual(new Set(["visible", "gone"]));
-    expect(dismissed).toEqual(new Set(["hidden", "gone"]));
-
-    pruneSessionCommandSets({
-      complete: true,
-      liveIds: new Set(["visible", "hidden"]),
-    }, prioritized, dismissed);
-    expect(prioritized).toEqual(new Set(["visible"]));
-    expect(dismissed).toEqual(new Set(["hidden"]));
   });
 
   test("the ids kept live are every row's and every registry id together: two windows' keys and the id they share", () => {
