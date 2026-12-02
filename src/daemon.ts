@@ -4941,7 +4941,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       return reply.sessionId ? { sessionId: reply.sessionId, ...(reply.label ? { label: reply.label } : {}) } : { running: reply.running ?? "a new Terminal window" };
     },
     // A team's folder is asked as its members' starts ask it, a worktree of a trusted checkout included.
-    folderTrusted: (backend, cwd) => startFolderTrust(runtimeControlDispatchOptions, backend, cwd).trusted,
+    folderTrusted: async (backend, cwd) => (await startFolderTrust(runtimeControlDispatchOptions, backend, cwd)).trusted,
     isFolder: teamFolderExists,
     // A member conch no longer has is gone (after `MEMBER_GONE_MS`); one with no status yet is waiting.
     sessionStatus: (sessionId) => panelSessions.has(sessionId)

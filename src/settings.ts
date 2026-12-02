@@ -1221,8 +1221,8 @@ export type RuntimeControlMessage =
     /** Answering Codex's trust prompt in advance, for this launch only. */
     trustFolder?: boolean;
     /**
-     * The linked git worktree the launch's folder is in, whose top-level `trustFolder` names (control-server.ts
-     * `startFolderTrust`). Daemon-owned, never decoded from a wire request.
+     * The top-level of the linked git worktree the launch's folder is in, trusted with it for this launch
+     * (control-server.ts `startFolderTrust`). Daemon-owned, never decoded from a wire request.
      */
     trustedWorktree?: string;
     resumeSessionId?: string;

@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyRuntimeControlMessage, gitWorktreeProbe, type RuntimeControlDispatchOptions } from "../src/control-server.ts";
@@ -94,9 +94,34 @@ describe("a git worktree of a checkout Codex trusts is trusted for that launch",
     mkdirSync(nested, { recursive: true });
     const { started } = await startIn(nested);
     expect(started).toEqual([{ kind: "session-start", backend: "codex", cwd: nested, trustFolder: true, trustedWorktree: worktree }]);
+    expect(terminalSessionCommand(started[0]!)).toContain(`${shellQuote(`projects."${nested}".trust_level="trusted"`)} -c ${shellQuote(`projects."${worktree}".trust_level="trusted"`)}`);
     const untrustedNested = join(untrustedWorktree, "src");
     mkdirSync(untrustedNested);
     expect((await startIn(untrustedNested)).reply).toEqual({ kind: "session-needs-trust", backend: "codex", cwd: untrustedNested });
+  });
+
+  // Review, 2026-12-01: a plain folder whose `.git` file names a trusted repository's worktree was taken for that worktree.
+  test("a folder whose own .git file names a trusted repo's worktree, which the repo doesn't name back, is refused", async () => {
+    const spoof = join(root, "spoof");
+    mkdirSync(spoof);
+    writeFileSync(join(spoof, ".git"), `gitdir: ${join(main, ".git", "worktrees", "fix")}\n`);
+    expect((await startIn(spoof)).reply).toEqual({ kind: "session-needs-trust", backend: "codex", cwd: spoof });
+  });
+
+  test("a folder named through a symlink launches in, and trusts, its canonical path", async () => {
+    const link = join(root, "link-to-fix");
+    symlinkSync(worktree, link);
+    const { started } = await startIn(link);
+    expect(started).toEqual([{ kind: "session-start", backend: "codex", cwd: worktree, trustFolder: true, trustedWorktree: worktree }]);
+    expect(terminalSessionCommand(started[0]!)).toStartWith(`cd -- ${shellQuote(worktree)} && `);
+  });
+
+  test("a worktree whose path holds a quote is asked about, and a quote or backslash can't end the override's key", async () => {
+    const quoted = join(main, ".worktrees", 'say "hi"');
+    git(main, "worktree", "add", "-q", quoted, "-b", "quoted");
+    expect((await startIn(quoted)).reply).toEqual({ kind: "session-needs-trust", backend: "codex", cwd: quoted });
+    expect(terminalSessionCommand({ backend: "codex", trustFolder: true, cwd: '/tmp/a"b\\c' }))
+      .toContain(shellQuote('projects."/tmp/a\\"b\\\\c".trust_level="trusted"'));
   });
 
   test("a separate clone nested under a trusted repo is refused, as is a plain folder of the checkout itself", async () => {

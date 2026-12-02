@@ -19,8 +19,8 @@ import type { AgentUpdatesReply, AgentUpdatesRequest } from "./agent-updates-wir
 import type { BenchmarksReply, BenchmarksRequest } from "./benchmarks.ts";
 import type { SkillsLibraryReply, SkillsLibraryRequest } from "./skills-library.ts";
 import { createServer, connect } from "node:net";
-import { chmodSync, existsSync, lstatSync, realpathSync, renameSync, unlinkSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { chmodSync, existsSync, lstatSync, readFileSync, realpathSync, renameSync, unlinkSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { lockSocketPath, socketPeerPid, type SocketOwnership } from "./socket-ownership.ts";
 import { CODEX_TURN_ID, isSessionStartSource, type TurnEvent } from "./hook.ts";
 import type { SendFailure } from "./inject.ts";
@@ -460,66 +460,86 @@ export function sessionStartLine(
 export interface WorktreeProbe {
   /** The canonical path, symlinks and `..` resolved, or null when there is none. */
   realpath(path: string): string | null;
+  /** A small file's text, or null when it can't be read. */
+  readFile(path: string): string | null;
   /** The lines `git -C <dir> rev-parse <args…>` prints, or null when git couldn't say. */
-  revParse(dir: string, args: readonly string[]): string[] | null;
+  revParse(dir: string, args: readonly string[]): Promise<string[] | null>;
 }
 
-/** Git as `trustedWorktreeTop` runs it: rev-parse alone (no hooks), briefly, with no GIT_* of the daemon's own. */
+/** Git as `trustedWorktreeTop` runs it: rev-parse alone (no hooks), for 2 s at most, with no GIT_* of the daemon's own. */
 export const gitWorktreeProbe: WorktreeProbe = {
   realpath: (path) => {
     try { return realpathSync(path); } catch { return null; }
   },
-  revParse: (dir, args) => {
+  readFile: (path) => {
+    try { return readFileSync(path, "utf8"); } catch { return null; }
+  },
+  revParse: async (dir, args) => {
     try {
       const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-      const run = Bun.spawnSync(["git", "-C", dir, "rev-parse", ...args], {
+      const child = Bun.spawn(["git", "-C", dir, "rev-parse", ...args], {
         stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 2_000,
         env: { ...env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" },
       });
-      return run.success ? new TextDecoder().decode(run.stdout).split("\n").filter(Boolean) : null;
+      const [out, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+      return code === 0 ? out.split("\n").filter(Boolean) : null;
     } catch {
       return null;
     }
   },
 };
 
+/** What Codex's per-launch override (`projects."<path>"`) is never asked to carry: a quote, a backslash, a control character. */
+const UNSAFE_TRUST_PATH = /["\\\u0000-\u001f\u007f]/;
+
 /**
- * The top-level folder of the linked git worktree `folder` is in, when the agent already trusts that repository's main
- * checkout (`trusted`, the agent's own answer for its top-level folder); undefined otherwise. Decided on the canonical
- * path, so a symlink or `..` is judged by where it leads. A main checkout, a separate clone or a submodule (even one
- * inside a trusted checkout), a bare repository's worktree, and a folder git can't read are not linked worktrees.
+ * The linked git worktree `folder` is in, when the agent already trusts that repository's main checkout (`trusted`, its
+ * own answer for that checkout's top-level folder): the worktree's top-level folder, and `folder`'s own canonical path,
+ * which is where to launch. Decided on the canonical path, so a symlink or `..` is judged by where it leads. The
+ * repository must name the worktree too (its `.git/worktrees/<name>/gitdir`), not just the folder's own `.git` file
+ * name the repository. A main checkout, a separate clone or a submodule (even one inside a trusted checkout), a bare
+ * repository's worktree, a folder git can't read, and a path the override can't carry safely are none.
  */
-export function trustedWorktreeTop(folder: string, trusted: (dir: string) => boolean | null, probe: WorktreeProbe): string | undefined {
+export async function trustedWorktreeTop(
+  folder: string,
+  trusted: (dir: string) => boolean | null,
+  probe: WorktreeProbe,
+): Promise<{ top: string; folder: string } | undefined> {
   const real = probe.realpath(folder);
-  const here = real ? probe.revParse(real, ["--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"]) : null;
+  if (!real || UNSAFE_TRUST_PATH.test(real)) return undefined;
+  const here = await probe.revParse(real, ["--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"]);
   if (!here || here.length !== 3) return undefined;
   const [top, gitDir, commonDir] = here.map((path) => probe.realpath(path));
   // A linked worktree's git dir is its repository's `.git/worktrees/<name>`; a checkout's own is its common dir.
   if (!top || !gitDir || !commonDir || gitDir === commonDir || dirname(gitDir) !== join(commonDir, "worktrees")) return undefined;
-  if (basename(commonDir) !== ".git") return undefined;
+  if (basename(commonDir) !== ".git" || UNSAFE_TRUST_PATH.test(top)) return undefined;
+  // The repository's word, not the folder's: what `git worktree list` reads.
+  const named = probe.readFile(join(gitDir, "gitdir"))?.trim();
+  if (!named || probe.realpath(resolve(gitDir, named)) !== probe.realpath(join(top, ".git"))) return undefined;
   const main = dirname(commonDir);
-  const mainSays = probe.revParse(main, ["--path-format=absolute", "--show-toplevel", "--git-dir"]);
+  const mainSays = await probe.revParse(main, ["--path-format=absolute", "--show-toplevel", "--git-dir"]);
   if (!mainSays || mainSays.length !== 2 || probe.realpath(mainSays[0]!) !== main || probe.realpath(mainSays[1]!) !== commonDir) return undefined;
-  return trusted(main) === true ? top : undefined;
+  return trusted(main) === true ? { top, folder: real } : undefined;
 }
 
 /**
  * Whether a start in `folder` is trusted: the agent's own answer (`folderTrusted`), or, for Codex in a linked git
- * worktree of a checkout Codex already trusts, yes, with that worktree's top-level folder to trust for this launch only
- * (`trustedWorktree`, the same per-launch override as a yes to the trust question; nothing is written to Codex's config).
- * 2026-12-01, Tyler, of agents refused a start in their worktree: "Yes, trust them". Every start asks this: the Start
- * sheet's and a resume's (`session-start`), an agent's, and a team's members and the team before them.
+ * worktree of a checkout Codex already trusts, yes, for this launch only: launched in the folder's canonical path, with
+ * the same per-launch override a yes to the trust question gives, for that path and the worktree's top-level folder
+ * (`trustedWorktree`). Nothing is written to Codex's config. 2026-12-01, Tyler, of agents refused a start in their
+ * worktree: "Yes, trust them". Every start asks this: the Start sheet's and a resume's (`session-start`), an agent's,
+ * and a team's members and the team before them.
  */
-export function startFolderTrust(
+export async function startFolderTrust(
   options: Pick<RuntimeControlDispatchOptions, "folderTrusted" | "worktreeProbe">,
   backend: SessionBackend,
   folder: string,
   accountId?: string,
-): { trusted: boolean | null; worktree?: string } {
+): Promise<{ trusted: boolean | null; worktree?: string; folder?: string }> {
   const trusted = options.folderTrusted?.(backend, folder, accountId) ?? null;
   if (trusted === true || backend !== "codex" || !options.worktreeProbe) return { trusted };
-  const worktree = trustedWorktreeTop(folder, (dir) => options.folderTrusted?.(backend, dir, accountId) ?? null, options.worktreeProbe);
-  return worktree ? { trusted: true, worktree } : { trusted };
+  const worktree = await trustedWorktreeTop(folder, (dir) => options.folderTrusted?.(backend, dir, accountId) ?? null, options.worktreeProbe);
+  return worktree ? { trusted: true, worktree: worktree.top, folder: worktree.folder } : { trusted };
 }
 
 /** Apply a decoded runtime command using the daemon's process/UI operations. */
@@ -602,9 +622,10 @@ export async function applyRuntimeControlMessage(
       // session with claude account) and it didn't start … and the modal didn't close").
       const folder = sessionFolder(message);
       const accountId = message.claudeAccountId ?? message.codexAccountId;
-      const trust = message.trustFolder === true ? undefined : startFolderTrust(options, message.backend, folder, accountId);
+      const trust = message.trustFolder === true ? undefined : await startFolderTrust(options, message.backend, folder, accountId);
       const ask = trust !== undefined && (trust.trusted === false || (message.host === "background" && trust.trusted !== true));
-      const launch = trust?.worktree ? { ...message, trustFolder: true, trustedWorktree: trust.worktree } : message;
+      // Launched where it was decided: the canonical path, which is also the path the override names.
+      const launch = trust?.worktree ? { ...message, cwd: trust.folder, trustFolder: true, trustedWorktree: trust.worktree } : message;
       options.log?.(sessionStartLine(launch, folder, ask));
       if (ask) return { kind: "session-needs-trust", backend: message.backend, cwd: folder };
       const launched = await options.start(launch);

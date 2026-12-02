@@ -337,6 +337,12 @@ export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
+/** A TOML basic string: a path in a `-c` key can't end the key early, whatever it holds. */
+function tomlString(value: string): string {
+  return `"${value.replace(/["\\\u0000-\u001f\u007f]/g, (char) =>
+    char === "\"" || char === "\\" ? `\\${char}` : `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`)}"`;
+}
+
 export const claudeAdapter: AgentAdapter = {
   backend: "claude",
   displayName: "Claude Code",
@@ -517,7 +523,7 @@ export const codexAdapter: AgentAdapter = {
       help: "Layer $CODEX_HOME/<name>.config.toml on top of the base user config",
     },
   ],
-  trustFolderArgs: (cwd) => ` -c ${shellQuote(`projects."${cwd}".trust_level="trusted"`)}`,
+  trustFolderArgs: (cwd) => ` -c ${shellQuote(`projects.${tomlString(cwd)}.trust_level="trusted"`)}`,
   // `hooks.state={…}` as one value: codex-cli 0.164.0 doesn't read a per-key dotted `-c` for these keys.
   hookTrustArgs: (trust) => ` -c ${shellQuote(trust)}`,
   trustTypedAtLaunch: false,

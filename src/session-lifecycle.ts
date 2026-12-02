@@ -87,9 +87,9 @@ export interface StartSessionRequest {
    */
   trustFolder?: boolean;
   /**
-   * With `trustFolder`: the folder it trusts, when not the launch's own: the top-level of the linked git worktree the
-   * launch's folder is in, whose repository's main checkout the agent already trusts (control-server.ts
-   * `startFolderTrust`). Daemon-owned, never accepted from a wire request.
+   * With `trustFolder`: the top-level of the linked git worktree the launch's folder (then its canonical path) is in,
+   * whose repository's main checkout the agent already trusts, trusted for this launch too when it isn't that folder
+   * itself (control-server.ts `startFolderTrust`). Daemon-owned, never accepted from a wire request.
    */
   trustedWorktree?: string;
   /**
@@ -398,7 +398,8 @@ export function terminalSessionCommand(request: StartSessionRequest): string {
   const bypass = (request.options?.[BYPASS_OPTION] ?? request.bypassPermissions)
     ? ` ${adapter.bypassPermissionsFlag}`
     : "";
-  const trust = request.trustFolder ? adapter.trustFolderArgs(request.trustedWorktree ?? cwd) : "";
+  const trust = !request.trustFolder ? ""
+    : adapter.trustFolderArgs(cwd) + (request.trustedWorktree && request.trustedWorktree !== cwd ? adapter.trustFolderArgs(request.trustedWorktree) : "");
   const hookTrust = request.hookTrust && adapter.hookTrustArgs ? adapter.hookTrustArgs(request.hookTrust) : "";
   const hostFlags = request.host === "background" ? adapter.backgroundFlags
     : request.sharedServer ? "" : adapter.terminalFlags;

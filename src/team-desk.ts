@@ -233,7 +233,7 @@ export interface TeamDeskDependencies {
   /** Start one member: the daemon's own start with `wait` (#601). Throws with why it didn't start. */
   start(request: TeamStartRequest): Promise<TeamStartOutcome>;
   /** Whether an agent already trusts a folder; null when unknown (as `session-start` asks it). */
-  folderTrusted?(backend: SessionBackend, cwd: string): boolean | null;
+  folderTrusted?(backend: SessionBackend, cwd: string): boolean | null | Promise<boolean | null>;
   isFolder(path: string): boolean;
   /** A live session's status in conch, by id; undefined once conch doesn't have it. */
   sessionStatus(sessionId: string): "working" | "waiting" | "needs" | undefined;
@@ -381,7 +381,7 @@ export class TeamDesk {
       if ("error" in origin) return origin;
       switch (request.kind) {
         // An agent's start works where it works, unless it names another folder.
-        case "team-start": return this.start(request.type, request.task, request.cwd ?? callerCwd(origin), origin, request.trustFolder);
+        case "team-start": return await this.start(request.type, request.task, request.cwd ?? callerCwd(origin), origin, request.trustFolder);
         case "team-task": return await this.passTask(request.team, request.task, request.cwd ?? callerCwd(origin), origin);
         case "team-add": return await this.add(request.team, request.role, request.task, origin);
         case "team-end": return await this.end(request.team, origin);
@@ -519,16 +519,18 @@ export class TeamDesk {
     return this.types.length ? `conch has ${this.types.map((type) => `"${type.name}" (${type.id})`).join(", ")}` : "conch has no team types: add one in Settings › Teams";
   }
 
-  private start(typeQuery: string, task: string, cwd: string | undefined, origin: Origin, trustFolder?: true): TeamReply {
+  private async start(typeQuery: string, task: string, cwd: string | undefined, origin: Origin, trustFolder?: true): Promise<TeamReply> {
     const type = this.findType(typeQuery);
     if (!type) return refused(`there's no team type "${typeQuery}". ${this.typesListed()}`, "type");
     if (!cwd) return invalid("name the folder the team works in", "cwd");
     if (!this.deps.isFolder(cwd)) return invalid(`${cwd} is not a folder that exists`, "cwd");
-    // Every agent the type can start is asked now, not when a member is asked for an hour later.
+    // Every agent the type can start is asked now, not when a member is asked for an hour later: each once.
     if (!trustFolder) {
       const asking = new Set<string>();
+      const answers = new Map<SessionBackend, Promise<boolean | null | undefined>>();
       for (const role of type.roles) {
-        const trusted = this.deps.folderTrusted?.(role.backend, cwd);
+        if (!answers.has(role.backend)) answers.set(role.backend, Promise.resolve(this.deps.folderTrusted?.(role.backend, cwd)));
+        const trusted = await answers.get(role.backend);
         if (trusted === false || (role.host === "background" && trusted !== true)) asking.add(adapterFor(role.backend).displayName);
       }
       if (asking.size) return { kind: "team-needs-trust", cwd, agents: [...asking] };
