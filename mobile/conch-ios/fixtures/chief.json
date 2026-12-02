@@ -1,0 +1,46 @@
+{
+  "v": 1,
+  "ownerDeviceId": "fixture-mac",
+  "ts": 1760000000000,
+  "mode": { "paused": false, "holding": 0 },
+  "live": { "state": "idle", "label": "" },
+  "chief": {
+    "sessionId": "chief",
+    "live": true,
+    "pending": [{ "item": "i-1", "to": "design-lead", "at": 1759999997000 }],
+    "waiting": ["i-2"],
+    "held": ["i-3"]
+  },
+  "rows": [
+    { "id": "chief", "label": "Chief of staff", "backend": "claude", "status": "working", "at": 1759999990000, "cwd": "/Users/you/Projects/conch" },
+    { "id": "design-lead", "label": "Design lead", "backend": "claude", "status": "working", "at": 1759999960000, "cwd": "/Users/you/Projects/design", "startedBySessionId": "chief", "inboxItems": ["i-1", "i-2"] },
+    { "id": "design-worker", "label": "Illustration", "backend": "codex", "status": "working", "at": 1759999940000, "cwd": "/Users/you/Projects/design", "startedBySessionId": "design-lead", "inboxItems": ["i-4"] },
+    { "id": "phone-lead", "label": "Phone lead", "backend": "codex", "status": "waiting", "at": 1759999900000, "cwd": "/Users/you/Projects/phone", "startedBySessionId": "chief", "inboxItems": ["i-5"] },
+    { "id": "phone-worker", "label": "Accessibility", "backend": "claude", "status": "working", "at": 1759999880000, "cwd": "/Users/you/Projects/phone", "startedBySessionId": "phone-lead" },
+    { "id": "research", "label": "Research notes", "backend": "claude", "status": "working", "at": 1759999860000, "cwd": "/Users/you/Projects/research" }
+  ],
+  "sidebarGroups": {
+    "v": 1,
+    "groups": [
+      { "id": "group:design", "name": "Design", "priority": "top", "lead": "design-lead" },
+      { "id": "group:phone", "name": "Phone", "lead": "phone-lead" },
+      { "id": "group:archive", "name": "Archive", "paused": true, "pausedCount": 3 }
+    ],
+    "placements": { "design-worker": "group:design", "phone-worker": "group:phone" },
+    "rows": { "group:design": ["design-worker", "design-lead"] },
+    "sections": ["group:design", "group:phone", "group:archive", "team:research"]
+  },
+  "teams": [
+    { "id": "design-run", "name": "Design team", "group": "group:design", "members": [
+      { "key": "lead-1", "roleId": "lead", "roleName": "Lead", "label": "Design lead", "sessionId": "design-lead", "state": "running", "startedAt": 1759999000000 },
+      { "key": "builder-1", "roleId": "builder", "roleName": "Builder", "label": "Illustration", "sessionId": "design-worker", "state": "running", "startedAt": 1759999000000, "reportsTo": "lead-1" }
+    ] },
+    { "id": "phone-run", "name": "Phone team", "group": "group:phone", "members": [
+      { "key": "lead-1", "roleId": "lead", "roleName": "Lead", "label": "Phone lead", "sessionId": "phone-lead", "state": "running", "startedAt": 1759999000000 },
+      { "key": "builder-1", "roleId": "builder", "roleName": "Builder", "label": "Accessibility", "sessionId": "phone-worker", "state": "running", "startedAt": 1759999000000, "reportsTo": "lead-1" }
+    ] },
+    { "id": "research", "name": "Research", "members": [
+      { "key": "lead-1", "roleId": "lead", "roleName": "Lead", "label": "Research notes", "sessionId": "research", "state": "running", "startedAt": 1759999000000 }
+    ] }
+  ]
+}

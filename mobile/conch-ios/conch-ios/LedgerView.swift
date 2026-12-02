@@ -63,37 +63,17 @@ struct LedgerView: View {
         return format.string(from: date)
     }()
 
-    /// The rows grouped by the folder they run in — the same rule the Mac list uses
-    /// (ConchDesign/SessionGrouping.swift), so two checkouts of one repo are told apart and
-    /// a child belongs wherever its parent does — with Tyler's own groups and order from the
-    /// Mac on top (ConchDesign/SidebarLayout.swift, 2026-11-12): arranged there, drawn the same here, a project team's
-    /// priority with it (2026-11-23).
-    private func folders(in state: PublishedState) -> [SessionFolder] {
-        SessionGrouping.sidebar(
-            state.rows.map {
-                SessionGrouping.Session(id: $0.id, cwd: $0.cwd, workDirs: $0.workDirs, parentSessionId: $0.parentSessionId,
-                                        startedBySessionId: $0.startedBySessionId)
-            },
-            home: "", order: [], layout: state.sidebarGroups ?? .empty
-        )
-        // An empty group is the Mac's place to drop a session into; the phone doesn't drag.
-        .filter { !($0.isGroup && $0.sessionIDs.isEmpty && state.sidebarGroups?.group($0.id)?.paused != true) }
-    }
-
     private func rows(of folder: SessionFolder, in state: PublishedState) -> [PublishedState.Row] {
         let byID = Dictionary(state.rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return folder.sessionIDs.compactMap { byID[$0] }
     }
 
-    private func isNested(_ row: PublishedState.Row) -> Bool {
-        row.parentSessionId != nil || row.startedBySessionId != nil
-    }
-
     var body: some View {
         NavigationStack(path: $path) {
             Group {
-                if let state = bridge.state,
-                   !state.rows.isEmpty || !state.dismissedRows.isEmpty || (state.sidebarGroups?.groups.contains { $0.paused } ?? false) {
+                if let state = bridge.state, let sidebar = state.phoneSidebar,
+                   !state.rows.isEmpty || !state.dismissedRows.isEmpty || (state.sidebarGroups?.groups.contains { $0.pauseState != nil } ?? false) {
+                    let plan = sidebar.arrangement
                     List {
                         // A dead connection must be LEGIBLE, not a private 8px
                         // dot: these rows are a snapshot, and their ages keep
@@ -142,53 +122,16 @@ struct LedgerView: View {
                             .listRowBackground(Palette.bg)
                             .listRowSeparator(.hidden)
                         }
-                        ForEach(folders(in: state)) { folder in
+                        ForEach(plan.chiefChildren) { child in
+                            if let row = state.rows.first(where: { $0.id == child.id }) {
+                                sessionLink(row, state: state, depth: child.depth)
+                            }
+                        }
+                        ForEach(sidebar.sections(in: plan)) { folder in
                             Section {
                                 ForEach(isCollapsed(folder) ? [] : rows(of: folder, in: state)) { row in
-                                    NavigationLink(value: row.id) {
-                                        // An agent is a small line under its session, as on the Mac.
-                                        if row.parentSessionId != nil {
-                                            AgentRowView(row: row)
-                                        } else {
-                                            SessionRowView(
-                                                row: row,
-                                                everythingQuiet: state.mode.paused,
-                                                onToggleQuiet: { toggleQuiet(row) }
-                                            )
-                                        }
-                                    }
-                                    // A subagent sits under the session it runs inside, the way
-                                    // it does on the Mac. It used to be listed as a peer of it.
-                                    .padding(.leading, isNested(row) ? 16 : 0)
-                                    .listRowBackground(Palette.bg)
-                                    .listRowSeparatorTint(Palette.divider)
-                                    .opacity(bridge.isConnected ? 1 : 0.55)
-                                    // The Mac's right-click: rename, quiet or speak, its window, dismiss.
-                                    .contextMenu { if row.parentSessionId == nil { rowMenu(row, everythingQuiet: state.mode.paused) } }
-                                    // Quiet or speak, the phone's P: the same scoped command as the mark.
-                                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                                        if row.parentSessionId == nil {
-                                            let toQuiet = row.voice(everythingQuiet: state.mode.paused).togglesToQuiet
-                                            Button { toggleQuiet(row) } label: {
-                                                Label(
-                                                    toQuiet ? "Quiet" : "Speak",
-                                                    systemImage: (toQuiet ? SessionVoice.Mark.quiet : .speaks).symbol
-                                                )
-                                            }
-                                            .tint(Palette.textDim)
-                                            .disabled(!bridge.isConnected)
-                                            .accessibilityLabel(toQuiet ? "Quiet \(row.label)" : "Let \(row.label) speak")
-                                        }
-                                    }
-                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                        Button(role: .destructive) {
-                                            runSessionCommand(.dismiss, id: row.id, label: row.label)
-                                        } label: {
-                                            Label("Dismiss", systemImage: "eye.slash")
-                                        }
-                                        .disabled(!bridge.isConnected)
-                                        .accessibilityLabel("Dismiss \(row.label)")
-                                    }
+                                    sessionLink(row, state: state, depth: plan.topLevel.contains(row.id) ? 0 : 1,
+                                                isLead: plan.leads[folder.id] == row.id, canDismiss: plan.canDismiss(row.id))
                                 }
                             } header: {
                                 if !folder.name.isEmpty {
@@ -208,6 +151,7 @@ struct LedgerView: View {
                                             }
                                             Spacer(minLength: 8)
                                             if isCollapsed(folder) {
+                                                SidebarInboxCount(sidebar.openItems(in: folder))
                                                 Text("\(rows(of: folder, in: state).count)").monospacedDigit()
                                             }
                                             Image(systemName: isCollapsed(folder) ? "chevron.right" : "chevron.down")
@@ -294,11 +238,27 @@ struct LedgerView: View {
                         }
                     }
                     .listStyle(.plain)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        VStack(spacing: 0) {
+                            pinnedChief(state, plan: plan)
+                                .padding(.horizontal, 16)
+                            Divider().overlay(Palette.divider)
+                        }
+                        .background(Palette.bg)
+                    }
                     .navigationDestination(for: String.self) { id in
                         SessionView(bridge: bridge, speech: speech, talk: talk, sessionId: id)
                     }
                 } else {
-                    emptyState
+                    // Nothing listed: the chief's place above the empty screen, as the Mac's sidebar draws it.
+                    VStack(spacing: 0) {
+                        if let state = bridge.state, let plan = state.phoneSidebar?.arrangement {
+                            pinnedChief(state, plan: plan)
+                                .padding(.horizontal, 16)
+                            Divider().overlay(Palette.divider)
+                        }
+                        emptyState
+                    }
                 }
             }
             .background(Palette.bg)
@@ -469,6 +429,71 @@ struct LedgerView: View {
         }
     }
 
+    @ViewBuilder
+    private func pinnedChief(_ state: PublishedState, plan: ChiefSidebar.Arrangement) -> some View {
+        switch ChiefSidebar.pinnedRow(chief: state.chief, rowID: plan.chiefRowID, starting: false) {
+        case .start:
+            ChiefStoppedRow(state.chief)
+        case .session(let id):
+            if let row = state.rows.first(where: { $0.id == id }) {
+                sessionLink(row, state: state, isChief: true, canDismiss: plan.canDismiss(row.id))
+            }
+        case .unavailable(let live):
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text(live == nil ? "Chief of staff · status unknown" : "Chief of staff")
+                        .font(Type.sessionName)
+                    Spacer()
+                    SidebarRoleLabel("Chief")
+                }
+                if let chief = state.chief { ChiefRouteSummary(chief) }
+            }
+            .padding(.vertical, 8)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func sessionLink(_ row: PublishedState.Row, state: PublishedState, depth: Int = 0,
+                             isChief: Bool = false, isLead: Bool = false, canDismiss: Bool = true) -> some View {
+        NavigationLink(value: row.id) {
+            if row.parentSessionId != nil {
+                AgentRowView(row: row)
+            } else {
+                SessionRowView(row: row, everythingQuiet: state.mode.paused, onToggleQuiet: { toggleQuiet(row) },
+                               isChief: isChief, isLead: isLead, chiefJournal: isChief ? state.chief : nil)
+            }
+        }
+        .padding(.leading, CGFloat(depth) * 16)
+        .listRowBackground(Palette.bg)
+        .listRowSeparatorTint(Palette.divider)
+        .opacity(bridge.isConnected ? 1 : 0.55)
+        .contextMenu {
+            if row.parentSessionId == nil { rowMenu(row, everythingQuiet: state.mode.paused, canDismiss: canDismiss) }
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+            if row.parentSessionId == nil {
+                let toQuiet = row.voice(everythingQuiet: state.mode.paused).togglesToQuiet
+                Button { toggleQuiet(row) } label: {
+                    Label(toQuiet ? "Quiet" : "Speak", systemImage: (toQuiet ? SessionVoice.Mark.quiet : .speaks).symbol)
+                }
+                .tint(Palette.textDim)
+                .disabled(!bridge.isConnected)
+                .accessibilityLabel(toQuiet ? "Quiet \(row.label)" : "Let \(row.label) speak")
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if canDismiss {
+                Button(role: .destructive) {
+                    runSessionCommand(.dismiss, id: row.id, label: row.label)
+                } label: {
+                    Label("Dismiss", systemImage: "eye.slash")
+                }
+                .disabled(!bridge.isConnected)
+                .accessibilityLabel("Dismiss \(row.label)")
+            }
+        }
+    }
+
     /// What the dimmed rows are, with their age: on a cold launch they are what
     /// an earlier launch saved, which can be hours old.
     private func staleLine(_ state: PublishedState) -> String {
@@ -511,7 +536,7 @@ struct LedgerView: View {
     }
 
     @ViewBuilder
-    private func rowMenu(_ row: PublishedState.Row, everythingQuiet: Bool) -> some View {
+    private func rowMenu(_ row: PublishedState.Row, everythingQuiet: Bool, canDismiss: Bool = true) -> some View {
         let quiet = row.voice(everythingQuiet: everythingQuiet).togglesToQuiet
         Button("Rename…", systemImage: "pencil") {
             renameDraft = row.label
@@ -541,9 +566,11 @@ struct LedgerView: View {
                 }
             }
         }
-        Divider()
-        Button("Dismiss", systemImage: "eye.slash", role: .destructive) {
-            runSessionCommand(.dismiss, id: row.id, label: row.label)
+        if canDismiss {
+            Divider()
+            Button("Dismiss", systemImage: "eye.slash", role: .destructive) {
+                runSessionCommand(.dismiss, id: row.id, label: row.label)
+            }
         }
     }
 
@@ -861,6 +888,7 @@ struct AgentRowView: View {
                 }
             }
             Spacer(minLength: 0)
+            SidebarInboxCount(row.inboxItems.count)
         }
         .padding(.vertical, 1)
     }
@@ -929,6 +957,9 @@ struct SessionRowView: View {
     var everythingQuiet = false
     /// Its speaker mark, tapped: let it speak, or quiet it again.
     var onToggleQuiet: (() -> Void)? = nil
+    var isChief = false
+    var isLead = false
+    var chiefJournal: ChiefJournal?
 
     private var mark: StatusMark { StatusMark(row: row) }
     private var voice: SessionVoice { row.voice(everythingQuiet: everythingQuiet) }
@@ -963,6 +994,9 @@ struct SessionRowView: View {
                     TailFadeText(row.label)
                         .font(Type.sessionName)
                         .foregroundStyle(row.usageLimit == nil ? Palette.textPrimary : Palette.textDim)
+                    if isChief { SidebarRoleLabel("Chief") }
+                    if isLead { SidebarRoleLabel("Lead") }
+                    SidebarInboxCount(row.inboxItems.count)
                     AgentBadge(backend: row.backend)
                     // Jumps the queue: its turns are read before the others', as the Mac's diamond says.
                     if row.prioritized {
@@ -985,6 +1019,8 @@ struct SessionRowView: View {
                         .accessibilityLabel(quiet.help(on: .phone))
                     }
                 }
+
+                if let chiefJournal { ChiefRouteSummary(chiefJournal) }
 
                 // While it works on its own turn, what its agent is doing now (2026-10-03), in the summary's
                 // place: one faint line, rewritten in place as it changes. A held deliverable's summary is the
@@ -1043,6 +1079,12 @@ struct SessionRowView: View {
                         .foregroundStyle(mark.color)
                         .lineLimit(1)
                 }
+            }
+            if isChief {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Palette.textFaint.opacity(0.5))
+                    .accessibilityHidden(true)
             }
         }
         .padding(.vertical, 8)
