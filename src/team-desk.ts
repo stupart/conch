@@ -28,7 +28,7 @@ import {
 } from "./teams.ts";
 
 /**
- * The daemon's desk for teams (teams.ts has the model and the why): the team types Settings › Teams edits, the teams
+ * The daemon's desk for teams (teams.ts has the model and the why): the team templates Settings › Team templates edits, the teams
  * running, and every request about them, from the Mac app (`{kind: "teams"}` and the rest) and from `conch team`.
  *
  * A member is started as `conch_start` starts a session (#601, daemon.ts `startLiveSession`): the daemon's own start,
@@ -47,6 +47,7 @@ import {
 
 // MARK: the wire
 
+/** Team templates keep the existing `team-type-*` request kinds and `type` fields on the wire for compatibility. */
 export type TeamRequest =
   | { kind: "teams"; callerPid?: number; fromAgent?: true }
   | { kind: "team-type-save"; type: unknown; previousId?: string }
@@ -66,7 +67,7 @@ export interface TeamsReply {
   running: TeamSummary[];
   agents: Record<SessionBackend, { efforts: readonly string[]; permissions: readonly string[] }>;
   signIns: Array<{ id: string; label: string }>;
-  /** How many of conch's starter types aren't in the list: Settings › Teams offers them back. */
+  /** How many of conch's starter types aren't in the list: Settings › Team templates offers them back. */
   missingStarters: number;
   saved?: string;
   /** The asking session's own team and member, for `conch team` with no team named. */
@@ -126,7 +127,7 @@ export function decodeTeamRequest(body: unknown): TeamRequest | { error: string 
     case "team-type-save": {
       const previousId = string("previousId", 40);
       if (failed(previousId)) return failed(previousId)!;
-      if (!isRecord(body.type)) return { error: "type must be a team type" };
+      if (!isRecord(body.type)) return { error: "type must be a team template" };
       return { kind: "team-type-save", type: body.type, ...(previousId ? { previousId: previousId as string } : {}) };
     }
     case "team-type-delete":
@@ -289,7 +290,7 @@ export class TeamDesk {
     for (const raw of file.types) {
       const checked = validateTeamType(raw);
       if (checked.ok && !types.some((one) => one.id === checked.value.id)) types.push(checked.value);
-      else this.deps.log(`teams: a saved team type didn't read back and was left out${checked.ok ? "" : `: ${checked.error}`}`);
+      else this.deps.log(`teams: a saved team template didn't read back and was left out${checked.ok ? "" : `: ${checked.error}`}`);
     }
     return types;
   }
@@ -459,15 +460,15 @@ export class TeamDesk {
     const type = checked.value;
     if (previousId !== undefined) {
       const at = this.types.findIndex((one) => one.id === previousId);
-      if (at < 0) return refused(`there's no team type "${previousId}" to save over: it may have been deleted`);
-      if (type.id !== previousId && this.types.some((one) => one.id === type.id)) return invalid(`a team type is already called "${type.id}"`, "id");
+      if (at < 0) return refused(`there's no team template "${previousId}" to save over: it may have been deleted`);
+      if (type.id !== previousId && this.types.some((one) => one.id === type.id)) return invalid(`a team template is already called "${type.id}"`, "id");
       this.types[at] = type;
     } else {
       type.id = this.uniqueTypeId(type.id);
       this.types.push(type);
     }
     this.saveTypes();
-    this.deps.log(`teams: saved the team type "${type.name}" (${type.id})`);
+    this.deps.log(`teams: saved the team template "${type.name}" (${type.id})`);
     this.deps.changed();
     return this.reply(type.id);
   }
@@ -475,16 +476,16 @@ export class TeamDesk {
   private deleteType(id: string): TeamReply {
     const before = this.types.length;
     this.types = this.types.filter((type) => type.id !== id);
-    if (this.types.length === before) return refused(`there's no team type "${id}"`);
+    if (this.types.length === before) return refused(`there's no team template "${id}"`);
     this.saveTypes();
-    this.deps.log(`teams: deleted the team type ${id}; teams already running keep their copy of it`);
+    this.deps.log(`teams: deleted the team template ${id}; teams already running keep their copy of it`);
     this.deps.changed();
     return this.reply();
   }
 
   private duplicateType(id: string): TeamReply {
     const source = this.types.find((type) => type.id === id);
-    if (!source) return refused(`there's no team type "${id}"`);
+    if (!source) return refused(`there's no team template "${id}"`);
     const names = new Set(this.types.map((type) => type.name.toLowerCase()));
     let name = `${source.name} copy`.slice(0, 60);
     for (let n = 2; names.has(name.toLowerCase()); n += 1) name = `${source.name} copy ${n}`.slice(0, 60);
@@ -516,12 +517,12 @@ export class TeamDesk {
   }
 
   private typesListed(): string {
-    return this.types.length ? `conch has ${this.types.map((type) => `"${type.name}" (${type.id})`).join(", ")}` : "conch has no team types: add one in Settings › Teams";
+    return this.types.length ? `conch has ${this.types.map((type) => `"${type.name}" (${type.id})`).join(", ")}` : "conch has no team templates: add one in Settings › Team templates";
   }
 
   private async start(typeQuery: string, task: string, cwd: string | undefined, origin: Origin, trustFolder?: true): Promise<TeamReply> {
     const type = this.findType(typeQuery);
-    if (!type) return refused(`there's no team type "${typeQuery}". ${this.typesListed()}`, "type");
+    if (!type) return refused(`there's no team template "${typeQuery}". ${this.typesListed()}`, "type");
     if (!cwd) return invalid("name the folder the team works in", "cwd");
     if (!this.deps.isFolder(cwd)) return invalid(`${cwd} is not a folder that exists`, "cwd");
     // Every agent the type can start is asked now, not when a member is asked for an hour later: each once.
@@ -659,7 +660,7 @@ export class TeamDesk {
       // A type, not a running team: a new team of it, on this task.
       if (this.findType(query)) return this.start(query, task, cwd ?? (origin.kind === "session" ? origin.caller.cwd : undefined), origin);
       const running = this.running();
-      return refused(`there's no running team or team type "${query}". ${running.length ? `Running: ${running.map((one) => one.id).join(", ")}. ` : ""}${this.typesListed()}`, "team");
+      return refused(`there's no running team or team template "${query}". ${running.length ? `Running: ${running.map((one) => one.id).join(", ")}. ` : ""}${this.typesListed()}`, "team");
     }
     const leadId = leadRole(team.type).id;
     const lead = team.members.find((member) => member.roleId === leadId && member.state === "running" && member.sessionId);
@@ -672,7 +673,7 @@ export class TeamDesk {
       sent = await this.deps.deliverFromSession(origin.caller, lead.sessionId!, `New task for your team (${team.id}): ${task}`);
     } else {
       return refused(
-        `conch can't pass one session's words into another yet, so ${team.id}'s lead wasn't told. The user can pass it from Settings › Teams,`
+        `conch can't pass one session's words into another yet, so ${team.id}'s lead wasn't told. The user can pass it from Settings › Team templates,`
         + ` or start a new team on it: conch team start ${team.typeId} "<task>"`,
       );
     }

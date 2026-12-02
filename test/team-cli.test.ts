@@ -52,6 +52,19 @@ function cli(answer: (request: Record<string, unknown>) => unknown, extra: Parti
 }
 
 describe("conch team", () => {
+  test("templates lists the saved structures, and the old types name still lists them", async () => {
+    for (const name of ["templates", "types"]) {
+      const c = cli(() => teamsReply());
+      expect(await c.run(name, "--json")).toBe(0);
+      expect(JSON.parse(c.out[0]!)).toMatchObject([
+        { id: "build-review", name: "Build + review" },
+        { id: "research-spec-build", name: "Research → spec → build" },
+        { id: "design-crit", name: "Design crit loop" },
+      ]);
+      expect(c.sent[0]!.request).toEqual({ kind: "teams", callerPid: 4242 });
+    }
+  });
+
   test("start: the team, then the lead once it runs, by its session id", async () => {
     let looks = 0;
     const c = cli((request) => request.kind === "team-start"

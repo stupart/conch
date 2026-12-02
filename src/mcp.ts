@@ -1025,11 +1025,7 @@ export type McpToolName = (typeof MCP_TOOLS)[number]["name"];
 export type McpToolHandler = (argumentsValue: unknown, meta?: unknown) => Promise<unknown>;
 export type McpToolHandlers = Record<McpToolName, McpToolHandler>;
 
-/**
- * Commands that are `conch agent`'s alone (`AGENT_COMMANDS`), never an MCP tool: `conch bug` (2026-11-11, Tyler: "Also
- * tool for them to submit bugs if possible"), reached from a shell or `conch_run`, `whoami`, and `groups` (2026-11-23,
- * his focus groups: "in the future the agent can manage these groups and their priorities").
- */
+/** Commands that are `conch agent`'s alone (`AGENT_COMMANDS`), reached from a shell or `conch_run`, never as MCP tools. */
 export const AGENT_ONLY_HANDLERS = ["conch_bug", "conch_whoami", "conch_focus_groups", "conch_started", "conch_close", "conch_inbox", "conch_roster", "conch_route"] as const;
 export type AgentHandlerName = McpToolName | (typeof AGENT_ONLY_HANDLERS)[number];
 export type AgentHandlers = Record<AgentHandlerName, McpToolHandler>;
@@ -1107,7 +1103,7 @@ export interface McpDependencies {
   shellCaller?(): Promise<ShellCaller>;
   /** `conch bug`'s report to the daemon, held open for its ticket (`requestBugReport`). */
   fileBug?(socketPath: string, request: BugReportRequest, timeoutMs?: number): ReturnType<typeof requestBugReport>;
-  /** `conch agent groups`' list or change, sent to the daemon, which holds the focus groups (`requestFocusGroups`). */
+  /** `conch agent teams`' list or change, sent to the daemon, which holds the project teams (`requestFocusGroups`). */
   focusGroups?(socketPath: string, request: FocusGroupsRequest, timeoutMs?: number): ReturnType<typeof requestFocusGroups>;
   /** `conch agent started` and `close`, sent to the daemon, which knows who started what (`requestAgentSessions`). */
   agentSessions?(socketPath: string, request: AgentSessionsRequest, timeoutMs?: number): ReturnType<typeof requestAgentSessions>;
@@ -1978,7 +1974,7 @@ export function createMcpToolHandlers(
       };
     },
 
-    // Tyler's focus groups (sidebar-groups.ts): the daemon holds them and applies the change, as it saves the Mac's,
+    // Tyler's project teams (sidebar-groups.ts): the daemon holds them and applies the change, as it saves the Mac's,
     // so the Mac and the phone redraw at once. A session is named as rename names one: an id, or a label that fits one.
     async conch_focus_groups(argumentsValue, meta) {
       const args = toolArguments(argumentsValue);
@@ -1998,16 +1994,16 @@ export function createMcpToolHandlers(
         for (const query of args.sessions as string[]) sessions.push((await resolveSession(query, config, dependencies)).sessionId);
       }
       // A lead is the chief of staff's to set (sidebar-groups.ts): the daemon checks who is asking.
-      const caller = args.action === "lead" ? (await verifiedCaller("set a focus group's lead", config, dependencies, meta)).sessionId
+      const caller = args.action === "lead" ? (await verifiedCaller("set a project team's lead", config, dependencies, meta)).sessionId
         : args.action === "rename" ? await callerBinding(config, dependencies, meta).then((binding) => binding.status === "verified" ? binding.session.sessionId : undefined, () => undefined)
         : undefined;
       const { lead: _lead, ...rest } = args;
       const checked = decodeFocusGroupsRequest({ ...rest, kind: "focus-groups", action: args.action ?? "list", ...(sessions ? { sessions } : {}), ...(lead !== undefined ? { session: lead } : {}), ...(caller ? { caller } : {}) });
-      if (!checked || "error" in checked) throw new ToolInputError(checked?.error ?? "not a focus group request");
+      if (!checked || "error" in checked) throw new ToolInputError(checked?.error ?? "not a project team request");
       const sent = await (dependencies.focusGroups ?? requestFocusGroups)(config.socketPath, checked);
-      if (!sent.ok && sent.reason === "daemon-down") throw new Error("failed: conch daemon is not running, and it keeps the focus groups");
-      if (!sent.ok && sent.reason === "older") throw new Error("failed: conch's daemon is older than focus groups; once conch is updated and restarted, try again");
-      if (!sent.ok) throw new Error(`failed: conch's daemon didn't answer${sent.diagnostic ? ` (${sent.diagnostic})` : ""}; groups lists what it holds now`);
+      if (!sent.ok && sent.reason === "daemon-down") throw new Error("failed: conch daemon is not running, and it keeps the project teams");
+      if (!sent.ok && sent.reason === "older") throw new Error("failed: conch's daemon is older than project teams; once conch is updated and restarted, try again");
+      if (!sent.ok) throw new Error(`failed: conch's daemon didn't answer${sent.diagnostic ? ` (${sent.diagnostic})` : ""}; teams lists what it holds now`);
       const { kind, ...reply } = sent.reply;
       // What was wrong with the change (a group no one has, a name taken): the agent's to correct.
       if (kind === "focus-groups-error") throw new ToolInputError(String(reply.error ?? "the daemon refused it"));

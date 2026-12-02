@@ -17,22 +17,18 @@ import { conchHome } from "./home.ts";
  * the whole layout back, which is checked here and saved as sent. Last write wins, which with one Mac editing it is
  * the only write.
  *
- * 2026-11-23, Tyler: "Can we also add the ability for me to group sessions in "faux groups" that are a conch-specific
- * construct on the sidebar? Maybe we call them "focus groups" … i can have certain ones have different priorities like
- * "top" "working" "shelf" and in that case it would always return me to any top ones first and then working if all top
- * is busy?" These groups are his focus groups: still organization only (a session never moves), and each has a
- * priority, which orders the hand-off (event-queue.ts `takeNextQueuedEvent`) and nothing else. "In the future the agent
- * can manage these groups": `conch agent groups` edits them here through the daemon (`editSidebarGroups`), as the Mac's
- * save does, so the Mac and the phone redraw at once.
+ * Project teams organize the sidebar without moving sessions. Each has a priority that orders the hand-off
+ * (event-queue.ts `takeNextQueuedEvent`). `conch agent teams` edits them here through the daemon (`editSidebarGroups`),
+ * as the Mac's save does, so the Mac and the phone redraw at once.
  *
  * 2026-11-29, Tyler: "routes my exact messages to the right team lead who then does the work or continues to route it".
- * A focus group may have a lead: the session the chief of staff routes the group's work to when no session is on it
+ * A project team may have a lead: the session the chief of staff routes the group's work to when no session is on it
  * already (chief-route.ts). One lead a group, and a session leads one group at most.
  */
 export interface SidebarGroups {
   v: 1;
   /**
-   * His focus groups, by id (`group:…`), the name he gave each, its priority (absent is working, the default), and its
+   * His project teams, by id (`group:…`), the name he gave each, its priority (absent is working, the default), and its
    * lead's session id. A lead that isn't running is kept, and shown as none.
    */
   groups: Array<{ id: string; name: string; priority?: FocusPriority; lead?: string }>;
@@ -47,9 +43,9 @@ export interface SidebarGroups {
 export const EMPTY_SIDEBAR_GROUPS: SidebarGroups = { v: 1, groups: [], placements: {}, rows: {}, sections: [] };
 
 /**
- * A focus group's priority, in hand-off order: a queued top session is taken before a working one, and a working one
+ * A project team's priority, in hand-off order: a queued top session is taken before a working one, and a working one
  * before a shelf one (`FOCUS_RANK`). Any number of groups may share one. Shelf is last, never silenced. A session in no
- * focus group is working, so a group left at the default changes nothing.
+ * project team is working, so a group left at the default changes nothing.
  */
 export const FOCUS_PRIORITIES = ["top", "working", "shelf"] as const;
 export type FocusPriority = (typeof FOCUS_PRIORITIES)[number];
@@ -80,22 +76,22 @@ const object = (value: unknown): value is Record<string, unknown> => !!value && 
 export function validateSidebarGroups(value: unknown): { ok: true; value: SidebarGroups } | { ok: false; error: string } {
   if (!object(value) || value.v !== 1) return { ok: false, error: "a sidebar layout is version 1" };
   const { groups, placements, rows, sections } = value;
-  if (!Array.isArray(groups) || groups.length > SIDEBAR_LIMITS.groups) return { ok: false, error: `at most ${SIDEBAR_LIMITS.groups} focus groups` };
+  if (!Array.isArray(groups) || groups.length > SIDEBAR_LIMITS.groups) return { ok: false, error: `at most ${SIDEBAR_LIMITS.groups} project teams` };
   const ids = new Set<string>();
   const names = new Set<string>();
   const kept: SidebarGroups["groups"] = [];
   for (const group of groups) {
-    if (!object(group) || typeof group.id !== "string" || !GROUP_ID.test(group.id) || ids.has(group.id)) return { ok: false, error: "each focus group has an id of its own" };
+    if (!object(group) || typeof group.id !== "string" || !GROUP_ID.test(group.id) || ids.has(group.id)) return { ok: false, error: "each project team has an id of its own" };
     const name = typeof group.name === "string" ? group.name.trim() : "";
-    if (!name || name.length > SIDEBAR_LIMITS.name || CONTROL.test(name)) return { ok: false, error: `a focus group's name is 1–${SIDEBAR_LIMITS.name} printable characters` };
-    if (names.has(name.toLowerCase())) return { ok: false, error: `there is already a focus group called ${name}` };
+    if (!name || name.length > SIDEBAR_LIMITS.name || CONTROL.test(name)) return { ok: false, error: `a project team's name is 1–${SIDEBAR_LIMITS.name} printable characters` };
+    if (names.has(name.toLowerCase())) return { ok: false, error: `there is already a project team called ${name}` };
     ids.add(group.id);
     names.add(name.toLowerCase());
     // Kept only when it isn't the default: a file says working by leaving it out. One this daemon doesn't know reads as
     // working, as an older daemon (which keeps no priority at all) reads every one: a group is never lost over it.
     const priority = isFocusPriority(group.priority) && group.priority !== "working" ? group.priority : undefined;
-    if (group.lead !== undefined && !sessionKey(group.lead)) return { ok: false, error: "a focus group's lead is a session id" };
-    if (group.lead !== undefined && kept.some((one) => one.lead === group.lead)) return { ok: false, error: `${group.lead} leads two focus groups; a session leads one at most` };
+    if (group.lead !== undefined && !sessionKey(group.lead)) return { ok: false, error: "a project team's lead is a session id" };
+    if (group.lead !== undefined && kept.some((one) => one.lead === group.lead)) return { ok: false, error: `${group.lead} leads two project teams; a session leads one at most` };
     kept.push({ id: group.id, name, ...(priority ? { priority } : {}), ...(group.lead !== undefined ? { lead: group.lead as string } : {}) });
   }
   if (!object(placements) || Object.keys(placements).length > SIDEBAR_LIMITS.placements) return { ok: false, error: `at most ${SIDEBAR_LIMITS.placements} placements` };
@@ -173,7 +169,7 @@ export function decodeSidebarGroupsRequest(body: unknown): SidebarGroupsRequest 
   return checked.ok ? { kind: "sidebar-groups", layout: checked.value } : { error: checked.error };
 }
 
-// ---- Focus groups' priority, for the hand-off ----
+// ---- Project teams' priority, for the hand-off ----
 
 /**
  * The session a family is placed by: itself, or the session above it (a subagent's, or the one that started it),
@@ -190,16 +186,16 @@ export function familyHead(sessionId: string, parentOf: (sessionId: string) => s
   return current;
 }
 
-/** Which tier a session is handed off in: its family's focus group's priority, else working. */
+/** Which tier a session is handed off in: its family's project team's priority, else working. */
 export function focusPriority(layout: SidebarGroups, sessionId: string, parentOf: (sessionId: string) => string | undefined = () => undefined): FocusPriority {
   const placed = layout.placements[familyHead(sessionId, parentOf)];
   if (placed === undefined) return "working";
   return layout.groups.find((group) => group.id === placed)?.priority ?? "working";
 }
 
-// ---- `conch agent groups`: an agent's edit, applied by the daemon ----
+// ---- `conch agent teams`: an agent's edit, applied by the daemon ----
 
-/** What `conch agent groups` asks the daemon: a list, or one change, applied to the layout the daemon holds. */
+/** Project teams keep the existing `focus-groups` and `sidebar-groups` wire names and `group:` ids for compatibility. */
 export type FocusGroupsRequest = { kind: "focus-groups" } & (
   | { action: "list" }
   | { action: "new"; name: string; priority?: FocusPriority }
@@ -214,7 +210,7 @@ export type FocusGroupsRequest = { kind: "focus-groups" } & (
 
 const FOCUS_ACTIONS = new Set(["list", "new", "rename", "priority", "add", "remove", "lead"]);
 
-/** An agent's focus-group request, checked field by field. Null for any other body. */
+/** An agent's project-team request, checked field by field. Null for any other body. */
 export function decodeFocusGroupsRequest(body: unknown): FocusGroupsRequest | { error: string } | null {
   if (!object(body) || body.kind !== "focus-groups") return null;
   const { action } = body;
@@ -223,8 +219,8 @@ export function decodeFocusGroupsRequest(body: unknown): FocusGroupsRequest | { 
   const sessions = Array.isArray(body.sessions) && body.sessions.length > 0 && body.sessions.length <= SIDEBAR_LIMITS.rowsPerSection
     && body.sessions.every(sessionKey) ? [...new Set(body.sessions as string[])] : undefined;
   if (action === "list") return { kind: "focus-groups", action };
-  if ((action === "new" || action === "rename") && !text(body.name, SIDEBAR_LIMITS.name)) return { error: `a focus group's name is 1–${SIDEBAR_LIMITS.name} printable characters` };
-  if (action !== "new" && action !== "remove" && !text(body.group, SIDEBAR_LIMITS.id)) return { error: "group is a focus group's name or id" };
+  if ((action === "new" || action === "rename") && !text(body.name, SIDEBAR_LIMITS.name)) return { error: `a project team's name is 1–${SIDEBAR_LIMITS.name} printable characters` };
+  if (action !== "new" && action !== "remove" && !text(body.group, SIDEBAR_LIMITS.id)) return { error: "name the project team by name or id" };
   if (action === "new") {
     if (body.priority !== undefined && !isFocusPriority(body.priority)) return { error: "priority is top, working or shelf" };
     return { kind: "focus-groups", action, name: body.name as string, ...(body.priority ? { priority: body.priority as FocusPriority } : {}) };
@@ -251,14 +247,14 @@ function findGroup(layout: SidebarGroups, ref: string): SidebarGroups["groups"][
 
 function noSuchGroup(layout: SidebarGroups, ref: string): { ok: false; error: string } {
   const names = layout.groups.map((group) => group.name);
-  return { ok: false, error: `no focus group called ${JSON.stringify(ref.trim())}; ${names.length ? `there are ${names.join(", ")}` : "there are none yet (groups new makes one)"}` };
+  return { ok: false, error: `no project team called ${JSON.stringify(ref.trim())}; ${names.length ? `there are ${names.join(", ")}` : "there are none yet (teams new makes one)"}` };
 }
 
 /**
- * One change from `conch agent groups`, applied to the layout the daemon holds; what it did, in a line, or why not.
+ * One change from `conch agent teams`, applied to the layout the daemon holds; what it did, in a line, or why not.
  * The result is checked again as a save is (`validateSidebarGroups`) before it is kept.
  *
- * - **new**: at the top of the list, as the Mac's New focus group puts one, when the list has an order of its own.
+ * - **new**: at the top of the list, as the Mac's New project team puts one, when the list has an order of its own.
  *   When it has none yet (`sections` empty: Tyler never arranged anything) the order is left alone, so the Mac's own
  *   folder order, which only it keeps until then, isn't replaced by one the daemon can't see; the Mac draws the group
  *   after the folders that order names.
@@ -278,14 +274,14 @@ export function editSidebarGroups(
   const nameProblem = (name: string, renaming?: string): string | undefined => {
     const trimmed = name.trim();
     const other = layout.groups.find((group) => group.id !== renaming && group.name.toLowerCase() === trimmed.toLowerCase());
-    return other ? `there is already a focus group called ${other.name}` : undefined;
+    return other ? `there is already a project team called ${other.name}` : undefined;
   };
   switch (request.action) {
     case "new": {
       const name = request.name.trim();
       const problem = nameProblem(name);
       if (problem) return { ok: false, error: problem };
-      if (layout.groups.length >= SIDEBAR_LIMITS.groups) return { ok: false, error: `that's as many focus groups as conch keeps (${SIDEBAR_LIMITS.groups})` };
+      if (layout.groups.length >= SIDEBAR_LIMITS.groups) return { ok: false, error: `that's as many project teams as conch keeps (${SIDEBAR_LIMITS.groups})` };
       const id = options.newId();
       const priority = request.priority && request.priority !== "working" ? request.priority : undefined;
       next.groups.push({ id, name, ...(priority ? { priority } : {}) });
@@ -331,11 +327,11 @@ export function editSidebarGroups(
       return {
         ok: true,
         value: next,
-        said: [out.length ? `took ${out.join(", ")} out of their focus groups` : "", stayed.length ? `${stayed.join(", ")} ${stayed.length === 1 ? "was" : "were"} in none` : ""].filter(Boolean).join("; "),
+        said: [out.length ? `took ${out.join(", ")} out of their project teams` : "", stayed.length ? `${stayed.join(", ")} ${stayed.length === 1 ? "was" : "were"} in none` : ""].filter(Boolean).join("; "),
       };
     }
     case "lead": {
-      if (!options.isChief?.(request.caller)) return { ok: false, error: "only conch's chief of staff sets a focus group's lead, at the user's word: ask the user to tell it" };
+      if (!options.isChief?.(request.caller)) return { ok: false, error: "only conch's chief of staff sets a project team's lead, at the user's word: ask the user to tell it" };
       const group = findGroup(next, request.group);
       if (!group) return noSuchGroup(layout, request.group);
       if (request.session === null) {
@@ -345,7 +341,7 @@ export function editSidebarGroups(
       const head = options.headOf(request.session);
       if (head !== request.session) return { ok: false, error: `${request.session} goes with the session above it, ${head}: make that one the lead instead` };
       const other = next.groups.find((one) => one.id !== group.id && one.lead === request.session);
-      if (other) return { ok: false, error: `${request.session} leads ${other.name} already, and a session leads one focus group at most: groups lead ${other.name} none first` };
+      if (other) return { ok: false, error: `${request.session} leads ${other.name} already, and a session leads one project team at most: teams lead ${other.name} none first` };
       group.lead = request.session;
       return { ok: true, value: next, said: `${request.session} leads ${group.name}` };
     }
@@ -353,7 +349,7 @@ export function editSidebarGroups(
 }
 
 /**
- * One focus group as `conch agent groups` lists it: its running sessions by id and label, how many others it holds,
+ * One project team as `conch agent teams` lists it: its running sessions by id and label, how many others it holds,
  * and its lead when that session is running (one that isn't is none, though the group keeps it).
  */
 export interface FocusGroupListing {
@@ -366,7 +362,7 @@ export interface FocusGroupListing {
 }
 
 /**
- * The focus groups in Tyler's order (the sidebar's sections, then any not placed in it), each with the sessions running
+ * The project teams in Tyler's order (the sidebar's sections, then any not placed in it), each with the sessions running
  * in it; and how many running sessions are in none, which are handed off as working. `running` is the live sessions at
  * the top of their families, as the sidebar lists them.
  */
@@ -390,7 +386,7 @@ export function listFocusGroups(layout: SidebarGroups, running: ReadonlyArray<{ 
   return { groups, ungrouped: running.filter((session) => !grouped.has(layout.placements[session.id] ?? "")).length };
 }
 
-/** How long `conch agent groups` waits for the daemon. An edit is a write of a small file; a list is a read. */
+/** How long `conch agent teams` waits for the daemon. An edit is a write of a small file; a list is a read. */
 export const FOCUS_GROUPS_REPLY_MS = 5_000;
 
 /** A `focus-groups` request and the daemon's one-line answer, over the socket. */
@@ -422,10 +418,10 @@ export function requestFocusGroups(
         const line = reader.push(typeof data === "string" ? Buffer.from(data) : data);
         if (line === undefined) return;
         const reply = JSON.parse(line) as Record<string, unknown>;
-        // A daemon from before focus groups reads the request as a malformed turn and says so (`session-error`).
+        // A daemon from before project teams reads the request as a malformed turn and says so (`session-error`).
         finish(object(reply) && (reply.kind === "focus-groups" || reply.kind === "focus-groups-error")
           ? { ok: true, reply }
-          : { ok: false, reason: "older", diagnostic: "the daemon's answer wasn't a focus group's" });
+          : { ok: false, reason: "older", diagnostic: "the daemon's answer wasn't a project team's" });
       } catch (error) {
         finish({ ok: false, reason: "no-reply", diagnostic: error instanceof Error ? error.message : String(error) });
       }

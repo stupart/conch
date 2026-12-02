@@ -155,7 +155,7 @@ export interface ChiefRouterDeps {
   sessions(): readonly RouteSession[];
   /** conch's help session, which takes no routed work. */
   isHelp(session: RouteSession): boolean;
-  /** The focus group a session is in, by its id. */
+  /** The project team a session is in, by its id. */
   groupOf(sessionId: string): string | undefined;
   /** `chief-route-delay`, read at each route and each resume. */
   delaySeconds(): number;
@@ -806,14 +806,14 @@ export interface RosterSession { id: string; label: string; status?: string; cwd
 
 export interface Roster {
   groups: Array<{ id: string; name: string; priority: FocusPriority; lead: RosterSession | null; sessions: RosterSession[] }>;
-  /** The live sessions in no focus group, by folder. */
+  /** The live sessions in no project team, by folder. */
   ungrouped: Array<{ folder: string; sessions: RosterSession[] }>;
   /** The Claude sign-ins a session can start on, by label. */
   signIns: string[];
 }
 
 /**
- * What the chief routes from, read for every item, so small: each focus group in Tyler's order with its priority, its
+ * What the chief routes from, read for every item, so small: each project team in Tyler's order with its priority, its
  * lead and its other live sessions, then the sessions in no group by folder, then the sign-ins. No transcript, no
  * reply: a line a session. The chief itself and conch's help session are no one to route to, and aren't in it.
  */

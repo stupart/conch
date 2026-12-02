@@ -2,7 +2,7 @@ import { adapterFor, BYPASS_OPTION, type SessionBackend } from "./agent-adapter.
 import { START_PROMPT_MAX } from "./session-lifecycle.ts";
 
 /**
- * Teams: a team type is a set of roles in a hierarchy with plain-language rules for working together; a team is one
+ * Teams: a team template is a set of roles in a hierarchy with plain-language rules for working together; a team is one
  * running for a task, its members conch's own sessions (team-desk.ts runs them, team-cli.ts is `conch team`).
  *
  * Tyler, 2026-11-12: "would be nice to add 'teams' to conch settings to where we can set up team structures with
@@ -149,12 +149,12 @@ function text(value: unknown, field: string, max: number, options: { required?: 
 }
 
 /**
- * A team type as Settings › Teams saves it, checked and normalised: names trimmed, slugs valid and unique, one lead, every
+ * A team template as Settings › Team templates saves it, checked and normalised: names trimmed, slugs valid and unique, one lead, every
  * `reportsTo` another role, no loop, agents' choices their own. A refusal names its field (`roles.1.reportsTo`), so the
  * editor can show it there.
  */
 export function validateTeamType(value: unknown): TeamTypeCheck {
-  if (!isRecord(value)) return { ok: false, error: "a team type is an object" };
+  if (!isRecord(value)) return { ok: false, error: "a team template is an object" };
   const fail = (error: string, field?: string): TeamTypeCheck => ({ ok: false, error, ...(field ? { field } : {}) });
   const name = text(value.name, "name", TEAM_LIMITS.typeName, { required: true });
   if (typeof name !== "string") return fail(name.error, name.field);
@@ -311,10 +311,10 @@ export function reportsUpTo(type: Pick<TeamType, "roles">, role: string, ancesto
 // MARK: the starter types
 
 /**
- * The team types conch ships, from how Tyler works (2026-11-12): a lead that plans and splits the work so no two parts
+ * The team templates conch ships, from how Tyler works (2026-11-12): a lead that plans and splits the work so no two parts
  * edit the same files, builders isolated in worktrees each opening a PR, an independent reviewer or critic that reads
  * the result rather than the builder's account of it, evidence before anything is called done, his own words quoted
- * rather than paraphrased, and merging left to him. Settings › Teams edits, duplicates and deletes them like any other;
+ * rather than paraphrased, and merging left to him. Settings › Team templates edits, duplicates and deletes them like any other;
  * `team-types-restore` puts back one that was deleted.
  */
 export const STARTER_TEAM_TYPES: readonly TeamType[] = [

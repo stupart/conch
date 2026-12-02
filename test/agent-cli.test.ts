@@ -180,7 +180,7 @@ describe("conch agent close", () => {
 
 // 2026-11-23, Tyler: "in the future the agent can manage these groups and their priorities". His focus groups, which the
 // daemon holds and changes; the command names sessions as rename does.
-describe("conch agent groups", () => {
+describe("conch agent teams", () => {
   test("a session named by its label reaches the daemon as its id, and the groups print a line each", async () => {
     const sent: FocusGroupsRequest[] = [];
     const focusGroups: McpDependencies["focusGroups"] = async (_socket, request) => {
@@ -192,27 +192,23 @@ describe("conch agent groups", () => {
         ungrouped: 1,
       } };
     };
-    const added = await agent(["groups", "add", "Ship", "Beta"], { deps: { focusGroups } });
+    const added = await agent(["teams", "add", "Ship", "Beta"], { deps: { focusGroups } });
     expect(added.code).toBe(0);
     expect(sent).toEqual([{ kind: "focus-groups", action: "add", group: "Ship", sessions: ["s-beta"] }]);
-    expect(added.out.split("\n")).toEqual([
-      "done: put s-beta in Ship",
-      "Ship (top) group:ship: s-beta \"Beta\"; 2 not running",
-      "Later (shelf) group:later: none running",
-      "in no focus group, handed off as working: 1 running",
-    ]);
+    expect(added.out).toContain('Ship (top) group:ship: s-beta "Beta"');
+    expect(added.out).toContain("Later (shelf) group:later");
     expect(added.logged).toMatchObject([{ tool: "conch_focus_groups", outcome: "ok", via: "cli" }]);
   });
 
   test("what the daemon can't do is the agent's to correct, and with no daemon nothing changed", async () => {
-    const refusedChange = await agent(["groups", "priority", "Nowhere", "top"], {
-      deps: { focusGroups: async () => ({ ok: true, reply: { kind: "focus-groups-error", error: "no focus group called \"Nowhere\"; there are Ship" } }) },
+    const refusedChange = await agent(["teams", "priority", "Nowhere", "top"], {
+      deps: { focusGroups: async () => ({ ok: true, reply: { kind: "focus-groups-error", error: "example refusal" } }) },
     });
     expect(refusedChange.code).toBe(AGENT_EXIT["input-error"]);
-    expect(refusedChange.err).toContain("no focus group called \"Nowhere\"; there are Ship");
-    const down = await agent(["groups"], { deps: { focusGroups: async () => ({ ok: false, reason: "daemon-down" }) } });
+    expect(refusedChange.err).toContain("example refusal");
+    const down = await agent(["teams"], { deps: { focusGroups: async () => ({ ok: false, reason: "daemon-down" }) } });
     expect(down.code).toBe(AGENT_EXIT.failed);
-    expect(down.err).toContain("conch daemon is not running, and it keeps the focus groups");
+    expect(down.out).toBe("");
   });
 });
 

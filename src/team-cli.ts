@@ -3,7 +3,7 @@ import { teamBriefPath, type TeamReply, type TeamsReply } from "./team-desk.ts";
 import { teamTree, type TeamMember, type TeamSummary, type TeamType } from "./teams.ts";
 
 /**
- * `conch team`: start a team on a task, pass a running team or a team type a new task, ask conch for a member, and read
+ * `conch team`: start a team on a task, pass a running team or a team template a new task, ask conch for a member, and read
  * who is on a team and a member's brief. Tyler's, from a Terminal, and an agent's from its shell: a lead asks conch for
  * members here rather than starting subagents conch can't see (team-desk.ts has who may ask for what).
  *
@@ -11,16 +11,16 @@ import { teamTree, type TeamMember, type TeamSummary, type TeamType } from "./te
  * 2 the command was wrong, 3 conch refused and said why.
  */
 
-export const TEAM_USAGE = `usage: conch team [list] [--json]                          the teams running, and the team types
-       conch team types [--json]                          each team type's roles, hierarchy and rules
-       conch team start <type> "<task>" [--cwd <dir>] [--trust-folder] [--no-wait]
-                                                          start a team on a task: its lead, and the members it starts with
-       conch team task <team|type> "<task>" [--cwd <dir>] pass a running team a new task (through its lead), or start a team of a type on it
+export const TEAM_USAGE = `usage: conch team [list] [--json]                          running project teams and team templates
+       conch team templates [--json]                      each template's roles, hierarchy and rules (types also works)
+       conch team start <template> "<task>" [--cwd <dir>] [--trust-folder] [--no-wait]
+                                                          start a project team: its lead, and the members it starts with
+       conch team task <team|template> "<task>" [--cwd <dir>] pass a running project team a task, or start one from a template
        conch team add <role> "<task>" [--team <team>]     ask conch for a member of your team (a role below yours), on its own task
        conch team members [<team>] [--json]               who is on a team: role, session id, working or waiting (yours by default)
        conch team brief [<team> <member>]                 a member's brief: its role, the team's rules, how to work with conch (yours by default)
        conch team end <team>                              the team's work is done: its sessions stay open
-  "<task>" may be - to read it from stdin. Team types are edited in the Mac app's Settings › Teams.`;
+  "<task>" may be - to read it from stdin. Team templates are edited in the Mac app's Settings › Team templates.`;
 
 export interface TeamCliDeps {
   /** One request line to the daemon, its one reply line (phone-bridge.ts `forwardToDaemonSocket`). */
@@ -135,22 +135,23 @@ export async function runTeamCommand(argv: readonly string[], deps: TeamCliDeps)
       }
       const now = (deps.now ?? Date.now)();
       if (teams.running.length) {
-        deps.out("Running:");
+        deps.out("Running project teams:");
         for (const team of teams.running) {
           deps.out(`  ${team.id}  ${team.name}  ${ago(team.startedAt, now)} ago  in ${team.cwd}${teams.caller?.team === team.id ? "  (yours)" : ""}`);
           deps.out(`    ${oneLine(team.task, 100)}`);
           for (const line of memberLines(team, now)) deps.out(`    ${line}`);
         }
       } else {
-        deps.out("No team is running.");
+        deps.out("No project team is running.");
       }
-      deps.out("Team types:");
+      deps.out("Team templates:");
       for (const type of teams.types) deps.out(`  ${type.id.padEnd(22)} ${type.name}: ${hierarchyLine(type)}`);
-      if (!teams.types.length) deps.out("  none: add one in the Mac app's Settings › Teams");
+      if (!teams.types.length) deps.out("  none: add one in the Mac app's Settings › Team templates");
       return 0;
     }
+    case "templates":
     case "types": {
-      if (rest.length) return usage("conch team types takes no arguments");
+      if (rest.length) return usage("conch team templates takes no arguments");
       const reply = await ask({ kind: "teams", ...caller });
       if (typeof reply === "number") return reply;
       const teams = reply as TeamsReply;
@@ -178,8 +179,8 @@ export async function runTeamCommand(argv: readonly string[], deps: TeamCliDeps)
     }
     case "start": {
       const [type, given, extra] = rest;
-      if (!type) return usage("name the team type to start");
-      if (extra !== undefined) return usage("quote the task: conch team start <type> \"<task>\"");
+      if (!type) return usage("name the team template to start");
+      if (extra !== undefined) return usage("quote the task: conch team start <template> \"<task>\"");
       const task = await taskFrom(given);
       if (!task) return usage("the task is empty");
       const cwd = folder();
@@ -189,7 +190,7 @@ export async function runTeamCommand(argv: readonly string[], deps: TeamCliDeps)
     }
     case "task": {
       const [team, given, extra] = rest;
-      if (!team) return usage("name the team, or a team type, to give the task to");
+      if (!team) return usage("name the team, or a team template, to give the task to");
       if (extra !== undefined) return usage("quote the task: conch team task <team> \"<task>\"");
       const task = await taskFrom(given);
       if (!task) return usage("the task is empty");

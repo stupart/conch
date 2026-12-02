@@ -55,7 +55,7 @@ export interface InboxItem {
   status: ItemStatus;
   /** When the current status was set; older items may predate this field. */
   statusAt?: number;
-  /** The session that has it now, and the focus group it was routed through. */
+  /** The session that has it now, and the project team it was routed through. */
   owner?: { sessionId: string; group?: string };
   /** The chief's reason, how sure it was, whom it was taken back from, and how many tries it took to type. */
   route?: { why: string; confidence?: number; correctedFrom?: string; tries?: number };

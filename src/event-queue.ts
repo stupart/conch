@@ -61,7 +61,7 @@ export function insertQueuedEvent(
  * session's rank narrows that eligible cohort to its lowest-ranked sessions
  * but can never reach below the barrier; within them, `order` picks.
  *
- * The rank is the session's focus-group tier, then its ★ (`handoffRank`). It was the ★ set alone until 2026-11-23,
+ * The rank is the session's project-team tier, then its ★ (`handoffRank`). It was the ★ set alone until 2026-11-23,
  * and a set passed still is: 0 for a starred session, 1 for the rest.
  */
 export function takeNextQueuedEvent(
@@ -108,7 +108,7 @@ export function takeNextQueuedEvent(
 }
 
 /**
- * A session's place in the hand-off, lower first: its focus group's tier (sidebar-groups.ts `FOCUS_RANK`: top, working,
+ * A session's place in the hand-off, lower first: its project team's tier (sidebar-groups.ts `FOCUS_RANK`: top, working,
  * shelf), then ★ prioritized ahead of the rest of its tier. 2026-11-23, Tyler: "it would always return me to any top
  * ones first and then working if all top is busy". So a ★ on a shelf session lifts it within the shelf, not above
  * working: the group is the coarser choice, and the one he makes for a whole project at once.
@@ -122,7 +122,7 @@ export interface EventQueueOptions {
   handle(event: TurnEvent): Promise<unknown>;
   handoffOrder(): HandoffOrder;
   prioritized: ReadonlySet<string>;
-  /** A session's focus-group tier, read on every dequeue (`handoffRank`); every session is one tier when absent. */
+  /** A session's project-team tier, read on every dequeue (`handoffRank`); every session is one tier when absent. */
   tier?(sessionId: string): number;
   shuttingDown(): boolean;
   /** Called only at drain entry with pending work, never during an exchange. */

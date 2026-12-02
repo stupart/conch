@@ -1079,8 +1079,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   /** Codex threads on the shared daemon already logged as out of conch's reach (the registry pass below). */
   const reportedSharedCodexThreads = new Set<string>();
   /**
-   * Tyler's focus groups and order (sidebar-groups.ts): read once, replaced whole when the Mac app saves a change or an
-   * agent's `conch agent groups` makes one. Read here, before the queue, since a group's priority orders its hand-off.
+   * Tyler's project teams and order (sidebar-groups.ts): read once, replaced whole when the Mac app saves a change or an
+   * agent's `conch agent teams` makes one. Read here, before the queue, since a group's priority orders its hand-off.
    */
   let sidebarLayout: SidebarGroups = readSidebarGroups();
   /** Who started which session through conch (agent-close.ts): what an agent may close. */
@@ -1097,7 +1097,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     startedSessions = recordStarted(startedSessions, { sessionId, by, at: Date.now() + 60_000 });
     try { writeStartedSessions(startedSessions); } catch (error) { log(`couldn't save who started "${sessionId}": ${(error as Error).message}`); }
   }
-  /** The live session above this one (a subagent's, or the one that started it), whose focus group it is drawn in. */
+  /** The live session above this one (a subagent's, or the one that started it), whose project team it is drawn in. */
   const sessionAbove = (sessionId: string): string | undefined => {
     const session = panelSessions.get(sessionId);
     const above = session?.parentSessionId ?? session?.startedBySessionId;
@@ -1107,7 +1107,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     handle,
     handoffOrder: () => cfg.handoffOrder,
     prioritized: prioritizedSessionIds,
-    // A top focus group's sessions are taken first, then working (and every session in no group), then shelf.
+    // A top project team's sessions are taken first, then working (and every session in no group), then shelf.
     tier: (sessionId) => FOCUS_RANK[focusPriority(sidebarLayout, sessionId, sessionAbove)],
     shuttingDown: () => shuttingDown,
     consumeStopKey: () => voice.consumeStop(),
@@ -1979,7 +1979,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   }
 
   /**
-   * `conch agent groups` (sidebar-groups.ts `editSidebarGroups`): an agent lists Tyler's focus groups or changes one,
+   * `conch agent teams` (sidebar-groups.ts `editSidebarGroups`): an agent lists Tyler's project teams or changes one,
    * applied to the layout held here and checked as the Mac's save is, then saved and published, so the Mac and the
    * phone redraw it at once. The list names the running sessions at the top of their families, as the sidebar does.
    */
@@ -1998,7 +1998,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     if (!checked.ok) return { kind: "focus-groups-error", error: checked.error };
     writeSidebarGroups(checked.value);
     sidebarLayout = checked.value;
-    log(`focus groups, by an agent: ${edited.said}`);
+    log(`project teams, by an agent: ${edited.said}`);
     void renderSessionPanel();
     return { kind: "focus-groups", done: edited.said, ...listed() };
   }
