@@ -400,7 +400,7 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     group: "The user's phone, voice and settings",
     usage: "config [key [value]] [--unset]",
     summary: "read settings, or change a voice or timing setting the user asked for",
-    help: "With no key, every setting; with a key, that one. Only end-silence, voice-speed, haiku-timeout, read-full, announce-summary and whisper-idle-unload can be set or unset by an agent; any other key is refused with the `conch set` command the user can run. Changes reach the running daemon.",
+    help: "Read any setting. Agents may change only end-silence, voice-speed, haiku-timeout, read-full, announce-summary and whisper-idle-unload. Other keys are the user's; the refusal says where to change them.",
   },
   // 2026-11-11, Tyler: "Also tool for them to submit bugs if possible." A ticket in conch's own failure loop
   // (bug-report.ts), never a public issue: the repository is public, and a ticket holds the user's sessions and words.

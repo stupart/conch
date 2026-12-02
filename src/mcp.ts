@@ -26,6 +26,7 @@ import {
   type SessionInfo,
 } from "./sessions.ts";
 import {
+  isMacOnlySetting,
   getSettingDescriptor,
   parseSetting,
   sendControlMessage,
@@ -419,7 +420,7 @@ export function buildMcpToolDefinitions(text: AgentInstructions = AGENT_INSTRUCT
           key: {
             type: "string",
             minLength: 1,
-            description: `Any setting can be read. Only ${AGENT_TUNABLE_SETTINGS.join(", ")} can be set or unset; any other key is refused with the \`conch set\` command the user can run themselves.`,
+            description: `Any setting can be read. Only ${AGENT_TUNABLE_SETTINGS.join(", ")} can be set or unset; the user changes other settings in Mac Settings or at a terminal.`,
           },
           value: {
             anyOf: [
@@ -2613,8 +2614,9 @@ export function createMcpToolHandlers(
         const key = String(argumentsObject.key);
         throw refusal(
           `"${key}" is not a setting an agent may change; agents may set only `
-            + `${AGENT_TUNABLE_SETTINGS.join(", ")}. Ask the user to run `
-            + `\`conch ${shouldUnset ? `unset ${key}` : `set ${key} <value>`}\` themselves.`,
+            + `${AGENT_TUNABLE_SETTINGS.join(", ")}. `
+            + (isMacOnlySetting(key) ? "Ask the user to change it in conch's Mac app Settings."
+              : `Ask the user to run \`conch ${shouldUnset ? `unset ${key}` : `set ${key} <value>`}\` themselves.`),
         );
       }
 

@@ -496,6 +496,17 @@ describe("control-message validation", () => {
     expect(result.value.snapshot).toEqual(JSON.parse(JSON.stringify(snapshot)));
     expect(result.value.snapshot["handoff-order"]).toMatchObject({ kind: "enum", choices: ["newest", "oldest", "urgency"] });
   });
+
+  test("a daemon predating the signing-team control still supplies its other settings", () => {
+    const snapshot = Object.fromEntries(SETTING_DESCRIPTORS.filter((item) => item.key !== "app-signing-team").map((item) => [
+      item.key, configSnapshotEntry(item, { value: item.default, source: "default" }),
+    ]));
+    const result = validateControlResponse({ kind: "config-snapshot", snapshot });
+    expect(result.ok).toBe(true);
+    if (!result.ok || result.value.kind !== "config-snapshot") throw new Error("expected snapshot");
+    expect(result.value.snapshot["read-full"].value).toBe(true);
+    expect(result.value.snapshot["app-signing-team"].diagnostic).toEqual(expect.any(String));
+  });
 });
 
 test("away-detection is ON by default — an empty room must not become a prompt", () => {

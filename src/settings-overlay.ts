@@ -1,4 +1,5 @@
 import {
+  isMacOnlySetting,
   SETTING_DESCRIPTORS,
   type ConfigControlMessage,
   type ConfigControlResponse,
@@ -192,6 +193,11 @@ export class SettingsOverlay {
   #commit(raw: unknown): void {
     const row = this.#rows[this.#selectedIndex];
     if (!row) return;
+    if (isMacOnlySetting(row.descriptor.key)) {
+      row.ack = "Change this on your Mac";
+      this.#onChange();
+      return;
+    }
     const parsed = row.descriptor.parse(raw);
     if (!parsed.ok) {
       row.ack = parsed.err;

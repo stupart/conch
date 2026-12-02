@@ -11,6 +11,8 @@ import { emitRecorderTraces } from "./diagnostics.ts";
 import { CONCH_VERSION } from "./version.ts";
 import { openDashboard } from "./dashboard-attach.ts";
 import {
+  isMacOnlySetting,
+  macOnlySettingRefusal,
   SETTING_DESCRIPTORS,
   configSnapshotEntry,
   getSettingDescriptor,
@@ -1129,6 +1131,10 @@ switch (command) {
       console.error("usage: conch set <key> <value>");
       process.exit(1);
     }
+    if (isMacOnlySetting(key)) {
+      console.error(`[conch] ${macOnlySettingRefusal(key, { settingsPath })}`);
+      process.exit(1);
+    }
     const parsed = parseSetting(key, raw);
     if (!parsed.ok) {
       console.error(`[conch] ${parsed.err}`);
@@ -1263,6 +1269,10 @@ switch (command) {
     const [key, ...extra] = rest;
     if (key === undefined || extra.length) {
       console.error("usage: conch unset <key>");
+      process.exit(1);
+    }
+    if (isMacOnlySetting(key)) {
+      console.error(`[conch] ${macOnlySettingRefusal(key, { settingsPath })}`);
       process.exit(1);
     }
     const found = getSettingDescriptor(key);

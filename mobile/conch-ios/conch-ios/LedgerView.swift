@@ -1516,7 +1516,7 @@ private struct StartSessionSheet: View {
         // the same default the daemon applies when nothing is sent — and only
         // seeds an untouched toggle, never one the person already flipped.
         .task {
-            guard case let .loaded(settings) = await bridge.fetchSettings(),
+            guard case let .loaded(settings, _) = await bridge.fetchSettings(),
                   case let .bool(value)? = settings.first(where: { $0.key == "bypass-permissions" })?.value,
                   optionValues["bypass-permissions"] == nil
             else { return }
