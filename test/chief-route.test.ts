@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { renderAgentAnswer } from "../src/agent-commands.ts";
 import { AGENT_COMMANDS } from "../src/agent-instructions.ts";
 import type { ChiefEvent } from "../src/chief-notify.ts";
-import { answerChiefInbox, decodeChiefInboxRequest, InboxFile, itemFor, type ChiefInbox, type InboxItem } from "../src/chief-inbox.ts";
+import { answerChiefDigest, answerChiefInbox, decodeChiefInboxRequest, InboxFile, itemFor, type ChiefInbox, type InboxItem } from "../src/chief-inbox.ts";
 import { sessionForCallerPid } from "../src/caller-session.ts";
 import { buildRoster, ChiefRouter, provenCaller, routedFrame, routeJournal, type RouteDelivery, type RouteSession } from "../src/chief-route.ts";
 import { promptDigest } from "../src/delivery-evidence.ts";
@@ -415,6 +415,25 @@ describe("what is typed is his words, exactly, in one frame", () => {
 });
 
 describe("a route waits, and no stops it", () => {
+  test("the digest counts proposed, cancelled, sent and taken-back routes without the message", async () => {
+    const d = desk([item("i-1", "private words"), item("i-2", "other private words")]);
+    d.route("i-1", "lead-a");
+    d.router.cancel({ kind: "chief-inbox", action: "cancel", caller: "chief", id: "i-1" });
+    d.route("i-1", "lead-a");
+    await d.elapse();
+    await d.takeBack("i-1");
+    d.route("i-1", "lead-b");
+    d.route("i-2", "lead-a");
+    await d.elapse();
+    const digest = answerChiefDigest(d.inbox(), { kind: "chief-inbox", action: "digest", caller: "chief", since: "1h" }, d.world.now) as { digest: { routes: unknown } };
+    expect(digest.digest.routes).toEqual({ proposed: 4, sent: 3, cancelled: 1, takenBack: 1, stood: 2, shareStood: 2 / 3 });
+    expect(JSON.stringify(digest.digest.routes)).not.toContain("private words");
+    expect(d.held("i-1").routeHistory).toEqual([
+      { at: 10_000, to: "lead-a", group: "group:harbor", why: "it is the Harbor work", cancelledAt: 10_000 },
+      { at: 10_000, to: "lead-a", group: "group:harbor", why: "it is the Harbor work", sentAt: 18_000, takenBackAt: 18_000 },
+      { at: 18_000, to: "lead-b", why: "it is the Harbor work", sentAt: 26_000 },
+    ]);
+  });
   test("waiting, the chief sees where and when; cancelled, nothing is typed; and it never waits less than 3 seconds", async () => {
     const d = desk([item("i-1", "make the hero bigger")], { delay: 0 });
     d.route("i-1", "lead-a");

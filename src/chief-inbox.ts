@@ -46,6 +46,18 @@ export interface ItemDelivery { to: string; at: number; digest: string; takenBac
 /** What an agent wrote on an item (`conch agent inbox update --note`): an agent's words, never his, and never in `text`. */
 export interface ItemNote { at: number; by: string; text: string }
 
+/** One proposed route and what happened to it; why is the chief's, never the user's words. */
+export interface ItemRouteHistory {
+  at: number;
+  to: string;
+  group?: string;
+  why: string;
+  confidence?: number;
+  sentAt?: number;
+  cancelledAt?: number;
+  takenBackAt?: number;
+}
+
 export interface InboxItem {
   id: string;
   /** His words, as they arrived. */
@@ -61,6 +73,7 @@ export interface InboxItem {
   route?: { why: string; confidence?: number; correctedFrom?: string; tries?: number };
   links: Array<{ kind: LinkKind; ref: string }>;
   deliveries: ItemDelivery[];
+  routeHistory?: ItemRouteHistory[];
   /** Agents' notes on how it is going, oldest first (`INBOX_LIMITS.notes`). */
   notes?: ItemNote[];
   /**
@@ -166,6 +179,17 @@ function checkItem(raw: unknown, now: number): InboxItem | null {
   const deliveries = (Array.isArray(raw.deliveries) ? raw.deliveries : []).filter((one): one is ItemDelivery =>
     object(one) && key(one.to) && time(one.at) && typeof one.digest === "string" && (one.takenBack === undefined || time(one.takenBack))).slice(-INBOX_LIMITS.deliveries)
     .map((one) => ({ to: one.to, at: stamp(one.at), digest: one.digest, ...(one.takenBack !== undefined ? { takenBack: stamp(one.takenBack) } : {}) }));
+  const routeHistory: ItemRouteHistory[] = (Array.isArray(raw.routeHistory) ? raw.routeHistory : []).flatMap((one): ItemRouteHistory[] => {
+    if (!object(one) || !time(one.at) || !key(one.to) || !oneLine(one.why, INBOX_LIMITS.why)) return [];
+    if (one.group !== undefined && !key(one.group)) return [];
+    if (one.confidence !== undefined && (typeof one.confidence !== "number" || !(one.confidence >= 0 && one.confidence <= 1))) return [];
+    if ([one.sentAt, one.cancelledAt, one.takenBackAt].some((value) => value !== undefined && !time(value))) return [];
+    return [{ at: stamp(one.at), to: one.to, why: one.why, ...(typeof one.group === "string" ? { group: one.group } : {}),
+      ...(typeof one.confidence === "number" ? { confidence: one.confidence } : {}),
+      ...(typeof one.sentAt === "number" ? { sentAt: stamp(one.sentAt) } : {}),
+      ...(typeof one.cancelledAt === "number" ? { cancelledAt: stamp(one.cancelledAt) } : {}),
+      ...(typeof one.takenBackAt === "number" ? { takenBackAt: stamp(one.takenBackAt) } : {}) }];
+  });
   // What the mic heard and nobody has been given yet is read as unconfirmed, whatever the file says: the flag is one
   // deleted line away from gone, and nothing has acted on the item that would be undone.
   const unconfirmed = raw.unconfirmed === true || (raw.source === "voice" && deliveries.length === 0);
@@ -173,7 +197,7 @@ function checkItem(raw: unknown, now: number): InboxItem | null {
     id: raw.id, text: raw.text, at: stamp(raw.at), source: raw.source as ItemSource, status: raw.status as ItemStatus,
     ...(time(raw.statusAt) ? { statusAt: stamp(raw.statusAt) } : {}),
     ...(owner ? { owner } : {}), ...(route ? { route } : {}), links, deliveries,
-    ...(notes.length ? { notes } : {}), ...(held ? { held } : {}), ...(notTold ? { notTold } : {}),
+    ...(notes.length ? { notes } : {}), ...(routeHistory.length ? { routeHistory } : {}), ...(held ? { held } : {}), ...(notTold ? { notTold } : {}),
     ...(unconfirmed ? { unconfirmed: true as const } : {}),
     ...(object(raw.evidence) && key(raw.evidence.session) && key(raw.evidence.record) ? { evidence: { session: raw.evidence.session, record: raw.evidence.record } } : {}),
   };
@@ -998,8 +1022,22 @@ export function answerChiefDigest(
   const waiting = limit(open.filter((item) => status(item) === "needs-you").map(summary), 12_000);
   const longest = limit(open.slice(0, 10).map(summary), 8_000);
   const omitted = { finished: recent.omitted, finishedUnknown: undated.omitted, waiting: waiting.omitted, longestOpen: longest.omitted };
+  // A send is in the cohort by when it landed, and stands if that delivery has not since been taken back. Older
+  // deliveries predate the proposal journal and are included without inventing a proposal or cancellation for them.
+  const between = (at: number | undefined) => at !== undefined && at >= since && at <= now;
+  const history = inbox.items.flatMap((item) => item.routeHistory ?? []);
+  const old = inbox.items.flatMap((item) => item.deliveries.filter((delivery) =>
+    !(item.routeHistory ?? []).some((route) => route.to === delivery.to && route.sentAt === delivery.at)));
+  const sent = history.filter((route) => between(route.sentAt));
+  const oldSent = old.filter((delivery) => between(delivery.at));
+  const totalSent = sent.length + oldSent.length;
+  const stood = sent.filter((route) => route.takenBackAt === undefined).length + oldSent.filter((delivery) => delivery.takenBack === undefined).length;
+  const routes = { proposed: history.filter((route) => between(route.at)).length, sent: totalSent,
+    cancelled: history.filter((route) => between(route.cancelledAt)).length,
+    takenBack: history.filter((route) => between(route.takenBackAt)).length + old.filter((delivery) => between(delivery.takenBack)).length,
+    stood, shareStood: totalSent ? stood / totalSent : null };
   return { kind: "chief-inbox", digest: { since, until: now, counts, finished: recent.kept, finishedUnknown: undated.kept,
-    waiting: waiting.kept, longestOpen: longest.kept, ...(Object.values(omitted).some(Boolean) ? { omitted } : {}) } };
+    waiting: waiting.kept, longestOpen: longest.kept, routes, ...(Object.values(omitted).some(Boolean) ? { omitted } : {}) } };
 }
 
 /**

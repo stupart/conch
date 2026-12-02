@@ -163,6 +163,7 @@ test("the chief's digest counts current states, dates completions and limits ope
     kind: "chief-inbox", digest: {
       since: 13_600_000, until: 100_000_000,
       counts: { new: 1, routing: 0, routed: 0, working: 0, "needs-you": 1, done: 3, dropped: 1 },
+      routes: { proposed: 0, sent: 0, cancelled: 0, takenBack: 0, stood: 0, shareStood: null },
       finished: [{ id: "i-3", at: 99_000_000, links: [{ kind: "pr", ref: "https://example.com/pr/1" }] }],
       finishedUnknown: [{ id: "i-5", links: [{ kind: "url", ref: "https://example.com" }] }],
       waiting: [{ id: "i-2", status: "needs-you", at: 200, excerpt: "Please choose", owner: "lead", ownerLabel: "Lead" }],

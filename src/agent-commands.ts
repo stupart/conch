@@ -912,6 +912,11 @@ function renderInboxDigest(digest: Record<string, unknown>): string[] {
   const records = (key: string) => Array.isArray(digest[key]) ? (digest[key] as unknown[]).filter(isRecord) : [];
   const counts = isRecord(digest.counts) ? digest.counts : {};
   const lines = [`current: ${Object.entries(counts).map(([status, count]) => `${status} ${String(count)}`).join(", ")}`];
+  if (isRecord(digest.routes)) {
+    const routes = digest.routes;
+    const share = typeof routes.shareStood === "number" ? `${Math.round(routes.shareStood * 100)}%` : "none sent";
+    lines.push(`routes: ${String(routes.proposed)} proposed, ${String(routes.sent)} sent, ${String(routes.cancelled)} cancelled, ${String(routes.takenBack)} taken back; ${share} stood`);
+  }
   const finished = (key: string, heading: string) => {
     const items = records(key);
     lines.push(`${heading}:`);
