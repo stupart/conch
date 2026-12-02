@@ -155,14 +155,27 @@ describe("control server over a real Unix socket", () => {
       const cfg = loadConfig({ env: {}, settingsPath });
       const controller = createConfigController(cfg, { env: {}, settingsPath });
       const application = { configuration: (message: Parameters<typeof controller.handle>[0]) => applyConfigControlMessage(message, controller, { settingsPath, set: writeSetting, unset: unsetSetting }) };
-      // This process is the signed app in the test. Another process, even one running this same binary, is not.
+      // The app is another process on this Mac: here a process this test starts, running this same binary, whose
+      // signature the check takes for the app's. Any other process is not the app: this one included, which stands in
+      // for the daemon, whose own forwarder carries the phone's requests to its socket.
+      const appPids = new Set<number>();
       const appPeers = new AppPeers({ app: async () => ({ executable: realpathSync(process.execPath) }),
-        signature: async (pid) => pid === process.pid ? { ok: true } : { ok: false, why: "not the app", settled: true } });
-      const app = await fixture({ configAuthority: appPeers, application });
-      const other = await fixture({ configAuthority: new AppPeers({ app: async () => undefined }), application });
+        signature: async (pid) => appPids.has(pid) ? { ok: true } : { ok: false, why: "not the app", settled: true } });
+      const f = await fixture({ configAuthority: appPeers, application });
+      const fromProcess = async (body: unknown, options: { app?: true } = {}) => {
+        const child = Bun.spawn([process.execPath, "-e",
+          `import { connect } from "node:net"; let reply = ""; const socket = connect(process.argv[1]);`
+            + ` socket.on("connect", () => socket.write(process.argv[2] + "\\n")); socket.on("data", (b) => { reply += b; });`
+            + ` socket.on("end", () => process.stdout.write(reply));`,
+          f.socketPath, JSON.stringify(body)], { stdout: "pipe", stderr: "pipe" });
+        if (options.app) appPids.add(child.pid);
+        const [answer, exit] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+        expect(exit).toBe(0);
+        return JSON.parse(answer);
+      };
       const phone = createPhoneBridgeApplication({
         getState: () => null, replyFor: async () => "", acceptUpload: async () => ({ error: "unavailable" }), log: () => {},
-        forwardControl: (line) => forwardToDaemonSocket(other.socketPath, phoneStamped(line, "phone-proof")),
+        forwardControl: (line) => forwardToDaemonSocket(f.socketPath, phoneStamped(line, "phone-proof")),
       }, { token: "test-token" });
       const fromPhone = async (body: unknown) => {
         const reply = await phone.handle(new Request("https://conch.invalid/control", {
@@ -171,25 +184,25 @@ describe("control server over a real Unix socket", () => {
         expect(reply.status).toBe(200);
         return reply.json();
       };
+      const refused = { kind: "config-error", code: "mac-only-setting" };
       for (const [key, value] of values) {
-        expect(JSON.parse(await app.request({ kind: "set-config", key, value })).kind).toBe("config-ack");
+        expect(await fromProcess({ kind: "set-config", key, value }, { app: true })).toMatchObject({ kind: "config-ack", key });
         const before = readFileSync(settingsPath, "utf8");
         for (const body of [{ kind: "set-config", key, value }, { kind: "unset-config", key }]) {
-          expect(JSON.parse(await other.request(body))).toMatchObject({ kind: "config-error", code: "mac-only-setting" });
-          expect(await fromPhone({ kind: "control-envelope", body })).toMatchObject({ kind: "config-error", code: "mac-only-setting" });
+          // A bare socket write by a process that isn't the app, and the phone, through the daemon's own forwarder.
+          expect(JSON.parse(await f.request(body))).toMatchObject(refused);
+          expect(await fromPhone({ kind: "control-envelope", body })).toMatchObject(refused);
         }
         expect(readFileSync(settingsPath, "utf8")).toBe(before);
-        expect(JSON.parse(await app.request({ kind: "unset-config", key })).kind).toBe("config-ack");
+        expect(await fromProcess({ kind: "unset-config", key }, { app: true })).toMatchObject({ kind: "config-ack", key });
       }
-      expect(JSON.parse(await other.request({ kind: "set-config", key: "chief-route-delay-phone", value: 15 }))).toMatchObject({ kind: "config-error", code: "mac-only-setting" });
+      // A session's shell: another process, as the app is, but not signed as it.
+      expect(await fromProcess({ kind: "set-config", key: "chief-leads", value: true })).toMatchObject(refused);
+      expect(cfg.chiefLeads).toBe(false);
+      expect(JSON.parse(await f.request({ kind: "set-config", key: "chief-route-delay-phone", value: 15 }))).toMatchObject(refused);
       expect(await fromPhone({ kind: "set-config", key: "read-full", value: false })).toMatchObject({ kind: "config-ack" });
       expect(cfg.readFull).toBe(false);
-      const shell = Bun.spawn([process.execPath, "-e", `import { connect } from "node:net"; const socket = connect(process.argv[1]); socket.on("connect", () => socket.write(JSON.stringify({kind:"set-config",key:"chief-leads",value:true}) + "\\n")); socket.on("data", b => process.stdout.write(b));`, app.socketPath], { stdout: "pipe", stderr: "pipe" });
-      const [answer, exit] = await Promise.all([new Response(shell.stdout).text(), shell.exited]);
-      expect(exit).toBe(0);
-      expect(JSON.parse(answer)).toMatchObject({ kind: "config-error", code: "mac-only-setting" });
-      expect(cfg.chiefLeads).toBe(false);
-      const snapshot = JSON.parse(await other.request({ kind: "get-config" }));
+      const snapshot = JSON.parse(await f.request({ kind: "get-config" }));
       expect(snapshot.macOnlySettings).toEqual(["chief-leads", "chief-route-delay", "chief-route-delay-phone", "lead-model", "chief-model", "bypass-permissions", "failure-autofix", "app-signing-team"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
