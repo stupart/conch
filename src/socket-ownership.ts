@@ -8,30 +8,132 @@ export interface SocketOwnership {
 }
 
 let flock: ((fd: number, operation: number) => number) | undefined;
-let getsockopt: ((fd: number, level: number, name: number, value: Int32Array, length: Uint32Array) => number) | null | undefined;
+let getsockopt: ((fd: number, level: number, name: number, value: Int32Array | Uint32Array | Uint8Array, length: Uint32Array) => number) | null | undefined;
+let pidinfo: ((pid: number, flavor: number, arg: bigint, buffer: Buffer, size: number) => number) | null | undefined;
 
-/**
- * The process at the other end of a connection the daemon accepted, as the kernel recorded it when that process
- * connected (macOS `LOCAL_PEERPID`), never as anything the client wrote. Null when it can't be read: not macOS, the
- * connection closed, or a socket whose descriptor Bun doesn't expose (`_handle.fd`, Bun 1.4's net.Socket).
- */
-export function socketPeerPid(socket: unknown): number | null {
+function libSystem(): void {
+  if (getsockopt !== undefined) return;
+  try {
+    const symbols = dlopen("/usr/lib/libSystem.B.dylib", {
+      getsockopt: { args: [FFIType.i32, FFIType.i32, FFIType.i32, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+      proc_pidinfo: { args: [FFIType.i32, FFIType.i32, FFIType.u64, FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
+    }).symbols;
+    getsockopt = symbols.getsockopt;
+    pidinfo = symbols.proc_pidinfo;
+  } catch { getsockopt = null; pidinfo = null; }
+}
+
+/** The descriptor under a net.Socket the daemon accepted (`_handle.fd`, Bun 1.4), or null. */
+function socketFd(socket: unknown): number | null {
   if (process.platform !== "darwin") return null;
   const fd = (socket as { _handle?: { fd?: unknown } } | null | undefined)?._handle?.fd;
-  if (typeof fd !== "number" || !Number.isSafeInteger(fd) || fd < 0) return null;
-  if (getsockopt === undefined) {
-    try {
-      getsockopt = dlopen("/usr/lib/libSystem.B.dylib", {
-        getsockopt: { args: [FFIType.i32, FFIType.i32, FFIType.i32, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
-      }).symbols.getsockopt;
-    } catch { getsockopt = null; }
-  }
+  return typeof fd === "number" && Number.isSafeInteger(fd) && fd >= 0 ? fd : null;
+}
+
+/** SOL_LOCAL (0) and its options, from <sys/un.h>. */
+const SOL_LOCAL = 0, LOCAL_PEERPID = 2, LOCAL_PEERUUID = 4, LOCAL_PEERTOKEN = 6;
+
+/**
+ * The process at the other end of a connection the daemon accepted, as the kernel says now (macOS `LOCAL_PEERPID`: the
+ * last process to use the connection's other end), never as anything the client wrote. Null when it can't be read: not
+ * macOS, the connection closed, or a socket whose descriptor Bun doesn't expose (`_handle.fd`, Bun 1.4's net.Socket).
+ */
+export function socketPeerPid(socket: unknown): number | null {
+  const fd = socketFd(socket);
+  if (fd === null) return null;
+  libSystem();
   if (!getsockopt) return null;
   const pid = new Int32Array(1);
   const length = new Uint32Array([4]);
-  // SOL_LOCAL (0), LOCAL_PEERPID (2): <sys/un.h>.
-  if (getsockopt(fd, 0, 2, pid, length) !== 0 || length[0] !== 4) return null;
+  if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, pid, length) !== 0 || length[0] !== 4) return null;
   return pid[0]! > 1 ? pid[0]! : null;
+}
+
+/**
+ * Who connected, as the kernel had it when the daemon accepted the connection: read then, never later.
+ *
+ * A pid alone is not who asked. A process can connect, write a request and `exec` another program, conch's Mac app
+ * itself, keeping its pid and its start time: checked afterwards, the pid runs the app, signed. So a connection is held
+ * to the program that made it. The kernel gives a process a new pid version at every exec (the audit token's
+ * `val[7]`, <bsm/libbsm.h> `audit_token_to_pidversion`; `LOCAL_PEERTOKEN` reads the peer's token as it is at that
+ * moment), and keeps, for the connection, the UUID of the executable the connecting process ran when it first used
+ * the socket (`LOCAL_PEERUUID`; measured 2026-12-02: unchanged by a later exec in the same process, the connecting
+ * perl's still after it exec'd /bin/sh and wrote). A request is taken from the process that connected only while it
+ * still runs that program (`askingPeer`).
+ *
+ * What the kernel can't tell apart: processes sharing one socket. A forked child writing on a descriptor it inherited
+ * becomes the connection's last user, so `askingPeer` sees another pid and refuses; anything else that shares the
+ * descriptor is the same program, or has exec'd and is caught by its version and image. Left open: an exec that comes
+ * before the daemon accepts, by a program built with the app's executable UUID (the UUID is the binary's LC_UUID, which
+ * a binary can copy); only a per-message audit token (a Mach message, as XPC uses) would close it.
+ */
+export interface ConnectionPeer {
+  pid: number;
+  /** Its pid version when the daemon accepted the connection. */
+  version: number;
+  /** The UUID of the executable it connected with, as hex. */
+  image: string;
+}
+
+/** What a live process runs now: its pid version and its main executable's UUID. */
+export interface ProcessImage { version: number; image: string }
+export type ProcessImageProbe = (pid: number) => ProcessImage | null;
+
+const hex = (bytes: Uint8Array): string => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("hex");
+
+/** Read as the connection is accepted (control-server.ts). Null when the kernel can't say, and then nothing is proven. */
+export function connectionPeer(socket: unknown): ConnectionPeer | null {
+  const fd = socketFd(socket);
+  if (fd === null) return null;
+  libSystem();
+  if (!getsockopt) return null;
+  // audit_token_t, <mach/message.h>: unsigned int val[8]; val[5] the pid, val[7] its version.
+  const token = new Uint32Array(8);
+  const tokenLength = new Uint32Array([32]);
+  const uuid = new Uint8Array(16);
+  const uuidLength = new Uint32Array([16]);
+  if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, token, tokenLength) !== 0 || tokenLength[0] !== 32) return null;
+  if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERUUID, uuid, uuidLength) !== 0 || uuidLength[0] !== 16) return null;
+  const pid = token[5]! | 0;
+  return pid > 1 ? { pid, version: token[7]! | 0, image: hex(uuid) } : null;
+}
+
+/**
+ * The pid version and executable UUID `pid` runs now: `proc_pidinfo` flavor 17, PROC_PIDUNIQIDENTIFIERINFO, from XNU's
+ * bsd/sys/proc_info_private.h (struct proc_uniqidentifierinfo, 56 bytes: p_uuid[16], p_uniqueid, p_puniqueid, then the
+ * int32 p_idversion at 32). It answers for any process unprivileged, conch's hardened app included, and its version is
+ * the one `task_info(TASK_AUDIT_TOKEN)` gives (checked 2026-12-02). Null when it can't be read, and then nothing matches.
+ */
+export function processImage(pid: number): ProcessImage | null {
+  if (process.platform !== "darwin" || !Number.isSafeInteger(pid) || pid <= 1) return null;
+  libSystem();
+  if (!pidinfo) return null;
+  const info = Buffer.alloc(56);
+  try { if (pidinfo(pid, 17, 0n, info, info.length) !== info.length) return null; } catch { return null; }
+  return { version: info.readInt32LE(32), image: hex(info.subarray(0, 16)) };
+}
+
+/** Said when the process asking on a connection isn't running what it connected with. */
+export const PEER_CHANGED = "the program on this connection changed since it connected";
+
+/** Whether `peer` still runs the program it connected with: the same pid version and executable. */
+export function sameProgram(peer: ConnectionPeer, now: ProcessImageProbe = processImage): boolean {
+  const current = now(peer.pid);
+  return current !== null && current.version === peer.version && current.image === peer.image;
+}
+
+/**
+ * The process asking on a connection now, held to the one that connected (`connected`, `connectionPeer`): that one,
+ * still running what it connected with; `changed` when another process wrote on it or the one that connected exec'd;
+ * null when the kernel can't say, which proves nothing.
+ */
+export function askingPeer(socket: unknown, connected: ConnectionPeer | null, now: ProcessImageProbe = processImage, lastUser = socketPeerPid): ConnectionPeer | { changed: string } | null {
+  if (!connected) return null;
+  const pid = lastUser(socket);
+  if (pid === null) return null;
+  const current = now(connected.pid);
+  if (!current) return null;
+  return pid === connected.pid && current.version === connected.version && current.image === connected.image ? connected : { changed: PEER_CHANGED };
 }
 
 /** Keep the lock file: unlinking it would let two owners lock different inodes. */

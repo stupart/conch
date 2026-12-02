@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { startedByFromEnv } from "./daemon-identity.ts";
 import { INSTALLED_APP_PATH } from "./installed-app.ts";
 import { probeCommand } from "./probe.ts";
-import { readProcessIdentity, type ProcessIdentity, type ProcessIdentityProbe } from "./process-identity.ts";
+import { readProcessIdentity, type ProcessIdentityProbe } from "./process-identity.ts";
+import { PEER_CHANGED, processImage, sameProgram, type ConnectionPeer, type ProcessImageProbe } from "./socket-ownership.ts";
 
 /**
  * Whether a process talking to the daemon is conch's own Mac app (2026-12-02 security reviews). Only the app speaks for
@@ -19,7 +20,9 @@ import { readProcessIdentity, type ProcessIdentity, type ProcessIdentityProbe } 
  * an agent can put any bundle there, a symlink to one, or another program in place of the app's binary; the same goes
  * for the bundle the daemon was handed. The paths below only choose which processes are worth asking about: the main
  * binary of the bundle this daemon runs for, or the daemon's own parent when the app started it. Each must still carry
- * the signature, and one that doesn't isn't the app, whichever way it came.
+ * the signature, and one that doesn't isn't the app, whichever way it came. And the process asked about must be the
+ * program that made the connection: one that connected running something else and exec'd the app since is not it
+ * (socket-ownership.ts `ConnectionPeer`), which is checked again on each side of `codesign`.
  *
  * There is no development mode: an unsigned or ad-hoc build is never the app, and the daemon's log says why, once for
  * each such process. Someone who builds and signs the app with their own team names that team in settings.json
@@ -161,6 +164,8 @@ export interface AppPeerOptions {
   /** Checks a running process's signature; `codesign` against `appRequirement(teams)` unless a test says otherwise. */
   signature?: SignatureProbe;
   identify?: ProcessIdentityProbe;
+  /** What a process runs now (socket-ownership.ts `processImage`): whether it is still what connected. */
+  image?: ProcessImageProbe;
   /** The app this daemon runs for, asked each time: its bundle's plist may change, and this daemon's parent. */
   app?: () => Promise<ConchApp | undefined>;
   log?: (line: string) => void;
@@ -173,14 +178,19 @@ const KEPT_VERDICTS = 32;
 export class AppPeers {
   private readonly signature: SignatureProbe;
   private readonly identify: ProcessIdentityProbe;
+  private readonly image: ProcessImageProbe;
   private readonly appOf: () => Promise<ConchApp | undefined>;
   private readonly log: (line: string) => void;
-  /** Each process's answer, by its pid and kernel start time: a pid that comes round again is another process. */
+  /**
+   * Each process's answer, by its pid and pid version (socket-ownership.ts `ConnectionPeer`): an exec, or a pid that
+   * comes round again, is another version and is asked afresh.
+   */
   private readonly verdicts = new Map<string, Promise<{ ok: boolean; keep: boolean }>>();
 
   constructor(options: AppPeerOptions = {}) {
     this.signature = options.signature ?? codesignProbe(appRequirement(options.teams ?? [CONCH_APP_TEAM]));
     this.identify = options.identify ?? readProcessIdentity;
+    this.image = options.image ?? processImage;
     this.appOf = options.app ?? (() => conchAppOf());
     this.log = options.log ?? (() => {});
   }
@@ -188,33 +198,39 @@ export class AppPeers {
   app(): Promise<ConchApp | undefined> { return this.appOf(); }
 
   /**
-   * Whether `pid` is the app: the main binary of the bundle this daemon runs for, or this daemon's parent when the app
-   * started it, and in either case signed as the app.
+   * Whether the process on a connection is the app: still the program that connected (socket-ownership.ts
+   * `sameProgram`), the main binary of the bundle this daemon runs for or this daemon's parent when the app started it,
+   * and in either case signed as the app.
    */
-  async isApp(pid: number, app?: ConchApp): Promise<boolean> {
-    app ??= await this.appOf();
-    if (!app || !Number.isSafeInteger(pid) || pid <= 1) return false;
-    const now = this.identify(pid);
-    if (!now) return false;
-    if (!(app.parent !== undefined && pid === app.parent)) {
-      try { if (realpathSync(now.executable) !== app.executable) return false; } catch { return false; }
-    }
-    return this.signed(now);
+  async isApp(peer: ConnectionPeer, app?: ConchApp): Promise<boolean> {
+    return await this.why(peer, app) === undefined;
   }
 
-  /** Why `peer` may not do what only the app does, or nothing when it is the app. */
-  async refusal(peer: number | null): Promise<string | undefined> {
+  /** Why the process on a connection may not do what only the app does, or nothing when it is the app. */
+  async refusal(peer: ConnectionPeer | null): Promise<string | undefined> {
     const app = await this.appOf();
     if (!app) return APP_UNAVAILABLE;
-    return peer !== null && await this.isApp(peer, app) ? undefined : APP_UNVERIFIED;
+    return peer ? this.why(peer, app) : APP_UNVERIFIED;
   }
 
-  /** Asked once for each process; an answer that may change (codesign slow or not run) is asked again next time. */
-  private async signed(peer: ProcessIdentity): Promise<boolean> {
-    const key = `${peer.pid}@${peer.birth}`;
+  private async why(peer: ConnectionPeer, app?: ConchApp): Promise<string | undefined> {
+    app ??= await this.appOf();
+    if (!app || !Number.isSafeInteger(peer.pid) || peer.pid <= 1) return app ? APP_UNVERIFIED : APP_UNAVAILABLE;
+    if (!sameProgram(peer, this.image)) return PEER_CHANGED;
+    const now = this.identify(peer.pid);
+    if (!now) return APP_UNVERIFIED;
+    if (!(app.parent !== undefined && peer.pid === app.parent)) {
+      try { if (realpathSync(now.executable) !== app.executable) return APP_UNVERIFIED; } catch { return APP_UNVERIFIED; }
+    }
+    return await this.signed(peer, now.executable) ? undefined : APP_UNVERIFIED;
+  }
+
+  /** Asked once for each process image; an answer that may change (codesign slow or not run) is asked again next time. */
+  private async signed(peer: ConnectionPeer, executable: string): Promise<boolean> {
+    const key = `${peer.pid}@${peer.version}`;
     let verdict = this.verdicts.get(key);
     if (!verdict) {
-      verdict = this.check(peer);
+      verdict = this.check(peer, executable);
       this.verdicts.set(key, verdict);
       while (this.verdicts.size > KEPT_VERDICTS) this.verdicts.delete(this.verdicts.keys().next().value!);
     }
@@ -223,12 +239,14 @@ export class AppPeers {
     return ok;
   }
 
-  private async check(peer: ProcessIdentity): Promise<{ ok: boolean; keep: boolean }> {
+  private async check(peer: ConnectionPeer, executable: string): Promise<{ ok: boolean; keep: boolean }> {
+    // `codesign` can only name a pid: the pid ran the program that connected just before it asked and just after, so
+    // what it checked was that program.
+    if (!sameProgram(peer, this.image)) return { ok: false, keep: false };
     const verdict = await this.signature(peer.pid);
-    // The pid named the same process throughout: `codesign` looked the pid up for itself.
-    if (this.identify(peer.pid)?.birth !== peer.birth) return { ok: false, keep: false };
+    if (!sameProgram(peer, this.image)) return { ok: false, keep: false };
     if (verdict.ok) return { ok: true, keep: true };
-    this.log(`pid ${peer.pid} (${peer.executable}) would be conch's Mac app, but it isn't signed as the app, so it isn't taken for it: ${verdict.why}`
+    this.log(`pid ${peer.pid} (${executable}) would be conch's Mac app, but it isn't signed as the app, so it isn't taken for it: ${verdict.why}`
       + `${verdict.settled ? "" : "; asked again next time"}. An app you build yourself must be signed by your team, named in settings.json's ${APP_TEAM_SETTING}`);
     return { ok: false, keep: verdict.settled };
   }

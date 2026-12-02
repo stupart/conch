@@ -64,7 +64,7 @@ function world(overrides: Partial<TeamDeskDependencies> & { outcome?: (request: 
     isFolder: (path) => path.startsWith("/work"),
     sessionStatus: (id) => statuses.get(id),
     callerOf: async (pid) => callers.has(pid) ? callers.get(pid)! : null,
-    appRefusal: (pid) => pid === MAC_APP ? undefined : "not conch's Mac app",
+    appRefusal: (peer) => peer.pid === MAC_APP ? undefined : "not conch's Mac app",
     async deliverFromUser(sessionId, text) {
       delivered.push({ sessionId, text });
       return { delivered: true };
@@ -76,7 +76,8 @@ function world(overrides: Partial<TeamDeskDependencies> & { outcome?: (request: 
   const desk = new TeamDesk(deps);
   const handle = desk.handle.bind(desk);
   const connected = Object.assign(desk, {
-    handle: (request: TeamRequest, peer: number | null = ("callerPid" in request ? request.callerPid : undefined) ?? MAC_APP) => handle(request, peer),
+    handle: (request: TeamRequest, peer: number | null = ("callerPid" in request ? request.callerPid : undefined) ?? MAC_APP) =>
+      handle(request, peer === null ? null : { pid: peer, version: 1, image: "e2c0" }),
   });
   return { desk: connected, deps, dir, starts, delivered, statuses, callers, clock, logs };
 }

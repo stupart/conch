@@ -1,0 +1,59 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type Server, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { askingPeer, connectionPeer, PEER_CHANGED, processImage, type ConnectionPeer } from "../src/socket-ownership.ts";
+
+// 2026-12-02 review: a process could connect, write a request and exec conch's Mac app, keeping its pid and start time.
+// The kernel, asked on a real socket, says the program on the connection is no longer the one that connected.
+
+const cleanup: Array<() => void> = [];
+afterEach(() => { for (const done of cleanup.splice(0)) done(); });
+
+/** A scratch socket, and the first connection to it with who connected, as the daemon reads it on accept. */
+async function listen(): Promise<{ path: string; accepted: Promise<{ socket: Socket; connected: ConnectionPeer | null }> }> {
+  const dir = mkdtempSync(join(tmpdir(), "conch-peer-"));
+  const path = join(dir, "s.sock");
+  let accept: (value: { socket: Socket; connected: ConnectionPeer | null }) => void = () => {};
+  const accepted = new Promise<{ socket: Socket; connected: ConnectionPeer | null }>((resolve) => { accept = resolve; });
+  const server: Server = createServer((socket) => accept({ socket, connected: connectionPeer(socket) }));
+  await new Promise<void>((resolve) => server.listen(path, resolve));
+  cleanup.push(() => { server.close(); rmSync(dir, { recursive: true, force: true }); });
+  return { path, accepted };
+}
+
+/** perl: connect, wait for the go, then what `then` says, holding the socket across an exec. */
+function perl(path: string, then: string) {
+  const child = Bun.spawn(["/usr/bin/perl", "-MSocket", "-e",
+    `$^F = 100; socket(my $s, PF_UNIX, SOCK_STREAM, 0) or die; connect($s, pack_sockaddr_un(${JSON.stringify(path)})) or die; sysread($s, my $go, 3); ${then}`],
+  { stdout: "ignore", stderr: "ignore" });
+  cleanup.push(() => child.kill());
+  return child;
+}
+
+async function until(done: () => boolean): Promise<void> {
+  for (const end = Date.now() + 3_000; !done() && Date.now() < end;) await Bun.sleep(10);
+}
+
+test("a process that writes and then execs another program is no longer the one that connected", async () => {
+  const { path, accepted } = await listen();
+  const child = perl(path, `syswrite($s, "hi\\n"); exec "/bin/sleep", "5"`);
+  const { socket, connected } = await accepted;
+  expect(connected?.pid).toBe(child.pid);
+  expect(askingPeer(socket, connected)).toEqual(connected!);
+  socket.write("go\n");
+  await until(() => processImage(child.pid)?.version !== connected!.version);
+  expect(askingPeer(socket, connected)).toEqual({ changed: PEER_CHANGED });
+});
+
+test("a forked child writing on the socket it inherited is not the process that connected", async () => {
+  const { path, accepted } = await listen();
+  perl(path, `if (fork() == 0) { syswrite($s, "hi\\n"); sleep 5; exit 0 } sleep 5`);
+  const { socket, connected } = await accepted;
+  let wrote = false;
+  socket.once("data", () => { wrote = true; });
+  socket.write("go\n");
+  await until(() => wrote);
+  expect(askingPeer(socket, connected)).toEqual({ changed: PEER_CHANGED });
+});

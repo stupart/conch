@@ -7,6 +7,7 @@ import {
   type ConchApp, type SignatureProbe,
 } from "../src/app-peer.ts";
 import type { ProcessIdentityProbe } from "../src/process-identity.ts";
+import { PEER_CHANGED, type ConnectionPeer, type ProcessImageProbe } from "../src/socket-ownership.ts";
 
 // 2026-12-02 security reviews: only conch's own Mac app speaks for the user, known by its process's code signature.
 
@@ -25,22 +26,26 @@ function bundle() {
   return { root, app, main: join(app, "Contents", "MacOS", "conch-mac"), sameName: join(root, "elsewhere", "conch-mac") };
 }
 
-const running = (executable: string, birth = "1.000000"): ProcessIdentityProbe => (pid) => ({ pid, birth, birthTimeMs: 1_000, executable, ttyDevice: null });
+const running = (executable: string): ProcessIdentityProbe => (pid) => ({ pid, birth: "1.000000", birthTimeMs: 1_000, executable, ttyDevice: null });
 const signed: SignatureProbe = async () => ({ ok: true });
 const unsigned: SignatureProbe = async () => ({ ok: false, why: "code object is not signed at all", settled: true });
-const peers = (app: ConchApp | undefined, identify: ProcessIdentityProbe, signature: SignatureProbe) =>
-  new AppPeers({ app: async () => app, identify, signature });
+/** A connection's peer as the kernel had it when it connected, and a probe saying it runs the same now. */
+const on = (pid: number, version = 1): ConnectionPeer => ({ pid, version, image: "e2c0" });
+const unchanged: ProcessImageProbe = () => ({ version: 1, image: "e2c0" });
+const peers = (app: ConchApp | undefined, identify: ProcessIdentityProbe, signature: SignatureProbe, image = unchanged) =>
+  new AppPeers({ app: async () => app, identify, signature, image });
 
 test("the app is the bundle's main binary signed as conch's: not the same name elsewhere, nor the right binary unsigned", async () => {
   const b = bundle();
   const app = await conchAppOf({ CONCH_APP_BUNDLE: b.app }, "/opt/homebrew/bin/bun", 4321);
   expect(app).toEqual({ executable: b.main });
-  expect(await peers(app, running(b.main), signed).isApp(77)).toBe(true);
-  expect(await peers(app, running(b.sameName), signed).isApp(77)).toBe(false);
-  expect(await peers(app, () => null, signed).isApp(77)).toBe(false);
-  expect(await peers(app, running(b.main), unsigned).isApp(77)).toBe(false);
-  expect(await peers(app, running(b.main), unsigned).refusal(77)).toEqual(expect.any(String));
-  expect(await peers(app, running(b.main), signed).refusal(77)).toBeUndefined();
+  expect(await peers(app, running(b.main), signed).isApp(on(77))).toBe(true);
+  expect(await peers(app, running(b.sameName), signed).isApp(on(77))).toBe(false);
+  expect(await peers(app, () => null, signed).isApp(on(77))).toBe(false);
+  expect(await peers(app, running(b.main), unsigned).isApp(on(77))).toBe(false);
+  expect(await peers(app, running(b.main), unsigned).refusal(on(77))).toEqual(expect.any(String));
+  expect(await peers(app, running(b.main), signed).refusal(on(77))).toBeUndefined();
+  expect(await peers(app, running(b.main), signed).refusal(null)).toEqual(expect.any(String));
   // The bundled daemon runs for the app it is inside.
   expect(await conchAppOf({}, join(b.app, "Contents", "Helpers", "conch-daemon"), 4321)).toEqual({ executable: b.main });
 });
@@ -49,26 +54,41 @@ test("started by the app, its own parent is the app only when signed as it; a da
   const b = bundle();
   const app = await conchAppOf({ CONCH_APP_BUNDLE: b.app, CONCH_STARTED_BY: "app" }, "/opt/homebrew/bin/bun", 4321);
   expect(app).toEqual({ executable: b.main, parent: 4321 });
-  expect(await peers(app, running("/usr/libexec/anything"), signed).isApp(4321)).toBe(true);
-  expect(await peers(app, running("/usr/libexec/anything"), unsigned).isApp(4321)).toBe(false);
+  expect(await peers(app, running("/usr/libexec/anything"), signed).isApp(on(4321))).toBe(true);
+  expect(await peers(app, running("/usr/libexec/anything"), unsigned).isApp(on(4321))).toBe(false);
   const none = await conchAppOf({ CONCH_STARTED_BY: "app" }, "/opt/homebrew/bin/bun", 4321, { installedAppPath: b.app, checkoutRoot: b.root, sourceRoot: b.app });
   expect(none).toBeUndefined();
-  expect(await peers(none, running(b.main), signed).isApp(4321)).toBe(false);
+  expect(await peers(none, running(b.main), signed).isApp(on(4321))).toBe(false);
 });
 
-test("a process's signature is asked once for as long as it runs; its pid running another process is asked again", async () => {
+test("a process that has exec'd the app since it connected is not the app, signed or not, whenever the exec came", async () => {
   const b = bundle();
-  let birth = "1.000000";
-  let answer = { ok: false, why: "codesign took more than 5s", settled: false } as Awaited<ReturnType<SignatureProbe>>;
-  const app = new AppPeers({ app: async () => ({ executable: b.main }), identify: (pid) => running(b.main, birth)(pid), signature: async () => answer });
+  const app = { executable: b.main };
+  // It connected running something else, and runs the genuine app now: a new pid version.
+  const execd: ProcessImageProbe = () => ({ version: 2, image: "e2c0" });
+  expect(await peers(app, running(b.main), signed, execd).isApp(on(77, 1))).toBe(false);
+  expect(await peers(app, running(b.main), signed, execd).refusal(on(77, 1))).toBe(PEER_CHANGED);
+  // The exec came while codesign was asked about the pid: what it checked isn't what connected.
+  let version = 1;
+  const during = peers(app, running(b.main), async () => { version = 2; return { ok: true }; }, () => ({ version, image: "e2c0" }));
+  expect(await during.isApp(on(77, 1))).toBe(false);
+  // The kernel can't say what it runs now: nothing is proven.
+  expect(await peers(app, running(b.main), signed, () => null).isApp(on(77))).toBe(false);
+});
+
+test("a process's signature is asked once for as long as it runs that program; a new pid version is asked again", async () => {
+  const b = bundle();
+  let version = 1;
+  let answer = { ok: false, why: "codesign took more than 2s", settled: false } as Awaited<ReturnType<SignatureProbe>>;
+  const app = new AppPeers({ app: async () => ({ executable: b.main }), identify: running(b.main), signature: async () => answer, image: () => ({ version, image: "e2c0" }) });
   // A slow codesign is no answer for good: not the app this time, asked again next time.
-  expect(await app.isApp(77)).toBe(false);
+  expect(await app.isApp(on(77, version))).toBe(false);
   answer = { ok: true };
-  expect(await app.isApp(77)).toBe(true);
+  expect(await app.isApp(on(77, version))).toBe(true);
   answer = { ok: false, why: "code failed to satisfy specified code requirement(s)", settled: true };
-  expect(await app.isApp(77)).toBe(true);
-  birth = "2.000000";
-  expect(await app.isApp(77)).toBe(false);
+  expect(await app.isApp(on(77, version))).toBe(true);
+  version = 2;
+  expect(await app.isApp(on(77, version))).toBe(false);
 });
 
 test("a terminal or launchd daemon asks about the installed app only for its own checkout", async () => {

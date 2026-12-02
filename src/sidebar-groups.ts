@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
 import type { AppPeers } from "./app-peer.ts";
+import type { ConnectionPeer } from "./socket-ownership.ts";
 import { ControlFrameReader, encodeControlFrame } from "./control-framing.ts";
 import { conchHome } from "./home.ts";
 import { oneLine } from "./one-line.ts";
@@ -227,7 +228,7 @@ export function appLayoutSave(deps: {
   peers: Pick<AppPeers, "refusal">;
   held(): SidebarGroups;
   save(layout: SidebarGroups): { ok: true; value: SidebarGroups } | { ok: false; error: string };
-}): (saved: SidebarGroups, peer: number | null) => Promise<Record<string, unknown>> {
+}): (saved: SidebarGroups, peer: ConnectionPeer | null) => Promise<Record<string, unknown>> {
   return async (saved, peer) => {
     const refused = await deps.peers.refusal(peer);
     if (refused) return { kind: "sidebar-groups-error", error: `${refused}. Agents change one project team at a time with conch agent teams.` };
