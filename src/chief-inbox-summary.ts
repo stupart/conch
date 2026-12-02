@@ -1,4 +1,4 @@
-import type { ChiefInbox, InboxItem, ItemSource, ItemStatus, LinkKind } from "./chief-inbox.ts";
+import { inboxLinkRefusal, type ChiefInbox, type InboxItem, type ItemSource, type ItemStatus, type LinkKind } from "./chief-inbox.ts";
 import type { SidebarGroups } from "./sidebar-groups.ts";
 
 /** Only information the apps may read without proving which process asked. Never an item or note's text. */
@@ -14,7 +14,8 @@ export interface PublishedChiefInboxItem {
   held?: { to: string; why: string; uncertain?: true };
   /** The chief's reason, explicitly an agent's words. */
   routeWhy?: string;
-  links: Array<{ kind: LinkKind; ref: string }>;
+  /** `openable: false`: stored before links were checked, and not in the shape its kind opens (`inboxLinkRefusal`). */
+  links: Array<{ kind: LinkKind; ref: string; openable?: false }>;
   noteCount: number;
   notTold?: { to: string; why: string };
 }
@@ -23,18 +24,21 @@ export interface PublishedChiefPending {
   to: string;
   why: string;
   state: "pending" | "routing" | "waiting";
-  /** A deadline is only present when a timer is actually running. */
+  /**
+   * A deadline is only present when a timer is actually running. Never the seconds left: the state is published again
+   * whenever it changes, and a countdown would change it every second. The apps count down to this themselves.
+   */
   dueAt?: number;
-  inSeconds?: number;
   waitingWhy?: string;
 }
 
+/** `more`: the open items left out by the caps. Closed ones past the most recent are never counted. */
 export interface PublishedChiefInbox { items: PublishedChiefInboxItem[]; more: number }
 
 // The whole state is also sent to the phone. Bound both the count and the UTF-8 size; never cut a link in half.
 export const CHIEF_SUMMARY_LIMITS = { items: 100, recentClosed: 20, bytes: 128 * 1024 } as const;
 
-/** A whitelist projection over verified items, in priority order, with an honest count of everything left out. */
+/** A whitelist projection over verified items, in priority order, with an honest count of the open items left out. */
 export function publishedChiefInbox(
   inbox: ChiefInbox,
   layout: SidebarGroups,
@@ -50,12 +54,17 @@ export function publishedChiefInbox(
     .slice(0, CHIEF_SUMMARY_LIMITS.recentClosed).map((item) => ({ item, pending: undefined }));
   const items: PublishedChiefInboxItem[] = [];
   let bytes = 2;
+  let openShown = 0;
   for (const { item, pending } of [...open, ...closed]) {
     const group = item.owner?.group;
     const name = group ? layout.groups.find((one) => one.id === group)?.name : undefined;
     const status = pending?.state ?? (isOpen(item) && item.held ? "held" : item.status);
-    // An older hold has no reason for that attempt: the last successful route may have been to someone else.
-    const routeWhy = pending ? pending.why : isOpen(item) && item.held ? item.held.routeWhy : item.route?.why;
+    // An older hold has no reason for that attempt: the last successful route may have been to someone else. An open
+    // item with nobody on it (taken back) is the chief's again, and the reason it went where it went no longer holds.
+    const routeWhy = pending ? pending.why
+      : !isOpen(item) ? item.route?.why
+      : item.held ? item.held.routeWhy
+      : item.owner ? item.route?.why : undefined;
     const summary: PublishedChiefInboxItem = {
       id: item.id, at: item.at, source: item.source, status,
       ...(item.statusAt !== undefined ? { statusAt: item.statusAt } : {}),
@@ -64,12 +73,11 @@ export function publishedChiefInbox(
       ...(pending ? { pending: {
         to: pending.to, why: pending.why, state: pending.state,
         ...(pending.dueAt !== undefined ? { dueAt: pending.dueAt } : {}),
-        ...(pending.inSeconds !== undefined ? { inSeconds: pending.inSeconds } : {}),
         ...(pending.waitingWhy !== undefined ? { waitingWhy: pending.waitingWhy } : {}),
       } } : {}),
       ...(!pending && isOpen(item) && item.held ? { held: { to: item.held.to, why: item.held.why, ...(item.held.uncertain ? { uncertain: true as const } : {}) } } : {}),
       ...(routeWhy ? { routeWhy } : {}),
-      links: item.links.map(({ kind, ref }) => ({ kind, ref })),
+      links: item.links.map(({ kind, ref }) => ({ kind, ref, ...(inboxLinkRefusal(kind, ref) ? { openable: false as const } : {}) })),
       noteCount: item.notes?.length ?? 0,
       ...(item.notTold ? { notTold: { to: item.notTold.to, why: item.notTold.why } } : {}),
     };
@@ -77,6 +85,7 @@ export function publishedChiefInbox(
     if (items.length >= CHIEF_SUMMARY_LIMITS.items || bytes + size > CHIEF_SUMMARY_LIMITS.bytes) continue;
     items.push(summary);
     bytes += size;
+    if (isOpen(item)) openShown += 1;
   }
-  return { items, more: inbox.items.length - items.length };
+  return { items, more: open.length - openShown };
 }

@@ -2,10 +2,12 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { requestOfDaemon } from "./agent-close.ts";
+import { atlasPagePath } from "./atlas-copies.ts";
 import { unwrapPastedContent } from "./conversation.ts";
 import { claudeTypedPrompts, claudeTypedPromptsSince, promptDigest, sentWords } from "./delivery-evidence.ts";
 import { conchHome } from "./home.ts";
 import { parseSince } from "./mcp-usage.ts";
+import { noticeLinkError } from "./notice-wire.ts";
 import { parseWindowKey } from "./window-key.ts";
 
 /**
@@ -909,6 +911,42 @@ const ACTIONS = "list, digest, show, update, route, cancel, take-back or roster"
 const oneLine = (value: unknown, max: number): value is string =>
   typeof value === "string" && value.trim().length > 0 && value.length <= max && !CONTROL.test(value) && !/[\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(value);
 
+// A session's id as conch keys it (a shared one's window adds `#pid`); a filing's id is the journal's
+// (records-receipts.ts `reviewIdentity`) and an artifact's the 16 hex digits deliverables.ts `artifactIdentity` makes.
+const SESSION_REF = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}(?:#[1-9][0-9]{0,9})?$/;
+const ARTIFACT_REF = /^[0-9a-f]{16}$/;
+function filingRef(ref: string): boolean {
+  let parts: unknown;
+  try { parts = JSON.parse(ref); } catch { return false; }
+  return Array.isArray(parts) && parts.length === 3 && typeof parts[0] === "string" && SESSION_REF.test(parts[0])
+    && time(parts[1]) && typeof parts[2] === "string" && /^[0-9a-f]{64}$/.test(parts[2]) && JSON.stringify(parts) === ref;
+}
+
+/**
+ * Why a link's ref won't do for its kind, or undefined when it will. An agent writes the ref and the apps open it with a
+ * click, so each kind holds only what its app opens: pr and url an http(s) URL with no name or password in it, as a
+ * notice's link (notice-wire.ts); atlas a page's Atlas path (atlas-copies.ts), never a path on this Mac; session a
+ * session's id; deliverable a filing's or an artifact's id, as `conch agent deliverables` lists them. A link stored
+ * before this was checked is kept, and published as not openable (chief-inbox-summary.ts).
+ */
+export function inboxLinkRefusal(kind: LinkKind, ref: string): string | undefined {
+  switch (kind) {
+    case "pr":
+    case "url": {
+      const error = noticeLinkError(ref);
+      return error ? `a ${kind} ${error}` : undefined;
+    }
+    case "atlas":
+      return /^[/~]/.test(ref) || !atlasPagePath(ref).ok
+        ? "an atlas link is a page's Atlas path, like projects/conch/plan.md: no scheme, no leading / or ~, no .." : undefined;
+    case "session":
+      return SESSION_REF.test(ref) ? undefined : "a session link is a session's id";
+    case "deliverable":
+      return ARTIFACT_REF.test(ref) || filingRef(ref) ? undefined
+        : "a deliverable link is a filing's id or an artifact's, as conch agent deliverables lists them";
+  }
+}
+
 /** Not this request at all (null), what was wrong with it, or the request. */
 export function decodeChiefInboxRequest(body: unknown): ChiefInboxRequest | { error: string } | null {
   if (!object(body) || body.kind !== "chief-inbox") return null;
@@ -948,6 +986,10 @@ export function decodeChiefInboxRequest(body: unknown): ChiefInboxRequest | { er
   if (links !== undefined && (!Array.isArray(links) || links.length > INBOX_LIMITS.links
     || !links.every((one) => object(one) && KINDS.has(one.kind as string) && oneLine(one.ref, INBOX_LIMITS.link)))) {
     return { error: `links are at most ${INBOX_LIMITS.links} of { kind: ${LINK_KINDS.join(" | ")}, ref }` };
+  }
+  for (const one of (links ?? []) as Array<{ kind: LinkKind; ref: string }>) {
+    const refusal = inboxLinkRefusal(one.kind, one.ref.trim());
+    if (refusal) return { error: `--link ${one.kind} ${one.ref.trim()}: ${refusal}` };
   }
   return {
     kind: "chief-inbox", action: "update", caller, id, status: body.status as UpdateStatus,

@@ -4,6 +4,7 @@ import SwiftUI
 /// The daemon's bounded, text-free inbox projection. An older daemon has no projection.
 public struct PublishedChiefInbox: Decodable, Equatable, Sendable {
     public let items: [ChiefInboxItem]
+    /// The open items the daemon left out to keep the state small. Closed ones past the most recent are never counted.
     public let more: Int
 
     public init(items: [ChiefInboxItem], more: Int = 0) {
@@ -38,11 +39,12 @@ public struct ChiefInboxItem: Decodable, Equatable, Sendable, Identifiable {
         public let to: String
         public let why: String
         public let state: String
+        /// When the route is tried, while a timer runs (epoch ms). The app counts down to it: the daemon never sends
+        /// the seconds left, which would make every second's state a new one.
         public let dueAt: Double?
-        public let inSeconds: Int?
         public let waitingWhy: String?
-        public init(to: String, why: String, state: String, dueAt: Double? = nil, inSeconds: Int? = nil, waitingWhy: String? = nil) {
-            self.to = to; self.why = why; self.state = state; self.dueAt = dueAt; self.inSeconds = inSeconds; self.waitingWhy = waitingWhy
+        public init(to: String, why: String, state: String, dueAt: Double? = nil, waitingWhy: String? = nil) {
+            self.to = to; self.why = why; self.state = state; self.dueAt = dueAt; self.waitingWhy = waitingWhy
         }
     }
     public struct Held: Decodable, Equatable, Sendable {
@@ -58,8 +60,11 @@ public struct ChiefInboxItem: Decodable, Equatable, Sendable, Identifiable {
     }
     public struct ItemLink: Decodable, Equatable, Sendable, Hashable {
         public let kind: String
+        /// An agent's words: never opened as written (`ChiefInboxPresentation.linkTarget`).
         public let ref: String
-        public init(kind: String, ref: String) { self.kind = kind; self.ref = ref }
+        /// False when the daemon stored it before links were checked and it isn't the shape its kind opens.
+        public let openable: Bool?
+        public init(kind: String, ref: String, openable: Bool? = nil) { self.kind = kind; self.ref = ref; self.openable = openable }
     }
 
     public let id: String
@@ -83,6 +88,29 @@ public struct ChiefInboxItem: Decodable, Equatable, Sendable, Identifiable {
         self.id = id; self.at = at; self.statusAt = statusAt; self.source = source; self.unconfirmed = unconfirmed
         self.status = status; self.owner = owner; self.pending = pending; self.held = held
         self.routeWhy = routeWhy; self.links = links; self.noteCount = noteCount; self.notTold = notTold
+    }
+}
+
+/// Where a click on an inbox link goes (`ChiefInboxPresentation.linkTarget`).
+public enum ChiefInboxLinkTarget: Equatable, Sendable {
+    /// An http(s) page, in the browser.
+    case browser(URL)
+    /// A session, by selecting its row.
+    case session(String)
+    /// An Atlas page, as the app opens one: conch's saved copy.
+    case atlas(AtlasLink.Page)
+    /// A filed deliverable: the row holding it and the filing's id.
+    case deliverable(session: String, id: String)
+}
+
+/// A filing a session holds, as much as a deliverable link is resolved against.
+public struct ChiefInboxDeliverable: Equatable, Sendable {
+    public let session: String
+    public let id: String
+    public let artifact: String?
+    public let at: Double?
+    public init(session: String, id: String, artifact: String? = nil, at: Double? = nil) {
+        self.session = session; self.id = id; self.artifact = artifact; self.at = at
     }
 }
 
@@ -110,11 +138,8 @@ public enum ChiefInboxPresentation {
         switch item.status {
         case "new": return .new
         case "pending":
-            if let due = item.pending?.dueAt {
-                let seconds = max(0, Int(ceil((due - now.timeIntervalSince1970 * 1_000) / 1_000)))
-                return .pending(seconds)
-            }
-            return .pending(item.pending?.inSeconds.map { max(0, $0) })
+            guard let due = item.pending?.dueAt else { return .pending(nil) }
+            return .pending(max(0, Int(ceil((due - now.timeIntervalSince1970 * 1_000) / 1_000))))
         case "routing": return .routing
         case "waiting": return .waiting
         case "routed": return .routed
@@ -155,12 +180,41 @@ public enum ChiefInboxPresentation {
         return item.unconfirmed == true ? "\(label) · unconfirmed" : label
     }
 
-    /// A relative file reference needs the owner's working folder before it can be opened safely.
-    public static func needsWorkingFolder(_ link: String) -> Bool {
-        let value = link.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.hasPrefix("#") || URL(string: value)?.scheme != nil { return false }
-        let path = NSString(string: value.removingPercentEncoding ?? value).expandingTildeInPath
-        return !path.hasPrefix("/")
+    /// What a click on an inbox link opens, or nil when it opens nothing and its row is not a button. An agent wrote
+    /// the ref, so it is never opened as written: only what the app resolves for its kind. pr and url an http(s) URL
+    /// with no name or password in it, as a notice's link (`NoticeRoute.link`); atlas a page's Atlas path, never a path
+    /// on this Mac; session a session with one row among `sessions`; deliverable a filing held in `deliverables`, by its
+    /// id or its artifact's (the owner's newest, else the newest). The same shapes the daemon stores (src/chief-inbox.ts
+    /// `inboxLinkRefusal`).
+    public static func linkTarget(_ link: ChiefInboxItem.ItemLink, owner: String?, sessions: [String],
+                                  deliverables: [ChiefInboxDeliverable]) -> ChiefInboxLinkTarget? {
+        let ref = link.ref
+        guard link.openable != false, !ref.isEmpty, ref.count <= 2_048,
+              ref.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil
+        else { return nil }
+        switch link.kind {
+        case "pr", "url":
+            guard let url = URL(string: ref), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+                  url.host?.isEmpty == false, url.user == nil, url.password == nil
+            else { return nil }
+            return .browser(url)
+        case "atlas":
+            guard !ref.hasPrefix("/"), !ref.hasPrefix("~"), let path = AtlasLink.normalized(ref) else { return nil }
+            return .atlas(AtlasLink.Page(path: path))
+        case "session":
+            guard ref.range(of: #"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}(#[1-9][0-9]{0,9})?$"#, options: .regularExpression) != nil,
+                  let row = uniqueSession(ref, among: sessions)
+            else { return nil }
+            return .session(row)
+        case "deliverable":
+            let ownerRow = owner.flatMap { uniqueSession($0, among: sessions) }
+            let best = deliverables.filter { $0.id == ref || $0.artifact == ref }.max { a, b in
+                (a.session == ownerRow) != (b.session == ownerRow) ? b.session == ownerRow : (a.at ?? 0) < (b.at ?? 0)
+            }
+            return best.map { .deliverable(session: $0.session, id: $0.id) }
+        default:
+            return nil
+        }
     }
 
     /// A bare session may identify multiple windows; never pick one arbitrarily.
@@ -175,6 +229,35 @@ public enum ChiefInboxPresentation {
     }
 }
 
+/// The chief's inbox, opened and closed from the chief's row: its own control, never the row's selection. `compact` is
+/// the glyph alone, for the row's name line.
+public struct ChiefInboxToggle: View {
+    private let open: Bool
+    private let compact: Bool
+    private let action: () -> Void
+
+    public init(open: Bool, compact: Bool = false, action: @escaping () -> Void) {
+        self.open = open; self.compact = compact; self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            if compact {
+                Image(systemName: open ? "tray.fill" : "tray")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            } else {
+                Label("Inbox", systemImage: open ? "tray.fill" : "tray").font(ConchType.meta)
+            }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(open ? ConchColor.textPrimary : ConchColor.textSecondary)
+        .help(open ? "Hide the chief's inbox" : "Show the chief's inbox")
+        .accessibilityLabel(open ? "Hide the chief's inbox" : "Show the chief's inbox")
+    }
+}
+
 /// A quiet secondary pane, beside the chief's conversation. No item or note text is present in this view's model.
 public struct ChiefInboxPane: View {
     @Environment(\.conchRendersStatically) private var rendersStatically
@@ -182,14 +265,19 @@ public struct ChiefInboxPane: View {
     private let labels: [String: String]
     private let now: Date
     private let onConversation: () -> Void
-    private let onLink: (ChiefInboxItem, ChiefInboxItem.ItemLink) -> Void
+    private let linkTarget: (ChiefInboxItem, ChiefInboxItem.ItemLink) -> ChiefInboxLinkTarget?
+    private let onLink: (ChiefInboxLinkTarget) -> Void
     private let onClose: () -> Void
 
+    /// `linkTarget` is what a link opens (`ChiefInboxPresentation.linkTarget` over the app's sessions); a link it has
+    /// none for is drawn, but isn't a button.
     public init(inbox: PublishedChiefInbox, labels: [String: String] = [:], now: Date = Date(),
-                onConversation: @escaping () -> Void, onLink: @escaping (ChiefInboxItem, ChiefInboxItem.ItemLink) -> Void,
+                onConversation: @escaping () -> Void,
+                linkTarget: @escaping (ChiefInboxItem, ChiefInboxItem.ItemLink) -> ChiefInboxLinkTarget?,
+                onLink: @escaping (ChiefInboxLinkTarget) -> Void,
                 onClose: @escaping () -> Void) {
         self.inbox = inbox; self.labels = labels; self.now = now
-        self.onConversation = onConversation; self.onLink = onLink; self.onClose = onClose
+        self.onConversation = onConversation; self.linkTarget = linkTarget; self.onLink = onLink; self.onClose = onClose
     }
 
     private func label(_ id: String) -> String {
@@ -204,7 +292,7 @@ public struct ChiefInboxPane: View {
                     Text("Chief's inbox").font(.system(size: 14, weight: .semibold)).foregroundStyle(ConchColor.textPrimary)
                     Text("What you've said and where it stands").font(ConchType.meta).foregroundStyle(ConchColor.textTertiary)
                     if inbox.more > 0 {
-                        Text("\(inbox.more) more \(inbox.more == 1 ? "item" : "items") not shown")
+                        Text("\(inbox.more) more open \(inbox.more == 1 ? "item" : "items") not shown")
                             .font(ConchType.meta).foregroundStyle(ConchColor.textTertiary)
                     }
                 }
@@ -293,12 +381,21 @@ public struct ChiefInboxPane: View {
                 // A vertical stack keeps long or numerous links reachable in a narrow pane.
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(item.links.enumerated()), id: \.offset) { _, link in
-                        Button { onLink(item, link) } label: {
-                            Label("\(link.kind.uppercased()) · \(link.ref)", systemImage: "arrow.up.right")
+                        if let target = linkTarget(item, link) {
+                            Button { onLink(target) } label: {
+                                Label("\(link.kind.uppercased()) · \(link.ref)", systemImage: "arrow.up.right")
+                                    .font(ConchType.meta).lineLimit(2).multilineTextAlignment(.leading)
+                            }
+                            .buttonStyle(.plain).foregroundStyle(ConchColor.textSecondary)
+                            .help("Open \(link.ref)")
+                        } else {
+                            // Shown, so the agent's word is there to read; not a button, so nothing it names is opened.
+                            Label { Text("\(link.kind.uppercased()) · \(link.ref)") } icon: { Image(systemName: "arrow.up.right").hidden() }
                                 .font(ConchType.meta).lineLimit(2).multilineTextAlignment(.leading)
+                                .foregroundStyle(ConchColor.textTertiary).textSelection(.enabled)
+                                .help("conch can't open this link")
+                                .accessibilityLabel("\(link.kind) link, not openable: \(link.ref)")
                         }
-                        .buttonStyle(.plain).foregroundStyle(ConchColor.textSecondary)
-                        .help("Open \(link.ref)")
                     }
                 }
             }

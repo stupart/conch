@@ -14,7 +14,8 @@ func renderChiefInbox() throws {
               routeWhy: "This belongs with the Harbor team"),
         .init(id: "i-103", at: ms - 600_000, source: "composer", status: "working",
               owner: .init(sessionId: "builder", projectTeam: team), routeWhy: "The builder is already on it",
-              links: [.init(kind: "pr", ref: "https://example.com/pull/12")], noteCount: 2),
+              links: [.init(kind: "pr", ref: "https://example.com/pull/12"),
+                      .init(kind: "url", ref: "/Users/example/run.command", openable: false)], noteCount: 2),
         .init(id: "i-102", at: ms - 3_600_000, source: "terminal", status: "done",
               owner: .init(sessionId: "lead", projectTeam: team),
               links: [.init(kind: "atlas", ref: "projects/harbor/notes")]),
@@ -47,7 +48,11 @@ func renderChiefInbox() throws {
     ] {
         try render("chief-inbox-\(name)", width: 520) {
             Heading(title: title, note: "A text-free view beside the chief's conversation")
-            ChiefInboxPane(inbox: data, labels: labels, now: now, onConversation: {}, onLink: { _, _ in }, onClose: {})
+            ChiefInboxPane(inbox: data, labels: labels, now: now, onConversation: {},
+                           linkTarget: { item, link in
+                               ChiefInboxPresentation.linkTarget(link, owner: item.owner?.sessionId, sessions: Array(labels.keys), deliverables: [])
+                           },
+                           onLink: { _ in }, onClose: {})
                 .frame(width: 440, height: height)
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ConchColor.hairlineStrong, lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: 10))

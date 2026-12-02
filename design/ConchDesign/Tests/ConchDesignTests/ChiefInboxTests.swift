@@ -52,11 +52,36 @@ final class ChiefInboxTests: XCTestCase {
         XCTAssertNil(ChiefInboxPresentation.uniqueSession("gone", among: ["lead#10"]))
     }
 
-    func testRelativeFilesNeedTheOwnersFolderButURLsAndAbsoluteFilesDoNot() {
-        XCTAssertTrue(ChiefInboxPresentation.needsWorkingFolder("reviews/a%20b.md"))
-        XCTAssertTrue(ChiefInboxPresentation.needsWorkingFolder("./result.png"))
-        for link in ["/tmp/result.png", "~/result.png", "file:///tmp/result.png", "https://example.com/result", "atlas:projects/harbor", "#heading"] {
-            XCTAssertFalse(ChiefInboxPresentation.needsWorkingFolder(link), link)
+    func testALinkOpensOnlyWhatTheAppResolvesForItsKindAndNeverItsRef() {
+        let sessions = ["lead", "builder#10", "builder#20", "other"]
+        let filing = #"["lead",1764000000000,"\#(String(repeating: "ab", count: 32))"]"#
+        let deliverables = [ChiefInboxDeliverable(session: "lead", id: filing, artifact: "0123456789abcdef", at: 1),
+                            ChiefInboxDeliverable(session: "lead", id: "newer", artifact: "0123456789abcdef", at: 2),
+                            ChiefInboxDeliverable(session: "other", id: "elsewhere", artifact: "fedcba9876543210", at: 3),
+                            ChiefInboxDeliverable(session: "other", id: "other-newest", artifact: "0123456789abcdef", at: 5)]
+        func target(_ kind: String, _ ref: String, openable: Bool? = nil, owner: String? = "lead") -> ChiefInboxLinkTarget? {
+            ChiefInboxPresentation.linkTarget(.init(kind: kind, ref: ref, openable: openable), owner: owner,
+                                              sessions: sessions, deliverables: deliverables)
         }
+        XCTAssertEqual(target("pr", "https://github.com/acme/site/pull/12"), .browser(URL(string: "https://github.com/acme/site/pull/12")!))
+        XCTAssertEqual(target("url", "http://localhost:3000/review"), .browser(URL(string: "http://localhost:3000/review")!))
+        XCTAssertEqual(target("atlas", "projects/conch/plan.md"), .atlas(AtlasLink.Page(path: "projects/conch/plan.md")))
+        XCTAssertEqual(target("session", "lead"), .session("lead"))
+        XCTAssertEqual(target("session", "builder#20"), .session("builder#20"))
+        XCTAssertEqual(target("deliverable", filing), .deliverable(session: "lead", id: filing))
+        // An artifact's newest filing, the owner's before another session's.
+        XCTAssertEqual(target("deliverable", "0123456789abcdef"), .deliverable(session: "lead", id: "newer"))
+        XCTAssertEqual(target("deliverable", "0123456789abcdef", owner: nil), .deliverable(session: "other", id: "other-newest"))
+        XCTAssertEqual(target("deliverable", "fedcba9876543210"), .deliverable(session: "other", id: "elsewhere"))
+        let opensNothing: [(String, String)] = [
+            ("pr", "/path/to/x.command"), ("pr", "~/x.command"), ("url", "file:///tmp/x.command"), ("url", "x.command"),
+            ("url", "javascript:alert(1)"), ("url", "https://user:secret@example.com/"), ("url", "https://example.com/a b"),
+            ("atlas", "/etc/hosts"), ("atlas", "~/notes"), ("atlas", "projects/../../.ssh/id_rsa"), ("atlas", "https://example.com"),
+            ("session", "builder"), ("session", "gone"), ("session", "/tmp/x.command"),
+            ("deliverable", "/tmp/result.png"), ("deliverable", "https://example.com/result"), ("deliverable", "0000000000000000"),
+            ("future-kind", "https://example.com"),
+        ]
+        for (kind, ref) in opensNothing { XCTAssertNil(target(kind, ref), "\(kind) \(ref)") }
+        XCTAssertNil(target("pr", "https://github.com/acme/site/pull/12", openable: false))
     }
 }

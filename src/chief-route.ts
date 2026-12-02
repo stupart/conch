@@ -427,7 +427,10 @@ export class ChiefRouter {
     };
   }
 
-  /** The route's public metadata, without the words being delivered. A restart has no running deadline yet. */
+  /**
+   * The route's public metadata, without the words being delivered. A restart has no running deadline yet. Only what
+   * changes when the route does: its deadline, never the seconds left (`pendingFor`, the chief's own list, has those).
+   */
   pendingForApps(id: string): PublishedChiefPending | undefined {
     const pending = this.#pending.get(id);
     if (!pending) return undefined;
@@ -435,7 +438,7 @@ export class ChiefRouter {
     const state = pending.sending ? "routing" : pending.waiting || paused ? "waiting" : "pending";
     return {
       to: bare(pending.to.id), why: pending.why, state,
-      ...(!paused && !pending.sending ? { dueAt: pending.due, inSeconds: Math.max(0, Math.ceil((pending.due - this.#now()) / 1_000)) } : {}),
+      ...(!paused && !pending.sending ? { dueAt: pending.due } : {}),
       ...(paused ? { waitingWhy: "Waiting for the chief to be told the route resumed" } : pending.waiting ? { waitingWhy: pending.waiting.why } : {}),
     };
   }
