@@ -1006,6 +1006,8 @@ function renderRoster(value: Record<string, unknown>): string[] {
   }
   if (!lines.length) lines.push("no live sessions");
   if (Array.isArray(value.signIns) && value.signIns.length) lines.push(`claude sign-ins: ${value.signIns.map(String).join(", ")}`);
+  const orphaned = typeof value.ownedByEnded === "number" ? value.ownedByEnded : 0;
+  if (orphaned > 0) lines.push(`${orphaned} open inbox item${orphaned === 1 ? " is" : "s are"} owned by sessions no longer running: route ${orphaned === 1 ? "it" : "them"} again`);
   return lines;
 }
 

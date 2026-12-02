@@ -828,6 +828,25 @@ describe("the roster", () => {
     expect(roster.ungrouped.flatMap((folder) => folder.sessions.map((row) => row.id))).toEqual(["hosted"]);
   });
 
+  // Review, 2026-12-02: an item whose owner had ended dropped out of every count, so the chief never saw it was stranded.
+  test("ends with how many open items are owned by sessions no longer running", () => {
+    const layout: SidebarGroups = { v: 1, groups: [], placements: {}, rows: {}, sections: [] };
+    const sessions: RouteSession[] = [...SESSIONS, { id: "closed-worker", label: "Closed worker", cwd: "/work/site", ended: true }];
+    const inbox: ChiefInbox = { v: 1, items: [
+      item("i-1", "a", { status: "working", owner: { sessionId: "lead-a" } }),
+      item("i-2", "b", { status: "routed", owner: { sessionId: "closed-worker" } }),
+      item("i-3", "c", { status: "working", owner: { sessionId: "gone" } }),
+      item("i-4", "d", { status: "done", owner: { sessionId: "gone" } }),
+      item("i-5", "e"),
+    ] };
+    const roster = buildRoster({ layout, sessions, inbox, signIns: ["Default"], isChief: (id) => id === "chief", isHelp: (session) => session.cwd === "/conch/help" });
+    const roster_ = AGENT_COMMANDS.find((command) => command.name === "roster")!;
+    expect(JSON.parse(renderAgentAnswer(roster_, roster, true)).ownedByEnded).toBe(2);
+    expect(renderAgentAnswer(roster_, roster, false).split("\n").at(-1)).toMatch(/^2 /);
+    expect(buildRoster({ layout, sessions: SESSIONS, inbox: { v: 1, items: inbox.items.slice(0, 1) }, signIns: [], isChief: () => false, isHelp: () => false }))
+      .not.toHaveProperty("ownedByEnded");
+  });
+
   test("each focus group in his order with its lead and other sessions, then the rest by folder, then the sign-ins; as --json", () => {
     const layout: SidebarGroups = {
       v: 1,

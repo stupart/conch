@@ -856,6 +856,11 @@ export interface Roster {
   ungrouped: Array<{ folder: string; sessions: RosterSession[] }>;
   /** The Claude sign-ins a session can start on, by label. */
   signIns: string[];
+  /**
+   * How many open items of the inbox are owned by sessions no longer running (ended, closed, or off the list), which
+   * no line above counts: the chief's to route again. Absent when none are.
+   */
+  ownedByEnded?: number;
 }
 
 /**
@@ -901,7 +906,9 @@ export function buildRoster(world: {
     folders.set(folder, [...(folders.get(folder) ?? []), line(row)]);
   }
   const ungrouped = [...folders].sort(([a], [b]) => a.localeCompare(b)).map(([folder, sessions]) => ({ folder, sessions }));
-  return { groups, ungrouped, signIns: [...world.signIns] };
+  const running = new Set(liveRouteSessions(world.sessions).map((row) => bare(row.id)));
+  const ownedByEnded = world.inbox.items.filter((item) => item.owner && open(item) && !running.has(item.owner.sessionId)).length;
+  return { groups, ungrouped, signIns: [...world.signIns], ...(ownedByEnded ? { ownedByEnded } : {}) };
 }
 
 /**
