@@ -142,9 +142,9 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     name: "folders",
     tool: "conch_working_folders",
     group: "Show your work",
-    usage: "folders <dir>...",
+    usage: "folders [--add] <dir>...",
     summary: "tell conch the folders you actually work in",
-    help: "When they differ from where this session started: conch's file tree, file viewer and sidebar grouping follow them, and your deliverable links may sit under them. Relative to your shell's folder; each must exist; the first is where the file tree opens. Once is enough, again only if you move. Your own session only.",
+    help: "When they differ from where this session started: conch's file tree, file viewer and sidebar grouping follow them, and your deliverable links may sit under them. Relative to your shell's folder; each must exist; the first is where the file tree opens. It replaces the folders you declared before; --add keeps them and adds these after. /, your home folder and the folders above it are refused. Once is enough, again only if you move. Your own session only.",
   },
   // 2026-10-16, Tyler: "are u showing me the atals pages in conch? if not please do". Atlas has no web view of a page.
   // 2026-11-11: the Markdown comes from a file, not the call: a page is no longer pasted into the agent's context twice.

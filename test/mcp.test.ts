@@ -560,6 +560,31 @@ describe("conch_working_folders", () => {
     expect(h.calls.workingFolders).toEqual([]);
     expect(unverified.calls.workingFolders).toEqual([]);
   });
+
+  test("/ and the home folder are refused as too broad, and record nothing", async () => {
+    const h = fakeHarness({ parentPid: 4321 });
+    const handlers = createMcpToolHandlers(config, h.dependencies);
+    for (const folder of ["/", homedir()]) {
+      expect(rpcResult(await callTool(handlers, "conch_working_folders", { folders: [folder] }))).toMatchObject({ isError: true });
+      expect(rpcResult(await callTool(handlers, "conch_working_folders", { folders: [folder], add: true }))).toMatchObject({ isError: true });
+    }
+    expect(h.calls.workingFolders).toEqual([]);
+  });
+
+  test("add keeps the folders declared before, first, and adds the new one after", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "conch-working-"));
+    try {
+      const h = fakeHarness({
+        parentPid: 4321,
+        session: { sessionId: "session-123", cwd: "/work/build", pid: 4321, status: "idle", workDirs: ["/work/a", "/work/b"] },
+      });
+      const response = await callTool(createMcpToolHandlers(config, h.dependencies), "conch_working_folders", { folders: [dir], add: true });
+      expect(rpcResult(response)).not.toMatchObject({ isError: true });
+      expect(h.calls.workingFolders).toEqual([{ sessionId: "session-123", folders: ["/work/a", "/work/b", dir] }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 /**

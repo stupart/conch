@@ -22,9 +22,9 @@ import { readTranscriptTailLines } from "./context-meter.ts";
  * - the folders it declared with `conch_working_folders`;
  * - the git checkout that holds the folder it is in now (and, for a linked worktree or a
  *   submodule, the checkout that holds that).
- * A folder the session merely moved into never widens past the home folder: neither `/`, nor
- * the home folder, nor anything above it, is a root for being where the session is or holding
- * its repository. Every other check (a symlink judged by where it leads, hidden files, keys,
+ * A folder the session merely moved into or declared never widens past the home folder: neither `/`,
+ * nor the home folder, nor anything above it, is a root for being where the session is, holding
+ * its repository, or being declared (which `conch_working_folders` refuses). Every other check (a symlink judged by where it leads, hidden files, keys,
  * executables, packages) is `checkLocalFile`'s and `checkLocalFolder`'s, unchanged.
  */
 export interface SessionFolders {
@@ -43,8 +43,8 @@ export interface LinkScope {
   roots: string[];
 }
 
-/** Whether `folder` is `/`, the home folder, or above it: never a root just because a session is there. */
-function tooBroad(folder: string, home: string): boolean {
+/** Whether `folder` is `/`, the home folder, or above it: never a root just because a session is there or declared it. */
+export function tooBroad(folder: string, home: string): boolean {
   return folder === "/" || folder === home || home.startsWith(`${folder}/`);
 }
 
@@ -109,7 +109,8 @@ export async function reviewLinkScope(folders: SessionFolders, fallback: string 
   const candidates = [
     started,
     now && !tooBroad(resolve(now), home) ? now : undefined,
-    ...(folders.workDirs ?? []).filter((folder) => isAbsolute(folder)),
+    // One declared before conch_working_folders refused these widens nothing either.
+    ...(folders.workDirs ?? []).filter((folder) => isAbsolute(folder) && !tooBroad(resolve(folder), home)),
     ...(here ? repositoryRoots(here, home) : []),
   ].filter((folder, index, all): folder is string => typeof folder === "string" && all.indexOf(folder) === index);
   const reals = await Promise.all(candidates.map((folder) => realpath(folder).catch(() => null)));

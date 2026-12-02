@@ -196,10 +196,10 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
     },
   },
   folders: {
-    flags: {},
+    flags: { add: "bool" },
     build(parsed, context, command) {
       words(parsed, command, 1, Infinity, "a folder");
-      return { folders: parsed.words.map((folder) => pathArg(folder, context)) };
+      return defined({ folders: parsed.words.map((folder) => pathArg(folder, context)), add: parsed.bools.has("add") || undefined });
     },
   },
   atlas: {

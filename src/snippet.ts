@@ -1351,7 +1351,7 @@ export async function checkLocalFile(
       ok: false,
       reason: `link ${real} is outside ${where} and ${describeTempFolders()}, so it is not sent to the phone;`
         + ` publish a copy under ${roots.length > 1 ? "one of those folders" : "your folder"} or /tmp.`
-        + " If you actually work in its folder, declare it with conch agent folders <dir> and publish again",
+        + " If you actually work in its folder, add it with conch agent folders --add <dir> (not / or your home folder) and publish again",
       why: `it is outside ${where} and the temp folders`,
     };
   }
@@ -1393,7 +1393,7 @@ export async function checkLocalFolder(
       ok: false,
       reason: `link ${real} is outside ${where} and ${describeTempFolders()}, so conch won't show it;`
         + ` publish a folder under ${roots.length > 1 ? "one of those" : "your own"}.`
-        + " If you actually work in that folder, declare it with conch agent folders <dir> and publish again",
+        + " If you actually work in that folder, add it with conch agent folders --add <dir> (not / or your home folder) and publish again",
       why: `it is outside ${where} and the temp folders`,
     };
   }

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import type { AudioControl } from "./audio-holder.ts";
 import { audioTimeoutMs } from "./audio-watchdog.ts";
@@ -102,7 +103,7 @@ import {
   LINKLESS_DELIVERABLE_KINDS,
   readDeliverableKind,
 } from "./deliverables.ts";
-import { reviewLinkScope, transcriptFolder, type LinkScope } from "./review-roots.ts";
+import { reviewLinkScope, tooBroad, transcriptFolder, type LinkScope } from "./review-roots.ts";
 import { fileURLToPath } from "node:url";
 import {
   CAPTURE_MARK_KINDS,
@@ -633,6 +634,10 @@ export function buildMcpToolDefinitions(text: AgentInstructions = AGENT_INSTRUCT
             minItems: 1,
             maxItems: WORKING_FOLDERS_MAX,
             description: "The folder(s) you are actually working in, absolute or relative to your cwd. Each must exist. The first is where conch's file tree opens.",
+          },
+          add: {
+            type: "boolean",
+            description: "Add these to the folders you declared before instead of replacing them.",
           },
         },
         required: ["folders"],
@@ -2505,7 +2510,7 @@ export function createMcpToolHandlers(
 
     async conch_working_folders(argumentsValue, meta) {
       const argumentsObject = toolArguments(argumentsValue);
-      allowOnly(argumentsObject, ["folders"]);
+      allowOnly(argumentsObject, ["folders", "add"]);
       const raw = argumentsObject.folders;
       if (
         !Array.isArray(raw) || !raw.length || raw.length > WORKING_FOLDERS_MAX
@@ -2513,6 +2518,8 @@ export function createMcpToolHandlers(
       ) {
         throw new ToolInputError(`refused: folders must be 1 to ${WORKING_FOLDERS_MAX} non-empty strings`);
       }
+      const add = argumentsObject.add;
+      if (add !== undefined && typeof add !== "boolean") throw new ToolInputError("refused: add must be true or false");
       // Its own session only, verified: where a session works is not something another
       // session gets to say.
       const binding = await callerBinding(config, dependencies, meta);
@@ -2523,12 +2530,27 @@ export function createMcpToolHandlers(
       }
       // Absolute by the time it leaves here, like a review link: resolved against this
       // process's cwd, which is the session's.
-      const folders: string[] = [];
+      // A declared folder is one a deliverable may sit under (review-roots.ts), so the rule that keeps a session's
+      // own folder from widening past home holds here too, judged by name and by where a symlink leads.
+      const home = homedir();
+      const realHome = await realpath(home).catch(() => home);
+      // --add keeps what it declared before, first, so its file tree and sidebar group stay where they were.
+      const folders: string[] = add ? [...(binding.session.workDirs ?? [])] : [];
       for (const folder of raw as string[]) {
         const path = resolve(process.cwd(), folder.trim());
         const found = await stat(path).catch(() => null);
         if (!found?.isDirectory()) throw new ToolInputError(`refused: ${folder} is not a folder that exists`);
+        const real = await realpath(path).catch(() => path);
+        if (tooBroad(path, home) || tooBroad(real, realHome)) {
+          const what = path === "/" || real === "/" ? "the whole disk" : path === home || real === realHome ? "your home folder" : "a folder that holds your home folder";
+          throw new ToolInputError(
+            `refused: ${folder} is ${what}, too broad to declare: every file under it could be published. Name the project folder you work in`,
+          );
+        }
         if (!folders.includes(path)) folders.push(path);
+      }
+      if (folders.length > WORKING_FOLDERS_MAX) {
+        throw new ToolInputError(`refused: that makes ${folders.length} folders, over ${WORKING_FOLDERS_MAX}; declare the list again without --add`);
       }
       dependencies.setWorkingFolders(binding.session.sessionId, folders);
       // ponytail: the daemon reads the file at its next render (any hook event, or its 20s

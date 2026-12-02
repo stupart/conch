@@ -35,10 +35,10 @@ test("an outside deliverable suggests a usable working-folder command without ch
     const refused = await check();
     expect(refused.ok).toBe(false);
     if (refused.ok) throw new Error("expected an outside link");
-    const command = refused.reason.match(/conch agent folders <dir>/)?.[0];
+    const command = refused.reason.match(/conch agent folders --add <dir>/)?.[0];
     expect(command).toBeDefined();
     const parsed = parseAgentCommand(splitCommandLine(command!.replace("<dir>", root)));
-    expect(parsed).toMatchObject({ kind: "run", args: { folders: [root] } });
+    expect(parsed).toMatchObject({ kind: "run", args: { folders: [root], add: true } });
   }
   expect((await checkLocalFile(file, [root])).ok).toBe(true);
   expect((await checkLocalFolder(folder, [root])).ok).toBe(true);
