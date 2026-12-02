@@ -3954,7 +3954,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   function unheardReply(sessionId: string): boolean {
     const speaking = voice.current().reciting ?? voice.current().handling;
     return speaking?.sessionId === sessionId || ledger.pending.has(sessionId) || ledger.sessionHeldTurns.has(sessionId)
-      || eventQueue.pending.some((event) => event.type === "speak" && event.sessionId === sessionId);
+      // A finished turn waits in the queue as `turn-end` until it is read: closed in that moment, it was never heard.
+      || eventQueue.pending.some((event) => (event.type === "speak" || event.type === "turn-end") && event.sessionId === sessionId);
   }
   /**
    * Its row off the sidebar and the phone, as the Mac's Dismiss does, until it runs again (`resumedSinceClose`). One
