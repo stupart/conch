@@ -678,11 +678,8 @@ export class ChiefRouter {
     if (pending.sending) return refused(`too late to cancel: conch is typing ${id} into "${label}" now; route ${id} --take-back once it has gone`);
     this.#drop(id, (item) => {
       const marked = markRoute(item, bare(pending.to.id), "cancelledAt", this.#now(), undefined, user ? { at: pending.at, why: pending.why } : undefined);
-      if (user) {
-        const { held: _held, owner: _owner, ...rest } = marked;
-        return { ...rest, status: "new", ...(item.status !== "new" ? { statusAt: this.#now() } : {}) };
-      }
-      // Its last try's hold goes with it: the chief stopped it, and knows why.
+      // Its last try's hold goes with it: whoever stopped it knows why. An earlier route's stays, by whoever this one
+      // is stopped: it may say those words could be sitting in another session.
       if (pending.waiting) { const { held: _held, ...rest } = marked; return rest; }
       return marked;
     });

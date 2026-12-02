@@ -215,6 +215,15 @@ test("a route that may have been typed stays held until the chief checks it", as
   expect(d.state.file).toBe(before);
 });
 
+test("a user's cancel of a route elsewhere keeps the word that an earlier one may have gone in", async () => {
+  const d = desk([item("i-1", "A request")], { outcomes: [{ delivered: false, why: "No confirmation", uncertain: true }] });
+  d.route("i-1", "lead-a");
+  await d.elapse();
+  d.route("i-1", "lead-b", "the Site work after all");
+  expect(d.router.userCancel("i-1", "lead-b")).toMatchObject({ kind: "chief-inbox" });
+  expect(d.held("i-1").held).toMatchObject({ to: "lead-a", uncertain: true });
+});
+
 test("the destination is checked after an app's asynchronous identity check", async () => {
   const d = desk([item("i-1", "A request")]);
   let confirm!: (refusal: string | undefined) => void;
