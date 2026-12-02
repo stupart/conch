@@ -2166,6 +2166,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     publish: () => writeSessionsFile(),
     folder: () => captureFolder(),
     now: Date.now,
+    // An app known to be gone refuses at once, and every capture waiting its turn with it, rather than in waves.
+    appRunning: () => macApp.surface(Date.now(), undefined) !== "not-running",
   });
   const pageCapture = createPageCaptureService({
     captures: pageCaptures,

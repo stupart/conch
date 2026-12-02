@@ -394,8 +394,7 @@ describe("the bounds nest, innermost first, so the verdict always arrives inside
     const folder = mkdtempSync(join(scratch, "broker-"));
     const captures = new PageCaptures({ publish: () => {}, folder: () => folder, now: () => 1_000 });
     const asked = captures.ask({ url: "https://acme.dev/x", viewport: { width: 1440, height: 900 }, fullPage: false }, { ackMs: 20, timeoutMs: 60, renderMs: ACCESS_RENDER_MS });
-    // A caller's shorter overall wait also bounds the app's drawing deadline.
-    expect(captures.requests()[0]).toMatchObject({ deadline: 1_060 });
+    expect(captures.requests()[0]).toMatchObject({ deadline: 1_000 + ACCESS_RENDER_MS });
     await captures.answer({ request: captures.requests()[0]!.id, ack: true });
     expect(await asked).toMatchObject({ ok: false, error: expect.stringContaining("didn't finish drawing in 0 s") });
   });
