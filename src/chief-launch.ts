@@ -213,18 +213,52 @@ export function chiefProfileInput(
   };
 }
 
+/** Flags that widen what a session may do or what it is told: none may be on the chief's command line. */
+const WIDENING_FLAGS = [
+  "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--allowedTools", "--allowed-tools", "--add-dir",
+  "--plugin-dir", "--plugin-url", "--agents", "--append-system-prompt", "--system-prompt", "--system-prompt-file", "--bare",
+  "--safe-mode", "--chrome", "--remote-control",
+];
+
 /**
- * Whether a chief that started is wired as conch launched it: its command line carries conch's settings (and so its
- * hooks), its conch MCP server reported in, and, for a launch conch just made, its SessionStart hook reached the daemon.
- * A chief missing any of these is not the chief: what the user says there would go unfiled, or it would have no tools.
+ * Whether a command line carries exactly the profile conch launches the chief with (`expected`: chief-session.ts
+ * `chiefLaunchArgs` for the current launch files): each of its flags once, in either spelling (`--flag value`,
+ * `--flag=value`), with its value, and no widening flag. Read as `ps` shows it: words joined by single spaces, an empty
+ * argument gone, so a value is matched as the words that follow its flag.
  */
-export function chiefWiring(seen: { commandLine: string | null; mcp: boolean; hook: boolean | undefined }, settingsPath: string):
+export function chiefCommandLineProblems(commandLine: string, expected: readonly string[]): string[] {
+  const words = commandLine.trim().split(/\s+/);
+  const flagOf = (word: string) => word.startsWith("--") ? word.split("=", 1)[0]! : undefined;
+  const problems: string[] = [];
+  for (let index = 0; index < expected.length; index += 1) {
+    const flag = expected[index]!;
+    const next = expected[index + 1];
+    const value = next !== undefined && !next.startsWith("--") ? next : undefined;
+    if (value !== undefined) index += 1;
+    const at = words.flatMap((word, position) => flagOf(word) === flag ? [position] : []);
+    if (at.length !== 1) { problems.push(`${flag} ${at.length ? "more than once" : "missing"}`); continue; }
+    if (value === undefined) { if (words[at[0]!]!.includes("=")) problems.push(`${flag} with a value`); continue; }
+    const want = value.trim() ? value.trim().split(/\s+/) : [];
+    const word = words[at[0]!]!;
+    const got = word.includes("=") ? [word.slice(flag.length + 1), ...words.slice(at[0]! + 1, at[0]! + want.length)]
+      : words.slice(at[0]! + 1, at[0]! + 1 + want.length);
+    const after = words[at[0]! + 1 + (word.includes("=") ? want.length - 1 : want.length)];
+    if (got.join(" ") !== want.join(" ") || (after !== undefined && !after.startsWith("-"))) problems.push(`${flag} not ${value || "empty"}`);
+  }
+  for (const flag of WIDENING_FLAGS) if (words.some((word) => flagOf(word) === flag)) problems.push(`${flag} present`);
+  return problems;
+}
+
+/**
+ * Whether a chief that started is wired as conch launched it: its command line is exactly conch's profile
+ * (`chiefCommandLineProblems`), its conch MCP server reported in, and, for a launch conch just made, its SessionStart
+ * hook reached the daemon. A chief missing any of these is not the chief: what the user says there would go unfiled, it
+ * would have no tools, or more permissions than conch gives it.
+ */
+export function chiefWiring(seen: { commandLine: string | null; mcp: boolean; hook: boolean | undefined }, expected: readonly string[]):
   { ok: true } | { ok: false; missing: string[] } {
   const missing: string[] = [];
-  // As `ps` shows it: words joined by single spaces, an empty argument gone.
-  const line = seen.commandLine === null ? "" : ` ${seen.commandLine.trim().split(/\s+/).join(" ")} `;
-  const settings = ` --settings ${settingsPath.trim().split(/\s+/).join(" ")} `;
-  if (!line.includes(settings) || !line.includes(" --strict-mcp-config ") || line.includes(" --dangerously-skip-permissions ")) missing.push("conch's launch settings");
+  if (seen.commandLine === null || chiefCommandLineProblems(seen.commandLine, expected).length) missing.push("conch's launch settings");
   if (seen.hook === false) missing.push("conch's hooks");
   if (!seen.mcp) missing.push("conch's tools");
   return missing.length ? { ok: false, missing } : { ok: true };

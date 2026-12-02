@@ -317,7 +317,7 @@ import {
 } from "./sidebar-groups.ts";
 import { transcriptFolder } from "./review-roots.ts";
 import { helpSessionDir } from "./help-session.ts";
-import { CHIEF_SESSION_LABEL, chiefConfigDir, chiefLaunchPaths, chiefSessionDir, isChiefFolder, onChiefCoreRepaired, syncChiefHint, teamFolderRefusal } from "./chief-session.ts";
+import { CHIEF_SESSION_LABEL, chiefConfigDir, chiefLaunchArgs, chiefLaunchPaths, chiefSessionDir, isChiefFolder, onChiefCoreRepaired, syncChiefHint, teamFolderRefusal } from "./chief-session.ts";
 import { atlasMcpServer, ChiefLaunchFiles, chiefLaunchFiles, chiefProfileInput, chiefReadFolders, chiefWiring } from "./chief-launch.ts";
 import { answerChiefDigest, answerChiefInbox, ChiefCapture, chiefInboxPath, chiefRunning, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
 import { publishedChiefInbox } from "./chief-inbox-summary.ts";
@@ -4471,7 +4471,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   async function checkChiefWiring(sessionId: string, pid: number | undefined, fresh: boolean): Promise<void> {
     if (!pid || chiefWiringPid === pid) return;
     chiefWiringPid = pid;
-    const settings = chiefLaunchPaths().settings;
+    const expected = chiefLaunchArgs(chiefLaunchPaths());
     const until = Date.now() + 60_000;
     let verdict: ReturnType<typeof chiefWiring>;
     for (;;) {
@@ -4480,7 +4480,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         commandLine: args ? args.join(" ") : null,
         mcp: readMcpServerReports().some((report) => report.sessionPid === pid),
         hook: fresh ? hookStarted.has(parseWindowKey(sessionId).sessionId) : undefined,
-      }, settings);
+      }, expected);
       if (verdict.ok || Date.now() > until || chief.inbox.chief?.sessionId !== parseWindowKey(sessionId).sessionId) break;
       await Bun.sleep(2_000);
     }

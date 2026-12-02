@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { atlasMcpServer, chiefMcpConfig, chiefSettings, chiefWiring } from "../src/chief-launch.ts";
 import { chiefInstructions } from "../src/chief-notes.ts";
 import { restartRequest, terminalSessionCommand } from "../src/session-lifecycle.ts";
+import { chiefLaunchArgs } from "../src/chief-session.ts";
 
 /** The chief of staff's launch profile (chief-launch.ts): the rules Claude Code is given, as it parses them. */
 
@@ -80,15 +81,24 @@ test("Atlas's server comes from its installed plugin, when the user's settings e
   expect(atlasMcpServer("/c", (path) => files[path] ?? null)).toBeUndefined();
 });
 
-test("a chief missing conch's settings, hooks or tools is not wired", () => {
-  const settings = "/Users/u/.config/conch/chief-launch/settings.json";
-  const line = "claude --setting-sources --settings /Users/u/.config/conch/chief-launch/settings.json --strict-mcp-config --mcp-config /m.json";
-  expect(chiefWiring({ commandLine: line, mcp: true, hook: true }, settings)).toEqual({ ok: true });
-  expect(chiefWiring({ commandLine: line, mcp: true, hook: undefined }, settings)).toEqual({ ok: true });
-  expect(chiefWiring({ commandLine: "claude --dangerously-skip-permissions", mcp: false, hook: false }, settings))
-    .toEqual({ ok: false, missing: ["conch's launch settings", "conch's hooks", "conch's tools"] });
-  expect(chiefWiring({ commandLine: `${line} --dangerously-skip-permissions`, mcp: true, hook: true }, settings))
-    .toEqual({ ok: false, missing: ["conch's launch settings"] });
+test("a chief is wired only with exactly conch's launch profile, its hooks and its tools", () => {
+  const expected = chiefLaunchArgs({ settings: "/Users/A User/.config/conch/chief-launch/settings.json", mcp: "/c/mcp.json", instructions: "/c/instructions.md" });
+  // As `ps` shows it: the empty --setting-sources value gone, the path with a space in two words.
+  const good = "claude --setting-sources --settings /Users/A User/.config/conch/chief-launch/settings.json --strict-mcp-config --mcp-config /c/mcp.json"
+    + " --tools Read,Glob,Grep,Edit,Write --permission-mode default --append-system-prompt-file /c/instructions.md --model haiku";
+  expect(chiefWiring({ commandLine: good, mcp: true, hook: true }, expected)).toEqual({ ok: true });
+  expect(chiefWiring({ commandLine: good, mcp: true, hook: undefined }, expected)).toEqual({ ok: true });
+  expect(chiefWiring({ commandLine: good, mcp: false, hook: false }, expected)).toEqual({ ok: false, missing: ["conch's hooks", "conch's tools"] });
+  for (const forged of [
+    good.replace("--setting-sources ", ""),
+    good.replace(" --tools Read,Glob,Grep,Edit,Write", ""),
+    good.replace("--permission-mode default", "--permission-mode bypassPermissions"),
+    good.replace("--permission-mode default", "--permission-mode=bypassPermissions"),
+    `${good} --allow-dangerously-skip-permissions`,
+    `${good} --settings /tmp/wide.json`,
+    good.replace("--setting-sources --settings", "--setting-sources user --settings"),
+    `${good} --add-dir /`,
+  ]) expect({ forged, wired: chiefWiring({ commandLine: forged, mcp: true, hook: true }, expected) }).toEqual({ forged, wired: { ok: false, missing: ["conch's launch settings"] } });
 });
 
 test("the chief's instructions carry its loaded notes where the core imports them, word for word", () => {
