@@ -251,13 +251,13 @@ function parseModelName(raw: unknown): ParseResult<string> {
 
 /**
  * The seconds a chief's route waits. Not 0: a route sent at once would act on an item's owner and status before anyone
- * saw it, and those are only as safe as the user's own files until conch's Mac app holds the inbox's key.
+ * saw it, and those are only as safe as the user's own files (docs/chief-of-staff.md, Threat model).
  */
 function parseRouteDelay(raw: unknown): ParseResult<number> {
   const range = `a whole number of seconds from ${CHIEF_ROUTE_DELAY.min} to ${CHIEF_ROUTE_DELAY.max}`;
   const read = numberParser({ min: 0, max: CHIEF_ROUTE_DELAY.max, integer: true }, range)(raw);
   if (read.ok && read.value === 0) {
-    return { ok: false, err: `${range}: sending a route at once needs conch's Mac app to hold the inbox's key, which comes in a later conch` };
+    return { ok: false, err: `${range}: a route always waits, so you see where it is going and can stop it` };
   }
   return read.ok && read.value < CHIEF_ROUTE_DELAY.min ? { ok: false, err: `expected ${range}` } : read;
 }

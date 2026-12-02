@@ -31,17 +31,9 @@ import { parseWindowKey } from "./window-key.ts";
  *
  * What is read back from the file at start is believed as little as it can be: an item is shown only once its words
  * are found again in the chief's own conversation as a prompt typed there, in no wording that is never his
- * (`ChiefCapture.verify`, `notHisWording`), a voice item nobody has been given yet is read as unconfirmed, and the
- * chief it names is the chief only once met (`tend`). The rest of a verified item, and the ledger of what conch typed,
- * are taken as read. So a process that edits the file and restarts the daemon (probed in the sandbox, 2026-12-02) can
- * change a verified item's owner, status, deliveries, links, notes, held and not-told marks and its route's reason; a
- * stored route's destination (it is resumed once the item verifies and the recorded chief is met, to wherever the file
- * says); delete ledger entries; and clear "unconfirmed" from a voice item by giving it a delivery, which matters only
- * for one filed before 2026-12-02, as nothing heard over other sound has been filed since. It cannot add words
- * or change an item's words (struck from the ledger, conch's own prompts still back no item), and it cannot name a
- * chief: a chief named in an edit is dropped, and with it the chief there was. Until the file is signed with a key
- * the Mac app holds (docs/backlog.md), the inbox is only as safe as the files of the user it runs as, and a new route
- * always has a visible delay.
+ * (`ChiefCapture.verify`, `notHisWording`), and the chief it names is the chief only once met (`tend`). The rest of a
+ * verified item, and the ledger of what conch typed, are taken as read: what a process with a shell can change by
+ * editing the file and restarting the daemon, and what it can't, is in docs/chief-of-staff.md (Threat model).
  */
 
 /** Where Tyler's words came in. */
@@ -488,8 +480,8 @@ export function captureVerdict(prompt: { text: string; at: number; sends: readon
   if (words.startsWith("/")) return { ...no("it is a command"), conchs: true as const };
   const wording = notHisWording(prompt.text);
   if (wording) return no(wording);
-  // Until he has a way to confirm it and the file a key (docs/backlog.md), what the mic heard over other sound may be
-  // the speaker's words: it is not filed, and he is told to say it again.
+  // What the mic heard over other sound may be a speaker's words, and nothing he can do confirms it: it is not filed,
+  // and he is told to say it again (docs/chief-of-staff.md).
   if (mine?.unconfirmed || unsure.length) return no("it was heard while other audio played");
   return { file: true, source: mine ? TYLERS[mine.origin]! : "terminal", sends };
 }

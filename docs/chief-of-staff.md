@@ -1,0 +1,45 @@
+# The chief of staff
+
+conch's chief of staff is the one session the user talks to about everything. conch files what the user says to it as
+inbox items, word for word, and the chief routes each item to the session that should do it (src/chief-inbox.ts,
+src/chief-route.ts). This page says what that arrangement protects against and what it doesn't. Code comments point
+here rather than restating it.
+
+## Threat model
+
+Written 2026-12-02, from the sandbox probes in `scripts/chief-e2e.ts` and a review of what an app-held key could add.
+
+**The boundary that holds is shell access.** The chief has none. It runs with a profile of its own whatever conch's
+bypass setting says (src/chief-launch.ts): no shell, no web, no subagents. It writes only its NOTES.md, and it reaches
+conch through twelve `conch agent` commands (src/chief-session.ts `CHIEF_AGENT_COMMANDS`). So a chief steered by a page
+or a message cannot forge the user's words, widen its own rights, or edit conch.
+
+**Leads and workers have shells, by design.** Anything with a shell that sets out to forge the user's words can. It can
+edit conch's files (the inbox, the project-team layout, the paused-teams snapshot) and restart the daemon, edit the
+checkout the daemon runs from, or drive the keyboard. Measured in the sandbox, an inbox file (`chief-inbox.json`) edited
+while the daemon is down can do this across a restart:
+
+- change a verified item's owner, status, deliveries, links, notes, held and not-told marks, and its route's reason;
+- change where a stored route goes, which the next daemon sends there once the chief is told the route resumed;
+- delete entries from the ledger of what conch typed;
+- clear "unconfirmed" from a voice item filed before 2026-12-02, by giving it a made-up delivery;
+- drop the chief, by naming another session: that session is not believed, and the chief there was loses its standing
+  until conch starts one again.
+
+It cannot add words or change an item's words: an item is shown only once its words are found again as a prompt typed
+into the chief's own conversation. It cannot name a chief.
+
+**What the protections do achieve.** No ordinary command, agent tool, MCP tool or accident produces the user's words.
+Anything filed says where it came from: the keyboard, the mic, the Mac's composer or the phone's. A route carries only an
+item's exact words, framed as the user's. conch's own prompts in its fixed wording (a chief notice, a usage-limit
+carry-on, an approval, an answered browser ask, a team's task), machine frames and commands never count as the user's,
+whatever the inbox file's ledger says (src/chief-inbox.ts `notHisWording`). What the mic heard while other audio played
+is not filed: it is noted as unfiled, with no words, and the user is asked to say it again.
+
+**Every rule the daemon enforces is only as strong as the code the daemon runs.** That includes who the chief is, which
+process is conch's Mac app, who may name a lead, and the check that the installed app is a reviewed build
+(src/build-provenance.ts). On a checkout install, that code is the
+checkout, which any session with a shell can edit.
+
+An app-held key would only help on an install whose daemon is the app's bundled, signed helper. docs/backlog.md has why,
+and why it waits.
