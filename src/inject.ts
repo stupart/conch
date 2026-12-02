@@ -53,6 +53,19 @@ export interface SendFailure {
   uncertain?: true;
 }
 
+/** A user-facing sentence for the two existing dialog codes; the receipt journal still keeps the code. */
+export function dialogFailureSentence(reason: string | undefined, label: string): string | undefined {
+  const name = label.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim().slice(0, 120);
+  const session = name ? `"${name}"` : "that session";
+  if (reason === "session-awaiting-answer") {
+    return `${session} has a question or dialog open in its terminal. Answer it there, then send again. Your words are saved in the draft.`;
+  }
+  if (reason === "session-awaiting-permission") {
+    return `${session} is waiting on a permission prompt. Allow or deny it first, then send again. Your words are saved in the draft.`;
+  }
+  return undefined;
+}
+
 /** Run an AppleScript (`-e` lines, then `--` argv) and read its stdout, bounded. */
 export interface OsaResult { text: string; timedOut: boolean; exitCode?: number; stderr?: string }
 export type OsaRunner = (lines: string[], argv?: string[]) => Promise<OsaResult>;

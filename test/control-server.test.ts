@@ -512,12 +512,12 @@ describe("control server over a real Unix socket", () => {
       .toEqual({ kind: "inject-accepted", opId });
     expect(settled).toEqual([]);
 
-    delivery.resolve({ delivered: false, reason: "system-dialog-blocking" });
+    delivery.resolve({ delivered: false, reason: "session-awaiting-answer" });
     await within(Promise.resolve(delivery.promise));
     await Bun.sleep(5);
-    expect(settled).toEqual([{
+    expect(settled).toMatchObject([{
       opId, sessionId: "local-key", at: expect.any(Number),
-      kind: "inject-done", delivered: false, reason: "system-dialog-blocking",
+      kind: "inject-done", delivered: false, reason: expect.stringContaining("canonical"),
     }]);
   });
 

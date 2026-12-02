@@ -1594,11 +1594,13 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     );
     receipt.emit("accepted", "provider-command-accepted");
     const target = deps.window(event.sessionId);
-    const refuse = (reason: string, why: string): inject.SendFailure => {
+    const refuse = async (reason: string, why: string): Promise<inject.SendFailure> => {
       receipt.emit("failed", reason);
       publishDictation(line, event.sessionId);
       log(`did not type ${line} into "${event.label}": ${why}`);
       recordDaemonError("session-command", `Did not type ${line} into the session: ${why}`, event.sessionId, { line, code: reason });
+      const notice = inject.dialogFailureSentence(reason, event.label);
+      if (notice) await speak(cfg, notice, event.label, false, event.sessionId);
       return { delivered: false, reason };
     };
     if (target?.status === "waiting" && await stillWaiting(event.sessionId)) {
@@ -2548,9 +2550,9 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
         log(`delivery to "${event.label}" failed${reason ? ` (${reason})` : ""}`);
         reportSend("Could not deliver the prompt. Review the recovered draft before retrying.");
         if (!beforeInject || await beforeInject()) {
-          await say(cfg, reason && PERMISSION_LINES[reason]
+          await say(cfg, inject.dialogFailureSentence(reason, event.label) ?? (reason && PERMISSION_LINES[reason]
             ? `${PERMISSION_LINES[reason]} Your words are in the draft.`
-            : "Couldn't deliver that. Your words are in the draft. Review them before trying again.", event.label, false, event.sessionId);
+            : "Couldn't deliver that. Your words are in the draft. Review them before trying again."), event.label, false, event.sessionId);
         }
         return false;
       };
