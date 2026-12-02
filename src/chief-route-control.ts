@@ -23,15 +23,22 @@ export function decodeUserRouteRequest(value: unknown): UserRouteRequest | { err
   return body as unknown as UserRouteRequest;
 }
 
-/** An app identity or the daemon's own phone stamp is required, never a session's claim. */
+/**
+ * An app identity or the daemon's own phone stamp is required, never a session's claim. The stamp counts only on a
+ * connection this process opened, as its phone forwarder does (daemon.ts `forwardControl`): the stamp is one secret for
+ * the daemon's life, the same as on a phone's send, so one read off a connection is no use from any other process.
+ */
 export function userRouteControl(deps: {
   peers: Pick<AppPeers, "refusal">;
   phoneProof: string;
   router: Pick<ChiefRouter, "userCancel" | "userTakeBack">;
   checkMs?: number;
+  /** This daemon's pid. */
+  pid?: number;
 }): (request: UserRouteRequest, peer: ConnectionPeer | null) => Promise<Record<string, unknown>> {
   return async (request, peer) => {
-    if (request.phoneProof !== deps.phoneProof) {
+    const forwarded = request.phoneProof === deps.phoneProof && peer !== null && peer.pid === (deps.pid ?? process.pid);
+    if (!forwarded) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), deps.checkMs ?? 2_000); });
       const refusal = await Promise.race([deps.peers.refusal(peer), late]).finally(() => clearTimeout(timer));

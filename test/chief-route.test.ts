@@ -168,6 +168,34 @@ test("only a signed app or stamped phone can cancel or take back the displayed r
   }
 });
 
+test("the phone's stamp counts only on a connection the daemon itself opened", async () => {
+  const d = desk([item("i-1", "A request")]);
+  const root = mkdtempSync("/tmp/conch-user-route-");
+  const path = join(root, "daemon.sock");
+  const peers = new AppPeers({ app: async () => ({ executable: realpathSync(process.execPath) }),
+    signature: async () => ({ ok: false, why: "not signed as the app", settled: true }) });
+  const server = createControlServer({ socketPath: path, ownerDeviceId: "test-mac", log: () => {},
+    application: { configuration: () => ({ kind: "config-error", error: "stub" }), session: () => ({ kind: "session-error", error: "stub" }),
+      runtime: () => ({ kind: "app-error-ack" }), turn: () => {}, device: () => ({ kind: "ack" }) },
+    sessions: { resolve: (value) => value, current: () => ({ published: false }) },
+    userRoute: userRouteControl({ peers, phoneProof: "daemon-secret", router: d.router }) });
+  try {
+    expect(await server.start()).toBe(true);
+    d.route("i-1", "lead-a");
+    // Another process holding the stamp, as one would that had read it off the forwarder's connection.
+    const line = JSON.stringify({ kind: "chief-route-cancel", item: "i-1", to: "lead-a", phoneProof: "daemon-secret" });
+    const other = Bun.spawn([process.execPath, "-e",
+      `const { forwardToDaemonSocket } = await import(${JSON.stringify(join(import.meta.dir, "..", "src", "phone-bridge.ts"))});`
+      + `process.stdout.write(await forwardToDaemonSocket(${JSON.stringify(path)}, ${JSON.stringify(line)}, 5000));`],
+    { stdout: "pipe", stderr: "inherit" });
+    expect(JSON.parse(await new Response(other.stdout).text())).toMatchObject({ kind: "chief-route-error", code: "unauthorized" });
+    expect(d.router.pendingForApps("i-1")).toMatchObject({ to: "lead-a", state: "pending" });
+  } finally {
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a user cannot cancel after typing has begun, even before a delivery is recorded", async () => {
   const d = desk([item("i-1", "A request")], { outcomes: [new Promise(() => {})] });
   d.route("i-1", "lead-a");
