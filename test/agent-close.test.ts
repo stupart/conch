@@ -3,12 +3,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  acceptStarter, checkAgentClose, closeStarted, discardClosedAgentTurns, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose, rowAfterClose, startedUnder, writeStartedSessions,
+  acceptStarter, checkAgentClose, closeStarted, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose, rowAfterClose, startedUnder, writeStartedSessions,
   type LiveSession, type StartedSessions,
 } from "../src/agent-close.ts";
-import { EventQueue } from "../src/event-queue.ts";
-import type { TurnEvent } from "../src/hook.ts";
-import { PauseController } from "../src/pause-controller.ts";
 import { isMacAppOnlyRequest } from "../src/phone-bridge.ts";
 
 // 2026-11-24, Tyler: "the add is tools for agents to close sessions they've started ect". A lead started two workers
@@ -237,68 +234,6 @@ describe("an agent closes the sessions it started", () => {
     expect(rowAfterClose({ ...agent, backend: "codex", confirmed: true, unheard: false })).toBe("now");
     expect(rowAfterClose({ ...agent, backend: "codex", confirmed: false, unheard: false })).toBe("stays");
     expect(rowAfterClose({ ...agent, backend: "codex", restart: true, confirmed: true, unheard: false })).toBe("stays");
-  });
-
-  test("an agent's close removes its row and drops unheard turns, including a resume already in progress", async () => {
-    const turn = (sessionId: string, type: "turn-end" | "speak" = "turn-end"): TurnEvent =>
-      ({ type, sessionId, label: sessionId, announce: "private words", transcriptPath: "/tmp/fixture", mark: 1 });
-    const active = turn("worker");
-    const resuming = turn("worker");
-    const other = turn("other");
-    const pending = new Map([["worker", resuming], ["other", other]]);
-    const sessionHeld = new Map([["worker", turn("worker")]]);
-    const dismissedHeld = new Map([["worker", turn("worker")]]);
-    const played: TurnEvent[] = [];
-    const logs: string[] = [];
-    let releaseLive!: (ids: ReadonlySet<string>) => void;
-    let interrupted = false;
-    const pause = new PauseController({
-      initialPaused: true, pending, currentTurn: () => active, activeSession: () => null,
-      cancelCurrentSpeech: () => { interrupted = true; }, cancelPendingAudio() {}, persist() {}, render() {}, setModeState() {}, log() {},
-      speak: async () => {}, liveSessionIds: () => new Promise((resolve) => { releaseLive = resolve; }),
-      userRespondedSince: async () => false, enqueue: (event) => played.push(event),
-    });
-    const resume = pause.beginResume();
-    let releaseQueue!: () => void;
-    const queue = new EventQueue({
-      handle: async (event) => { played.push(event); }, handoffOrder: () => "oldest", prioritized: new Set(),
-      shuttingDown: () => false, consumeStopKey: () => false, onError: (_event, error) => { throw error; }, onIdle() {}, log() {}, trace() {},
-    });
-    const busy = queue.exclusive(() => new Promise((resolve) => { releaseQueue = resolve; }));
-    void queue.submit(turn("worker"));
-    void queue.submit(turn("worker", "speak"));
-    void queue.submit(turn("other"));
-    const session = { sessionId: "worker", label: "Worker" };
-    discardClosedAgentTurns(session, { pause, queue, sessionHeld, dismissedHeld, current: [active], log: (line) => logs.push(line) });
-    expect(interrupted).toBe(true);
-    expect(sessionHeld.size).toBe(0);
-    expect(dismissedHeld.size).toBe(0);
-    expect(queue.pending.map((event) => event.sessionId)).toEqual(["other"]);
-    expect(logs.length).toBe(6);
-    expect(logs.every((line) => line.includes("Worker") && line.includes("worker") && !line.includes("private words"))).toBe(true);
-    releaseLive(new Set(["worker", "other"]));
-    expect(await resume).toEqual({ replayed: 1, dropped: 1, cancelled: false });
-    releaseQueue();
-    await busy;
-    await Promise.resolve();
-    expect(played.map((event) => event.sessionId)).toEqual(["other", "other"]);
-
-    // Dequeued but still waiting for TTS startup, the turn is not yet the voice loop's current event.
-    let warmUp!: () => void;
-    const warming = new Promise<void>((resolve) => { warmUp = resolve; });
-    const heard: TurnEvent[] = [];
-    const warmingQueue = new EventQueue({
-      handle: async (event) => { await warming; if (!warmingQueue.consumeCancellation(event)) heard.push(event); },
-      handoffOrder: () => "oldest", prioritized: new Set(), shuttingDown: () => false, consumeStopKey: () => false,
-      onError: (_event, error) => { throw error; }, onIdle() {}, log() {}, trace() {},
-    });
-    const warmingTurn = warmingQueue.submit(turn("cold-worker"));
-    discardClosedAgentTurns({ sessionId: "cold-worker", label: "Cold worker" }, {
-      pause, queue: warmingQueue, sessionHeld, dismissedHeld, current: [], log: (line) => logs.push(line),
-    });
-    warmUp();
-    await warmingTurn;
-    expect(heard).toEqual([]);
   });
 
   test("a phone can neither list nor close, nor say who started a session", () => {

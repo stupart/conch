@@ -4870,3 +4870,33 @@ describe("the chief of staff's route of an item (chief-route.ts), delivered as f
     expect(busy.texts).toEqual([]);
   });
 });
+
+/**
+ * An agent's `conch agent close` of a session it started (daemon.ts `agentSessions`, then `voice.closeWorker`). The
+ * worker's last reply was for that agent, which has read it, so conch says nothing more of it; what it published is
+ * still filed.
+ */
+describe("a worker an agent closed", () => {
+  const worker = { sessionId: "worker", label: "Worker" };
+  const workerTurn = (over: Partial<TurnEvent> = {}): TurnEvent =>
+    turnEnd({ sessionId: "worker", label: "Worker", announce: "Worker: fixed it.", ...over });
+  const drained = (h: Harness) => waitFor("the queue to drain", () => !h.queue.busy() && h.queue.pending.length === 0);
+
+  // Review, 2026-12-02: the close took the worker's queued reply out before the loop filed its `conch:review`, which a
+  // person's dismiss still files.
+  test("its queued reply's deliverable is filed, and nothing of the reply is said, held or listened for", async () => {
+    const h = harness();
+    const gate = deferred();
+    const busy = h.queue.exclusive(() => gate.promise);
+    const review = { summary: "the stale-id fix" };
+    void h.queue.submit(accepted(h, workerTurn({ eventAt: 1_000, review })));
+    h.voice.closeWorker(worker);
+    gate.resolve();
+    await busy;
+    await drained(h);
+    expect(h.ledger.sessionStates.get("worker")?.review).toEqual(filedAs("worker", { ...review, at: 1_000 }));
+    expect(h.said).toEqual([]);
+    expect(h.sessions).toEqual([]);
+    expect([...h.ledger.pending.keys(), ...h.ledger.sessionHeldTurns.keys(), ...h.ledger.dismissedHeldTurns.keys()]).toEqual([]);
+  });
+});

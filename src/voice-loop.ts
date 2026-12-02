@@ -585,6 +585,14 @@ export interface VoiceLoop {
   pendingApprovalFor(sessionId: string, transcriptPath: string | undefined): PendingApproval | null;
   /** The questions a picker on screen is asking, from the hook, while it is open. */
   heldQuestionFor(sessionId: string): { id: string; questions: AgentQuestion[] } | null;
+  /**
+   * An agent closed this session, which it started, and its row is gone: nothing it has still to say is said, now or
+   * later, until it runs again (`ledger.agentClosedSessionIds`). Its exchange stops without being parked for replay, and
+   * what was held of it is dropped. Its replies still queued are still filed: a `conch:review` in one is a published
+   * result, kept under the session as any deliverable is. A worker's last reply was for the agent that started it,
+   * which has read it.
+   */
+  closeWorker(session: Readonly<{ sessionId: string; label: string }>): void;
   /** Space: the guaranteed stop. Drains and submits whatever was already captured. */
   stop(src: string): void;
   consumeStop(): boolean;
@@ -628,6 +636,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     dismissedSessionIds,
     sessionHeldTurns,
     dismissedHeldTurns,
+    agentClosedSessionIds,
   } = ledger;
   // The moved bodies call these by name; tests swap in terminals and ears that touch nothing.
   const { injectText, injectKey, injectProviderCommand, toClipboard } = deps.terminal ?? {
@@ -1851,7 +1860,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       void renderSessionPanel();
       return;
     }
-    if (shuttingDown || interruptedByPause() || consumeStopKey()) return;
+    // A session an agent closed is still filed below, interrupted or not: nothing would replay its turn to file it later.
+    if (shuttingDown || (!agentClosedSessionIds.has(event.sessionId) && (interruptedByPause() || consumeStopKey()))) return;
     if (!eventOrder.isCurrent(event)) return;
 
     // Dashboard status — visual, and updated even while manual. Ordinary
@@ -1902,6 +1912,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     if (eventQueue.consumeCancellation(event)) {
       return log(`cancelled queued ${event.type} for "${event.label}"`);
     }
+    // Filed above, as a person's dismissed session is; only the announcement, the hand-off and the mic are dropped.
+    if (agentClosedSessionIds.has(event.sessionId)) return log(`dropped "${event.label}"'s ${event.type}: an agent closed it`);
 
     const controlDisposition = gateTurnForControls(event, controlledTurn, {
       globalPaused: pause.paused,
@@ -4687,6 +4699,18 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     refusal: (event) => (event.type === "wake" && heldMic !== null ? `${heldMic} has the mic` : null),
     pendingApprovalFor: (sessionId, transcriptPath) => approvalShowing(sessionId, transcriptPath),
     heldQuestionFor: (sessionId) => heldQuestionShowing(sessionId),
+    closeWorker: ({ sessionId, label }) => {
+      agentClosedSessionIds.add(sessionId);
+      // No hold: its exchange is not parked for replay.
+      pause.interrupt({ sessionId });
+      // Held for quiet mode, its dismissed row, or a resume still checking: each was filed when it was held.
+      pause.discardSession(sessionId);
+      sessionHeldTurns.delete(sessionId);
+      dismissedHeldTurns.delete(sessionId);
+      ledger.latestTurnBySession.delete(sessionId);
+      if (ledger.lastTurn?.sessionId === sessionId) ledger.lastTurn = null;
+      log(`an agent closed "${label}" (${sessionId}): nothing more of it is said`);
+    },
     stop,
     consumeStop: consumeStopKey,
     closeMic: (reason) => activeDictation?.requestExternal("spacebar", reason),

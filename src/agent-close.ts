@@ -4,9 +4,6 @@ import { dirname, join } from "node:path";
 import { ControlFrameReader, encodeControlFrame } from "./control-framing.ts";
 import { conchHome } from "./home.ts";
 import type { SessionBackend } from "./agent-adapter.ts";
-import type { TurnEvent } from "./hook.ts";
-import type { EventQueue } from "./event-queue.ts";
-import type { PauseController } from "./pause-controller.ts";
 
 /**
  * An agent closes the sessions it started: `conch agent started` and `conch agent close`.
@@ -300,39 +297,6 @@ export function rowAfterClose(close: { backend?: SessionBackend; restart: boolea
   if (close.byAgent) return "now";
   if (close.backend !== "codex") return "stays";
   return close.unheard ? "once-heard" : "now";
-}
-
-/** Drop a closed worker's unfinished announcements, wherever a quiet mode or resume put them. */
-export function discardClosedAgentTurns(session: { sessionId: string; label: string }, deps: {
-  pause: Pick<PauseController, "interrupt" | "discardSession">;
-  queue: Pick<EventQueue, "active" | "cancel" | "removePending">;
-  sessionHeld: Map<string, TurnEvent>;
-  dismissedHeld: Map<string, TurnEvent>;
-  current: readonly (TurnEvent | null)[];
-  log(line: string): void;
-}): void {
-  const { sessionId, label } = session;
-  const dropped = new Set<TurnEvent>();
-  for (const event of deps.current) if (event?.sessionId === sessionId) dropped.add(event);
-  const active = deps.queue.active;
-  if (active?.sessionId === sessionId && (active.type === "speak" || active.type === "turn-end")) {
-    dropped.add(active);
-    deps.queue.cancel(active);
-  }
-  // Stop any active exchange without parking it for replay.
-  deps.pause.interrupt({ sessionId });
-  for (const event of deps.pause.discardSession(sessionId)) dropped.add(event);
-  for (const held of [deps.sessionHeld, deps.dismissedHeld]) {
-    const event = held.get(sessionId);
-    if (event) dropped.add(event);
-    held.delete(sessionId);
-  }
-  deps.queue.removePending((event) => {
-    if (event.sessionId !== sessionId || (event.type !== "speak" && event.type !== "turn-end")) return false;
-    dropped.add(event);
-    return true;
-  });
-  for (const _event of dropped) deps.log(`dropped a closed worker's turn for "${label}" (${sessionId})`);
 }
 
 /**

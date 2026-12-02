@@ -324,7 +324,7 @@ import { ChiefWake, closedOwnerEvents } from "./chief-notify.ts";
 import { buildRoster, ChiefRouter, liveRouteSessions, provenCaller, routeJournal, type RouteSession } from "./chief-route.ts";
 import { peerDeliveryReason } from "./peer-message-send.ts";
 import {
-  acceptStarter, checkAgentClose, closeStarted, discardClosedAgentTurns, dropStarted, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose,
+  acceptStarter, checkAgentClose, closeStarted, dropStarted, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose,
   rowAfterClose, startedUnder, writeStartedSessions,
   type AgentClose, type AgentSessionsRequest, type LiveSession, type StartedSessions,
 } from "./agent-close.ts";
@@ -1077,8 +1077,6 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    * they hadn't, by whether each has been seen ended (`heardSinceClose`).
    */
   let waitingToBeHeard = new Map<string, boolean>();
-  /** Agent-closed rows drop late turns too, until the conversation is restored. */
-  const agentDiscardedSessions = new Set<string>();
   const writeDismissed = dismissedWriter(dismissedFile, ledger.dismissedSessionIds, closedByAgents);
   const saveDismissed = (ids: ReadonlySet<string>): void => writeDismissed(ids, closedByAgents);
   ledger.restoreReviews(); // each session's deliverable, as it was before the restart
@@ -1796,7 +1794,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     const label = labelForSessionId(sessionId);
     closedByAgents.delete(sessionId);
     if (!restoreDismissedSessionState(sessionId, dismissedSessionIds)) return false;
-    agentDiscardedSessions.delete(sessionId);
+    ledger.agentClosedSessionIds.delete(sessionId);
     saveDismissed(dismissedSessionIds);
     const held = dismissedHeldTurns.get(sessionId);
     dismissedHeldTurns.delete(sessionId);
@@ -1848,9 +1846,6 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     }
     // The chief of staff's own words go to its inbox and no further: nothing below logs, queues or publishes them.
     const event = incoming;
-    if (agentDiscardedSessions.has(event.sessionId) && (event.type === "turn-end" || event.type === "speak")) {
-      return log(`dropped a closed worker's turn for "${event.label}" (${event.sessionId})`);
-    }
     // The agent's own word that it took a prompt, before anything can turn the event away: a delivery
     // watching for its words reads it (`delivery-evidence.ts`).
     // With the process it came from: a send typed at that process counts it whatever id it names (`PromptSubmissions`).
@@ -3176,7 +3171,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       }
     }
     pruneSessionCommandSets(snap, prioritizedSessionIds, dismissedSessionIds);
-    for (const sessionId of agentDiscardedSessions) if (!dismissedSessionIds.has(sessionId)) agentDiscardedSessions.delete(sessionId);
+    for (const sessionId of ledger.agentClosedSessionIds) if (!dismissedSessionIds.has(sessionId)) ledger.agentClosedSessionIds.delete(sessionId);
     saveDismissed(dismissedSessionIds);
     // Prune a latch only on a COMPLETE snapshot — a torn/unreadable file must not
     // delete a live session's latch (e.g. a pending "needs"), which never re-fires.
@@ -3683,8 +3678,6 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     // is waiting on right now — an interrupt most of all, since its whole value
     // is arriving before the agent does more of what you are stopping.
     if (event.type !== "inject" && event.type !== "interrupt" && event.type !== "session-start") await ttsStartup;
-    // An agent may have closed this worker after dequeue, while TTS was still starting.
-    if ((event.type === "turn-end" || event.type === "speak") && eventQueue.consumeCancellation(event)) return;
     // A recite is someone asking to hear it: in their voice, even if that takes a moment to load.
     if (event.type === "recite") voiceForRequest();
     breadcrumb(`event: ${event.type} for "${event.label}"`);
@@ -3879,14 +3872,15 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     log(`terminal prompt → "${labelForSessionId(session.sessionId)}"`);
     return true;
   };
-  /** Stop listing and announcing a session that keeps running: the panel's dismiss, and a close of a thread conch can't end. */
+  /** An agent's close of a session it started: nothing more of it is said, and what it published is still filed. */
   const discardAgentTurns = (target: Readonly<{ sessionId: string; label: string }>): void => {
-    agentDiscardedSessions.add(target.sessionId);
     waitingToBeHeard.delete(target.sessionId);
-    const { reciting, handling } = voice.current();
-    discardClosedAgentTurns(target, { pause, queue: eventQueue, sessionHeld: sessionHeldTurns, dismissedHeld: dismissedHeldTurns, current: [reciting, handling], log });
-    latestTurnBySession.delete(target.sessionId);
+    voice.closeWorker(target);
   };
+  /**
+   * Stop listing and announcing a session: the panel's dismiss, a close of a thread conch can't end, and a confirmed
+   * close (`closed`). The person's holds its latest turn for when it shows again; an agent's (`discardTurns`) drops it.
+   */
   const dismissSession = (target: Readonly<{ sessionId: string; label: string }>, closed = false, discardTurns = false): void => {
     dismissedSessionIds.add(target.sessionId);
     // The person's dismissal, or one a close of a thread Codex still holds made: neither comes undone when it runs.

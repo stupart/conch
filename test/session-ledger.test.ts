@@ -19,6 +19,7 @@ const KNOWN_COLLECTIONS = [
   "dismissedSessionIds",
   "sessionHeldTurns",
   "dismissedHeldTurns",
+  "agentClosedSessionIds",
   "latestTurnBySession",
   "reportedMissingCodexPid",
 ];

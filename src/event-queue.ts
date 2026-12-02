@@ -141,7 +141,6 @@ export class EventQueue {
   readonly #cancelled = new WeakSet<TurnEvent>();
   #busy = false;
   #busyLabel = "none";
-  #active: TurnEvent | null = null;
 
   constructor(options: EventQueueOptions) {
     this.#options = options;
@@ -150,11 +149,6 @@ export class EventQueue {
   /** Read-only collection, mutable events: rename and ordering retain these identities. */
   get pending(): readonly TurnEvent[] {
     return this.#pending;
-  }
-
-  /** The event already taken from the queue, including while it waits for voice startup. */
-  get active(): TurnEvent | null {
-    return this.#active;
   }
 
   busy(): boolean {
@@ -228,7 +222,6 @@ export class EventQueue {
       }
       while (this.#pending.length) {
         const event = this.#takeNext();
-        this.#active = event;
         try {
           this.#busyLabel = `${event.type}:${event.label}`;
           this.#options.trace(`handle ${this.#busyLabel}`);
@@ -237,8 +230,6 @@ export class EventQueue {
         } catch (error) {
           // One bad event must not strand the rest of the queue.
           this.#options.onError(event, error);
-        } finally {
-          this.#active = null;
         }
       }
     } finally {
