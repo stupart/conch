@@ -55,6 +55,7 @@ import { refusedVerdict, REVIEW_FILING_WAIT_MS, REVIEW_VERDICT_WAIT_MS, verdictW
 import { isMacAppPing } from "./surfaces.ts";
 import {
   isMacOnlySetting,
+  macOnlySettingRefusal,
   isControlMessageCandidate,
   validateControlMessage,
   validateRuntimeControlMessage,
@@ -2049,18 +2050,26 @@ export function createControlServer(options: ControlServerOptions): ControlServe
           const device = decodeDeviceCommand(value);
           if (device) response = application.device(device);
           else if (isControlMessageCandidate(value)) {
+            // A Mac-only setting (settings.ts `MAC_ONLY_SETTINGS`) is the signed Mac app's to change: who asks is the
+            // process that opened this connection, proved by its signature (app-peer.ts), never what the body says. The
+            // phone's requests come from this daemon's own forwarder, which is never the app. Checked within the 3 s the
+            // app's Settings waits (SettingsProtocol.swift), as a layout save is (sidebar-groups.ts `APP_CHECK_MS`).
             if (socketRecord(value) && (value.kind === "set-config" || value.kind === "unset-config")
               && isMacOnlySetting(value.key)) {
               const peer = asking();
               let timer: ReturnType<typeof setTimeout> | undefined;
-              const late = new Promise<string>((resolve) => { timer = setTimeout(() => resolve("app check timed out"), 2_000); });
+              const late = new Promise<string>((resolve) => {
+                timer = setTimeout(() => resolve("conch took too long to make sure this came from conch's Mac app; try again"), 2_000);
+              });
               const refusal = await Promise.race([
-                options.configAuthority?.refusal(peer && "pid" in peer ? peer : null).catch(() => "app check failed")
-                  ?? Promise.resolve("app check unavailable"),
+                options.configAuthority?.refusal(peer && "pid" in peer ? peer : null)
+                  .catch((error: unknown) => `conch couldn't check which program asked (${error instanceof Error ? error.message : String(error)})`)
+                  ?? Promise.resolve("this conch can't check which program asked"),
                 late,
               ]).finally(() => clearTimeout(timer));
-              if (refusal) {
-                sock.end(JSON.stringify({ kind: "config-error", code: "mac-only-setting", error: `Change this on your Mac. ${refusal}` }) + "\n");
+              if (refusal !== undefined) {
+                const error = macOnlySettingRefusal(String(value.key), { why: refusal });
+                sock.end(JSON.stringify({ kind: "config-error", code: "mac-only-setting", error }) + "\n");
                 return;
               }
             }

@@ -50,11 +50,27 @@ import type { SessionAppOpenReply } from "./session-app-open.ts";
 export const DEFAULT_CONCH_CONFIG_DIR = join(conchHome(), ".config", "conch");
 export const SETTINGS_FILE = "settings.json";
 
-/** Settings that change authority, including names reserved for a future daemon. */
+/**
+ * Settings that change authority, including names reserved for a future daemon: only conch's Mac app, proved by its
+ * code signature (app-peer.ts), changes them over the socket; never the phone, a shell's `conch set`, an agent or any
+ * other socket client (docs/chief-of-staff.md, Threat model). The daemon publishes this list with its settings, for
+ * the phone to show them as the Mac's.
+ */
 export const MAC_ONLY_SETTINGS: ReadonlySet<string> = new Set([
   "chief-leads", "chief-route-delay", "chief-route-delay-phone", "lead-model", "chief-model",
   "bypass-permissions", "failure-autofix", "app-signing-team",
 ]);
+
+/**
+ * Why a Mac-only setting wasn't changed, and the way out where the app can't change it: no Mac app, or a daemon it
+ * can't be told apart from other programs by (app-peer.ts `APP_UNAVAILABLE`). That way, editing the file and
+ * restarting, is the shell boundary the threat model already concedes, so saying it gives nothing away.
+ */
+export function macOnlySettingRefusal(key: string, options: { why?: string; settingsPath?: string } = {}): string {
+  return `Only conch's Mac app can change ${key} (Settings › General)`
+    + `${options.why ? `, and this request isn't proved to come from it: ${options.why}` : ""}. `
+    + `Where the app can't, edit ${options.settingsPath ?? "conch's settings.json"} and restart conch.`;
+}
 
 export const SETTING_KEYS = [
   "end-silence",

@@ -12,6 +12,7 @@ import { CONCH_VERSION } from "./version.ts";
 import { openDashboard } from "./dashboard-attach.ts";
 import {
   isMacOnlySetting,
+  macOnlySettingRefusal,
   SETTING_DESCRIPTORS,
   configSnapshotEntry,
   getSettingDescriptor,
@@ -1131,7 +1132,7 @@ switch (command) {
       process.exit(1);
     }
     if (isMacOnlySetting(key)) {
-      console.error("[conch] Change this setting in conch's Mac app Settings.");
+      console.error(`[conch] ${macOnlySettingRefusal(key, { settingsPath })}`);
       process.exit(1);
     }
     const parsed = parseSetting(key, raw);
@@ -1271,7 +1272,7 @@ switch (command) {
       process.exit(1);
     }
     if (isMacOnlySetting(key)) {
-      console.error("[conch] Change this setting in conch's Mac app Settings.");
+      console.error(`[conch] ${macOnlySettingRefusal(key, { settingsPath })}`);
       process.exit(1);
     }
     const found = getSettingDescriptor(key);
