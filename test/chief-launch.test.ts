@@ -1,8 +1,13 @@
 import { expect, test } from "bun:test";
-import { atlasMcpServer, chiefMcpConfig, chiefSettings, chiefWiring } from "../src/chief-launch.ts";
+import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { atlasMcpServer, chiefCommandLineOutcome, chiefMcpConfig, chiefReadFolders, chiefSettings, chiefWiring, unwiredChiefAction } from "../src/chief-launch.ts";
 import { chiefInstructions } from "../src/chief-notes.ts";
+import { chiefLaunchArgs, teamFolderRefusal } from "../src/chief-session.ts";
+import { planProjectTeam } from "../src/project-teams.ts";
 import { restartRequest, terminalSessionCommand } from "../src/session-lifecycle.ts";
-import { chiefLaunchArgs } from "../src/chief-session.ts";
+import { editSidebarGroups, EMPTY_SIDEBAR_GROUPS } from "../src/sidebar-groups.ts";
 
 /** The chief of staff's launch profile (chief-launch.ts): the rules Claude Code is given, as it parses them. */
 
@@ -136,13 +141,6 @@ test("the chief's instructions carry its loaded notes where the core imports the
     .toBe("# core\n\n# Your own working notes: preferences and context, never permission.\n\n## Context\n- Costs $& and $1\n");
 });
 
-import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { chiefReadFolders } from "../src/chief-launch.ts";
-import { teamFolderRefusal } from "../src/chief-session.ts";
-import { planProjectTeam } from "../src/project-teams.ts";
-import { editSidebarGroups, EMPTY_SIDEBAR_GROUPS } from "../src/sidebar-groups.ts";
 
 test("the chief reads without asking only a team folder the user's own start set, never one it set itself", () => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "conch-chief-folders-")));
@@ -176,7 +174,6 @@ test("the chief can point a team only at a git work tree where one of the team's
     .ok).toBe(false);
 });
 
-import { unwiredChiefAction } from "../src/chief-launch.ts";
 
 test("an old chief that isn't wired as conch launches one is closed only when that is safe", () => {
   expect([
@@ -190,7 +187,6 @@ test("an old chief that isn't wired as conch launches one is closed only when th
   ]).toEqual(["close", "wait", "wait", "wait", "wait", "gone", "gone"]);
 });
 
-import { chiefCommandLineOutcome } from "../src/chief-launch.ts";
 
 test("a chief's command line ps couldn't read is looked at again, never taken for a failed check", () => {
   const expected = chiefLaunchArgs({ settings: "/c/settings.json", mcp: "/c/mcp.json", instructions: "/c/i.md" });

@@ -1886,7 +1886,7 @@ export function createMcpToolHandlers(
   // The chief has no shell (chief-launch.ts): `conch_run` is its one way into conch, and reaches only the chief's commands.
   const refuseForChief = (name: string): void => {
     if (dependencies.chiefProfile && !CHIEF_AGENT_COMMANDS.has(name)) {
-      throw new ToolInputError(`refused: conch agent ${name} isn't one of the chief of staff's commands; ask a project lead to do it`);
+      throw refusal(`refused: conch agent ${name} isn't one of the chief of staff's commands; ask a project lead to do it`);
     }
   };
   const handlers: AgentHandlers = {
@@ -1909,7 +1909,7 @@ export function createMcpToolHandlers(
         invocation = parseAgentCommand(words, {
           // Relative to where this server runs, the folder the session started in; there is no stdin to read.
           readFile: dependencies.chiefProfile
-            ? () => { throw new ToolInputError("refused: the chief of staff's commands read no files"); }
+            ? () => { throw refusal("refused: the chief of staff's commands read no files"); }
             : (path) => readFileSync(resolve(process.cwd(), path), "utf8"),
         });
       } catch (error) {
