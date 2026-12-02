@@ -85,7 +85,7 @@ export {
 } from "./voice-loop.ts";
 import { currentTurnText } from "./transcript-turn.ts";
 import { existsSync, realpathSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { hostname, tmpdir, totalmem } from "node:os";
 import { deviceExecutionCatalog } from "./execution-model.ts";
 import { installAccountUsage, uninstallAccountUsage, clearAccountUsage, readAccountUsage, repairAccountUsage } from "./claude-account-usage.ts";
@@ -5472,7 +5472,12 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       readFolders, hookCommand: `${conchInvocation()} hook`, conchMcp: { command: command!, args }, ...(atlas ? { atlas } : {}),
     }), chiefInstructionsNow()));
   };
-  const stopChiefFilesWatch = watchSessionSources([chiefSessionDir(), dirname(chiefSessionDir()), chiefNotesHistoryDir(), dirname(chiefLaunchPaths().settings)], checkChiefFiles, { debounceMs: 100, maxWaitMs: 2_000 });
+  // The chief's folder, its history and launch folders whole; in conch's config folder only what the guard looks after
+  // (the hint, an instruction file there, the chief's own folders), not every log line appended beside them.
+  const chiefGuarded = new Set(["chief-session.json", "CLAUDE.md", "CLAUDE.local.md", basename(chiefSessionDir()), basename(chiefNotesHistoryDir()), basename(dirname(chiefLaunchPaths().settings))]);
+  const stopChiefFilesWatch = watchSessionSources([chiefSessionDir(), dirname(chiefSessionDir()), chiefNotesHistoryDir(), dirname(chiefLaunchPaths().settings)], checkChiefFiles, {
+    debounceMs: 100, maxWaitMs: 2_000, only: (dir, filename) => dir !== dirname(chiefSessionDir()) || filename === null || chiefGuarded.has(filename),
+  });
   const chiefRouter = new ChiefRouter({
     file: inboxFile,
     readable: () => chief.readable(),

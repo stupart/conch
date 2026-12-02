@@ -53,6 +53,20 @@ test("with a ceiling, a change runs at once and a steady stream of changes can't
   stop();
 });
 
+test("with a filter, a change to a file it doesn't name in a watched folder runs nothing", async () => {
+  const listeners: Array<(event: string, filename: string | null) => void> = [];
+  const watchFn = ((_dir: string, listener: (event: string, filename: string | null) => void) => { listeners.push(listener); return { close() {}, on() {}, unref() {} }; }) as never;
+  let runs = 0;
+  const stop = watchSessionSources(["/config"], () => runs++, { debounceMs: 5, watchFn, only: (_dir, filename) => filename === "chief-session.json" });
+  listeners[0]!("change", "mcp-usage.jsonl");
+  await Bun.sleep(25);
+  expect(runs).toBe(0);
+  listeners[0]!("rename", "chief-session.json");
+  await Bun.sleep(25);
+  expect(runs).toBe(1);
+  stop();
+});
+
 test("both backends are watched, and either one alone triggers a render", async () => {
   const { watchFn, listeners } = fakeWatch();
   let renders = 0;

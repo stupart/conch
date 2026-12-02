@@ -27,7 +27,11 @@ import { breadcrumb } from "./loop-watchdog.ts";
 export function watchSessionSources(
   dirs: string[],
   onChange: () => void,
-  options: { debounceMs?: number; maxWaitMs?: number; watchFn?: typeof watch } = {},
+  options: {
+    debounceMs?: number; maxWaitMs?: number; watchFn?: typeof watch;
+    /** Only a change to a name this says yes to (a folder's event names the entry that changed; none, and it counts). */
+    only?: (dir: string, filename: string | null) => boolean;
+  } = {},
 ): () => void {
   const debounceMs = options.debounceMs ?? 150;
   const watchFn = options.watchFn ?? watch;
@@ -74,7 +78,8 @@ export function watchSessionSources(
 
   for (const dir of dirs) {
     try {
-      const watcher = watchFn(dir, fire);
+      const only = options.only;
+      const watcher = only ? watchFn(dir, (_event, filename) => { if (only(dir, filename === null ? null : String(filename))) fire(); }) : watchFn(dir, fire);
       // A directory that is removed while watched raises on the watcher, and an
       // unhandled 'error' on an EventEmitter takes the daemon down with it.
       watcher.on?.("error", () => {});

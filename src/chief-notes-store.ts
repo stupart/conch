@@ -262,6 +262,9 @@ export class ChiefNotesStore {
   #reference: string | undefined;
   /** Until the first check has looked at NOTES.md after this store was built. */
   #startup = true;
+  /** What the guarded paths were at the last full check (each one's inode, size, times and mode), and when that was. */
+  #print: string | undefined;
+  #printedAt = 0;
   /** Why the last check couldn't do its job, while it can't. */
   #failure: string | undefined;
   readonly #said = new Set<string>();
@@ -399,15 +402,49 @@ export class ChiefNotesStore {
     }
   }
 
+  /**
+   * What the guarded paths are, by `lstat` alone: the chief's folder and the history (each entry), and the instruction
+   * files above the chief's folder. A check reads files only when this changed, or a minute has passed.
+   */
+  #fingerprint(): string {
+    const stamp = (path: string) => { try { const s = lstatSync(path); return `${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}:${s.mode}`; } catch { return "-"; } };
+    const parts: string[] = [];
+    for (const dir of [this.#dir, this.#history]) {
+      let names: string[] = [];
+      try { names = readdirSync(dir).sort(); } catch {}
+      parts.push(`${dir}=${stamp(dir)}`, ...names.map((name) => `${name}=${stamp(join(dir, name))}`));
+    }
+    const config = dirname(this.#dir);
+    for (const folder of [config, dirname(config)]) for (const name of ["CLAUDE.md", "CLAUDE.local.md"]) parts.push(stamp(join(folder, name)));
+    return parts.join("\n");
+  }
+
   /** Called on the shared directory watcher and on the panel's periodic backstop. Never throws. */
   check(): void {
     try {
-      this.#check();
+      // Nothing it guards changed, and it looked within the minute: only what can change without a file (a citation
+      // verified or refuted since) is looked at again.
+      if (!this.#startup && this.#print !== undefined && this.#now() - this.#printedAt < 60_000 && this.#fingerprint() === this.#print) {
+        this.#revalidate();
+      } else {
+        this.#check();
+        this.#print = this.#fingerprint();
+        this.#printedAt = this.#now();
+      }
       this.#failure = undefined;
     } catch (error) {
       this.#fail(error);
     }
     try { this.#saveState(); this.#sendOrSchedule(); } catch (error) { this.#fail(error); }
+  }
+
+  /** A citation conch can't verify yet keeps the notes loaded until it can (`pending`); one it refutes unloads them. */
+  #revalidate(): void {
+    const usable = validateChiefNotes(this.#state.accepted, this.#options.verified(), this.#pending()).ok ? this.#state.accepted : "";
+    if (usable !== this.#loaded) {
+      this.#loaded = usable;
+      this.#writeLoaded();
+    }
   }
 
   #check(): void {
@@ -456,12 +493,7 @@ export class ChiefNotesStore {
     if (read(this.#statePath) !== this.#stateText) { this.#saveState(); this.#repairNotice("notes state"); }
     this.#guardCopy("CLAUDE.md", CHIEF_OF_STAFF.claudeMd, "managed instructions");
     this.#guardCopy("NOTES.loaded.md", loadedChiefNotes(this.#loaded), "loaded notes");
-    // A citation conch can't verify yet keeps the notes loaded until it can (`pending`); one it refutes unloads them.
-    const usable = validateChiefNotes(this.#state.accepted, this.#options.verified(), this.#pending()).ok ? this.#state.accepted : "";
-    if (usable !== this.#loaded) {
-      this.#loaded = usable;
-      this.#writeLoaded();
-    }
+    this.#revalidate();
     const startup = this.#startup && candidate !== null;
     if (startup) this.#startup = false;
     if (candidate !== null && (candidate !== this.#state.observed || startup)) this.#take(candidate, startup, revertedSnapshot);
