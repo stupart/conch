@@ -106,6 +106,8 @@ struct PublishedState: Decodable, Equatable, Sendable {
     let sidebarGroups: SidebarLayout?
     /// The daemon's chief and its route counts, absent when there is no chief or on an older daemon.
     let chief: ChiefJournal?
+    /// The chief's inbox metadata, without item or note text; nil from an older daemon.
+    let chiefInbox: PublishedChiefInbox?
 
     /// How many tickets are open, being fixed, and new since Settings › Failures was last shown: conch's own, which an
     /// agent's calls (`agents`) aren't. `alert` is the newest conch bug worth the window's banner (src/failure-triage.ts).
@@ -316,6 +318,7 @@ struct PublishedState: Decodable, Equatable, Sendable {
         case elsewhere
         case sidebarGroups
         case chief
+        case chiefInbox
     }
 
     init(
@@ -353,7 +356,8 @@ struct PublishedState: Decodable, Equatable, Sendable {
         teams: [TeamSummary] = [],
         elsewhere: [ElsewhereAgent] = [],
         sidebarGroups: SidebarLayout? = nil,
-        chief: ChiefJournal? = nil
+        chief: ChiefJournal? = nil,
+        chiefInbox: PublishedChiefInbox? = nil
     ) {
         self.v = v
         self.ownerDeviceId = ownerDeviceId
@@ -391,6 +395,7 @@ struct PublishedState: Decodable, Equatable, Sendable {
         self.elsewhere = elsewhere
         self.sidebarGroups = sidebarGroups
         self.chief = chief
+        self.chiefInbox = chiefInbox
     }
 
     init(from decoder: Decoder) throws {
@@ -450,6 +455,7 @@ struct PublishedState: Decodable, Equatable, Sendable {
         elsewhere = Self.decodeLossyArray(ElsewhereAgent.self, from: container, forKey: .elsewhere)
         sidebarGroups = try? container.decodeIfPresent(SidebarLayout.self, forKey: .sidebarGroups)
         chief = try? container.decodeIfPresent(ChiefJournal.self, forKey: .chief)
+        chiefInbox = try? container.decodeIfPresent(PublishedChiefInbox.self, forKey: .chiefInbox)
     }
 
     private static func decodeLossyArray<Element: Decodable>(
@@ -513,6 +519,7 @@ struct PublishedState: Decodable, Equatable, Sendable {
             && elsewhere == other.elsewhere
             && sidebarGroups == other.sidebarGroups
             && chief == other.chief
+            && chiefInbox == other.chiefInbox
     }
 }
 

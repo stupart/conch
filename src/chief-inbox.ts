@@ -2,10 +2,12 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { requestOfDaemon } from "./agent-close.ts";
+import { atlasPagePath } from "./atlas-copies.ts";
 import { unwrapPastedContent } from "./conversation.ts";
 import { claudeTypedPrompts, claudeTypedPromptsSince, promptDigest, sentWords } from "./delivery-evidence.ts";
 import { conchHome } from "./home.ts";
 import { parseSince } from "./mcp-usage.ts";
+import { noticeLinkError } from "./notice-wire.ts";
 import { parseWindowKey } from "./window-key.ts";
 
 /**
@@ -66,8 +68,9 @@ export interface InboxItem {
   /**
    * The last route that couldn't be typed into its session, and why: the chief's to tell him, and to route again.
    * `uncertain`: it may have gone in (conch couldn't see it land or fail), so the session is checked before it goes again.
+   * `routeWhy` is the chief's reason for this attempt, separate from any earlier successful route.
    */
-  held?: { to: string; why: string; at: number; tries?: number; uncertain?: true };
+  held?: { to: string; why: string; at: number; tries?: number; uncertain?: true; routeWhy?: string };
   /** Taken back, and the session that had it wasn't told so (or not yet): it may still be working on it. */
   notTold?: { to: string; why: string; at: number };
   /** Heard by the mic while something else was playing (`voiceUnconfirmed`): never acted on or routed until he confirms it. */
@@ -160,7 +163,8 @@ function checkItem(raw: unknown, now: number): InboxItem | null {
     object(one) && time(one.at) && key(one.by) && typeof one.text === "string" && one.text.length > 0 && one.text.length <= INBOX_LIMITS.note)
     .map((one) => ({ at: stamp(one.at), by: one.by, text: one.text })).slice(-INBOX_LIMITS.notes);
   const held = object(raw.held) && key(raw.held.to) && typeof raw.held.why === "string" && raw.held.why.length <= INBOX_LIMITS.why && time(raw.held.at)
-    ? { to: raw.held.to, why: raw.held.why, at: stamp(raw.held.at), ...(count(raw.held.tries) ? { tries: raw.held.tries } : {}), ...(raw.held.uncertain === true ? { uncertain: true as const } : {}) } : undefined;
+    ? { to: raw.held.to, why: raw.held.why, at: stamp(raw.held.at), ...(count(raw.held.tries) ? { tries: raw.held.tries } : {}), ...(raw.held.uncertain === true ? { uncertain: true as const } : {}),
+      ...(typeof raw.held.routeWhy === "string" && raw.held.routeWhy.length <= INBOX_LIMITS.why ? { routeWhy: raw.held.routeWhy } : {}) } : undefined;
   const notTold = object(raw.notTold) && key(raw.notTold.to) && typeof raw.notTold.why === "string" && raw.notTold.why.length <= INBOX_LIMITS.why && time(raw.notTold.at)
     ? { to: raw.notTold.to, why: raw.notTold.why, at: stamp(raw.notTold.at) } : undefined;
   const deliveries = (Array.isArray(raw.deliveries) ? raw.deliveries : []).filter((one): one is ItemDelivery =>
@@ -441,7 +445,7 @@ export interface ShownItem {
   links: InboxItem["links"];
   /** Agents' words about it, kept apart from his (`ItemNote`). */
   notes?: ItemNote[];
-  held?: InboxItem["held"];
+  held?: Omit<NonNullable<InboxItem["held"]>, "routeWhy">;
   notTold?: InboxItem["notTold"];
   unconfirmed?: true;
   /** The latest delivery of this item is to the caller, and hasn't been taken back. */
@@ -453,10 +457,12 @@ export interface ShownItem {
 export function showItem(item: InboxItem, caller: string): ShownItem {
   const latest = item.deliveries.at(-1);
   const routedToYou = latest !== undefined && latest.to === caller && latest.takenBack === undefined;
+  const held = item.held ? { to: item.held.to, why: item.held.why, at: item.held.at,
+    ...(item.held.tries !== undefined ? { tries: item.held.tries } : {}), ...(item.held.uncertain ? { uncertain: true as const } : {}) } : undefined;
   return {
     id: item.id, text: item.text, at: item.at, source: item.source, status: item.status,
     ...(item.owner ? { owner: item.owner } : {}), ...(item.route ? { why: item.route.why } : {}), links: item.links,
-    ...(item.notes?.length ? { notes: item.notes } : {}), ...(item.held ? { held: item.held } : {}), ...(item.notTold ? { notTold: item.notTold } : {}),
+    ...(item.notes?.length ? { notes: item.notes } : {}), ...(held ? { held } : {}), ...(item.notTold ? { notTold: item.notTold } : {}),
     ...(item.unconfirmed ? { unconfirmed: true as const } : {}),
     routedToYou,
     // An unconfirmed one is nobody's to act on until he says it was him.
@@ -905,6 +911,42 @@ const ACTIONS = "list, digest, show, update, route, cancel, take-back or roster"
 const oneLine = (value: unknown, max: number): value is string =>
   typeof value === "string" && value.trim().length > 0 && value.length <= max && !CONTROL.test(value) && !/[\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(value);
 
+// A session's id as conch keys it (a shared one's window adds `#pid`); a filing's id is the journal's
+// (records-receipts.ts `reviewIdentity`) and an artifact's the 16 hex digits deliverables.ts `artifactIdentity` makes.
+const SESSION_REF = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}(?:#[1-9][0-9]{0,9})?$/;
+const ARTIFACT_REF = /^[0-9a-f]{16}$/;
+function filingRef(ref: string): boolean {
+  let parts: unknown;
+  try { parts = JSON.parse(ref); } catch { return false; }
+  return Array.isArray(parts) && parts.length === 3 && typeof parts[0] === "string" && SESSION_REF.test(parts[0])
+    && time(parts[1]) && typeof parts[2] === "string" && /^[0-9a-f]{64}$/.test(parts[2]) && JSON.stringify(parts) === ref;
+}
+
+/**
+ * Why a link's ref won't do for its kind, or undefined when it will. An agent writes the ref and the apps open it with a
+ * click, so each kind holds only what its app opens: pr and url an http(s) URL with no name or password in it, as a
+ * notice's link (notice-wire.ts); atlas a page's Atlas path (atlas-copies.ts), never a path on this Mac; session a
+ * session's id; deliverable a filing's or an artifact's id, as `conch agent deliverables` lists them. A link stored
+ * before this was checked is kept, and published as not openable (chief-inbox-summary.ts).
+ */
+export function inboxLinkRefusal(kind: LinkKind, ref: string): string | undefined {
+  switch (kind) {
+    case "pr":
+    case "url": {
+      const error = noticeLinkError(ref);
+      return error ? `a ${kind} ${error}` : undefined;
+    }
+    case "atlas":
+      return /^[/~]/.test(ref) || !atlasPagePath(ref).ok
+        ? "an atlas link is a page's Atlas path, like projects/conch/plan.md: no scheme, no leading / or ~, no .." : undefined;
+    case "session":
+      return SESSION_REF.test(ref) ? undefined : "a session link is a session's id";
+    case "deliverable":
+      return ARTIFACT_REF.test(ref) || filingRef(ref) ? undefined
+        : "a deliverable link is a filing's id or an artifact's, as conch agent deliverables lists them";
+  }
+}
+
 /** Not this request at all (null), what was wrong with it, or the request. */
 export function decodeChiefInboxRequest(body: unknown): ChiefInboxRequest | { error: string } | null {
   if (!object(body) || body.kind !== "chief-inbox") return null;
@@ -944,6 +986,10 @@ export function decodeChiefInboxRequest(body: unknown): ChiefInboxRequest | { er
   if (links !== undefined && (!Array.isArray(links) || links.length > INBOX_LIMITS.links
     || !links.every((one) => object(one) && KINDS.has(one.kind as string) && oneLine(one.ref, INBOX_LIMITS.link)))) {
     return { error: `links are at most ${INBOX_LIMITS.links} of { kind: ${LINK_KINDS.join(" | ")}, ref }` };
+  }
+  for (const one of (links ?? []) as Array<{ kind: LinkKind; ref: string }>) {
+    const refusal = inboxLinkRefusal(one.kind, one.ref.trim());
+    if (refusal) return { error: `--link ${one.kind} ${one.ref.trim()}: ${refusal}` };
   }
   return {
     kind: "chief-inbox", action: "update", caller, id, status: body.status as UpdateStatus,

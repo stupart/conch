@@ -19,9 +19,10 @@ export function loadDismissed(file: string): Set<string> {
 }
 
 /**
- * The dismissals an agent's close made (`conch agent close`), each with whether its session has been seen ended since:
- * one of these runs again, resumed from conch or a terminal, and shows again (agent-close.ts `resumedSinceClose`), the
- * daemon restarted in between or not. A dismissal the person made is never among them.
+ * The dismissals a close made (an agent's `conch agent close`, or the person's Close of a Codex thread), each with
+ * whether its session has been seen ended since: one of these runs again, resumed from conch or a terminal, and shows
+ * again (agent-close.ts `resumedSinceClose`), the daemon restarted in between or not. A dismissal the person made with
+ * Dismiss is never among them.
  */
 export function loadClosedByAgents(file: string, dismissed: ReadonlySet<string>): Map<string, boolean> {
   try {

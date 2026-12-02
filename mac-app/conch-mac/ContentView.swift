@@ -127,7 +127,8 @@ struct ContentView: View {
                         onRecite: recite,
                         onMoveUp: { moveSelection(by: -1) },
                         onMoveDown: { moveSelection(by: 1) },
-                        onReleaseSelection: releaseSelection
+                        onReleaseSelection: releaseSelection,
+                        onOpenConversation: openConversation
                     )
                 )
             }
