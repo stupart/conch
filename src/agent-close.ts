@@ -19,8 +19,12 @@ import { conchHome } from "./home.ts";
  * This module is the record, the rule and the socket request; the daemon closes (daemon.ts `agentSessions`).
  */
 
-/** Who started a session through conch. Kept past the starter's end, so what it started stays under whoever is above. */
-export interface StartedRecord { sessionId: string; by: string; at: number }
+/**
+ * Who started a session through conch, or from its own shell (`reconcileStarters`). Kept past the starter's end, so what
+ * it started stays under whoever is above. `ended`: its session has been seen ended since, so the next run of it is its
+ * starter's only if the process tree says so.
+ */
+export interface StartedRecord { sessionId: string; by: string; at: number; ended?: true }
 export interface StartedSessions { v: 1; started: StartedRecord[] }
 
 export const EMPTY_STARTED_SESSIONS: StartedSessions = { v: 1, started: [] };
@@ -43,7 +47,8 @@ export function readStartedSessions(path = startedSessionsPath()): StartedSessio
     const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
     if (!object(raw) || raw.v !== 1 || !Array.isArray(raw.started)) return EMPTY_STARTED_SESSIONS;
     const started = raw.started.filter((one): one is StartedRecord =>
-      object(one) && sessionKey(one.sessionId) && sessionKey(one.by) && typeof one.at === "number" && Number.isFinite(one.at));
+      object(one) && sessionKey(one.sessionId) && sessionKey(one.by) && typeof one.at === "number" && Number.isFinite(one.at))
+      .map(({ sessionId, by, at, ended }) => ({ sessionId, by, at, ...(ended === true ? { ended: true as const } : {}) }));
     return { v: 1, started: started.slice(-STARTED_SESSIONS_MAX) };
   } catch {
     return EMPTY_STARTED_SESSIONS;
@@ -77,19 +82,46 @@ export function dropStarted(store: StartedSessions, sessionId: string): StartedS
 }
 
 /**
- * The process tree's starters, kept as records: once a session started from an agent's shell has ended, the tree no
- * longer says whose it was, and its row stays shown (a closed Codex thread, for hours). One already recorded as its
- * starter's, for this run, is left as it is.
+ * The records against every session a complete registry read lists (`listed`):
+ * - a record's session listed ended, or not listed at all, is marked `ended`, which outlasts a restart of the daemon;
+ * - one marked so and seen running again is its starter's only if the process tree puts that starter above it. Run
+ *   again by anyone else (the user's own `codex resume` in their Terminal), it is theirs: a Codex row has no start time
+ *   for `startedUnder`'s check of the run to go by.
+ * - the process tree's starters are kept as records: once a session started from an agent's shell has ended, the tree
+ *   no longer says whose it was, and its row stays shown (a closed Codex thread, for hours).
  */
-export function keepTreeStarters(store: StartedSessions, live: readonly LiveSession[], now: number): StartedSessions {
-  let next = store;
-  for (const one of live) {
-    if (!one.startedBy || one.ended) continue;
+export function reconcileStarters(store: StartedSessions, listed: readonly LiveSession[], now: number): StartedSessions {
+  const sessions = new Map(listed.map((one) => [one.sessionId, one]));
+  let changed = false;
+  const started = store.started.flatMap((record): StartedRecord[] => {
+    const session = sessions.get(record.sessionId);
+    if (!session || session.ended) {
+      if (record.ended) return [record];
+      changed = true;
+      return [{ ...record, ended: true }];
+    }
+    if (!record.ended) return [record];
+    changed = true;
+    return treeStarter(session, listed) === record.by ? [{ sessionId: record.sessionId, by: record.by, at: record.at }] : [];
+  });
+  let next: StartedSessions = changed ? { v: 1, started } : store;
+  for (const one of listed) {
+    const by = treeStarter(one, listed);
+    if (!by || one.ended) continue;
     const kept = next.started.find((record) => record.sessionId === one.sessionId);
-    if (kept?.by === one.startedBy && kept.at >= (one.startedAt ?? 0)) continue;
-    next = recordStarted(next, { sessionId: one.sessionId, by: one.startedBy, at: now });
+    if (kept?.by === by && kept.at >= (one.startedAt ?? 0)) continue;
+    next = recordStarted(next, { sessionId: one.sessionId, by, at: now });
   }
   return next;
+}
+
+/**
+ * The process tree's starter of `session`, when it names one running now. A row whose process has ended starts nothing:
+ * its pid may be another process's since (after a restart, a `login`), and what runs under that is not the row's.
+ */
+function treeStarter(session: LiveSession, live: readonly LiveSession[]): string | undefined {
+  const by = session.startedBy;
+  return by !== undefined && live.some((one) => one.sessionId === by && !one.ended) ? by : undefined;
 }
 
 /** A start that says who started it: an agent's CLI on this Mac says so, never a phone (phone-bridge.ts). */
@@ -114,6 +146,8 @@ export interface LiveSession {
    * Claude window whose process exited. A close of it only takes the row away.
    */
   ended?: true;
+  /** A reply of its is queued, being read aloud, or held for the user, who hasn't heard it: a close would drop it. */
+  unheard?: true;
 }
 
 /**
@@ -128,7 +162,8 @@ export function acceptStarter(
 ): { ok: true } | { ok: false; why: string } {
   if (claimedBy === sessionId) return { ok: false, why: "a session doesn't start itself" };
   if (!live.some((one) => one.sessionId === claimedBy && !one.ended)) return { ok: false, why: `${claimedBy} is not a session running now` };
-  const fromTree = live.find((one) => one.sessionId === sessionId)?.startedBy;
+  const session = live.find((one) => one.sessionId === sessionId);
+  const fromTree = session ? treeStarter(session, live) : undefined;
   if (fromTree !== undefined && fromTree !== claimedBy) return { ok: false, why: `its process was started by ${fromTree}, not ${claimedBy}` };
   return { ok: true };
 }
@@ -148,7 +183,10 @@ export function startedUnder(caller: string, live: readonly LiveSession[], store
   const recorded = new Map(store.started
     .filter((one) => (startedAt.get(one.sessionId) ?? 0) <= one.at)
     .map((one) => [one.sessionId, one.by]));
-  const fromTree = new Map(live.flatMap((one) => (one.startedBy ? [[one.sessionId, one.startedBy] as const] : [])));
+  const fromTree = new Map(live.flatMap((one) => {
+    const by = treeStarter(one, live);
+    return by ? [[one.sessionId, by] as const] : [];
+  }));
   const above = (sessionId: string) => fromTree.get(sessionId) ?? recorded.get(sessionId);
   return live.flatMap((session) => {
     const by = above(session.sessionId);
@@ -173,8 +211,8 @@ export interface AgentClose extends StartedSession { end: boolean; dismiss: bool
 
 /**
  * Whether `caller` may close every session it named, now: all of them, or none with why. A session that isn't under the
- * caller is refused whatever its state; one that is busy is refused unless forced. One that has already ended is busy
- * with nothing.
+ * caller is refused whatever its state; one that is busy, or has a reply the user hasn't heard, is refused unless
+ * forced. One that has already ended is busy with nothing.
  */
 export function checkAgentClose(
   caller: string,
@@ -200,6 +238,8 @@ export function checkAgentClose(
     else if (busy && session.status === undefined) refused.push(`conch can't tell whether ${named} is mid-turn; pass --force to close it anyway`);
     else if (busy && session.status === "working") refused.push(`${named} is mid-turn; close it once it has finished, or pass --force to stop it now`);
     else if (busy && session.status === "needs") refused.push(`${named} is waiting on the user for an answer; pass --force to close it anyway`);
+    // Taking its row away drops what it said that is still to be read aloud; a restart keeps the row, and that with it.
+    else if (!force && !restart && session.unheard) refused.push(`${named} has a reply the user hasn't heard yet; close it once they have, or pass --force to close it anyway`);
     else close.push({ ...owned, end: restart || !session.ended, dismiss: !restart });
   }
   return refused.length ? { ok: false, error: `refused, and nothing was closed: ${refused.join("; ")}` } : { ok: true, close };

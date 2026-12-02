@@ -18,18 +18,42 @@ export function loadDismissed(file: string): Set<string> {
   }
 }
 
-/** A writer that writes only when the set has changed since it last wrote. */
-export function dismissedWriter(file: string, initial: ReadonlySet<string>): (ids: ReadonlySet<string>) => void {
-  let written = [...initial].sort().join("\n");
-  return (ids) => {
-    const now = [...ids].sort().join("\n");
-    if (now === written) return;
+/**
+ * The dismissals an agent's close made (`conch agent close`), each with whether its session has been seen ended since:
+ * one of these runs again, resumed from conch or a terminal, and shows again (agent-close.ts `resumedSinceClose`), the
+ * daemon restarted in between or not. A dismissal the person made is never among them.
+ */
+export function loadClosedByAgents(file: string, dismissed: ReadonlySet<string>): Map<string, boolean> {
+  try {
+    const stored = JSON.parse(readFileSync(file, "utf8")) as { closedByAgents?: unknown };
+    const closed = stored.closedByAgents;
+    if (!closed || typeof closed !== "object" || Array.isArray(closed)) return new Map();
+    return new Map(Object.entries(closed).filter((entry): entry is [string, boolean] => dismissed.has(entry[0]) && typeof entry[1] === "boolean"));
+  } catch {
+    return new Map();
+  }
+}
+
+/** A writer that writes only when the dismissals, or which of them an agent's close made, have changed since it last wrote. */
+export function dismissedWriter(
+  file: string,
+  initial: ReadonlySet<string>,
+  initialClosed: ReadonlyMap<string, boolean> = new Map(),
+): (ids: ReadonlySet<string>, closedByAgents?: ReadonlyMap<string, boolean>) => void {
+  const stored = (ids: ReadonlySet<string>, closedByAgents: ReadonlyMap<string, boolean>) => {
+    const closed = [...closedByAgents].filter(([id]) => ids.has(id)).sort(([a], [b]) => a.localeCompare(b));
+    return { dismissed: [...ids].sort(), ...(closed.length ? { closedByAgents: Object.fromEntries(closed) } : {}) };
+  };
+  let written = JSON.stringify(stored(initial, initialClosed));
+  return (ids, closedByAgents = new Map()) => {
+    const now = stored(ids, closedByAgents);
+    if (JSON.stringify(now) === written) return;
     try {
       mkdirSync(dirname(file), { recursive: true });
       const temp = `${file}.${process.pid}.tmp`;
-      writeFileSync(temp, JSON.stringify({ dismissed: [...ids].sort() }, null, 2) + "\n", { mode: 0o600 });
+      writeFileSync(temp, JSON.stringify(now, null, 2) + "\n", { mode: 0o600 });
       renameSync(temp, file);
-      written = now;
+      written = JSON.stringify(now);
     } catch {}
   };
 }

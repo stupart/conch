@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { acceptStarter, checkAgentClose, keepTreeStarters, recordStarted, resumedSinceClose, startedUnder, type LiveSession, type StartedSessions } from "../src/agent-close.ts";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  acceptStarter, checkAgentClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose, startedUnder, writeStartedSessions,
+  type LiveSession, type StartedSessions,
+} from "../src/agent-close.ts";
 import { isMacAppOnlyRequest } from "../src/phone-bridge.ts";
 
 // 2026-11-24, Tyler: "the add is tools for agents to close sessions they've started ect". A lead started two workers
@@ -110,7 +116,46 @@ describe("an agent closes the sessions it started", () => {
   test("a session started from an agent's shell is still its once its process has ended and the tree no longer says so", () => {
     const helperEnded: LiveSession[] = live.map((one) => (one.sessionId === "helper" ? { sessionId: "helper", label: "Helper", ended: true } : one));
     expect(startedUnder("worker-busy", helperEnded, store)).toEqual([]);
-    expect(startedUnder("worker-busy", helperEnded, keepTreeStarters(store, live, 10)).map((one) => one.sessionId)).toEqual(["helper"]);
+    expect(startedUnder("worker-busy", helperEnded, reconcileStarters(store, live, 10)).map((one) => one.sessionId)).toEqual(["helper"]);
+  });
+
+  // Review, 2026-12-01: a Codex row has no start time, so a record outlived the run it was of. An agent ran `codex` in
+  // its shell (or `conch agent start`ed it); it ended; the user ran `codex resume` in their own Terminal; the agent could
+  // still close it.
+  test("a session someone else runs again after it ended is no longer its starter's, across a restart of the daemon", () => {
+    const lead: LiveSession = { sessionId: "lead", label: "Lead", status: "working" };
+    const fromShell = reconcileStarters({ v: 1, started: [] }, [lead, { sessionId: "shell-codex", label: "Codex", status: "waiting", startedBy: "lead" }], 1);
+    const both = recordStarted(fromShell, { sessionId: "started-codex", by: "lead", at: 2 });
+    const ended = reconcileStarters(both, [lead, { sessionId: "shell-codex", label: "Codex", ended: true }, { sessionId: "started-codex", label: "Started", ended: true }], 3);
+    const file = join(mkdtempSync(join(tmpdir(), "conch-started-")), "started-sessions.json");
+    writeStartedSessions(ended, file);
+    const resumedByUser: LiveSession[] = [lead, { sessionId: "shell-codex", label: "Codex", status: "waiting" }, { sessionId: "started-codex", label: "Started", status: "waiting" }];
+    const after = reconcileStarters(readStartedSessions(file), resumedByUser, 4);
+    expect(startedUnder("lead", resumedByUser, after)).toEqual([]);
+    expect(checkAgentClose("lead", ["shell-codex"], resumedByUser, after, true).ok).toBe(false);
+    // Run again from its starter's shell, it is still the starter's.
+    const resumedByLead: LiveSession[] = [lead, { sessionId: "shell-codex", label: "Codex", status: "waiting", startedBy: "lead" }];
+    expect(startedUnder("lead", resumedByLead, reconcileStarters(ended, resumedByLead, 4)).map((one) => one.sessionId)).toEqual(["shell-codex"]);
+  });
+
+  // Review, 2026-12-01: after a restart a dead row's pid can be a Terminal tab's `login`, and the user's new session
+  // under it read as started by that row, and so by the agent that had started the row.
+  test("a row whose process has ended starts nothing, so a session under its old pid isn't its starter's", () => {
+    const rows: LiveSession[] = [
+      { sessionId: "lead", label: "Lead", status: "working" },
+      { sessionId: "dead-worker", label: "Worker", ended: true },
+      { sessionId: "users-new", label: "Tyler's new one", status: "waiting", startedBy: "dead-worker" },
+    ];
+    const recorded = recordStarted({ v: 1, started: [] }, { sessionId: "dead-worker", by: "lead", at: 1 });
+    expect(startedUnder("lead", rows, reconcileStarters(recorded, rows, 2)).map((one) => one.sessionId)).toEqual(["dead-worker"]);
+  });
+
+  test("a session with a reply the user hasn't heard yet is refused until forced, and a restart, which keeps it, isn't", () => {
+    const telling: LiveSession[] = [...live, { sessionId: "telling", label: "Telling", status: "waiting", unheard: true }];
+    const told = recordStarted(store, { sessionId: "telling", by: "lead", at: 7 });
+    expect(checkAgentClose("lead", ["telling"], telling, told).ok).toBe(false);
+    expect(checkAgentClose("lead", ["telling"], telling, told, true).ok).toBe(true);
+    expect(checkAgentClose("lead", ["telling"], telling, told, false, true).ok).toBe(true);
   });
 
   test("someone else's ended session is refused, forced or not", () => {

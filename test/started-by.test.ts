@@ -67,6 +67,13 @@ describe("withStartedBy — the walk over a fake process table", () => {
     expect(marked[1]).toEqual({ ...infos[1]!, startedBySessionId: "claude-a" });
   });
 
+  // Review, 2026-12-01: after a restart a dead row's pid can be held by an unrelated `login`, and the user's new session
+  // under it was marked as started by the dead row.
+  test("a row whose pid is no longer its own process starts nothing", () => {
+    const rows = withStartedBy([session("dead", 100), session("new", 102, "codex")], TREE, (info) => info.sessionId !== "dead");
+    expect(rows.map((info) => info.startedBySessionId)).toEqual([undefined, undefined]);
+  });
+
   test("a chain that leaves the table, or that only ever finds the row itself, marks nothing", () => {
     const partial = new Map<number, number>([[102, 101]]); // 101's parent is unknown: `ps` mid-exit
     expect(withStartedBy([session("a", 100), session("b", 102)], partial)[1]!.startedBySessionId).toBeUndefined();
