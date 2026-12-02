@@ -131,6 +131,11 @@ final class QuoteFinderTests: XCTestCase {
         // An accent written apart matches one written in its letter; a letter without it doesn't.
         XCTAssertEqual(rect(try page.find(["Café au lait"], "CAFE\u{301} AU LAIT")), [0, 0, 1, 13])
         XCTAssertNil(rect(try page.find(["Order a café"], "order a cafe")))
+        // An accent written apart on the page matches one written in its letter in the quote.
+        XCTAssertEqual(rect(try page.find(["Cafe\u{301} au lait"], "CAFÉ AU LAIT")), [0, 0, 1, 14])
+        // A match never ends inside one of the page's characters: 대하 is not in 대한, though 한 folds to 하 and a final ㄴ.
+        XCTAssertNil(rect(try page.find(["대한민국"], "대하")))
+        XCTAssertNil(rect(try page.find(["Open the ﬁle menu"], "ile menu")))
     }
 
     /// What it keeps of a page between looks is the page's as it is now: a change to it is read on the next look.

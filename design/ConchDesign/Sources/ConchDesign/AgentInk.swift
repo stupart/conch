@@ -187,6 +187,14 @@ public enum AgentInk {
             }
             // A mark that composes with what is before it: a folded match may not end on one's letter without it.
             const mark = /^\\p{M}/u;
+            // Whether folded units `a` and `b` came from the same character of the page's.
+            const same = (page, a, b) => page.starts[a] === page.starts[b] && page.ends[a] === page.ends[b];
+            // A folded match starts and ends on the page's own characters, never inside one that folded to several: a
+            // Hangul syllable's letters (대하 is not in 대한, whose last syllable decomposes to 하 and a final ㄴ), a
+            // ligature's. Nor does it end on a letter whose accent, written apart, follows it.
+            const whole = (page, first, last) => (first === 0 || !same(page, first - 1, first))
+                && (last + 1 >= page.starts.length || !same(page, last, last + 1))
+                && !mark.test(page.text.slice(last + 1, last + 2));
             // Folded words into `out`, each folded unit mapped back to the original UTF-16 offsets it came from, any run of
             // spaces one space.
             function emit(out, folded, start, end) {
@@ -268,7 +276,7 @@ public enum AgentInk {
                 const candidates = [];
                 let seen = false;
                 for (let from = page.text.indexOf(sought), tried = 0; from >= 0 && tried < tries; from = page.text.indexOf(sought, from + 1), tried++) {
-                    if (mark.test(page.text.slice(from + sought.length, from + sought.length + 1))) continue;
+                    if (!whole(page, from, from + sought.length - 1)) continue;
                     seen = true;
                     const match = measure(ix, page.starts[from], page.ends[from + sought.length - 1]);
                     if (!match) continue;
