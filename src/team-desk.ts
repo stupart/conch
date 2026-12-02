@@ -1,11 +1,14 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { adapterFor, type SessionBackend } from "./agent-adapter.ts";
+import { PROJECT_TEAM_LEAD } from "./agent-instructions.ts";
 import { resolveSessionSignIn, type ClaudeSessionSignIn } from "./claude-session-sign-ins.ts";
 import { conchHome } from "./home.ts";
 import { writeSettingsFileAtomic } from "./settings.ts";
+import { isSidebarGroupId } from "./sidebar-groups.ts";
 import {
   leadRole,
+  FRESH_LEAD_TEMPLATE,
   memberLabel,
   reportsUpTo,
   roleStartOptions,
@@ -54,7 +57,7 @@ export type TeamRequest =
   | { kind: "team-type-delete"; id: string }
   | { kind: "team-type-duplicate"; id: string }
   | { kind: "team-types-restore" }
-  | { kind: "team-start"; type: string; task: string; cwd?: string; trustFolder?: true; callerPid?: number; fromAgent?: true }
+  | { kind: "team-start"; type: string; task: string; cwd?: string; team?: string; trustFolder?: true; callerPid?: number; fromAgent?: true }
   | { kind: "team-task"; team: string; task: string; cwd?: string; callerPid?: number; fromAgent?: true }
   | { kind: "team-add"; team?: string; role: string; task: string; callerPid?: number; fromAgent?: true }
   | { kind: "team-end"; team: string; callerPid?: number; fromAgent?: true };
@@ -140,10 +143,11 @@ export function decodeTeamRequest(body: unknown): TeamRequest | { error: string 
       const type = need("type", 80);
       const told = task();
       const folder = cwd();
-      if (failed(type, told, folder)) return failed(type, told, folder)!;
+      const team = string("team", 200);
+      if (failed(type, told, folder, team)) return failed(type, told, folder, team)!;
       if (body.trustFolder !== undefined && body.trustFolder !== true) return { error: "trustFolder must be true when present" };
       return {
-        kind: "team-start", type: type as string, task: told as string, ...(folder ? { cwd: folder as string } : {}),
+        kind: "team-start", type: type as string, task: told as string, ...(folder ? { cwd: folder as string } : {}), ...(team ? { team: team as string } : {}),
         ...(body.trustFolder === true ? { trustFolder: true as const } : {}), ...caller,
       };
     }
@@ -236,6 +240,13 @@ export interface TeamDeskDependencies {
   /** Whether an agent already trusts a folder; null when unknown (as `session-start` asks it). */
   folderTrusted?(backend: SessionBackend, cwd: string): boolean | null | Promise<boolean | null>;
   isFolder(path: string): boolean;
+  /** The sidebar owns project teams. A start reserves one until its lead has started or failed. */
+  projectTeams?: {
+    folder(team: string): string | undefined;
+    reserve(input: { team?: string; task: string; cwd: string; template: string }): { id: string; folder: string; name?: string } | { error: string };
+    member(group: string, session: string, lead: boolean): void;
+    release(group: string): void;
+  };
   /** A live session's status in conch, by id; undefined once conch doesn't have it. */
   sessionStatus(sessionId: string): "working" | "waiting" | "needs" | undefined;
   /**
@@ -261,6 +272,7 @@ const callerCwd = (origin: Origin): string | undefined => origin.kind === "sessi
 
 export class TeamDesk {
   private types: TeamType[];
+  private builtinLead = false;
   private counters: Record<string, number>;
   private teams: TeamInstance[];
   /** When each member's session was first seen missing (`MEMBER_GONE_MS`), by team and key. In memory only. */
@@ -272,6 +284,7 @@ export class TeamDesk {
     const instances = readJson(deps.instancesPath) as Partial<TeamInstancesFile> | undefined;
     this.counters = isRecord(instances?.counters) ? { ...(instances!.counters as Record<string, number>) } : {};
     this.teams = Array.isArray(instances?.teams) ? (instances!.teams as TeamInstance[]).filter((team) => isRecord(team) && typeof team.id === "string" && isRecord(team.type)) : [];
+    for (const team of this.teams) if (team.group !== undefined && !isSidebarGroupId(team.group)) delete team.group;
     // A start the last daemon didn't see through never will be: it is said, not left starting for ever.
     for (const team of this.teams) {
       for (const member of team.members) {
@@ -285,18 +298,19 @@ export class TeamDesk {
 
   private readTypes(): TeamType[] {
     const file = readJson(this.deps.typesPath) as Partial<TeamTypesFile> | undefined;
-    if (!file || !Array.isArray(file.types)) return structuredClone([...STARTER_TEAM_TYPES]);
+    if (!file || !Array.isArray(file.types)) { this.builtinLead = true; return structuredClone([...STARTER_TEAM_TYPES]); }
     const types: TeamType[] = [];
     for (const raw of file.types) {
       const checked = validateTeamType(raw);
       if (checked.ok && !types.some((one) => one.id === checked.value.id)) types.push(checked.value);
       else this.deps.log(`teams: a saved team template didn't read back and was left out${checked.ok ? "" : `: ${checked.error}`}`);
     }
+    if (!types.some((type) => type.id === FRESH_LEAD_TEMPLATE.id)) { this.builtinLead = true; types.push(structuredClone(FRESH_LEAD_TEMPLATE)); }
     return types;
   }
 
   private saveTypes(): void {
-    writeSettingsFileAtomic(this.deps.typesPath, { v: 1, types: this.types } satisfies TeamTypesFile);
+    writeSettingsFileAtomic(this.deps.typesPath, { v: 1, types: this.types.filter((type) => !this.builtinLead || type.id !== FRESH_LEAD_TEMPLATE.id) } satisfies TeamTypesFile);
   }
 
   private saveTeams(): void {
@@ -318,6 +332,49 @@ export class TeamDesk {
       const member = team.members.find((one) => one.sessionId === sessionId);
       if (member) return { team: team.id, member: member.key };
     }
+  }
+
+  /** A previous template lead still running must be closed before another is started for its project. */
+  hasLiveLead(group: string): boolean {
+    return this.running().some((team) => team.group === group && team.members.some((member) =>
+      member.roleId === leadRole(team.type).id && member.sessionId !== undefined && this.deps.sessionStatus(member.sessionId) !== undefined));
+  }
+
+  /** A chief-started lead is a one-role template run, so team commands can identify its membership. */
+  recordFreshLead(group: string, session: string, cwd: string, name: string, goal: string | undefined, model: string): void {
+    // If a template run already supplies this project's roles, its new lead joins that hierarchy as well. Its existing
+    // members remain there, so `conch team add` uses the project's roles rather than the one-role lead template's.
+    const existing = this.running().find((team) => team.group === group && team.type.builtIn !== true);
+    if (existing) {
+      const role = leadRole(existing.type);
+      for (const old of existing.members.filter((member) => member.roleId === role.id)) {
+        if (old.sessionId && this.deps.sessionStatus(old.sessionId) !== undefined) throw new Error("the previous template lead is still running");
+        old.state = "ended";
+      }
+      const member = this.newMember(existing, role, existing.task, undefined);
+      member.state = "running";
+      member.sessionId = session;
+      member.label = `Lead · ${name}`.slice(0, 80);
+      existing.members.push(member);
+      const path = teamBriefPath(this.deps.configDir, existing.id, member.key);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, PROJECT_TEAM_LEAD.brief(name, goal) + "\n", { mode: 0o600 });
+    }
+    const type = structuredClone(FRESH_LEAD_TEMPLATE);
+    type.builtIn = true;
+    type.roles[0]!.model = model;
+    const number = (this.counters.lead ?? 0) + 1;
+    this.counters.lead = number;
+    const at = this.deps.now();
+    const task = goal ?? "Project team work";
+    const member: TeamMember = { key: "lead-1", roleId: "lead", roleName: "Lead", label: `Lead · ${name}`.slice(0, 80), state: "running", sessionId: session, startedAt: at };
+    const team: TeamInstance = { id: `lead-${number}`, typeId: "lead", name, task, cwd, group, startedAt: at, type, members: [member], tasks: [] };
+    const path = teamBriefPath(this.deps.configDir, team.id, member.key);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, PROJECT_TEAM_LEAD.brief(name, goal) + "\n", { mode: 0o600 });
+    this.teams.push(team);
+    this.saveTeams();
+    this.deps.changed();
   }
 
   /** Every start under way, settled: for tests and for a clean shutdown. */
@@ -382,7 +439,7 @@ export class TeamDesk {
       if ("error" in origin) return origin;
       switch (request.kind) {
         // An agent's start works where it works, unless it names another folder.
-        case "team-start": return await this.start(request.type, request.task, request.cwd ?? callerCwd(origin), origin, request.trustFolder);
+        case "team-start": return await this.start(request.type, request.task, (request.team ? this.deps.projectTeams?.folder(request.team) : undefined) ?? request.cwd ?? callerCwd(origin), origin, request.trustFolder, request.team);
         case "team-task": return await this.passTask(request.team, request.task, request.cwd ?? callerCwd(origin), origin);
         case "team-add": return await this.add(request.team, request.role, request.task, origin);
         case "team-end": return await this.end(request.team, origin);
@@ -431,7 +488,7 @@ export class TeamDesk {
     };
     return {
       kind: "teams",
-      types: structuredClone(this.types),
+      types: this.types.map((type) => ({ ...structuredClone(type), ...(this.builtinLead && type.id === "lead" ? { builtIn: true as const } : {}) })),
       running: this.running().map((team) => this.summary(team)),
       agents: { claude: choices("claude"), codex: choices("codex") },
       signIns,
@@ -455,6 +512,7 @@ export class TeamDesk {
    * type, whose id is made unique, so a new type never lands on top of another of the same name.
    */
   private saveType(raw: unknown, previousId?: string): TeamReply {
+    if (this.builtinLead && previousId === "lead") return refused("the built-in lead template is set by conch and chief-leads");
     const checked = validateTeamType(raw);
     if (!checked.ok) return invalid(checked.error, checked.field);
     const type = checked.value;
@@ -474,6 +532,7 @@ export class TeamDesk {
   }
 
   private deleteType(id: string): TeamReply {
+    if (this.builtinLead && id === "lead") return refused("the built-in lead template can't be deleted");
     const before = this.types.length;
     this.types = this.types.filter((type) => type.id !== id);
     if (this.types.length === before) return refused(`there's no team template "${id}"`);
@@ -513,16 +572,21 @@ export class TeamDesk {
 
   private findTeam(query: string): TeamInstance | undefined {
     const asked = query.trim().toLowerCase();
-    return this.running().find((team) => team.id === asked);
+    const running = this.running();
+    const matching = running.filter((team) => team.group?.toLowerCase() === asked || team.name.toLowerCase() === asked);
+    return running.find((team) => team.id === asked) ?? matching.find((team) => team.type.builtIn !== true) ?? matching.at(-1);
   }
 
   private typesListed(): string {
     return this.types.length ? `conch has ${this.types.map((type) => `"${type.name}" (${type.id})`).join(", ")}` : "conch has no team templates: add one in Settings › Team templates";
   }
 
-  private async start(typeQuery: string, task: string, cwd: string | undefined, origin: Origin, trustFolder?: true): Promise<TeamReply> {
-    const type = this.findType(typeQuery);
-    if (!type) return refused(`there's no team template "${typeQuery}". ${this.typesListed()}`, "type");
+  private async start(typeQuery: string, task: string, cwd: string | undefined, origin: Origin, trustFolder?: true, projectTeam?: string): Promise<TeamReply> {
+    const found = this.findType(typeQuery);
+    if (!found) return refused(`there's no team template "${typeQuery}". ${this.typesListed()}`, "type");
+    // This special one-role template is the gated fresh-lead path, not a way around chief-leads or its daily limit.
+    if (this.builtinLead && found.id === FRESH_LEAD_TEMPLATE.id) return refused("only the chief starts the lead template: conch agent teams lead <team> --new --for <item>", "type");
+    const type = found;
     if (!cwd) return invalid("name the folder the team works in", "cwd");
     if (!this.deps.isFolder(cwd)) return invalid(`${cwd} is not a folder that exists`, "cwd");
     // Every agent the type can start is asked now, not when a member is asked for an hour later: each once.
@@ -538,15 +602,19 @@ export class TeamDesk {
     }
     const signIn = this.signInsFor(type);
     if ("error" in signIn) return refused(signIn.error, signIn.field);
+    const reserved = this.deps.projectTeams?.reserve({ ...(projectTeam ? { team: projectTeam } : {}), task, cwd, template: type.id });
+    if (reserved && "error" in reserved) return refused(reserved.error, "team");
+    if (reserved) cwd = reserved.folder;
     const number = (this.counters[type.id] ?? 0) + 1;
     this.counters[type.id] = number;
     const now = this.deps.now();
     const team: TeamInstance = {
       id: `${type.id}-${number}`,
       typeId: type.id,
-      name: type.name,
+      name: reserved?.name ?? type.name,
       task,
       cwd,
+      ...(reserved ? { group: reserved.id } : {}),
       startedAt: now,
       type: structuredClone(type),
       members: [],
@@ -559,12 +627,17 @@ export class TeamDesk {
       team.members.push(this.newMember(team, role, task, role.id === lead.id ? undefined : this.reportsToFor(team, role)));
     }
     this.teams.push(team);
-    this.saveTeams();
+    try { this.saveTeams(); }
+    catch (error) { this.teams = this.teams.filter((one) => one !== team); if (team.group) this.deps.projectTeams?.release(team.group); throw error; }
     this.deps.log(`team ${team.id}: started "${type.name}" in ${cwd} with ${team.members.map((member) => member.key).join(", ")}`);
     this.deps.changed();
     // One at a time, the lead first: a member's brief names whom it reports to by session once that one runs.
     const run = (async () => {
-      for (const member of team.members) await this.startMember(team, member, origin.kind === "session" ? origin.caller.sessionId : undefined);
+      try {
+        for (const member of team.members) await this.startMember(team, member, origin.kind === "session" ? origin.caller.sessionId : undefined);
+      } finally {
+        if (team.group) this.deps.projectTeams?.release(team.group);
+      }
     })();
     this.track(run);
     return { kind: "team-started", team: this.summary(team) };
@@ -600,7 +673,7 @@ export class TeamDesk {
 
   /** Whom a member started without an asker reports to: the first member of its role's own boss, else the lead. */
   private reportsToFor(team: TeamInstance, role: TeamRole): string | undefined {
-    const boss = team.members.find((member) => member.roleId === role.reportsTo && member.state !== "failed");
+    const boss = team.members.find((member) => member.roleId === role.reportsTo && (member.state === "starting" || member.state === "running"));
     return boss?.key ?? team.members.find((member) => member.roleId === leadRole(team.type).id)?.key;
   }
 
@@ -639,6 +712,10 @@ export class TeamDesk {
       } else if ("sessionId" in outcome) {
         member.state = "running";
         member.sessionId = outcome.sessionId;
+        if (team.group) {
+          try { this.deps.projectTeams?.member(team.group, outcome.sessionId, role.id === leadRole(team.type).id); }
+          catch (error) { this.deps.log(`team ${team.id}: couldn't place ${member.key} in its project team: ${error instanceof Error ? error.message : String(error)}`); }
+        }
         if (outcome.label) member.label = outcome.label;
       } else {
         // Running, though conch can't see it as a session yet: where, so someone can look.
@@ -697,8 +774,8 @@ export class TeamDesk {
     if (origin.kind === "session") {
       const own = this.teamForSession(origin.caller.sessionId);
       if (!own) return refused(query ? `only ${query}'s own members can ask for members, and you aren't one` : "you aren't a member of a running conch team");
-      if (query && query.toLowerCase() !== own.team) return refused(`you're on ${own.team}, not ${query}`);
       team = this.findTeam(own.team)!;
+      if (query && query.toLowerCase() !== own.team && query.toLowerCase() !== team.group?.toLowerCase() && query.toLowerCase() !== team.name.toLowerCase()) return refused(`you're on ${own.team}, not ${query}`);
       asker = team.members.find((member) => member.key === own.member);
     } else {
       if (!query) return invalid("name the team (--team <id>)", "team");

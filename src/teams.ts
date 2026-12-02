@@ -59,6 +59,8 @@ export interface TeamType {
   roles: TeamRole[];
   /** How the team works together, one plain-language rule each, handed to every member in its brief. */
   rules: string[];
+  /** The daemon's read-only fresh-lead template, shown in Settings but never saved as a user's template. */
+  builtIn?: true;
 }
 
 export const TEAM_LIMITS = {
@@ -317,6 +319,12 @@ export function reportsUpTo(type: Pick<TeamType, "roles">, role: string, ancesto
  * rather than paraphrased, and merging left to him. Settings › Team templates edits, duplicates and deletes them like any other;
  * `team-types-restore` puts back one that was deleted.
  */
+export const FRESH_LEAD_TEMPLATE: TeamType = {
+  id: "lead", name: "Lead", summary: "One project team lead for the chief of staff.",
+  roles: [{ id: "lead", name: "Lead", backend: "claude", prompt: "", skills: [], workspace: "shared", atStart: true }],
+  rules: [],
+};
+
 export const STARTER_TEAM_TYPES: readonly TeamType[] = [
   {
     id: "build-review",
@@ -441,6 +449,7 @@ export const STARTER_TEAM_TYPES: readonly TeamType[] = [
       "Nobody merges. Merging is the user's decision.",
     ],
   },
+  FRESH_LEAD_TEMPLATE,
 ];
 
 // MARK: a running team
@@ -485,6 +494,8 @@ export interface TeamInstance {
   name: string;
   task: string;
   cwd: string;
+  /** The sidebar project team this run belongs to; older runs have none. */
+  group?: string;
   startedAt: number;
   endedAt?: number;
   /** The type as it was when the team started: editing or deleting it later changes nothing for a team at work. */

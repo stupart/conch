@@ -11,9 +11,9 @@ import { teamTree, type TeamMember, type TeamSummary, type TeamType } from "./te
  * 2 the command was wrong, 3 conch refused and said why.
  */
 
-export const TEAM_USAGE = `usage: conch team [list] [--json]                          running project teams and team templates
+export const TEAM_USAGE = `usage: conch team [list] [--json]                          active template runs and team templates
        conch team templates [--json]                      each template's roles, hierarchy and rules (types also works)
-       conch team start <template> "<task>" [--cwd <dir>] [--trust-folder] [--no-wait]
+       conch team start <template> "<task>" [--team <project team>] [--cwd <dir>] [--trust-folder] [--no-wait]
                                                           start a project team: its lead, and the members it starts with
        conch team task <team|template> "<task>" [--cwd <dir>] pass a running project team a task, or start one from a template
        conch team add <role> "<task>" [--team <team>]     ask conch for a member of your team (a role below yours), on its own task
@@ -135,14 +135,14 @@ export async function runTeamCommand(argv: readonly string[], deps: TeamCliDeps)
       }
       const now = (deps.now ?? Date.now)();
       if (teams.running.length) {
-        deps.out("Running project teams:");
+        deps.out("Active template runs:");
         for (const team of teams.running) {
           deps.out(`  ${team.id}  ${team.name}  ${ago(team.startedAt, now)} ago  in ${team.cwd}${teams.caller?.team === team.id ? "  (yours)" : ""}`);
           deps.out(`    ${oneLine(team.task, 100)}`);
           for (const line of memberLines(team, now)) deps.out(`    ${line}`);
         }
       } else {
-        deps.out("No project team is running.");
+        deps.out("No template run is active.");
       }
       deps.out("Team templates:");
       for (const type of teams.types) deps.out(`  ${type.id.padEnd(22)} ${type.name}: ${hierarchyLine(type)}`);
@@ -183,8 +183,9 @@ export async function runTeamCommand(argv: readonly string[], deps: TeamCliDeps)
       if (extra !== undefined) return usage("quote the task: conch team start <template> \"<task>\"");
       const task = await taskFrom(given);
       if (!task) return usage("the task is empty");
+      const team = args.flags.get("--team");
       const cwd = folder();
-      const reply = await ask({ kind: "team-start", type, task, cwd, ...(args.flags.has("--trust-folder") ? { trustFolder: true } : {}), ...caller });
+      const reply = await ask({ kind: "team-start", type, task, cwd, ...(typeof team === "string" ? { team } : {}), ...(args.flags.has("--trust-folder") ? { trustFolder: true } : {}), ...caller });
       if (typeof reply === "number") return reply;
       return startedOrTrust(reply, deps, args.flags.has("--no-wait"), ask);
     }
@@ -225,7 +226,7 @@ export async function runTeamCommand(argv: readonly string[], deps: TeamCliDeps)
       const teams = reply as TeamsReply;
       const id = rest[0] ?? teams.caller?.team;
       if (!id) return usage("name the team: you aren't on one");
-      const team = teams.running.find((one) => one.id === id.toLowerCase());
+      const team = teams.running.find((one) => one.id === id.toLowerCase() || one.group?.toLowerCase() === id.toLowerCase() || one.name.toLowerCase() === id.toLowerCase());
       if (!team) {
         deps.err(`[conch] there's no running team "${id}"${teams.running.length ? `. Running: ${teams.running.map((one) => one.id).join(", ")}` : ""}`);
         return 3;
@@ -250,6 +251,13 @@ export async function runTeamCommand(argv: readonly string[], deps: TeamCliDeps)
           return 3;
         }
         ({ team, member } = own);
+      }
+      if (team?.startsWith("group:")) {
+        const reply = await ask({ kind: "teams", ...caller });
+        if (typeof reply === "number") return reply;
+        const run = (reply as TeamsReply).running.find((one) => one.group === team);
+        if (!run) { deps.err(`[conch] there's no active template run for ${team}`); return 3; }
+        team = run.id;
       }
       if (!/^[a-z0-9-]{1,80}$/.test(team!) || !/^[a-z0-9-]{1,40}$/.test(member!)) return usage("a team and a member are named like build-review-2 lead-1");
       const path = teamBriefPath(deps.configDir, team!, member!);

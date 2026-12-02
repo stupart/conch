@@ -1,8 +1,9 @@
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
 import { ControlFrameReader, encodeControlFrame } from "./control-framing.ts";
 import { conchHome } from "./home.ts";
+import { oneLine } from "./one-line.ts";
 
 /**
  * Tyler's own sidebar groups, and the order he dragged sessions and sections into (2026-11-12).
@@ -31,7 +32,7 @@ export interface SidebarGroups {
    * His project teams, by id (`group:…`), the name he gave each, its priority (absent is working, the default), and its
    * lead's session id. A lead that isn't running is kept, and shown as none.
    */
-  groups: Array<{ id: string; name: string; priority?: FocusPriority; lead?: string }>;
+  groups: Array<{ id: string; name: string; priority?: FocusPriority; lead?: string; previousLead?: string; folder?: string; goal?: string; template?: string }>;
   /** Which group each session was put in, by session id. A session in none is under its folder. */
   placements: Record<string, string>;
   /** Each section's sessions in the order he dragged them, by section: a group's id or a folder's path. */
@@ -65,6 +66,7 @@ export function sidebarGroupsPath(env: NodeJS.ProcessEnv = process.env): string 
 }
 
 const GROUP_ID = /^group:[A-Za-z0-9-]{1,64}$/;
+export const isSidebarGroupId = (value: unknown): value is string => typeof value === "string" && GROUP_ID.test(value);
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 const sessionKey = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= SIDEBAR_LIMITS.id && !CONTROL.test(value);
@@ -73,7 +75,7 @@ const sectionKey = (value: unknown): value is string =>
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
 /** A layout as the Mac sent it, checked field by field; the error names what was wrong. */
-export function validateSidebarGroups(value: unknown): { ok: true; value: SidebarGroups } | { ok: false; error: string } {
+export function validateSidebarGroups(value: unknown, options: { templateExists?(id: string): boolean; preserveStoredFolders?: boolean } = {}): { ok: true; value: SidebarGroups } | { ok: false; error: string } {
   if (!object(value) || value.v !== 1) return { ok: false, error: "a sidebar layout is version 1" };
   const { groups, placements, rows, sections } = value;
   if (!Array.isArray(groups) || groups.length > SIDEBAR_LIMITS.groups) return { ok: false, error: `at most ${SIDEBAR_LIMITS.groups} project teams` };
@@ -91,8 +93,23 @@ export function validateSidebarGroups(value: unknown): { ok: true; value: Sideba
     // working, as an older daemon (which keeps no priority at all) reads every one: a group is never lost over it.
     const priority = isFocusPriority(group.priority) && group.priority !== "working" ? group.priority : undefined;
     if (group.lead !== undefined && !sessionKey(group.lead)) return { ok: false, error: "a project team's lead is a session id" };
+    if (group.previousLead !== undefined && !sessionKey(group.previousLead)) return { ok: false, error: "a project team's previous lead is a session id" };
     if (group.lead !== undefined && kept.some((one) => one.lead === group.lead)) return { ok: false, error: `${group.lead} leads two project teams; a session leads one at most` };
-    kept.push({ id: group.id, name, ...(priority ? { priority } : {}), ...(group.lead !== undefined ? { lead: group.lead as string } : {}) });
+    let folder: string | undefined;
+    if (group.folder !== undefined) {
+      if (typeof group.folder !== "string" || !group.folder.startsWith("/") || group.folder.length > SIDEBAR_LIMITS.path || CONTROL.test(group.folder)) return { ok: false, error: "a project team's folder is an absolute folder that exists" };
+      if (options.preserveStoredFolders) folder = group.folder;
+      else {
+        try { folder = realpathSync(group.folder); if (!statSync(folder).isDirectory()) throw new Error(); }
+        catch { return { ok: false, error: "a project team's folder is an absolute folder that exists" }; }
+      }
+    }
+    if (group.goal !== undefined && !oneLine(group.goal, 200)) return { ok: false, error: "a project team's goal is one line of at most 200 characters" };
+    if (group.template !== undefined && (typeof group.template !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(group.template)
+      || (options.templateExists && !options.templateExists(group.template)))) return { ok: false, error: "a project team's template must name an existing team template" };
+    kept.push({ id: group.id, name, ...(priority ? { priority } : {}), ...(group.lead !== undefined ? { lead: group.lead as string } : {}),
+      ...(typeof group.previousLead === "string" ? { previousLead: group.previousLead } : {}),
+      ...(folder ? { folder } : {}), ...(typeof group.goal === "string" ? { goal: group.goal } : {}), ...(typeof group.template === "string" ? { template: group.template } : {}) });
   }
   if (!object(placements) || Object.keys(placements).length > SIDEBAR_LIMITS.placements) return { ok: false, error: `at most ${SIDEBAR_LIMITS.placements} placements` };
   const placed: Record<string, string> = {};
@@ -120,7 +137,8 @@ export function validateSidebarGroups(value: unknown): { ok: true; value: Sideba
 /** The saved layout; the empty one when there is none yet, or it can't be read (it is never half-read). */
 export function readSidebarGroups(path = sidebarGroupsPath()): SidebarGroups {
   try {
-    const checked = validateSidebarGroups(JSON.parse(readFileSync(path, "utf8")));
+    // A folder that was valid when set may since have gone away. Keep the team; a future start checks the folder again.
+    const checked = validateSidebarGroups(JSON.parse(readFileSync(path, "utf8")), { preserveStoredFolders: true });
     return checked.ok ? checked.value : EMPTY_SIDEBAR_GROUPS;
   } catch {
     return EMPTY_SIDEBAR_GROUPS;
@@ -145,9 +163,10 @@ export function writeSidebarGroups(layout: SidebarGroups, path = sidebarGroupsPa
  * one a save names, from whatever wrote it, is not taken.
  */
 export function keepLeads(saved: SidebarGroups, held: SidebarGroups): SidebarGroups {
-  const groups = saved.groups.map(({ lead: _named, ...group }) => {
-    const lead = held.groups.find((one) => one.id === group.id)?.lead;
-    return lead ? { ...group, lead } : group;
+  const groups = saved.groups.map(({ lead: _named, previousLead: _previous, folder: _folder, goal: _goal, template: _template, ...group }) => {
+    const existing = held.groups.find((one) => one.id === group.id);
+    return { ...group, ...(existing?.lead ? { lead: existing.lead } : {}), ...(existing?.previousLead ? { previousLead: existing.previousLead } : {}), ...(existing?.folder ? { folder: existing.folder } : {}),
+      ...(existing?.goal ? { goal: existing.goal } : {}), ...(existing?.template ? { template: existing.template } : {}) };
   });
   return { ...saved, groups };
 }
@@ -188,7 +207,10 @@ export function familyHead(sessionId: string, parentOf: (sessionId: string) => s
 
 /** Which tier a session is handed off in: its family's project team's priority, else working. */
 export function focusPriority(layout: SidebarGroups, sessionId: string, parentOf: (sessionId: string) => string | undefined = () => undefined): FocusPriority {
-  const placed = layout.placements[familyHead(sessionId, parentOf)];
+  const head = familyHead(sessionId, parentOf);
+  const lead = layout.groups.find((group) => group.lead === head);
+  if (lead) return lead.priority ?? "working";
+  const placed = layout.placements[head];
   if (placed === undefined) return "working";
   return layout.groups.find((group) => group.id === placed)?.priority ?? "working";
 }
@@ -206,9 +228,10 @@ export type FocusGroupsRequest = { kind: "focus-groups" } & (
   | { action: "remove"; sessions: string[] }
   /** `session` null: the group has no lead now. `caller`, the session the CLI verified: only the chief of staff's is taken. */
   | { action: "lead"; group: string; session: string | null; caller: string }
+  | { action: "lead-new"; group: string; item: string; caller: string }
 );
 
-const FOCUS_ACTIONS = new Set(["list", "new", "rename", "priority", "add", "remove", "lead"]);
+const FOCUS_ACTIONS = new Set(["list", "new", "rename", "priority", "add", "remove", "lead", "lead-new"]);
 
 /** An agent's project-team request, checked field by field. Null for any other body. */
 export function decodeFocusGroupsRequest(body: unknown): FocusGroupsRequest | { error: string } | null {
@@ -226,6 +249,11 @@ export function decodeFocusGroupsRequest(body: unknown): FocusGroupsRequest | { 
     return { kind: "focus-groups", action, name: body.name as string, ...(body.priority ? { priority: body.priority as FocusPriority } : {}) };
   }
   if (action === "rename") return { kind: "focus-groups", action, group: body.group as string, name: body.name as string, ...(sessionKey(body.caller) ? { caller: body.caller } : {}) };
+  if (action === "lead-new") {
+    if (!sessionKey(body.item)) return { error: "item is the inbox item's id" };
+    if (!sessionKey(body.caller)) return { error: "caller is the calling session's id" };
+    return { kind: "focus-groups", action, group: body.group as string, item: body.item, caller: body.caller };
+  }
   if (action === "lead") {
     if (body.session !== null && !sessionKey(body.session)) return { error: "session is the lead's session id, or null for none" };
     if (!sessionKey(body.caller)) return { error: "caller is the calling session's id: only the chief of staff sets a lead" };
@@ -267,7 +295,7 @@ function noSuchGroup(layout: SidebarGroups, ref: string): { ok: false; error: st
  */
 export function editSidebarGroups(
   layout: SidebarGroups,
-  request: Exclude<FocusGroupsRequest, { action: "list" }>,
+  request: Exclude<FocusGroupsRequest, { action: "list" | "lead-new" }>,
   options: { newId(): string; headOf(sessionId: string): string; isChief?(sessionId: string): boolean },
 ): { ok: true; value: SidebarGroups; said: string } | { ok: false; error: string } {
   const next: SidebarGroups = { ...layout, groups: layout.groups.map((group) => ({ ...group })), placements: { ...layout.placements }, sections: [...layout.sections] };
@@ -335,6 +363,7 @@ export function editSidebarGroups(
       const group = findGroup(next, request.group);
       if (!group) return noSuchGroup(layout, request.group);
       if (request.session === null) {
+        if (group.lead) group.previousLead = group.lead;
         delete group.lead;
         return { ok: true, value: next, said: `${group.name} has no lead` };
       }
@@ -343,6 +372,7 @@ export function editSidebarGroups(
       const other = next.groups.find((one) => one.id !== group.id && one.lead === request.session);
       if (other) return { ok: false, error: `${request.session} leads ${other.name} already, and a session leads one project team at most: teams lead ${other.name} none first` };
       group.lead = request.session;
+      delete group.previousLead;
       return { ok: true, value: next, said: `${request.session} leads ${group.name}` };
     }
   }

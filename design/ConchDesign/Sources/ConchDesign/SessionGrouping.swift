@@ -77,12 +77,14 @@ public enum SessionGrouping {
         public var name: String
         public var task: String
         public var memberSessionIDs: [String]
+        public var group: String?
 
-        public init(id: String, name: String, task: String, memberSessionIDs: [String]) {
+        public init(id: String, name: String, task: String, memberSessionIDs: [String], group: String? = nil) {
             self.id = id
             self.name = name
             self.task = task
             self.memberSessionIDs = memberSessionIDs
+            self.group = group
         }
     }
 

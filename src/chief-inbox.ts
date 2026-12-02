@@ -6,6 +6,7 @@ import { unwrapPastedContent } from "./conversation.ts";
 import { claudeTypedPrompts, claudeTypedPromptsSince, promptDigest, sentWords } from "./delivery-evidence.ts";
 import { conchHome } from "./home.ts";
 import { parseSince } from "./mcp-usage.ts";
+import { oneLine } from "./one-line.ts";
 import { parseWindowKey } from "./window-key.ts";
 
 /**
@@ -117,6 +118,10 @@ export interface ChiefInbox {
   routes?: StoredRoute[];
   /** Latest chief notice that landed, or may have landed, for the one-minute limit across restarts. */
   chiefNoticeAt?: number;
+  /** Fresh lead launch reservations, persisted so a restart cannot reset the rolling limit. */
+  leadStarts?: number[];
+  /** A launch whose session has not yet been recorded; it may have started if the daemon stopped. */
+  leadPending?: Array<{ group: string; item: string; at: number }>;
 }
 
 /**
@@ -236,6 +241,10 @@ export function decodeInbox(raw: unknown, now = Date.now()): ChiefInbox | null {
     object(one) && typeof one.why === "string" && one.why.length <= INBOX_LIMITS.why && typeof one.count === "number" && time(one.last))
     .map((one) => ({ why: one.why, count: one.count, last: stamp(one.last) })).slice(-INBOX_LIMITS.unproven);
   const routes: StoredRoute[] = [];
+  const leadStarts = (Array.isArray(raw.leadStarts) ? raw.leadStarts : []).filter(time).map(stamp).filter((at) => now - at < 24 * 60 * 60_000).slice(-2);
+  const leadPending = (Array.isArray(raw.leadPending) ? raw.leadPending : []).filter((one): one is { group: string; item: string; at: number } =>
+    object(one) && typeof one.group === "string" && /^group:[A-Za-z0-9-]{1,64}$/.test(one.group) && key(one.item) && time(one.at))
+    .map((one) => ({ ...one, at: stamp(one.at) })).slice(-64);
   for (const one of Array.isArray(raw.routes) ? raw.routes : []) {
     if (!object(one) || !key(one.id) || !key(one.to) || !key(one.chief) || typeof one.why !== "string"
       || one.why.length > INBOX_LIMITS.why || !Number.isInteger(one.delay) || (one.delay as number) < 3 || (one.delay as number) > 120 || !time(one.at)
@@ -253,6 +262,8 @@ export function decodeInbox(raw: unknown, now = Date.now()): ChiefInbox | null {
     v: 1, ...(chief ? { chief: { ...chief, ...pid } } : {}), items: items.slice(-INBOX_LIMITS.items),
     ...(sends.length ? { sends } : {}), ...(unfiled.length ? { unfiled } : {}), ...(unproven.length ? { unproven } : {}), ...(evidence.length ? { evidence } : {}), ...(conchs.length ? { conchs } : {}), ...(routes.length ? { routes } : {}),
     ...(time(raw.chiefNoticeAt) ? { chiefNoticeAt: stamp(raw.chiefNoticeAt) } : {}),
+    ...(leadStarts.length ? { leadStarts } : {}),
+    ...(leadPending.length ? { leadPending } : {}),
   };
 }
 
@@ -924,11 +935,6 @@ export type ChiefInboxRequest =
   | { kind: "chief-inbox"; action: "roster" };
 
 const ACTIONS = "list, digest, show, update, route, cancel, take-back or roster";
-// U+2028 and U+2029 end a line wherever the text is drawn, as a newline does; the bidi controls (U+202A–202E,
-// U+2066–2069) reorder what is drawn after them, so a note could show as other words than it holds.
-const oneLine = (value: unknown, max: number): value is string =>
-  typeof value === "string" && value.trim().length > 0 && value.length <= max && !CONTROL.test(value) && !/[\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(value);
-
 /** Not this request at all (null), what was wrong with it, or the request. */
 export function decodeChiefInboxRequest(body: unknown): ChiefInboxRequest | { error: string } | null {
   if (!object(body) || body.kind !== "chief-inbox") return null;

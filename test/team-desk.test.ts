@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -19,6 +19,8 @@ import { isMacAppOnlyRequest } from "../src/phone-bridge.ts";
 import { applyRuntimeControlMessage } from "../src/control-server.ts";
 import { validateRuntimeControlMessage, type RuntimeControlMessage } from "../src/settings.ts";
 import { STARTER_TEAM_TYPES, type TeamType } from "../src/teams.ts";
+import { planProjectTeam, placeProjectMember, projectTeam } from "../src/project-teams.ts";
+import { EMPTY_SIDEBAR_GROUPS, type SidebarGroups } from "../src/sidebar-groups.ts";
 
 // 2026-11-12, Tyler: "… and then i can spin up or pass tasks to team types." The daemon's desk, with the daemon's own
 // start, delivery and caller lookup faked: nothing here starts a session or touches a running conch.
@@ -110,10 +112,10 @@ describe("team types: Settings › Teams' list, edits, copies and the starters",
     expect(added.saved).toBe("build-review-2");
     const edited = await w.desk.handle({ kind: "team-type-save", type: { ...mine, id: "small-team", name: "Small team" }, previousId: "build-review-2" }) as TeamsReply;
     expect(edited.saved).toBe("small-team");
-    expect(edited.types.map((type) => type.id)).toEqual(["build-review", "research-spec-build", "design-crit", "small-team"]);
+    expect(edited.types.map((type) => type.id)).toEqual(["build-review", "research-spec-build", "design-crit", "lead", "small-team"]);
     // Kept, and read back by the next daemon.
     expect(JSON.parse(readFileSync(w.deps.typesPath, "utf8")).types.at(-1).name).toBe("Small team");
-    expect((await list(world({}, w.dir))).types.at(-1)!.id).toBe("small-team");
+    expect((await list(world({}, w.dir))).types.find((type) => type.id === "small-team")?.name).toBe("Small team");
     // Renaming onto another's id, or saving over one that has gone, is refused.
     expect(await w.desk.handle({ kind: "team-type-save", type: { ...mine, id: "design-crit" }, previousId: "small-team" })).toMatchObject({
       kind: "team-error", code: "invalid", field: "id",
@@ -146,6 +148,63 @@ describe("team types: Settings › Teams' list, edits, copies and the starters",
 });
 
 describe("starting a team on a task", () => {
+  test("the fresh lead template is started through the chief's gated path, and its session is a team member", async () => {
+    const w = world();
+    w.callers.set(999, { sessionId: "other", label: "Other" });
+    expect(await w.desk.handle({ kind: "team-start", type: "lead", task: "Ship it", cwd: "/work/app", callerPid: 999, fromAgent: true })).toMatchObject({ kind: "team-error", code: "refused" });
+    w.desk.recordFreshLead("group:p", "s-lead", "/work/app", "Project", "Ship it", "fable");
+    expect(w.desk.teamForSession("s-lead")).toEqual({ team: "lead-1", member: "lead-1" });
+    expect(w.desk.published()[0]).toMatchObject({ id: "lead-1", group: "group:p", members: [{ roleId: "lead", sessionId: "s-lead", state: "running" }] });
+  });
+  test("a fresh lead joins an existing template hierarchy and can add its roles", async () => {
+    const projectTeams: NonNullable<TeamDeskDependencies["projectTeams"]> = {
+      folder: () => "/work/app", reserve: () => ({ id: "group:p", folder: "/work/app", name: "Project" }),
+      member: () => {}, release: () => {},
+    };
+    const w = world({ projectTeams });
+    await startBuildReview(w);
+    expect(w.desk.hasLiveLead("group:p")).toBe(true);
+    w.statuses.delete("s-1");
+    expect(w.desk.hasLiveLead("group:p")).toBe(false);
+    w.statuses.set("s-new", "waiting");
+    w.desk.recordFreshLead("group:p", "s-new", "/work/app", "Project", "Ship it", "fable");
+    w.callers.set(100, { sessionId: "s-new", label: "Lead" });
+    expect(w.desk.teamForSession("s-new")).toEqual({ team: "build-review-1", member: "lead-2" });
+    expect(await w.desk.handle({ kind: "team-add", role: "builder", task: "Build it", team: "group:p", callerPid: 100 })).toMatchObject({ kind: "team-member-added", member: { roleId: "builder", state: "running" } });
+    expect(w.starts.at(-1)?.startedBy).toBe("s-new");
+  });
+  test("a template run fills one project team with its lead and members, or starts into an existing leadless team", async () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), "conch-project-folder-")));
+    let layout: SidebarGroups = structuredClone(EMPTY_SIDEBAR_GROUPS);
+    let number = 0;
+    const projectTeams: NonNullable<TeamDeskDependencies["projectTeams"]> = {
+      folder: (ref) => projectTeam(layout, ref)?.folder,
+      reserve: (input) => {
+        const result = planProjectTeam(layout, { ...input, id: `group:new-${++number}` });
+        if (!result.ok) return result;
+        layout = result.value;
+        return { id: result.id, folder: result.folder };
+      },
+      member: (group, session, lead) => { layout = placeProjectMember(layout, group, session, lead) ?? layout; },
+      release: () => {},
+    };
+    const w = world({ isFolder: () => true, projectTeams });
+    const custom = structuredClone(STARTER_TEAM_TYPES[0]!);
+    custom.roles[2] = { ...custom.roles[2]!, atStart: true };
+    await w.desk.handle({ kind: "team-type-save", type: custom, previousId: "build-review" });
+    const started = await w.desk.handle({ kind: "team-start", type: "build-review", task: "Ship the site\nDetails", cwd: folder });
+    await w.desk.settled();
+    expect(started).toMatchObject({ kind: "team-started", team: { group: "group:new-1" } });
+    expect(layout.groups).toEqual([{ id: "group:new-1", name: "Ship the site", goal: "Ship the site", folder, template: "build-review", lead: "s-1" }]);
+    expect(layout.placements).toEqual({ "s-1": "group:new-1", "s-2": "group:new-1" });
+    layout = { ...layout, groups: [...layout.groups, { id: "group:existing", name: "Existing", folder }], placements: { ...layout.placements, old: "group:existing" } };
+    const filled = await w.desk.handle({ kind: "team-start", type: "build-review", task: "Second task", cwd: "/ignored", team: "Existing" });
+    await w.desk.settled();
+    expect(filled).toMatchObject({ kind: "team-started", team: { group: "group:existing", cwd: folder } });
+    expect(layout.groups[1]).toMatchObject({ id: "group:existing", name: "Existing", goal: "Second task", template: "build-review", lead: "s-3" });
+    expect(layout.placements).toMatchObject({ old: "group:existing", "s-3": "group:existing", "s-4": "group:existing" });
+    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Third", cwd: folder, team: "Existing" })).toMatchObject({ kind: "team-error", code: "refused" });
+  });
   test("the lead starts first, on the role's agent, with its brief as one first line; the team is published as it goes", async () => {
     const custom = structuredClone(STARTER_TEAM_TYPES[0]!);
     custom.roles[0] = { ...custom.roles[0]!, model: "opus", effort: "xhigh", signIn: "work max", permissions: "acceptEdits" };
@@ -391,6 +450,17 @@ describe("a team's life", () => {
     const w = world({}, dir);
     expect((await list(w)).types).toHaveLength(STARTER_TEAM_TYPES.length);
     expect(existsSync(join(dir, "teams.json"))).toBe(false);
+  });
+
+  test("an older custom template named lead remains editable and startable", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "conch-old-lead-"));
+    const custom = { ...structuredClone(STARTER_TEAM_TYPES[0]!), id: "lead", name: "My custom team" };
+    writeFileSync(join(dir, "teams.json"), JSON.stringify({ v: 1, types: [custom] }));
+    const w = world({}, dir);
+    expect((await list(w)).types).toMatchObject([{ id: "lead", name: "My custom team" }]);
+    expect((await w.desk.handle({ kind: "team-start", type: "lead", task: "Build", cwd: "/work/app" })).kind).toBe("team-started");
+    await w.desk.settled();
+    expect((await w.desk.handle({ kind: "team-type-save", type: { ...custom, name: "Renamed" }, previousId: "lead" })).kind).toBe("teams");
   });
 });
 

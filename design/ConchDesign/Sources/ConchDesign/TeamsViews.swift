@@ -76,9 +76,9 @@ public struct TeamsView: View {
         }
         .confirmationDialog(ending.map { "End \($0.name)?" } ?? "", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }),
                             presenting: ending) { team in
-            Button("End project team", role: .destructive) { Task { await store.end(team.id) } }
-        } message: { _ in
-            Text("Its sessions keep running; they just stop being grouped as a project team. Close them from the sidebar.")
+            Button("End the team's run", role: .destructive) { Task { await store.end(team.id) } }
+        } message: { team in
+            Text(team.group == nil ? "Its sessions keep running and return to their folders." : "Its sessions keep running. The project team and its sidebar section remain.")
         }
         .confirmationDialog(deleting.map { "Delete \($0.name)?" } ?? "", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             presenting: deleting) { type in
@@ -132,7 +132,7 @@ public struct TeamsView: View {
         return VStack(alignment: .leading, spacing: 24) {
             if !list.running.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
-                    TeamsBlockHeading(title: "Running project teams", symbol: "play.circle", count: list.running.count)
+                    TeamsBlockHeading(title: "Active template runs", symbol: "play.circle", count: list.running.count)
                     OnboardingCard {
                         ForEach(Array(list.running.enumerated()), id: \.element.id) { index, team in
                             if index > 0 { FailureHairline() }
@@ -426,6 +426,10 @@ public struct TeamTypeCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     if isActing {
                         ProgressView().controlSize(.small).frame(height: 26)
+                    } else if type.builtIn == true {
+                        Text("Started by the chief of staff")
+                            .font(.system(size: 11))
+                            .foregroundStyle(ConchColor.textTertiary)
                     } else {
                         HStack(spacing: ConchSpace.x2) {
                             more

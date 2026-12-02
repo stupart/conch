@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -59,6 +59,18 @@ test("what isn't a layout is refused", () => {
   }
 });
 
+test("project team metadata is checked, canonicalized, and survives a Mac layout save", () => {
+  const group = { id: "group:work", name: "Work", folder: realpathSync(root), goal: "Ship it", template: "build-review", lead: "s-1" };
+  const body = { ...EMPTY_SIDEBAR_GROUPS, groups: [group] };
+  const options = { templateExists: (id: string) => id === "build-review" };
+  expect(validateSidebarGroups(body, options)).toMatchObject({ ok: true, value: { groups: [group] } });
+  for (const change of [
+    { folder: "relative" }, { folder: join(root, "missing") }, { goal: "bad\nline" }, { goal: "bad\u202eorder" },
+    { goal: "x".repeat(201) }, { template: "unknown" },
+  ]) expect(validateSidebarGroups({ ...body, groups: [{ ...group, ...change }] }, options).ok).toBe(false);
+  expect(keepLeads({ ...body, groups: [{ id: group.id, name: "Renamed" }] }, body).groups).toEqual([{ ...group, name: "Renamed" }]);
+});
+
 test("the file is replaced whole, readable by this user only, and an unreadable one reads as empty", () => {
   const path = join(root, "conch", "sidebar-groups.json");
   expect(readSidebarGroups(path)).toEqual(EMPTY_SIDEBAR_GROUPS);
@@ -69,6 +81,17 @@ test("the file is replaced whole, readable by this user only, and an unreadable 
   expect(statSync(path).mode & 0o777).toBe(0o600);
   writeFileSync(path, "{ torn");
   expect(readSidebarGroups(path)).toEqual(EMPTY_SIDEBAR_GROUPS);
+});
+
+test("a previously saved team survives its folder being removed", () => {
+  const folder = join(root, "work");
+  mkdirSync(folder);
+  const path = join(root, "layout.json");
+  const layout: SidebarGroups = { ...EMPTY_SIDEBAR_GROUPS, groups: [{ id: "group:work", name: "Work", folder: realpathSync(folder) }] };
+  writeSidebarGroups(layout, path);
+  rmSync(folder, { recursive: true });
+  expect(readSidebarGroups(path)).toEqual(layout);
+  expect(validateSidebarGroups(layout).ok).toBe(false);
 });
 
 test("an empty layout isn't published; the request carries the whole layout", () => {
@@ -175,6 +198,8 @@ test("only the chief sets a lead; a group has one, a session leads one group, a 
   expect(edit(ledLayout, "Harbor", "lead").ok).toBe(false);
   expect(edit(focus, "Harbor", "helper").ok).toBe(false);
   expect(edit(ledLayout, "Ship", null)).toMatchObject({ ok: true, value: { groups: [{ id: "group:top", name: "Ship", priority: "top" }, focus.groups[1], focus.groups[2]] } });
+  const cleared = edit(ledLayout, "Ship", null);
+  expect(cleared.ok && cleared.value.groups[0]?.previousLead).toBe("lead");
   expect(validateSidebarGroups({ ...ledLayout, groups: [...ledLayout.groups.slice(0, 2), { ...ledLayout.groups[2], lead: "lead" }] }).ok).toBe(false);
   // A lead can't rename its group into another's work: once a group has a lead, the chief renames it.
   const rename = (caller?: string) => editSidebarGroups(ledLayout, { kind: "focus-groups", action: "rename", group: "Ship", name: "Billing", ...(caller ? { caller } : {}) }, { newId: () => "group:new", headOf: (id) => id, isChief: (id) => id === "chief" });

@@ -67,9 +67,9 @@ Auto | Manual. Drag it to any edge of any display, or turn it off from the menu 
 **Teams of agents.** In Settings › Team templates, set up team templates: roles (each with its agent, model, effort, account,
 permissions, prompt and skills, how many may work at once, and whom it reports to) and the rules for how they work
 together. Start a project team from a template and its members show up together in the sidebar; pass it the next task
-from there. Template-started teams and manually arranged sidebar project teams are managed separately for now. A team's lead
-asks conch for members (`conch team add`) instead of starting subagents you can't see. conch
-ships three to start from: build + review, research → spec → build, and a design crit loop.
+from there. A template can also fill an existing project team with no lead. A team's lead asks conch for members
+(`conch team add`) instead of starting subagents you can't see. conch ships build + review, research → spec → build,
+and a design crit loop, plus the chief's gated fresh-lead template.
 
 **Help with conch.** Stuck, or not sure how something works? The New session sheet's **Help with conch** (or
 `conch help-session`) opens a Claude Code session that knows where conch keeps its settings, errors and logs on your

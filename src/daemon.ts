@@ -175,6 +175,8 @@ import type { PendingApproval } from "./approval.ts";
 import { awaitForkStart, FORK_ADOPT_WITHIN_MS, forkRequest, inheritedState, pendingForkFor, type PendingFork } from "./session-fork.ts";
 import { startedSessionFor } from "./session-start-wait.ts";
 import { TeamDesk, teamDeskPaths, teamFolderExists } from "./team-desk.ts";
+import { planProjectTeam, placeProjectMember, projectTeam } from "./project-teams.ts";
+import { authorizeProjectEdit, FreshLeads } from "./chief-leads.ts";
 import { lastTabLines, tabAgentState, terminalTabCommands } from "./agent-alive.ts";
 import { MCP_TOOL_NAMES } from "./mcp-toolset.ts";
 import { listMcpServerProcesses, pidAlive, readMcpServerReports, toolsStaleFor, withToolsStale, type ToolsStale } from "./mcp-servers.ts";
@@ -1083,6 +1085,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    * agent's `conch agent teams` makes one. Read here, before the queue, since a group's priority orders its hand-off.
    */
   let sidebarLayout: SidebarGroups = readSidebarGroups();
+  const projectStarts = new Set<string>();
   /** Who started which session through conch (agent-close.ts): what an agent may close. */
   let startedSessions: StartedSessions = readStartedSessions();
   /**
@@ -1103,12 +1106,15 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     const above = session?.parentSessionId ?? session?.startedBySessionId;
     return above !== undefined && panelSessions.has(above) ? above : undefined;
   };
+  // A lead is still its starter's to close, but its own project team is the root of the sidebar and hand-off family.
+  const projectAbove = (sessionId: string): string | undefined =>
+    sidebarLayout.groups.some((group) => group.lead === parseWindowKey(sessionId).sessionId) ? undefined : sessionAbove(sessionId);
   const eventQueue = new EventQueue({
     handle,
     handoffOrder: () => cfg.handoffOrder,
     prioritized: prioritizedSessionIds,
     // A top project team's sessions are taken first, then working (and every session in no group), then shelf.
-    tier: (sessionId) => FOCUS_RANK[focusPriority(sidebarLayout, sessionId, sessionAbove)],
+    tier: (sessionId) => FOCUS_RANK[focusPriority(sidebarLayout, sessionId, projectAbove)],
     shuttingDown: () => shuttingDown,
     consumeStopKey: () => voice.consumeStop(),
     onError: (event, error) => {
@@ -1985,16 +1991,27 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    */
   function editFocusGroups(request: FocusGroupsRequest): Record<string, unknown> {
     const listed = () => listFocusGroups(sidebarLayout, [...panelSessions.keys()]
-      .filter((id) => sessionAbove(id) === undefined)
+      .filter((id) => projectAbove(id) === undefined)
       .map((id) => ({ id, label: labelForSessionId(id) })));
     if (request.action === "list") return { kind: "focus-groups", ...listed() };
+    if (request.action === "lead-new") return { kind: "focus-groups-error", error: "a fresh lead must be started through the chief's verified connection" };
+    if ((request.action === "lead" || request.action === "rename") && projectStarts.has(projectTeam(sidebarLayout, request.group)?.id ?? "")) {
+      return { kind: "focus-groups-error", error: "a lead is starting for that project team; wait for it to finish" };
+    }
+    if (request.action === "lead") {
+      const group = projectTeam(sidebarLayout, request.group);
+      const old = group?.lead ?? group?.previousLead;
+      if (old && old !== request.session && [...panelSessions.keys()].some((id) => parseWindowKey(id).sessionId === old)) {
+        return { kind: "focus-groups-error", error: "close the existing lead before clearing or replacing it" };
+      }
+    }
     const edited = editSidebarGroups(sidebarLayout, request, {
       newId: () => `group:${crypto.randomUUID()}`,
-      headOf: (sessionId) => familyHead(sessionId, sessionAbove),
+      headOf: (sessionId) => familyHead(sessionId, projectAbove),
       isChief: (sessionId) => chief.isChief(sessionId),
     });
     if (!edited.ok) return { kind: "focus-groups-error", error: edited.error };
-    const checked = validateSidebarGroups(edited.value);
+    const checked = validateSidebarGroups(edited.value, { preserveStoredFolders: true });
     if (!checked.ok) return { kind: "focus-groups-error", error: checked.error };
     writeSidebarGroups(checked.value);
     sidebarLayout = checked.value;
@@ -4978,6 +4995,30 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     // A team's folder is asked as its members' starts ask it, a worktree of a trusted checkout included.
     folderTrusted: async (backend, cwd) => (await startFolderTrust(runtimeControlDispatchOptions, backend, cwd)).trusted,
     isFolder: teamFolderExists,
+    projectTeams: {
+      folder: (ref) => projectTeam(sidebarLayout, ref)?.folder,
+      reserve: (input) => {
+        const existing = input.team ? projectTeam(sidebarLayout, input.team) : undefined;
+        if (existing && projectStarts.has(existing.id)) return { error: "a lead is already starting for that project team" };
+        if (existing && inboxFile.inbox.leadPending?.some((one) => one.group === existing.id)) return { error: "a previous lead start may have succeeded; check sessions, then clear or set the lead first" };
+        if (existing && (teamDeskReady?.hasLiveLead(existing.id) || (existing.previousLead && [...panelSessions.keys()].some((id) => parseWindowKey(id).sessionId === existing.previousLead)))) return { error: "the previous lead is still running; close it first" };
+        const planned = planProjectTeam(sidebarLayout, { ...input, id: `group:${crypto.randomUUID()}` });
+        if (!planned.ok) return { error: planned.error };
+        writeSidebarGroups(planned.value);
+        sidebarLayout = planned.value;
+        projectStarts.add(planned.id);
+        void renderSessionPanel();
+        return { id: planned.id, folder: planned.folder, name: planned.value.groups.find((group) => group.id === planned.id)!.name };
+      },
+      member: (group, session, lead) => {
+        const next = placeProjectMember(sidebarLayout, group, session, lead);
+        if (!next) throw new Error("the project team was deleted or acquired another lead while the member started");
+        writeSidebarGroups(next);
+        sidebarLayout = next;
+        void renderSessionPanel();
+      },
+      release: (group) => { projectStarts.delete(group); },
+    },
     // A member conch no longer has is gone (after `MEMBER_GONE_MS`); one with no status yet is waiting.
     sessionStatus: (sessionId) => panelSessions.has(sessionId)
       ? lastPublishedPanelState?.rows.find((row) => row.id === sessionId)?.status ?? "waiting"
@@ -5011,6 +5052,40 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     changed: () => void renderSessionPanel(),
   });
   teamDeskReady = teamDesk;
+  const freshLeads = new FreshLeads({
+    file: inboxFile,
+    readable: () => chief.readable(),
+    isChief: (caller) => chief.met(caller),
+    enabled: () => cfg.chiefLeads,
+    model: () => cfg.leadModel,
+    layout: () => sidebarLayout,
+    previousLeadRunning: (group) => {
+      const previous = sidebarLayout.groups.find((one) => one.id === group)?.previousLead;
+      return teamDesk.hasLiveLead(group) || Boolean(previous && [...panelSessions.keys()].some((id) => parseWindowKey(id).sessionId === previous));
+    },
+    reserve: (group) => { if (projectStarts.has(group)) return false; projectStarts.add(group); return true; },
+    release: (group) => { projectStarts.delete(group); },
+    start: async ({ cwd, prompt, label, model, startedBy }) => {
+      const checked = validateRuntimeControlMessage({ kind: "session-start", backend: "claude", cwd, prompt, label, options: { model }, wait: true, startedBy });
+      if (!checked.ok) throw new Error(checked.err);
+      const response = await applyRuntimeControlMessage(checked.value, runtimeControlDispatchOptions);
+      if (response.kind === "session-needs-trust") return { needsTrust: response.cwd };
+      if (response.kind !== "session-started") throw new Error("the start answered something other than a session");
+      return response.sessionId ? { sessionId: response.sessionId } : { running: response.running ?? "a new Terminal window" };
+    },
+    place: (group, session) => {
+      const next = placeProjectMember(sidebarLayout, group, session, true);
+      if (!next) return false;
+      writeSidebarGroups(next);
+      sidebarLayout = next;
+      void renderSessionPanel();
+      return true;
+    },
+    record: (group, session, folder, name, goal, model) => teamDesk.recordFreshLead(group, session, folder, name, goal, model),
+    notify: async (body) => { await notifier.notify({ title: "conch", body, source: "conch" }); },
+    log,
+    now: Date.now,
+  });
   /** The rows a route may name: every live one conch publishes, with its label and status. */
   const routeSessions = (): RouteSession[] => (lastPublishedPanelState?.rows ?? []).flatMap((row) => {
     const session = panelSessions.get(row.id);
@@ -5071,7 +5146,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     sessions: routeSessions,
     isHelp: isHelpSession,
     groupOf: (sessionId) => {
-      const group = sidebarLayout.placements[familyHead(sessionId, sessionAbove)];
+      const head = familyHead(sessionId, projectAbove);
+      const group = sidebarLayout.groups.find((one) => one.lead === parseWindowKey(head).sessionId)?.id ?? sidebarLayout.placements[head];
       return sidebarLayout.groups.some((one) => one.id === group) ? group : undefined;
     },
     delaySeconds: () => cfg.chiefRouteDelaySecs,
@@ -5378,7 +5454,21 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         void renderSessionPanel();
         return { kind: "sidebar-groups", layout };
       },
-      edit: (request) => editFocusGroups(request),
+      edit: (request, peerPid) => authorizeProjectEdit(request, peerPid(), {
+        isChief: (id) => chief.met(id),
+        walk: (pid) => sessionForCallerPid(pid, { infos: [...panelSessions.values()], claudeDir: cfg.claudeDir }),
+        edit: (checked) => {
+          const group = checked.action === "lead" ? projectTeam(sidebarLayout, checked.group)?.id : undefined;
+          const result = editFocusGroups(checked);
+          if (group && result.kind === "focus-groups" && inboxFile.inbox.leadPending?.some((one) => one.group === group)) {
+            if (!inboxFile.save({ ...inboxFile.inbox, leadPending: inboxFile.inbox.leadPending.filter((one) => one.group !== group) })) {
+              return { kind: "focus-groups-error", error: "the lead was changed, but conch couldn't save that the earlier start was checked" };
+            }
+          }
+          return result;
+        },
+        fresh: (checked) => freshLeads.start(checked),
+      }),
     },
     agentSessions,
     // The chief of staff's inbox, its routes and the roster it routes from (chief-inbox.ts, chief-route.ts).
@@ -5389,6 +5479,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       if (request.action === "roster") {
         return { kind: "chief-inbox", ...buildRoster({
           layout: sidebarLayout, sessions: routeSessions(), inbox: chief.readable(),
+          teams: teamDesk.published(),
           signIns: (readSessionSignInsQuietly() ?? []).map((one) => one.label),
           isChief: (sessionId) => chief.isChief(sessionId), isHelp: isHelpSession,
         }) };

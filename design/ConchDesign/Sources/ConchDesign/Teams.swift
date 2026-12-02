@@ -123,16 +123,18 @@ public struct TeamType: Codable, Equatable, Identifiable, Sendable {
     public var summary: String
     public var roles: [TeamRole]
     public var rules: [String]
+    public var builtIn: Bool?
 
-    public init(id: String, name: String, summary: String = "", roles: [TeamRole], rules: [String] = []) {
+    public init(id: String, name: String, summary: String = "", roles: [TeamRole], rules: [String] = [], builtIn: Bool? = nil) {
         self.id = id
         self.name = name
         self.summary = summary
         self.roles = roles
         self.rules = rules
+        self.builtIn = builtIn
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, summary, roles, rules }
+    private enum CodingKeys: String, CodingKey { case id, name, summary, roles, rules, builtIn }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -141,6 +143,7 @@ public struct TeamType: Codable, Equatable, Identifiable, Sendable {
         summary = try container.decodeIfPresent(String.self, forKey: .summary) ?? ""
         roles = try container.decode([TeamRole].self, forKey: .roles)
         rules = try container.decodeIfPresent([String].self, forKey: .rules) ?? []
+        builtIn = try container.decodeIfPresent(Bool.self, forKey: .builtIn)
     }
 
     /// The lead, when the type has one.
@@ -221,6 +224,7 @@ public struct TeamSummary: Codable, Equatable, Identifiable, Sendable {
     public let name: String
     public let task: String
     public let cwd: String
+    public let group: String?
     /// Epoch ms.
     public let startedAt: Double
     public let endedAt: Double?
@@ -228,19 +232,20 @@ public struct TeamSummary: Codable, Equatable, Identifiable, Sendable {
     public let tasks: [TeamTaskEntry]
 
     public init(id: String, typeId: String, name: String, task: String, cwd: String, startedAt: Double, endedAt: Double? = nil,
-                members: [TeamMember], tasks: [TeamTaskEntry] = []) {
+                members: [TeamMember], tasks: [TeamTaskEntry] = [], group: String? = nil) {
         self.id = id
         self.typeId = typeId
         self.name = name
         self.task = task
         self.cwd = cwd
+        self.group = group
         self.startedAt = startedAt
         self.endedAt = endedAt
         self.members = members
         self.tasks = tasks
     }
 
-    private enum CodingKeys: String, CodingKey { case id, typeId, name, task, cwd, startedAt, endedAt, members, tasks }
+    private enum CodingKeys: String, CodingKey { case id, typeId, name, task, cwd, group, startedAt, endedAt, members, tasks }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -249,6 +254,7 @@ public struct TeamSummary: Codable, Equatable, Identifiable, Sendable {
         name = try container.decode(String.self, forKey: .name)
         task = try container.decodeIfPresent(String.self, forKey: .task) ?? ""
         cwd = try container.decodeIfPresent(String.self, forKey: .cwd) ?? ""
+        group = try container.decodeIfPresent(String.self, forKey: .group)
         startedAt = try container.decodeIfPresent(Double.self, forKey: .startedAt) ?? 0
         endedAt = try container.decodeIfPresent(Double.self, forKey: .endedAt)
         members = try container.decodeIfPresent([TeamMember].self, forKey: .members) ?? []
@@ -755,8 +761,14 @@ public enum Teams {
     public static func sidebarTeams(_ running: [TeamSummary]) -> [SessionGrouping.Team] {
         running.filter { $0.endedAt == nil }.map { team in
             SessionGrouping.Team(id: team.id, name: team.name, task: team.currentTask,
-                                 memberSessionIDs: team.members.compactMap(\.sessionId))
+                                 memberSessionIDs: team.members.compactMap(\.sessionId), group: team.group)
         }
+    }
+
+    /// The template role for a session in a project team, if its run is still active.
+    public static func role(for session: String, in group: String, running: [TeamSummary]) -> String? {
+        running.first(where: { $0.endedAt == nil && $0.group == group && $0.members.contains(where: { $0.sessionId == session }) })?
+            .members.first(where: { $0.sessionId == session })?.roleName
     }
 
     /// The dot a member's chip carries: while it runs, its session's own status in the ledger's colours (working blue,

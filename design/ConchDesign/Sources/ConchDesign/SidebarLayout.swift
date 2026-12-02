@@ -363,9 +363,11 @@ extension SessionGrouping {
     /// ends. Its header is dragged into his order as any section's is; its rows aren't moved (`SidebarMove.moves`).
     public static func sidebar(_ sessions: [Session], home: String, order: [String], layout: SidebarLayout, teams: [Team] = []) -> [SessionFolder] {
         guard layout != .empty else { return sidebar(sessions, home: home, order: order, teams: teams) }
-        let natural = sidebar(sessions, home: home, order: [], teams: teams)
-        let root = roots(of: sessions)
         let groupIDs = Set(layout.groups.map(\.id))
+        // An instance linked to a project team is already placed there. An older or unknown group keeps its old section.
+        let legacy = teams.filter { $0.group == nil || !groupIDs.contains($0.group!) }
+        let natural = sidebar(sessions, home: home, order: [], teams: legacy)
+        let root = roots(of: sessions)
         var members: [String: [String]] = [:]
         var folders: [SessionFolder] = []
         for folder in natural {

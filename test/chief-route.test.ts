@@ -745,5 +745,13 @@ describe("the roster", () => {
       ],
       signIns: ["Default", "Work Max"],
     });
+    const withRoles = buildRoster({
+      layout: { ...layout, groups: layout.groups.map((group) => group.id === "group:harbor" ? { ...group, goal: "Ship the site" } : group) },
+      sessions, inbox, signIns: [], isChief: (id) => id === "chief", isHelp: (session) => session.cwd === "/conch/help",
+      teams: [{ group: "group:harbor", members: [{ sessionId: "lead-a", roleName: "Lead" }, { sessionId: "s-docs", roleName: "Writer" }] }],
+    });
+    expect(withRoles.groups.find((group) => group.id === "group:harbor")).toMatchObject({
+      goal: "Ship the site", lead: { id: "lead-a", role: "Lead" }, sessions: [{ id: "s-docs", role: "Writer" }],
+    });
   });
 });

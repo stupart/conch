@@ -795,7 +795,7 @@ private struct SessionLedger: View {
     static let decideResource = ResourceRequests.decide
 
     private func dashboardRow(_ row: SessionRow, state: PublishedState, now: Date, asks: [String: String],
-                              plan: ChiefSidebar.Arrangement, isChief: Bool = false, isLead: Bool = false) -> some View {
+                              plan: ChiefSidebar.Arrangement, isChief: Bool = false, isLead: Bool = false, projectGroup: String? = nil) -> some View {
         DashboardRow(
             row: row.needingYou(in: asks[row.id]), now: now,
             isSelected: selectedSessionID == row.id,
@@ -808,7 +808,8 @@ private struct SessionLedger: View {
             onDismiss: { actions.onDismiss(row) }, onFork: row.canFork ? { actions.onFork(row) } : nil,
             startedByLabel: row.startedBySessionId.flatMap { id in state.rows.first(where: { $0.id == id })?.label },
             moves: isChief ? [] : plan.moves(for: row.id), onMove: { perform($0, on: row.id) },
-            isChief: isChief, isLead: isLead, chiefJournal: isChief ? state.chief : nil
+            isChief: isChief, isLead: isLead, role: projectGroup.flatMap { Teams.role(for: row.id, in: $0, running: state.teams) },
+            chiefJournal: isChief ? state.chief : nil
         )
         .equatable()
     }
@@ -941,7 +942,7 @@ private struct SessionLedger: View {
                                             Button("Pass task…") { passingTaskTo = self.team(team.id) }
                                             Button("Open Settings › Team templates") { SettingsRouter.shared.open(.teams) }
                                             Divider()
-                                            Button("End project team…") { endingTeam = self.team(team.id) }
+                                            Button("End the team's run…") { endingTeam = self.team(team.id) }
                                         }
                                         .onDrag {
                                             draggingSessionID = nil
@@ -1010,9 +1011,9 @@ private struct SessionLedger: View {
                                         ForEach(folderRows.filter { $0.parentSessionId == nil }, id: \.id) { row in
                                           VStack(alignment: .leading, spacing: 0) {
                                             dashboardRow(row, state: state, now: now, asks: browserAsks, plan: plan,
-                                                         isLead: plan.leads[folder.id] == row.id)
+                                                         isLead: plan.leads[folder.id] == row.id, projectGroup: folder.isGroup ? folder.id : nil)
                                             // A started session sits under its starter (C15).
-                                            .padding(.leading, row.startedBySessionId == nil ? 0 : 30)
+                                            .padding(.leading, row.startedBySessionId == nil || plan.leads[folder.id] == row.id ? 0 : 30)
                                             let agents = folderRows.filter { $0.parentSessionId == row.id }
                                             if !agents.isEmpty {
                                                 AgentGroup(
@@ -1183,9 +1184,9 @@ private struct SessionLedger: View {
         .confirmationDialog(endingTeam.map { "End \($0.name)?" } ?? "",
                             isPresented: Binding(get: { endingTeam != nil }, set: { if !$0 { endingTeam = nil } }),
                             presenting: endingTeam) { team in
-            Button("End project team") { Task { _ = await TeamsStore.end(team: team.id, transport: TeamsSocket.send) } }
-        } message: { _ in
-            Text("Its sessions keep running; they just stop being grouped as a project team.")
+            Button("End the team's run") { Task { _ = await TeamsStore.end(team: team.id, transport: TeamsSocket.send) } }
+        } message: { team in
+            Text(team.group == nil ? "Its sessions keep running and return to their folders." : "Its sessions keep running. The project team and its sidebar section remain.")
         }
         // Naming a project team, new or renamed: one field, and what was wrong with the last try said under it.
         .alert(naming?.renaming == nil ? "New Project Team" : "Rename Project Team", isPresented: Binding(
@@ -1218,6 +1219,11 @@ private struct SessionLedger: View {
     @ViewBuilder
     private func sectionMenu(_ folder: SessionFolder, divided: Bool = true) -> some View {
         if folder.isGroup {
+            if let run = state?.teams.first(where: { $0.group == folder.id && $0.endedAt == nil }) {
+                Button("Pass task…") { passingTaskTo = run }
+                Button("End the team's run…") { endingTeam = run }
+                if divided { Divider() }
+            }
             // 2026-11-23, Tyler: "it would always return me to any top ones first and then working if all top is busy".
             // The hand-off's order (src/event-queue.ts), never the list's: the group stays where he put it.
             if divided {
@@ -1607,6 +1613,7 @@ private struct DashboardRow: View {
     var onMove: (SidebarMove) -> Void = { _ in }
     var isChief = false
     var isLead = false
+    var role: String? = nil
     var chiefJournal: ChiefJournal? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1707,6 +1714,7 @@ private struct DashboardRow: View {
         var parts = [name]
         if isChief { parts.append("chief of staff") }
         if isLead { parts.append("project team lead") }
+        if let role, !(isLead && role.lowercased() == "lead") { parts.append(role) }
         if !row.inboxItems.isEmpty { parts.append("\(row.inboxItems.count) open inbox \(row.inboxItems.count == 1 ? "item" : "items")") }
         if let summary = chiefJournal?.routeSummary { parts.append("routes: \(summary)") }
         return parts.joined(separator: ", ")
@@ -1927,6 +1935,7 @@ private struct DashboardRow: View {
                     HStack(spacing: 6) {
                         if isChief { SidebarRoleLabel("Chief") }
                         if isLead { SidebarRoleLabel("Lead") }
+                        if let role, !(isLead && role.lowercased() == "lead") { SidebarRoleLabel(role) }
                         SidebarInboxCount(row.inboxItems.count)
                         if row.prioritized {
                             Image(systemName: "diamond.fill")
@@ -2037,7 +2046,7 @@ extension DashboardRow: Equatable {
         a.row == b.row && a.age == b.age && a.isSelected == b.isSelected && a.isFollowing == b.isFollowing
             && a.isRenaming == b.isRenaming && a.rowMessage == b.rowMessage && a.everythingQuiet == b.everythingQuiet
             && (a.onFork == nil) == (b.onFork == nil) && a.startedByLabel == b.startedByLabel && a.moves == b.moves
-            && a.isChief == b.isChief && a.isLead == b.isLead && a.chiefJournal == b.chiefJournal
+            && a.isChief == b.isChief && a.isLead == b.isLead && a.role == b.role && a.chiefJournal == b.chiefJournal
     }
 }
 

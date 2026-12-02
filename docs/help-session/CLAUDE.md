@@ -89,7 +89,7 @@ that one rule is what keeps the loop from hearing itself.
 - **conch hands over sessions in an unexpected order** — a session in a project
   team set to Top is heard first and one on the Shelf last (a session in no
   team counts as Working); within that, a ★ prioritized session, then
-  `handoff-order`. `conch agent teams` lists each group's priority.
+  `handoff-order`. `conch agent teams` lists each project team's priority.
 - **Settings → Phone app shows an error** — the `phone` setting is off on a
   fresh machine: `conch set phone true`.
 - **No QR code on the Phone app tab** — the QR needs a relay and

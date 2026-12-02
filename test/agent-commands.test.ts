@@ -189,6 +189,8 @@ describe("words to arguments", () => {
     expect(refused(["teams", "add", "Harbor", "--priority", "top"])).toBeInstanceOf(AgentUsageError);
     expect(refused(["teams", "delete", "Harbor"])).toBeInstanceOf(AgentUsageError);
     expect(run(["teams", "lead", "Harbor", "site", "1a2b"]).args).toEqual({ action: "lead", group: "Harbor site", lead: "1a2b" });
+    expect(run(["teams", "lead", "Harbor", "site", "--new", "--for", "i-1"]).args).toEqual({ action: "lead-new", group: "Harbor site", item: "i-1" });
+    expect(refused(["teams", "lead", "Harbor", "--new"])).toBeInstanceOf(AgentUsageError);
     for (const alias of ["groups", "group", "focus", "focus-groups"]) {
       expect(run([alias, "lead", "Harbor", "1a2b"])).toMatchObject({ command: { name: "teams" }, tool: "conch_focus_groups", args: { action: "lead", group: "Harbor", lead: "1a2b" } });
     }

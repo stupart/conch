@@ -404,11 +404,14 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
     },
   },
   teams: {
-    flags: { priority: "value" },
+    flags: { priority: "value", new: "bool", for: "value" },
     build(parsed, _context, command) {
       const [action = "list", ...rest] = parsed.words;
       const priority = parsed.values.get("priority");
+      const fresh = parsed.bools.has("new");
+      const item = parsed.values.get("for");
       if (priority !== undefined && action !== "new") fail(command, "--priority goes with new; for a project team there already: teams priority <team> top|working|shelf");
+      if ((fresh || item !== undefined) && action !== "lead") fail(command, "--new and --for go with teams lead");
       const tier = (value: string | undefined): string => {
         if (!isFocusPriority(value)) fail(command, `a priority is top, working or shelf, not ${JSON.stringify(value ?? "")}`);
         return value;
@@ -434,6 +437,10 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
           if (!rest.length) fail(command, "the sessions to take out of their teams are missing");
           return { action, sessions: rest };
         case "lead":
+          if (fresh || item !== undefined) {
+            if (!fresh || !item || !rest.length) fail(command, "teams lead <team> --new --for <inbox item>");
+            return { action: "lead-new", group: rest.join(" "), item };
+          }
           // The session is the last word, as priority's is, so a group's name with spaces in it needs no quotes here.
           if (rest.length < 2) fail(command, "the team and its lead (a session, or none) are missing");
           return { action, group: rest.slice(0, -1).join(" "), lead: rest[rest.length - 1] };
@@ -945,11 +952,13 @@ function renderRoster(value: Record<string, unknown>): string[] {
   const records = (list: unknown) => (Array.isArray(list) ? list.filter(isRecord) : []);
   const session = (one: Record<string, unknown>, folder = true) => [
     String(one.id), String(one.status ?? "-"), `"${String(one.label ?? "")}"`, folder && typeof one.cwd === "string" ? one.cwd : "",
+    typeof one.role === "string" ? one.role : "",
     typeof one.open === "number" && one.open ? `${one.open} open` : "",
   ].filter(Boolean).join("  ");
   const lines: string[] = [];
   for (const group of records(value.groups)) {
     lines.push(`${String(group.name)} (${String(group.priority)}) ${String(group.id)}  lead: ${isRecord(group.lead) ? session(group.lead) : "none"}`);
+    if (typeof group.goal === "string") lines.push(`  goal: ${group.goal}`);
     for (const one of records(group.sessions)) lines.push(`  ${session(one)}`);
   }
   const ungrouped = records(value.ungrouped);

@@ -127,7 +127,7 @@ export const PROVE_CALLER_MS = 2_000;
 export async function provenCaller(
   claimed: string,
   peerPid: number | null,
-  deps: { walk(pid: number): Promise<CallerBinding>; isChief(sessionId: string): boolean; chiefOnly: boolean; timeoutMs?: number },
+  deps: { walk(pid: number): Promise<CallerBinding>; isChief(sessionId: string): boolean; chiefOnly: boolean; timeoutMs?: number; chiefAction?: string },
 ): Promise<{ caller: string } | { error: string }> {
   const couldnt = (why: string) => ({ error: `conch couldn't tell which session is asking (${why}), so it changes none of the user's items for it: run this in your own session's shell` });
   if (peerPid === null) return couldnt("the connection didn't say which process opened it");
@@ -139,7 +139,7 @@ export async function provenCaller(
   if (peer === null) return couldnt(`looking took over ${ms / 1_000} s; try again`);
   if (peer.status === "unverified") return couldnt(peer.reason);
   const from = peer.session.sessionId;
-  if (deps.chiefOnly && !deps.isChief(from)) return { error: `only conch's chief of staff routes, cancels or takes back an item, and this came from session ${bare(from)}` };
+  if (deps.chiefOnly && !deps.isChief(from)) return { error: `only conch's chief of staff ${deps.chiefAction ?? "routes, cancels or takes back an item"}, and this came from session ${bare(from)}` };
   if (bare(claimed) !== bare(from)) return { error: `this says it is from ${claimed}, but it came from session ${bare(from)}: conch goes by the process that asked` };
   return { caller: from };
 }
@@ -823,10 +823,10 @@ export class ChiefRouter {
 }
 
 /** One live session as the roster says it: a line, with how many open items of the inbox it has. */
-export interface RosterSession { id: string; label: string; status?: string; cwd?: string; open: number }
+export interface RosterSession { id: string; label: string; status?: string; cwd?: string; role?: string; open: number }
 
 export interface Roster {
-  groups: Array<{ id: string; name: string; priority: FocusPriority; lead: RosterSession | null; sessions: RosterSession[] }>;
+  groups: Array<{ id: string; name: string; priority: FocusPriority; goal?: string; lead: RosterSession | null; sessions: RosterSession[] }>;
   /** The live sessions in no project team, by folder. */
   ungrouped: Array<{ folder: string; sessions: RosterSession[] }>;
   /** The Claude sign-ins a session can start on, by label. */
@@ -843,6 +843,7 @@ export function buildRoster(world: {
   sessions: readonly RouteSession[];
   inbox: ChiefInbox;
   signIns: readonly string[];
+  teams?: ReadonlyArray<{ group?: string; members: ReadonlyArray<{ sessionId?: string; roleName: string }> }>;
   isChief(sessionId: string): boolean;
   isHelp(session: RouteSession): boolean;
 }): Roster {
@@ -851,20 +852,24 @@ export function buildRoster(world: {
   for (const item of world.inbox.items) {
     if (item.owner && open(item)) owned.set(item.owner.sessionId, (owned.get(item.owner.sessionId) ?? 0) + 1);
   }
-  const line = (row: RouteSession): RosterSession => ({
-    id: row.id, label: row.label, ...(row.status ? { status: row.status } : {}), ...(row.cwd ? { cwd: row.cwd } : {}), open: owned.get(bare(row.id)) ?? 0,
-  });
+  const line = (row: RouteSession, group?: string): RosterSession => {
+    const role = world.teams?.find((team) => team.group === group)?.members.find((member) => member.sessionId === bare(row.id))?.roleName;
+    return { id: row.id, label: row.label, ...(row.status ? { status: row.status } : {}), ...(row.cwd ? { cwd: row.cwd } : {}),
+      ...(role ? { role } : {}), open: owned.get(bare(row.id)) ?? 0 };
+  };
   const byId = new Map(live.map((row) => [row.id, row]));
   const listed = listFocusGroups(world.layout, live);
   const groups = listed.groups.map((group) => ({
     id: group.id, name: group.name, priority: group.priority,
-    lead: group.lead ? line(byId.get(group.lead.id)!) : null,
-    sessions: group.sessions.filter((session) => session.id !== group.lead?.id).map((session) => line(byId.get(session.id)!)),
+    ...(world.layout.groups.find((one) => one.id === group.id)?.goal ? { goal: world.layout.groups.find((one) => one.id === group.id)!.goal } : {}),
+    lead: group.lead ? line(byId.get(group.lead.id)!, group.id) : null,
+    sessions: group.sessions.filter((session) => session.id !== group.lead?.id).map((session) => line(byId.get(session.id)!, group.id)),
   }));
   const grouped = new Set(world.layout.groups.map((group) => group.id));
+  const leads = new Set(groups.flatMap((group) => group.lead ? [group.lead.id] : []));
   const folders = new Map<string, RosterSession[]>();
   for (const row of live) {
-    if (grouped.has(world.layout.placements[row.id] ?? "")) continue;
+    if (leads.has(row.id) || grouped.has(world.layout.placements[row.id] ?? "")) continue;
     const folder = row.cwd ?? "(no folder)";
     folders.set(folder, [...(folders.get(folder) ?? []), line(row)]);
   }

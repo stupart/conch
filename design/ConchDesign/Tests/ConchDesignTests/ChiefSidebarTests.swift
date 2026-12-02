@@ -7,6 +7,21 @@ final class ChiefSidebarTests: XCTestCase {
         SessionGrouping.Session(id: id, cwd: folder, workDirs: nil, parentSessionId: parent, startedBySessionId: startedBy)
     }
 
+    func testTemplateMembersShareTheProjectTeamAndAChiefStartedLeadHeadsIt() {
+        let sessions = [session("chief"), session("lead", startedBy: "chief"), session("builder", startedBy: "lead")]
+        let layout = SidebarLayout(groups: [.init(id: "group:p", name: "Project", lead: "lead")],
+                                   placements: ["lead": "group:p", "builder": "group:p"])
+        let team = SessionGrouping.Team(id: "run", name: "Build", task: "Ship", memberSessionIDs: ["lead", "builder"], group: "group:p")
+        let shown = ChiefSidebar.arrange(sessions, home: "/home", order: [], layout: layout, teams: [team], chief: ChiefJournal(sessionId: "chief"))
+        XCTAssertEqual(shown.chiefChildren, [])
+        XCTAssertEqual(shown.sections.map(\.id), ["group:p"])
+        XCTAssertEqual(shown.sections[0].sessionIDs, ["lead", "builder"])
+        XCTAssertEqual(shown.leads["group:p"], "lead")
+        let unknown = SessionGrouping.Team(id: "old", name: "Old", task: "", memberSessionIDs: ["lead"], group: "group:missing")
+        let fallback = SessionGrouping.sidebar([session("lead")], home: "/home", order: [], layout: layout, teams: [unknown])
+        XCTAssertTrue(fallback.contains { $0.team?.id == "old" })
+    }
+
     func testTheChiefsStartedSessionsAndTheirAgentsStayInItsFamily() {
         let sessions = [session("chief"), session("child", "/child", startedBy: "chief"),
                         session("agent", "/child", parent: "child"), session("other")]
