@@ -5,9 +5,12 @@ import { join } from "node:path";
 import { decodeSwapDashboard, type SwapDashboard, type SwapUsageAccount } from "../src/claude-swap.ts";
 import {
   accountKey,
+  fileSignInFailure,
   RotationSignInWatch,
   signInChanges,
 } from "../src/rotation-sign-in-watch.ts";
+import { appendConchError } from "../src/app-errors.ts";
+import { emptyFailureTicketStore, fileOccurrence, fixBrief, occurrenceFromErrorRecord } from "../src/failure-tickets.ts";
 
 // An account in the rotation sat unusable for about six days because its sign-in had died and nothing said so
 // (rotation-sign-in-watch.ts, 2026-11-10). These hold the rule: told once when it newly needs signing in, and again only
@@ -76,6 +79,27 @@ describe("which accounts newly need signing in", () => {
 });
 
 describe("the watch", () => {
+  test("filing an expired sign-in keeps addresses out of the error, ticket, and Fix brief", () => {
+    const file = scratch();
+    const accounts = dashboard([
+      { ...B, usageStatus: "token_expired" },
+      { ...C, alias: "alias-c@example.com", usageStatus: "relogin_required" },
+    ]).accounts;
+    fileSignInFailure(accounts, (operation, message, sessionId, state) => {
+      appendConchError({ source: "daemon", operation, message, sessionId, state }, null, file);
+    });
+    const line = readFileSync(file, "utf8");
+    const occurrence = occurrenceFromErrorRecord(line);
+    expect(occurrence).toBeDefined();
+    const { ticket } = fileOccurrence(emptyFailureTicketStore(), occurrence!, { codeSince: 0, autoFix: false });
+    const brief = fixBrief(ticket, { errors: "errors.jsonl", mcpUsage: "mcp.jsonl", daemonLog: "daemon.log" });
+    const filed = [line, JSON.stringify(ticket), brief].join("\n");
+    for (const privateValue of [B.email, C.email, "alias-c@example.com"]) expect(filed).not.toContain(privateValue);
+    expect(occurrence!.state?.accounts).toEqual([
+      { number: 2, status: "token_expired", id: accountKey(accounts[0]!) },
+      { number: 3, status: "relogin_required", id: accountKey(accounts[1]!) },
+    ]);
+  });
   function watch(file: string, reads: SwapDashboard[]) {
     const told: SwapUsageAccount[][] = [];
     let index = 0;

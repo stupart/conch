@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { hostedByAppServer } from "./codex-threads.ts";
-import type { SessionInfo } from "./sessions.ts";
+import { isEngageable, type SessionInfo } from "./sessions.ts";
 import { processParentTableWith, windowKey } from "./window-key.ts";
 
 /**
@@ -18,9 +18,10 @@ import { processParentTableWith, windowKey } from "./window-key.ts";
 /** Whether conch could tell which session is calling, and why not when it could not. */
 export type CallerBinding =
   | { status: "verified"; session: SessionInfo }
-  | { status: "unverified"; reason: string };
+  | { status: "unverified"; reason: string; excluded?: Pick<SessionInfo, "kind" | "entrypoint"> };
 
-export const unverified = (reason: string): CallerBinding => ({ status: "unverified", reason });
+export const unverified = (reason: string, excluded?: Pick<SessionInfo, "kind" | "entrypoint">): CallerBinding =>
+  ({ status: "unverified", reason, ...(excluded ? { excluded } : {}) });
 
 export type ReadText = (path: string) => Promise<string>;
 const readText: ReadText = (path) => readFile(path, "utf8");
@@ -49,10 +50,21 @@ export async function sessionOfProcess(
         + ` (${byPid.map((session) => session.sessionId).join(", ")}), so the pid cannot say which one is calling`,
     );
   }
-  const own = await read(join(claudeDir, "sessions", `${pid}.json`))
-    .then((raw) => JSON.parse(raw)?.sessionId)
+  const entry = await read(join(claudeDir, "sessions", `${pid}.json`))
+    .then((raw) => JSON.parse(raw))
     .catch(() => undefined);
+  const own = entry?.sessionId;
   if (typeof own !== "string" || !own) return null;
+  const field = (value: unknown): string | undefined => typeof value === "string" && /^[a-z0-9_-]{1,40}$/i.test(value) ? value : undefined;
+  const kind = field(entry.kind);
+  const entrypoint = field(entry.entrypoint);
+  const excluded = { ...(kind ? { kind } : {}), ...(entrypoint ? { entrypoint } : {}) };
+  // Do this before matching an id: a headless process can share an id with a listed terminal,
+  // but its registry entry must never authorize it as that terminal's caller.
+  if (!isEngageable(excluded)) {
+    const details = [kind && `kind ${kind}`, entrypoint && `entrypoint ${entrypoint}`].filter(Boolean).join(", ");
+    return unverified(`${who} is a Claude Code session (${details}); conch only works with terminal sessions`, excluded);
+  }
   const window = windowKey(own, pid, true);
   const found = infos.find((session) => session.sessionId === window) ?? infos.find((session) => session.sessionId === own);
   return found ? { status: "verified", session: found } : unverified(`${who} is not a live session conch knows`);

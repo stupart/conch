@@ -443,7 +443,7 @@ import { conchPluginServerRunnable, pluginInstalledFor, repairPluginPrograms, ru
 import { MacNotices, Notifier, withNotices, type NoticeRequest } from "./notify-user.ts";
 import { PushDevices, tokenTail } from "./push-devices.ts";
 import { loadPushKey, readPushKeyRecord, removePushKey, setPushKey } from "./push-key.ts";
-import { RotationSignInWatch, signInNotice } from "./rotation-sign-in-watch.ts";
+import { fileSignInFailure, RotationSignInWatch, signInNotice } from "./rotation-sign-in-watch.ts";
 
 /**
  * The turn-based voice loop.
@@ -3659,8 +3659,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     read: () => readSwapDashboard(),
     tell: async (accounts) => {
       const { title, body } = signInNotice(accounts);
-      log(`claude rotation: ${accounts.map((one) => `${one.label} (${one.status})`).join(", ")} need${accounts.length === 1 ? "s" : ""} signing in again`);
-      recordDaemonError("claude-rotation-sign-in", body, undefined, { accounts: accounts.map((one) => ({ number: one.number, status: one.status })) });
+      fileSignInFailure(accounts, (operation, message, sessionId, state) => {
+        log(`claude rotation: ${message}`);
+        recordDaemonError(operation, message, sessionId, state);
+      });
       await notifier.notify({ title, body, source: "conch", target: "providers" });
     },
   });

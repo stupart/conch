@@ -208,6 +208,17 @@ describe("which session ran a process: walked up to the agent, as the MCP server
   const resolve = (pid: unknown, infos: SessionInfo[], read?: (path: string) => Promise<string>) =>
     sessionForCallerPid(pid, { infos, claudeDir: "/virtual/claude", parents: async () => parents, read: read ?? (async () => { throw new Error("no file"); }) });
 
+  test("a filtered headless registry process is explained and cannot bind to a terminal with the same session id", async () => {
+    const read = async (path: string) => {
+      if (path.endsWith("/700.json")) return JSON.stringify({ sessionId: "claude-1", kind: "interactive", entrypoint: "sdk-cli" });
+      throw new Error("no file");
+    };
+    expect(await resolve(950, [claude], read)).toMatchObject({ status: "unverified", excluded: { kind: "interactive", entrypoint: "sdk-cli" } });
+    const headless = async (path: string) => path.endsWith("/700.json")
+      ? JSON.stringify({ sessionId: "job-1", kind: "headless", entrypoint: "cli" }) : Promise.reject(new Error("no file"));
+    expect(await resolve(950, [claude], headless)).toMatchObject({ status: "unverified", excluded: { kind: "headless", entrypoint: "cli" } });
+  });
+
   test("the nearest session process above the caller is its session", async () => {
     expect(await resolve(900, [claude, other])).toEqual({ status: "verified", session: claude });
     // The agent itself calling.
@@ -763,6 +774,46 @@ describe("Tyler's own tabs: opened from the Workdesk, shared with the session's 
 });
 
 describe("the tabs themselves", () => {
+  test("closed, expired, foreign and unknown tabs stay distinct and recent closures survive a restart", async () => {
+    let now = 1_000_000;
+    const store = join(fresh("closed-tabs"), "tabs.json");
+    const h = await served({ now: () => now, store });
+    try {
+      const user = h.workbench.open("s1", "https://example.test/user", "default");
+      const idle = h.workbench.open("s1", "https://example.test/idle", "default");
+      const other = h.workbench.open("s2", "https://example.test/other", "default");
+      if (!user.ok || !idle.ok || !other.ok) throw new Error("tabs");
+      await h.exchange({ kind: "browser-tab-event", tab: user.tab.id, closed: true });
+      now += 25 * 60 * 60 * 1000;
+      h.workbench.pruneEnded(new Set(["s2"]));
+      expect(h.workbench.missingTab("s1", user.tab.id)).toBe("user");
+      expect(h.workbench.missingTab("s1", idle.tab.id)).toBe("idle");
+      expect(h.workbench.missingTab("s1", other.tab.id)).toBe("other-session");
+      expect(h.workbench.missingTab("s1", "tab-00000000")).toBe("unknown");
+      for (const tab of [user.tab.id, idle.tab.id, other.tab.id]) {
+        expect(await h.command({ sessionId: "s1", op: "read", tab })).toMatchObject({ ok: true, reply: { kind: "browser-error" } });
+      }
+      const reloaded = new BrowserWorkbench({ publish() {}, folder: () => "/tmp", now: () => now,
+        profiles: () => [{ ...DEFAULT_BROWSER_PROFILE }], store: fileTabStore(store) });
+      expect(reloaded.missingTab("s1", user.tab.id)).toBe("user");
+      expect(reloaded.missingTab("s1", idle.tab.id)).toBe("idle");
+      expect(readFileSync(store, "utf8")).not.toContain("example.test/user");
+      const longAfter = new BrowserWorkbench({ publish() {}, folder: () => "/tmp", now: () => now + 15 * 24 * 60 * 60 * 1000,
+        profiles: () => [{ ...DEFAULT_BROWSER_PROFILE }], store: fileTabStore(store) });
+      expect(longAfter.missingTab("s2", other.tab.id)).toBe("unknown");
+      const closed: string[] = [];
+      for (let i = 0; i < 17; i++) {
+        const tab = reloaded.open("s3", "https://example.test/", "default");
+        if (!tab.ok) throw new Error("tab");
+        closed.push(tab.tab.id);
+        reloaded.close(tab.tab.id);
+      }
+      expect(reloaded.missingTab("s3", closed[0]!)).toBe("unknown");
+      expect(reloaded.missingTab("s3", closed.at(-1)!)).toBe("agent");
+    } finally {
+      await h.close();
+    }
+  });
   const options = (store?: string, now = () => 1_000_000) => ({
     publish: () => {}, folder: () => "/tmp", now, profiles: () => [{ ...DEFAULT_BROWSER_PROFILE }], ...(store ? { store: fileTabStore(store) } : {}),
   });

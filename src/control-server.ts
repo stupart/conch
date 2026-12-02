@@ -23,7 +23,7 @@ import { chmodSync, existsSync, lstatSync, readFileSync, realpathSync, renameSyn
 import { basename, dirname, join, resolve } from "node:path";
 import { lockSocketPath, socketPeerPid, type SocketOwnership } from "./socket-ownership.ts";
 import { CODEX_TURN_ID, isSessionStartSource, type TurnEvent } from "./hook.ts";
-import type { SendFailure } from "./inject.ts";
+import { dialogFailureSentence, type SendFailure } from "./inject.ts";
 import { checkReviewScene, LINK_REFUSED_MAX, sanitizeReviewSummary } from "./snippet.ts";
 import { ARTIFACT_KEY_MAX, checkFocusShape, deliverableKindRefusal, isDeliverableKind } from "./deliverables.ts";
 import { checkApprovalRequest } from "./review-approval.ts";
@@ -222,7 +222,7 @@ function applySessionControlMessage(
         return {
           kind: "session-error",
           error: `nothing removed: "${target.label}" holds no deliverable with ${
-            "review" in which ? `id ${which.review}` : `artifact ${which.artifact}`}`,
+            "review" in which ? `id ${which.review}` : `artifact ${which.artifact}`}; conch agent deliverables lists what it holds`,
         };
       }
       return sessionCommandAck(message, true, target.label);
@@ -1151,7 +1151,7 @@ export function isSendFailure(value: unknown): value is SendFailure {
  * cause out to the client, which turns it into a sentence (ConchSendFailure); unnamed stays
  * unnamed, since an invented cause sends someone to fix the wrong thing.
  */
-export function injectDeliveryReceipt(outcome: unknown): {
+export function injectDeliveryReceipt(outcome: unknown, label?: string): {
   kind: "inject-done";
   delivered: boolean;
   staged?: true;
@@ -1162,10 +1162,13 @@ export function injectDeliveryReceipt(outcome: unknown): {
   if (outcome === "staged") return { kind: "inject-done", delivered: false, staged: true };
   if (typeof outcome === "boolean") return { kind: "inject-done", delivered: outcome };
   if (isSendFailure(outcome)) {
+    // Both apps already accept a written reason. Add the session and draft only on the presentation
+    // receipt; the delivery and its journal retain the existing codes for routing and triage.
+    const reason = label === undefined ? outcome.reason : dialogFailureSentence(outcome.reason, label) ?? outcome.reason;
     return {
       kind: "inject-done",
       delivered: false,
-      ...(outcome.reason ? { reason: outcome.reason } : {}),
+      ...(reason ? { reason } : {}),
       ...(outcome.onClipboard ? { onClipboard: true as const } : {}),
     };
   }
@@ -2102,13 +2105,14 @@ export function createControlServer(options: ControlServerOptions): ControlServe
                 // after nothing is listening on this socket.
                 const opId = turn.value.opId;
                 const deliverySessionId = turn.value.sessionId;
+                const deliveryLabel = turn.value.label;
                 const settle = (settled: unknown): void => {
                   if (!opId) return;
                   options.onDelivery?.({
                     opId,
                     sessionId: deliverySessionId,
                     at: Date.now(),
-                    ...injectDeliveryReceipt(settled),
+                    ...injectDeliveryReceipt(settled, deliveryLabel),
                   });
                 };
                 if (outcome === stillRunning) {
@@ -2117,7 +2121,7 @@ export function createControlServer(options: ControlServerOptions): ControlServe
                   response = { kind: "inject-accepted", ...(opId ? { opId } : {}) };
                 } else {
                   settle(outcome);
-                  response = { ...injectDeliveryReceipt(outcome), ...(opId ? { opId } : {}) };
+                  response = { ...injectDeliveryReceipt(outcome, deliveryLabel), ...(opId ? { opId } : {}) };
                 }
               }
             }

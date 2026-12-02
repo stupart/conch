@@ -1678,8 +1678,8 @@ export class VoiceEnvManager {
   }
 
   /**
-   * The environment checks out; did anything it depends on change since it was built? A uv that moved or changed (the
-   * app was moved or updated) is relinked, nothing rebuilt. A macOS or interpreter that changed makes a failing worker
+   * The environment checks out; did anything it depends on change since it was built? A changed uv fingerprint is
+   * recorded, with a path change logged. A macOS or interpreter that changed makes a failing worker
    * rebuild at once, rather than after three bursts.
    */
   private checkFingerprint(uv: UvLocation | null): void {
@@ -1692,7 +1692,9 @@ export class VoiceEnvManager {
     }
     const drift = fingerprintDrift(record.fingerprint, now);
     if (drift.includes("uv")) {
-      this.options.log(`natural voices: conch's uv moved or changed (${record.uv ?? "?"} → ${uv?.path ?? "?"}) — relinked; the environment itself checks out`);
+      if (record.uv && uv?.path && record.uv !== uv.path) {
+        this.options.log(`natural voices: conch's uv path changed (${record.uv} → ${uv.path}); the environment itself checks out`);
+      }
       this.recordFingerprint(false, { ...record.fingerprint, uv: now.uv }, uv?.path ?? null);
     }
     if (drift.includes("macos") || drift.includes("python")) {
