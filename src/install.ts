@@ -10,6 +10,9 @@ import { runInstallPlugin } from "./plugin-install.ts";
 import { checkAgentBinaries, checkConchBinaries, checkKokoro, checkMicrophone, checkNaturalVoices, checkSpeechEngine, checkTmux, checkTts, checkWhisperServer, formatDoctorProbe } from "./doctor-checks.ts";
 import { acquireFetchLock, VAD_MODEL, WHISPER_MODEL } from "./speech-engine.ts";
 import { CONCH_VERSION } from "./version.ts";
+import { INSTALLED_APP_PATH } from "./installed-app.ts";
+
+export { INSTALLED_APP_PATH } from "./installed-app.ts";
 
 const SERVICE_LABEL = "com.conch.daemon";
 
@@ -66,9 +69,6 @@ export function staleProgram(command: string | undefined, exists: (path: string)
   const program = /^\s*(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S+)\s+)*"([^"]+)"/.exec(command ?? "")?.[1];
   return !!program && (/\/Cellar\//.test(program) || !exists(program));
 }
-
-/** Where `scripts/build-app.sh` and the brew formula put the Mac app. */
-export const INSTALLED_APP_PATH = "/Applications/conch.app";
 
 export interface SetupSelection {
   service: boolean;

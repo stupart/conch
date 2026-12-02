@@ -98,6 +98,28 @@ The defaults below are read from `src/settings.ts`; `conch settings` prints the 
 | `chief-leads` | `CONCH_CHIEF_LEADS` | `false` | Allow the chief of staff to start fresh leads for project teams. Agents can't set it. |
 | `chief-notify` | `CONCH_CHIEF_NOTIFY` | `true` | Tell the chief of staff when inbox work needs attention: one line naming the items, typed only while its session is waiting and its input box is empty, at most once a minute. A route read back after conch restarts is sent only once the chief has been told it resumed, so with this off such routes are held instead. Your own notifications (an item needs you, a route that didn't go through; at most six an hour) don't depend on it. Agents can't set it. |
 
+## A Mac app you build yourself
+
+Only conch's Mac app saves the sidebar's whole layout, makes a project team's lead with a template start, edits team
+templates and passes a team a task as your words. The daemon knows the app by the code signature of its running
+process (`codesign -v -R=<requirement> <pid>`): the bundle identifier `ai.blueprintstudio.conch`, signed through Apple by
+conch's team, `5DRS8F56M2`. A process that only sits at the app's path, an unsigned or ad-hoc build included, is not the
+app, and the daemon's log says why, once for each such process; there is no development mode. `conch team` in a
+Terminal keeps an agent's rights either way.
+
+If you build and sign conch.app with your own Apple developer team, set `DEVELOPMENT_TEAM` in
+`mac-app/conch-mac.xcodeproj` and `TEAM_ID` in `scripts/build-app.sh` to your team ID, keep the bundle identifier, then
+name your team in `~/.config/conch/settings.json` and restart the daemon (`build-app.sh` installs a clean checkout at
+`origin/main`; for your own changes, `scripts/build-app.sh --unreviewed` at a terminal):
+
+```json
+{ "app-signing-team": "ABCDE12345" }
+```
+
+It is a 10-character team ID (`codesign -dv /Applications/conch.app` prints it as `TeamIdentifier`), and conch's own
+team is still accepted beside it. It has no `conch set` key and no environment variable, agents can't set it through
+conch, and the daemon reads it only as it starts.
+
 ## Environment-only variables
 
 These have no `conch set` key. They are read by the process that starts with them, so they suit a daemon you run

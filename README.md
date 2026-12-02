@@ -211,6 +211,12 @@ effect immediately; the Homebrew binary is a frozen `bun build --compile` build.
 **The app is not optional.** macOS attributes the daemon's microphone use to the app that started it, and conch.app is
 what carries the microphone entitlement. Without it, the recorder opens the device and receives silence.
 
+`scripts/build-app.sh` installs only reviewed code: a clean checkout (no changed or untracked files) whose `HEAD` is
+`origin/main`, which it fetches first, and it refuses if that fetch fails. The app it installs is the one conch's
+daemon trusts to speak for you, so a build of any other checkout needs `scripts/build-app.sh --unreviewed` and the
+commit's short sha typed at a real terminal; with no terminal on stdin (an agent's shell, a pipe) it refuses.
+`--check-only` says whether a checkout may be installed and stops.
+
 `scripts/build-app.sh` signs with a **Developer ID Application** certificate for the project's team, `5DRS8F56M2`, and
 refuses to build without one (`security find-identity -v -p codesigning` lists yours). To sign as yourself, change the
 team in the script and the Xcode project. On a second Mac of the same team, create a new certificate there rather than

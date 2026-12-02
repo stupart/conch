@@ -176,7 +176,8 @@ import { awaitForkStart, FORK_ADOPT_WITHIN_MS, forkRequest, inheritedState, pend
 import { startedSessionFor } from "./session-start-wait.ts";
 import { TeamDesk, teamDeskPaths, teamFolderExists } from "./team-desk.ts";
 import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACED_STARTER } from "./project-teams.ts";
-import { conchAppOf, isConchApp } from "./app-peer.ts";
+import { APP_UNAVAILABLE, AppPeers, appSigningTeams } from "./app-peer.ts";
+import { verifyPeerProof } from "./socket-ownership.ts";
 import { authorizeProjectEdit, FreshLeads, NotLaunched, type LeadStart } from "./chief-leads.ts";
 import { lastTabLines, tabAgentState, terminalTabCommands } from "./agent-alive.ts";
 import { MCP_TOOL_NAMES } from "./mcp-toolset.ts";
@@ -312,7 +313,7 @@ import { jobHasBackgroundTasks, ParkedJobAttacher } from "./parked-jobs.ts";
 import { claudeSwapRuns } from "./claude-swap-runs.ts";
 import { canonicalDir, elsewhereAccountLabel, elsewhereResumeRequest, ElsewhereWatch, registeredAccount, type ElsewhereRequest } from "./elsewhere.ts";
 import {
-  editSidebarGroups, familyHead, FOCUS_RANK, focusPriority, hasSidebarGroups, keepLeads, layoutForSave, listFocusGroups, readSidebarGroups,
+  editSidebarGroups, familyHead, FOCUS_RANK, focusPriority, hasSidebarGroups, layoutForSave, listFocusGroups, readSidebarGroups, appLayoutSave,
   writeSidebarGroups, type FocusGroupsRequest, type SidebarGroups,
 } from "./sidebar-groups.ts";
 import { transcriptFolder } from "./review-roots.ts";
@@ -1011,6 +1012,10 @@ export async function runDaemon(cfg: Config, runOwned = runOwnedDaemon): Promise
 
 async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership.ts").SocketOwnership): Promise<void> {
   prepareLogFile();
+  // Whether a connection is conch's Mac app (app-peer.ts): its signature, by conch's team or the one settings.json names,
+  // read now and not again.
+  const appPeers = new AppPeers({ teams: appSigningTeams(loadSettingsFile().values, log), log });
+  void appPeers.app().then((app) => { if (!app) log(APP_UNAVAILABLE); });
   // A thread that notices when this one stops, and says in the log what it was running (loop-watchdog.ts). Left
   // running through shutdown, so a shutdown that hangs is named too; process.exit ends it.
   if (loopWatchdogEnabled()) startLoopWatchdog({ logPath: LOG_FILE });
@@ -2300,6 +2305,12 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     mac: macNotices,
     log,
     now: Date.now,
+  });
+  // Whether this Mac's kernel says who is asking on the socket (socket-ownership.ts `verifyPeerProof`): when it doesn't,
+  // every proof is refused, saying so, and the user is told once.
+  void verifyPeerProof({
+    log,
+    notify: (body) => { void notifier.notify({ title: "conch can't verify who is asking", body, source: "conch" }).catch((error: unknown) => log(`peer proof notice: ${error}`)); },
   });
   /** The socket's notice requests (control-server.ts `notices`): the Mac app's push setup and answers, and `conch_notify`. */
   async function handleNoticeRequest(request: NoticeRequest): Promise<unknown> {
@@ -5109,8 +5120,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     // A team's folder is asked as its members' starts ask it, a worktree of a trusted checkout included.
     folderTrusted: async (backend, cwd) => (await startFolderTrust(runtimeControlDispatchOptions, backend, cwd)).trusted,
     isFolder: teamFolderExists,
-    // The user is conch's Mac app, known by its process (app-peer.ts); asked each time, as its pid or this daemon's parent may change.
-    isApp: (pid) => isConchApp(pid, conchAppOf()),
+    // The user is conch's Mac app, known by its signature (app-peer.ts); asked each time, as its pid or this daemon's parent may change.
+    appRefusal: (peer) => appPeers.refusal(peer),
     projectTeams: {
       // Anyone but the app is told the folder only of a team it may fill (project-teams.ts `agentMayFill`).
       folder: (ref, by) => {
@@ -5582,11 +5593,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     teams: teamDesk,
     elsewhere: { act: actOnElsewhere },
     sidebarGroups: {
-      save: (saved) => {
-        // The Mac app doesn't send leads yet: the ones held here stay (sidebar-groups.ts `keepLeads`).
-        const result = saveLayout(keepLeads(saved, sidebarLayout), "the Mac's change");
-        return result.ok ? { kind: "sidebar-groups", layout: result.value } : { kind: "sidebar-groups-error", error: result.error };
-      },
+      save: appLayoutSave({ peers: appPeers, held: () => sidebarLayout, save: (layout) => saveLayout(layout, "the Mac's change") }),
       edit: (request, peerPid) => authorizeProjectEdit(request, peerPid(), {
         isChief: (id) => chief.met(id),
         walk: (pid) => sessionForCallerPid(pid, { infos: [...panelSessions.values()], claudeDir: cfg.claudeDir }),

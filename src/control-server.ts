@@ -21,7 +21,7 @@ import type { SkillsLibraryReply, SkillsLibraryRequest } from "./skills-library.
 import { createServer, connect } from "node:net";
 import { chmodSync, existsSync, lstatSync, readFileSync, realpathSync, renameSync, unlinkSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { lockSocketPath, socketPeerPid, type SocketOwnership } from "./socket-ownership.ts";
+import { askingPeer, connectionPeer, lockSocketPath, type ConnectionPeer, type SocketOwnership } from "./socket-ownership.ts";
 import { CODEX_TURN_ID, isSessionStartSource, type TurnEvent } from "./hook.ts";
 import { dialogFailureSentence, type SendFailure } from "./inject.ts";
 import { checkReviewScene, LINK_REFUSED_MAX, sanitizeReviewSummary } from "./snippet.ts";
@@ -1552,13 +1552,13 @@ export interface ControlServerOptions {
    * The Mac sidebar's project teams and order (sidebar-groups.ts): saved whole and published. `edit` is an agent's list or
    * one change (`conch agent teams`), applied to the layout the daemon holds.
    */
-  sidebarGroups?: { save(layout: SidebarGroups): Record<string, unknown>; edit?(request: FocusGroupsRequest, peerPid: () => number | null): Record<string, unknown> | Promise<Record<string, unknown>> };
+  sidebarGroups?: { save(layout: SidebarGroups, peer: ConnectionPeer | null): Record<string, unknown> | Promise<Record<string, unknown>>; edit?(request: FocusGroupsRequest, peerPid: () => number | null): Record<string, unknown> | Promise<Record<string, unknown>> };
   /** An agent's list of the sessions it started, or its close of some (agent-close.ts): the daemon checks whose they are. */
   agentSessions?(request: AgentSessionsRequest): Promise<Record<string, unknown>>;
   /**
    * `conch agent inbox`, `route` and `roster` (chief-inbox.ts, chief-route.ts), answered from the daemon's memory.
-   * `peerPid` asks the kernel which process opened this connection (socket-ownership.ts `socketPeerPid`), for the
-   * requests that must prove they are the chief's.
+   * `peerPid` asks the kernel which process opened this connection, held to the program that connected
+   * (socket-ownership.ts `askingPeer`), for the requests that must prove they are the chief's.
    */
   chiefInbox?(request: ChiefInboxRequest, peerPid: () => number | null): Record<string, unknown> | Promise<Record<string, unknown>>;
   /**
@@ -1636,6 +1636,8 @@ export function createControlServer(options: ControlServerOptions): ControlServe
   let ownership: SocketOwnership | undefined;
   let socketIdentity: { dev: number; ino: number } | undefined;
   let starting: Promise<boolean> | undefined;
+  /** Said once: the kernel couldn't say who connected (`connectionPeer`). */
+  let peerUnreadable = false;
   // Bind privately then rename: Node's close must never unlink a successor's path.
   const bindPath = join(dirname(socketPath), `.conch-${process.pid}-${crypto.randomUUID().slice(0, 8)}.sock`);
   const unlinkOwnedSocket = (): void => {
@@ -1646,6 +1648,21 @@ export function createControlServer(options: ControlServerOptions): ControlServe
     socketIdentity = undefined;
   };
   const server = createServer({ allowHalfOpen: true }, (sock) => {
+    // Who connected, read as the connection is accepted, before that process can exec another program
+    // (socket-ownership.ts `connectionPeer`). The requests that prove who is asking go by it (`asking`).
+    const connected = connectionPeer(sock);
+    /** The process asking on this connection, if it still runs what it connected with; why not; or null. */
+    const asking = (): ConnectionPeer | { changed: string } | null => {
+      if (!connected && process.platform === "darwin" && !peerUnreadable) {
+        peerUnreadable = true;
+        log("control: the kernel didn't say which process connected (its audit token or executable UUID), so that connection proves nobody: not the Mac app, not the chief");
+      }
+      return askingPeer(sock, connected);
+    };
+    const askingPid = (): number | null => {
+      const peer = asking();
+      return peer && "pid" in peer ? peer.pid : null;
+    };
     const frame = new ControlFrameReader();
     let handled = false;
     const framingError = (error: unknown): void => {
@@ -1819,10 +1836,13 @@ export function createControlServer(options: ControlServerOptions): ControlServe
         // `MAC_APP_ONLY_DECODERS`): a start opens sessions on this Mac. A start a member waits on is answered when it runs.
         const team = decodeTeamRequest(body);
         if (team) {
+          const peer = asking();
           const reply = "error" in team
             ? { kind: "team-error", code: "invalid", error: team.error }
+            : !options.teams ? { kind: "team-error", code: "failed", error: "This conch has no teams." }
+            : peer && "changed" in peer ? { kind: "team-error", code: "refused", error: peer.changed }
             // Who is asking is the process that opened this connection, never what the body says (team-desk.ts `origin`).
-            : options.teams ? await options.teams.handle(team, socketPeerPid(sock)) : { kind: "team-error", code: "failed", error: "This conch has no teams." };
+            : await options.teams.handle(team, peer);
           let frame: Buffer;
           try { frame = encodeControlFrame(JSON.stringify(reply)); }
           catch { frame = encodeControlFrame(JSON.stringify({ kind: "team-error", code: "failed", error: "That was too large to send." })); }
@@ -1846,7 +1866,8 @@ export function createControlServer(options: ControlServerOptions): ControlServe
           if ("error" in groups) reply = { kind: "sidebar-groups-error", error: groups.error };
           else if (!options.sidebarGroups) reply = { kind: "sidebar-groups-error", error: "This conch keeps no sidebar groups." };
           else {
-            try { reply = options.sidebarGroups.save(groups.layout); }
+            const peer = asking();
+            try { reply = peer && "changed" in peer ? { kind: "sidebar-groups-error", error: peer.changed } : await options.sidebarGroups.save(groups.layout, peer); }
             catch (error) { reply = { kind: "sidebar-groups-error", error: error instanceof Error ? error.message : String(error) }; }
           }
           sock.end(encodeControlFrame(JSON.stringify(reply)));
@@ -1860,7 +1881,8 @@ export function createControlServer(options: ControlServerOptions): ControlServe
           if ("error" in focus) reply = { kind: "focus-groups-error", error: focus.error };
           else if (!options.sidebarGroups?.edit) reply = { kind: "focus-groups-error", error: "This conch keeps no project teams." };
           else {
-            try { reply = await options.sidebarGroups.edit(focus, () => socketPeerPid(sock)); }
+            const peer = asking();
+            try { reply = peer && "changed" in peer ? { kind: "focus-groups-error", error: peer.changed } : await options.sidebarGroups.edit(focus, askingPid); }
             catch (error) { reply = { kind: "focus-groups-error", error: error instanceof Error ? error.message : String(error) }; }
           }
           let frame: Buffer;
@@ -1889,7 +1911,8 @@ export function createControlServer(options: ControlServerOptions): ControlServe
           if ("error" in chiefInbox) reply = failed(chiefInbox.error);
           else if (!options.chiefInbox) reply = failed("This conch keeps no inbox.");
           else {
-            try { reply = await options.chiefInbox(chiefInbox, () => socketPeerPid(sock)); }
+            const peer = asking();
+            try { reply = peer && "changed" in peer ? failed(peer.changed) : await options.chiefInbox(chiefInbox, askingPid); }
             catch (error) { reply = failed(error); }
           }
           let frame: Buffer;
