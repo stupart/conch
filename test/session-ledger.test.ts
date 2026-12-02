@@ -488,26 +488,58 @@ describe("a forgotten session's deliverables are kept for it", () => {
     expect(saved.thread!.reviews.length).toBe(MAX_SESSION_REVIEWS);
   }));
 
+  /** A copy of 150 MB in the store beside `copy` (sparse: no disk is written), in a version folder of its own. */
+  const big = (copy: string, name: string): string => {
+    const path = join(dirname(dirname(dirname(copy))), name, "v1-abc", "pack.bin");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "");
+    truncateSync(path, 150 * 1024 * 1024);
+    return path;
+  };
+  const holdingCopy = (ledger: SessionLedger, sessionId: string, link: string): void => {
+    ledger.sessionStates.set(sessionId, { label: sessionId, status: "waiting", at: 0, review: { summary: sessionId, link, at: 1, id: `${sessionId}-r` } });
+  };
+
   test("their stored copies are bounded on disk: past it, the longest forgotten goes first, copy and all", () => withStore(({ ledger, copy }) => {
-    // Two copies of 150 MB (sparse: no disk is written), each a different session's.
-    const big = (name: string) => {
-      const path = join(dirname(dirname(dirname(copy))), name, "v1-abc", "pack.bin");
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, "");
-      truncateSync(path, 150 * 1024 * 1024);
-      return path;
-    };
-    const older = big("older");
-    const newer = big("newer");
+    // Two copies of 150 MB, each a different session's.
+    const older = big(copy, "older");
+    const newer = big(copy, "newer");
     const both = ledger();
     const now = Date.now();
-    both.sessionStates.set("older", { label: "older", status: "waiting", at: 0, review: { summary: "o", link: older, at: 1, id: "o1" } });
-    both.sessionStates.set("newer", { label: "newer", status: "waiting", at: 0, review: { summary: "n", link: newer, at: 2, id: "n1" } });
+    holdingCopy(both, "older", older);
+    holdingCopy(both, "newer", newer);
     both.saveReviews();
     both.forget("older", now);
     both.forget("newer", now + 1);
     both.discardDroppedCopies(Date.now() + both.copyGraceMs);
     expect({ older: existsSync(older), newer: existsSync(newer) }).toEqual({ older: false, newer: true });
     expect(both.restoreForgotten(new Set(["older", "newer"]), now + 2).map((one) => one.sessionId)).toEqual(["newer"]);
+  }));
+
+  test("only copies nothing live holds count against that bound, and a copy gone counts for nothing", () => withStore(({ ledger, copy }) => {
+    const shared = big(copy, "shared");
+    const own = big(copy, "own");
+    const store = ledger();
+    const now = Date.now();
+    // A live session holds the copy the newer forgotten one does: that one is on disk either way.
+    holdingCopy(store, "live", shared);
+    holdingCopy(store, "newer", shared);
+    holdingCopy(store, "older", own);
+    store.saveReviews();
+    store.forget("older", now);
+    store.forget("newer", now + 1);
+    expect(existsSync(own)).toBe(true);
+
+    expect(store.restoreForgotten(new Set(["older", "newer"]), now + 2).map((one) => one.sessionId).sort()).toEqual(["newer", "older"]);
+
+    // A copy measured, then gone: it no longer counts.
+    const other = ledger();
+    const gone = big(copy, "gone");
+    holdingCopy(other, "later", gone);
+    other.forget("later", now + 10);
+    rmSync(dirname(gone), { recursive: true, force: true });
+    holdingCopy(other, "earlier", big(copy, "earlier"));
+    other.forget("earlier", now);
+    expect(other.restoreForgotten(new Set(["later", "earlier"]), now + 11).map((one) => one.sessionId).sort()).toEqual(["earlier", "later"]);
   }));
 });

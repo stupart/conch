@@ -781,7 +781,8 @@ export class SessionLedger {
     let bytes = 5;
     let count = 0;
     let copyBytes = 0;
-    const counted = new Set<string>();
+    // Only what is kept for the forgotten alone counts: a copy a live session also holds is on disk either way.
+    const counted = this.#copiesOf(this.#liveReviews());
     const newestFirst = [...this.#forgotten].sort(([, a], [, b]) => b.forgottenAt - a.forgottenAt);
     for (const [sessionId, entry] of newestFirst) {
       const wire = {
@@ -828,6 +829,11 @@ export class SessionLedger {
   /** The bytes in one store version folder, measured once (`#copyBytes`); a folder gone takes none. */
   #copySize(dir: string): number {
     let size = this.#copyBytes.get(dir);
+    // A folder gone takes its measure with it.
+    if (size !== undefined && !existsSync(dir)) {
+      this.#copyBytes.delete(dir);
+      return 0;
+    }
     if (size === undefined) {
       size = 0;
       const walk = (path: string): void => {
@@ -863,8 +869,13 @@ export class SessionLedger {
 
   /** Every deliverable held: by a session the ledger tracks, or by one it has forgotten and keeps for it. */
   *#heldReviews(): Iterable<SessionReview> {
-    for (const state of this.sessionStates.values()) yield* [...(state.reviews ?? []), ...(state.review ? [state.review] : [])];
+    yield* this.#liveReviews();
     for (const entry of this.#forgotten.values()) yield* entry.reviews;
+  }
+
+  /** Every deliverable a session the ledger tracks holds. */
+  *#liveReviews(): Iterable<SessionReview> {
+    for (const state of this.sessionStates.values()) yield* [...(state.reviews ?? []), ...(state.review ? [state.review] : [])];
   }
 
   /**
@@ -935,6 +946,7 @@ export class SessionLedger {
       if (held.has(dir)) this.#droppedCopies.delete(dir);
       else if (now - at >= this.copyGraceMs) {
         discardStoredCopy(dir, this.deliverablesFolder);
+        this.#copyBytes.delete(dir);
         this.#droppedCopies.delete(dir);
       }
     }
