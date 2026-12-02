@@ -1,4 +1,6 @@
 import { isAbsolute, resolve } from "node:path";
+import { shellQuote } from "./agent-adapter.ts";
+import { AGENT_CLOSE_MAX } from "./agent-close.ts";
 import { AGENT_COMMANDS, AGENT_INSTRUCTIONS, renderAgentCommandHelp, renderAgentHelp, type AgentCommandText } from "./agent-instructions.ts";
 import { moreHint } from "./browser-read.ts";
 import { UNPLACED_STARTER } from "./project-teams.ts";
@@ -855,16 +857,37 @@ function renderFocusGroups(value: Record<string, unknown>): string[] {
 }
 
 /** `started` and `close`: what closed, what didn't with why, then the sessions still under the caller, a line each. */
-function renderStarted(value: Record<string, unknown>): string[] {
+function renderStarted(value: Record<string, unknown>, suggestClose: boolean): string[] {
   const records = (key: string) => (Array.isArray(value[key]) ? (value[key] as unknown[]).filter(isRecord) : []);
   const lines: string[] = [];
   for (const [key, word] of [["closed", "closed"], ["restarted", "restarted"]] as const) {
-    for (const one of records(key)) lines.push(`${one.dismissed ? "only dismissed, still open in Codex:" : one.untilHeard ? `${one.ended ? "had already ended" : word}; its row stays until the user hears its last reply:` : one.ended ? "dismissed, as it had already ended:" : word} ${String(one.id)} "${String(one.label ?? "")}"${one.forced ? ` (forced: ${String(one.forced)})` : ""}${Array.isArray(one.notCarriedOver) && one.notCarriedOver.length ? `; not carried over: ${one.notCarriedOver.join(", ")}` : ""}${typeof one.note === "string" && one.note ? `; ${one.note}` : ""}`);
+    for (const one of records(key)) lines.push(`${one.dismissed ? "only dismissed, still open in Codex:" : one.unconfirmed ? "asked to close, not confirmed; its row stays:" : one.untilHeard ? `${one.ended ? "had already ended" : word}; its row stays until the user hears its last reply:` : one.rowGone ? `${one.ended ? "had already ended" : word}; its row is gone:` : one.ended ? "dismissed, as it had already ended:" : word} ${String(one.id)} "${String(one.label ?? "")}"${one.forced ? ` (forced: ${String(one.forced)})` : ""}${Array.isArray(one.notCarriedOver) && one.notCarriedOver.length ? `; not carried over: ${one.notCarriedOver.join(", ")}` : ""}${typeof one.note === "string" && one.note ? `; ${one.note}` : ""}`);
   }
   for (const one of records("notClosed")) lines.push(`not closed ${String(one.id)} "${String(one.label ?? "")}": ${String(one.error ?? "")}`);
   const sessions = records("sessions");
   for (const one of sessions) lines.push(`${String(one.id)}  ${one.ended ? "ended, still shown until you close it" : String(one.status ?? "unknown")}${one.backgroundWork ? " (background work)" : ""}  "${String(one.label ?? "")}"  started by ${String(one.startedBy)}`);
   if (!sessions.length) lines.push(lines.length ? "nothing you started is still shown" : "no session shown was started by you");
+  if (suggestClose) {
+    const parents = new Map(sessions.filter((one) => typeof one.id === "string" && typeof one.startedBy === "string").map((one) => [one.id as string, one.startedBy as string]));
+    const depth = (id: string): number => {
+      const seen = new Set<string>();
+      while (!seen.has(id) && parents.has(id)) { seen.add(id); id = parents.get(id)!; }
+      return seen.size;
+    };
+    const idle = (one: Record<string, unknown>) => typeof one.id === "string" && !one.kept && (one.ended === true || (one.status === "waiting" && !one.backgroundWork));
+    const under = new Map<string, Record<string, unknown>[]>();
+    for (const one of sessions) if (typeof one.startedBy === "string") under.set(one.startedBy, [...(under.get(one.startedBy) ?? []), one]);
+    // Not one with a session under it still busy: that one is waited for, as its starter would be.
+    const settled = (one: Record<string, unknown>, seen: Set<unknown>): boolean => idle(one)
+      && (under.get(one.id as string) ?? []).every((child) => seen.has(child.id) || settled(child, seen.add(child.id)));
+    const ready = sessions.filter((one) => settled(one, new Set([one.id])))
+      .map((one) => one.id as string).sort((a, b) => depth(b) - depth(a));
+    if (ready.length) {
+      const commands: string[] = [];
+      for (let i = 0; i < ready.length; i += AGENT_CLOSE_MAX) commands.push(`conch agent close -- ${ready.slice(i, i + AGENT_CLOSE_MAX).map(shellQuote).join(" ")}`);
+      lines.push(`${ready.length} could be closed now: ${commands.join(" && ")}`);
+    }
+  }
   return lines;
 }
 
@@ -983,6 +1006,12 @@ function renderRoster(value: Record<string, unknown>): string[] {
   }
   if (!lines.length) lines.push("no live sessions");
   if (Array.isArray(value.signIns) && value.signIns.length) lines.push(`claude sign-ins: ${value.signIns.map(String).join(", ")}`);
+  const count = (key: string) => (typeof value[key] === "number" ? value[key] as number : 0);
+  const items = (n: number) => `${n} open inbox item${n === 1 ? " is" : "s are"}`;
+  const ended = count("ownedByEnded");
+  const hidden = count("ownedByHidden");
+  if (ended > 0) lines.push(`${items(ended)} owned by sessions that have ended: route ${ended === 1 ? "it" : "them"} again`);
+  if (hidden > 0) lines.push(`${items(hidden)} owned by sessions hidden from the sidebar but still running, which no route reaches until the user shows them again: still theirs, so don't route ${hidden === 1 ? "it" : "them"} again`);
   return lines;
 }
 
@@ -1001,7 +1030,7 @@ export function renderAgentAnswer(command: AgentCommandText, value: unknown, jso
   if (isRecord(worded) && command.name === "sessions" && Array.isArray(worded.sessions)) return renderSessions(worded, now).join("\n");
   if (isRecord(worded) && command.name === "browser read") return renderPage(worded).join("\n");
   if (isRecord(worded) && command.name === "teams" && Array.isArray(worded.groups)) return renderFocusGroups(worded).join("\n");
-  if (isRecord(worded) && (command.name === "started" || command.name === "close") && Array.isArray(worded.sessions)) return renderStarted(worded).join("\n");
+  if (isRecord(worded) && (command.name === "started" || command.name === "close") && Array.isArray(worded.sessions)) return renderStarted(worded, command.name === "started").join("\n");
   if (isRecord(worded) && command.name === "inbox" && (Array.isArray(worded.items) || isRecord(worded.item))) return renderInbox(worded, now).join("\n");
   if (isRecord(worded) && command.name === "inbox" && isRecord(worded.digest)) return renderInboxDigest(worded.digest).join("\n");
   if (isRecord(worded) && command.name === "roster" && Array.isArray(worded.groups)) return renderRoster(worded).join("\n");

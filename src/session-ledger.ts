@@ -285,6 +285,12 @@ export class SessionLedger {
   readonly dismissedSessionIds = new Set<string>();
   readonly sessionHeldTurns = new Map<string, TurnEvent>();
   readonly dismissedHeldTurns = new Map<string, TurnEvent>();
+  /**
+   * Sessions an agent closed, their rows taken away at once (voice-loop `closeWorker`): nothing each has still to say is
+   * said, and nothing held of it replays, until it runs again. What it published is still filed. Not cleared by
+   * forget(): kept until nothing of the session is left in the queue (voice-loop `releaseClosedWorkers`).
+   */
+  readonly agentClosedSessionIds = new Set<string>();
   readonly latestTurnBySession = new Map<string, TurnEvent>();
   // A12: the "Codex row has no pid" warning latch — one record per unresolved
   // interval. Lived in the daemon closure before, where nothing pruned it.

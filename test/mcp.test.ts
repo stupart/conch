@@ -48,6 +48,7 @@ import {
   TurnEventOrder,
 } from "../src/daemon.ts";
 import type { TurnEvent } from "../src/hook.ts";
+import { validateSocketTurnEvent } from "../src/control-server.ts";
 import type { ReviewMark, ReviewScene } from "../src/snippet.ts";
 import type { RegistrySnapshot, SessionInfo } from "../src/sessions.ts";
 import { AmbiguousSessionError, findSessionByName, registrySnapshot } from "../src/sessions.ts";
@@ -1728,6 +1729,15 @@ describe("C5: what conch refuses an agent, and what it still allows", () => {
     const sibling = createMcpToolHandlers(runtime, h.dependencies);
     await callTool(sibling, "conch_speak", { text: "Sibling speaks." });
     expect(h.calls.daemon).toHaveLength(3);
+  });
+
+  // Review, 2026-12-02: an agent closing a worker had no way to tell which line in the speech queue was the worker's.
+  test("speak names the session that asked, when conch can verify it, in a form the socket takes", async () => {
+    const h = fakeHarness({ parentPid: 4321 });
+    await callTool(createMcpToolHandlers(runtime, h.dependencies), "conch_speak", { text: "Tests passed." });
+    const sent = h.calls.daemon.map((call) => call.event);
+    expect(sent).toEqual([{ type: "speak", sessionId: "", label: "", announce: "Tests passed.", origin: "agent", askedBy: "session-123" }]);
+    expect(validateSocketTurnEvent(sent[0])).toEqual({ ok: true, value: sent[0]! });
   });
 
   test("speak: a refused daemon send leaves nothing pending, so the retry is not refused", async () => {

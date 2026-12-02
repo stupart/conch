@@ -25,12 +25,15 @@ const KNOWN_COLLECTIONS = [
   "dismissedSessionIds",
   "sessionHeldTurns",
   "dismissedHeldTurns",
+  "agentClosedSessionIds",
   "latestTurnBySession",
   "reportedMissingCodexPid",
 ];
 
 const FORGET_EXEMPT_COLLECTIONS = new Set([
   "injectedAt",
+  // Let go only once the queue holds nothing of the session (voice-loop `releaseClosedWorkers`).
+  "agentClosedSessionIds",
 ]);
 
 function event(sessionId: string, eventAt = 1_000): TurnEvent {
@@ -98,7 +101,7 @@ describe("SessionLedger", () => {
 
     for (const [name, collection] of collectionEntries(ledger)) {
       seed(collection, live.sessionId, valueFor(name, live.sessionId, live));
-      if (name !== "injectedAt") {
+      if (!FORGET_EXEMPT_COLLECTIONS.has(name)) {
         seed(collection, gone.sessionId, valueFor(name, gone.sessionId, gone));
       }
     }
@@ -115,7 +118,7 @@ describe("SessionLedger", () => {
 
     for (const [name, collection] of collectionEntries(ledger)) {
       expect(collection.has(live.sessionId)).toBe(true);
-      if (name !== "injectedAt") expect(collection.has(gone.sessionId)).toBe(false);
+      if (!FORGET_EXEMPT_COLLECTIONS.has(name)) expect(collection.has(gone.sessionId)).toBe(false);
     }
     expect(ledger.injectedAt.has("injected-only")).toBe(true);
     // A11: a session living ONLY here used to be invisible to the prune, and
