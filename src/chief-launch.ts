@@ -18,8 +18,11 @@ import { CLAUDE_HOOK_EVENTS } from "./install.ts";
  * - MCP servers: conch's own, in the chief profile (only the chief's commands, mcp.ts), and Atlas's if installed.
  *
  * What a steered chief can still do: read its own folder, the user's team folders and conch's docs, and Atlas; run its
- * conch commands (route, arrange teams, close the sessions it started, read any session's transcript); and ask the user
- * for anything else, which a mistaken yes would allow. It can't write to Atlas, the one path off this Mac it had.
+ * conch commands (route, arrange teams, close the sessions it started, read any session's transcript, write a note or
+ * a route's why a lead reads: short, labelled as its own, with no web address); send chief-chosen text to the Atlas
+ * server in its search queries and the page paths it reads, which is a path off this Mac, if a narrow one; and ask the
+ * user for anything else, which a mistaken yes would allow. It can't write Atlas pages, attach a link of its own
+ * choosing, or file a bug a fix session would act on.
  * - instructions: the core and the validated notes, from the daemon's memory, never read back from the folder.
  *
  * Rule syntax as Claude Code's permissions documentation gives it, checked by running Claude Code 2.1.334 against
@@ -60,10 +63,11 @@ const absolute = (path: string) => `/${path}`;
 
 /**
  * Atlas, as the chief's MCP config names it (`chiefMcpConfig`) and as its plugin would: the chief lists, searches and
- * reads it, and never writes it. Atlas is the one path off this Mac (a wiki that leaves it), so a steered chief that
- * reads the team folders must not be able to carry them there: its writing tools are refused by name, and any other
- * whose name says it writes, even with a yes. Any other Atlas tool asks the user. The chief's index page is to be
- * written by conch itself, from the inbox (docs/backlog.md).
+ * reads it, and never writes it. Atlas is a wiki that leaves this Mac, so a steered chief that reads the team folders
+ * must not be able to carry them there: its writing tools are refused by name, and any other
+ * whose name says it writes, even with a yes. Any other Atlas tool asks the user. Reading still sends what the chief
+ * chooses to the Atlas server (a search query, a page path), so it is narrowed, not closed. The chief's index page is to
+ * be written by conch itself, from the inbox (docs/backlog.md).
  */
 const ATLAS_SERVERS = ["atlas", "plugin_atlas_atlas"];
 const ATLAS_READS = ["atlas_wiki_list", "atlas_wiki_search", "atlas_wiki_read"];

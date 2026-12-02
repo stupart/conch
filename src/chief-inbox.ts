@@ -149,6 +149,16 @@ export const EMPTY_INBOX: ChiefInbox = { v: 1, items: [] };
 export const INBOX_LIMITS = { items: 2_000, text: 32_000, id: 200, why: 600, links: 16, link: 2_000, deliveries: 16, routeHistory: 32, notes: 20, note: 600, sends: 512, unfiled: 50, unproven: 8, evidence: 400 } as const;
 
 export const LINK_KINDS = ["pr", "atlas", "deliverable", "session", "url"] as const;
+
+/**
+ * The chief's own words a lead reads (a route's or take-back's why, its notes): bounded short, and with no web address in
+ * them, which a lead (running with conch's bypass setting) or the user's one tap would follow off this Mac. A lead's
+ * notes and links are its own report, and keep theirs.
+ */
+export const CHIEF_WHY_MAX = 200;
+export const ADDRESS_IN_TEXT = /[a-z][a-z0-9+.-]*:\/\/|\bwww\.|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\/\S/i;
+/** The links the chief may attach: ones conch made, which the apps open only as a row or filing conch holds. */
+export const CHIEF_LINK_KINDS: ReadonlySet<string> = new Set(["deliverable", "session"]);
 export type LinkKind = (typeof LINK_KINDS)[number];
 const SOURCES: ReadonlySet<string> = new Set(["voice", "composer", "phone", "terminal"]);
 const STATUSES: ReadonlySet<string> = new Set(["new", "routed", "working", "needs-you", "done", "dropped"]);
@@ -1032,11 +1042,11 @@ export function decodeChiefInboxRequest(body: unknown): ChiefInboxRequest | { er
     case "show": return { kind: "chief-inbox", action: "show", caller, id };
     case "cancel": return { kind: "chief-inbox", action: "cancel", caller, id };
     case "take-back":
-      if (body.why !== undefined && !visibleLine(body.why, INBOX_LIMITS.why)) return { error: `why is one visible line of at most ${INBOX_LIMITS.why} characters` };
+      if (body.why !== undefined && !visibleLine(body.why, CHIEF_WHY_MAX)) return { error: `why is one visible line of at most ${CHIEF_WHY_MAX} characters` };
       return { kind: "chief-inbox", action: "take-back", caller, id, ...(body.why !== undefined ? { why: body.why as string } : {}) };
     case "route":
       if (!key(body.to)) return { error: "to is the session to route it to" };
-      if (!visibleLine(body.why, INBOX_LIMITS.why)) return { error: `why is one visible line of at most ${INBOX_LIMITS.why} characters: why this session` };
+      if (!visibleLine(body.why, CHIEF_WHY_MAX)) return { error: `why is one visible line of at most ${CHIEF_WHY_MAX} characters: why this session` };
       if (body.confidence !== undefined && (typeof body.confidence !== "number" || !(body.confidence >= 0 && body.confidence <= 1))) return { error: "confidence is a number from 0 to 1" };
       return { kind: "chief-inbox", action: "route", caller, id, to: body.to, why: body.why, ...(body.confidence !== undefined ? { confidence: body.confidence as number } : {}) };
   }
@@ -1143,7 +1153,9 @@ export function answerChiefInbox(
     const trying = item.notTold && mine ? tellingOf(item.id) : undefined;
     // A route waiting out its delay is the chief's to see, and stop.
     const pending = mine ? pendingOf(item.id) : undefined;
-    const notes = item.notes?.map((note) => ({ ...note, ...(labelOf(note.by) ? { byLabel: labelOf(note.by) } : {}) }));
+    // Each note says whose it is; the chief's says so plainly, as it is the one a lead might take for an instruction.
+    const notes = item.notes?.map((note) => ({ ...note, ...(labelOf(note.by) ? { byLabel: labelOf(note.by) } : {}),
+      ...(inbox.chief && parseWindowKey(note.by).sessionId === inbox.chief.sessionId ? { byChief: true as const } : {}) }));
     // On its way, it is routing, not new: a hold from an earlier try is the route's waiting now.
     const { held: _held, ...rest } = item;
     return {
