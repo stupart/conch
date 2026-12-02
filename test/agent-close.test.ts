@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  acceptStarter, checkAgentClose, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose, rowAfterClose, startedUnder, writeStartedSessions,
+  acceptStarter, checkAgentClose, closeStarted, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose, rowAfterClose, startedUnder, writeStartedSessions,
   type LiveSession, type StartedSessions,
 } from "../src/agent-close.ts";
 import { isMacAppOnlyRequest } from "../src/phone-bridge.ts";
@@ -82,6 +82,37 @@ describe("an agent closes the sessions it started", () => {
     const resumed = live.map((one) => (one.sessionId === "worker-done" ? { ...one, startedAt: 50 } : one));
     expect(startedUnder("lead", resumed, store).map((one) => one.sessionId)).toEqual(["worker-busy", "helper", "asking"]);
     expect(checkAgentClose("lead", ["worker-done"], resumed, store, true).ok).toBe(false);
+  });
+
+  // Review, 2026-12-02: a close dropped the sub-lead's own record, so the worker it started, still busy, was no longer
+  // under the lead: gone from `started`, and its close refused as not the lead's.
+  test("closing a session passes what it started, by record or from its shell, up to whoever started it", () => {
+    const running: LiveSession[] = [...live, { sessionId: "sub-worker", label: "Sub worker", status: "working" }];
+    const recorded = recordStarted(store, { sessionId: "sub-worker", by: "worker-done", at: 7 });
+    const afterDone = running.filter((one) => one.sessionId !== "worker-done");
+    const closedDone = closeStarted(recorded, { sessionId: "worker-done", by: "lead" }, running, 100);
+    expect(startedUnder("lead", afterDone, closedDone).map((one) => [one.sessionId, one.by])).toEqual([
+      ["worker-busy", "lead"], ["helper", "worker-busy"], ["asking", "lead"], ["sub-worker", "lead"],
+    ]);
+    expect(checkAgentClose("lead", ["sub-worker"], afterDone, closedDone, true).ok).toBe(true);
+    // The helper was started from worker-busy's shell, and no record says so.
+    const afterBusy = live.filter((one) => one.sessionId !== "worker-busy");
+    expect(startedUnder("lead", afterBusy, closeStarted(store, { sessionId: "worker-busy", by: "lead" }, live, 100))
+      .map((one) => [one.sessionId, one.by])).toEqual([["worker-done", "lead"], ["helper", "lead"], ["asking", "lead"]]);
+  });
+
+  // Second review, 2026-12-02: a record from an earlier run, which `startedUnder` no longer reads, decided whom the
+  // closed session's workers passed to, and they left the lead's chain until the next registry pass.
+  test("what a closed session started passes to its starter for this run, not to one an old record names", () => {
+    const running: LiveSession[] = [
+      ...live.filter((one) => one.sessionId !== "worker-done"),
+      { sessionId: "worker-done", label: "Fix round S2", status: "waiting", startedBy: "lead", startedAt: 50 },
+      { sessionId: "sub-worker", label: "Sub worker", status: "working" },
+    ];
+    const stale = [{ sessionId: "worker-done", by: "tylers", at: 1 }, { sessionId: "sub-worker", by: "worker-done", at: 60 }].reduce(recordStarted, store);
+    const closed = closeStarted(stale, { sessionId: "worker-done", by: "lead" }, running, 100);
+    const after = running.filter((one) => one.sessionId !== "worker-done");
+    expect(startedUnder("lead", after, closed).find((one) => one.sessionId === "sub-worker")?.by).toBe("lead");
   });
 
   // 2026-12-01, Tyler: "don't forget for u and your agents to close old sessions in conch when done pls". A closed Codex
@@ -171,11 +202,7 @@ describe("an agent closes the sessions it started", () => {
   });
 
   // Second review, 2026-12-01: refusing these pushed agents to --force whenever the user was away or in manual mode.
-  test("a session with a reply the user hasn't heard closes unforced, and its row goes only once they have heard it", () => {
-    const telling: LiveSession[] = [...live, { sessionId: "telling", label: "Telling", status: "waiting", unheard: true }];
-    const told = recordStarted(store, { sessionId: "telling", by: "lead", at: 7 });
-    const checked = checkAgentClose("lead", ["telling"], telling, told);
-    expect(checked.ok && checked.close.map(({ sessionId, unheard }) => ({ sessionId, unheard }))).toEqual([{ sessionId: "telling", unheard: true }]);
+  test("a person's close keeps the row until the reply has been heard, unless the session resumes", () => {
     const waiting = heardSinceClose(new Map([["telling", false]]), [{ sessionId: "telling", ended: true, unheard: true }]);
     expect(waiting).toEqual({ waiting: new Map([["telling", true]]), dismiss: [] });
     expect(heardSinceClose(waiting.waiting, [{ sessionId: "telling", ended: true, unheard: false }]))
@@ -211,6 +238,16 @@ describe("an agent closes the sessions it started", () => {
     expect(rowAfterClose({ ...codex, restart: true, confirmed: true, unheard: false })).toBe("stays");
     // A Claude session's row goes with its process, as before.
     expect(rowAfterClose({ backend: "claude", restart: false, confirmed: true, unheard: false })).toBe("stays");
+  });
+
+  // Review, 2026-12-02: an agent's close of a hosted Codex thread that Codex never confirmed closing still took its row
+  // away, and dropped what the thread had still to say.
+  test("an agent's close: its row goes now once the close is confirmed, unheard reply and all, and stays when it isn't", () => {
+    const agent = { restart: false, byAgent: true };
+    expect(rowAfterClose({ ...agent, backend: "claude", confirmed: true, unheard: true })).toBe("now");
+    expect(rowAfterClose({ ...agent, backend: "codex", confirmed: true, unheard: false })).toBe("now");
+    expect(rowAfterClose({ ...agent, backend: "codex", confirmed: false, unheard: false })).toBe("stays");
+    expect(rowAfterClose({ ...agent, backend: "codex", restart: true, confirmed: true, unheard: false })).toBe("stays");
   });
 
   test("a phone can neither list nor close, nor say who started a session", () => {

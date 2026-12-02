@@ -11,6 +11,7 @@ import {
 } from "../src/agent-commands.ts";
 import { AGENT_COMMANDS, AGENT_HELP_MAX, AGENT_INSTRUCTIONS, commandForTool, renderAgentHelp } from "../src/agent-instructions.ts";
 import { AGENT_ONLY_HANDLERS, MCP_MOVED_TOOL_NAMES, MCP_TOOLS } from "../src/mcp.ts";
+import { shellWords } from "../src/live-activity.ts";
 
 /**
  * `conch agent`'s words (agent-commands.ts). 2026-11-11, Tyler: "I would also like to add a cli cause I think it might be
@@ -277,6 +278,42 @@ describe("answers, short", () => {
       's-2  waiting  "Beta"  (codex)  3h ago  tools stale (missing conch_run)',
       "claude sign-ins (start --sign-in): Work Max (abc-1)",
     ]);
+  });
+
+  test("started ends with runnable close commands for idle or ended workers, in batches", () => {
+    const started = AGENT_COMMANDS.find((command) => command.name === "started")!;
+    const ready = ["idle-1", "ended-1", "id' $(ignored)", "idle-4", "idle-5", "idle-6", "idle-7", "idle-8", "idle-9", "idle-10"];
+    const sessions = [
+      ...ready.map((id, index) => ({ id, label: id, startedBy: index === 9 ? "idle-1" : "lead", ...(index === 1 ? { ended: true, backgroundWork: true } : { status: "waiting" }) })),
+      { id: "busy", status: "working" }, { id: "needs", status: "needs" }, { id: "unknown" },
+      { id: "background", status: "waiting", backgroundWork: true }, { id: "kept", status: "waiting", kept: true },
+    ];
+    const text = renderAgentAnswer(started, { sessions }, false);
+    const last = text.split("\n").at(-1)!;
+    expect(last).toMatch(/\b10\b/);
+    const commands = last.slice(last.indexOf("conch agent close")).split(" && ");
+    expect(commands).toHaveLength(2);
+    const parsed = commands.map((line) => shellWords(line));
+    expect(parsed.every((one) => one.whole)).toBe(true);
+    // A descendant in a later batch would lose its starter chain if its parent closed first.
+    expect(parsed.flatMap((one) => run(one.words.slice(2)).args.sessions)).toEqual(["idle-10", ...ready.slice(0, 9)]);
+    const onlyBusy = renderAgentAnswer(started, { sessions: sessions.slice(10) }, false);
+    expect(onlyBusy).not.toContain("conch agent close");
+    expect(renderAgentAnswer(started, { sessions: [] }, false)).not.toContain("conch agent close");
+  });
+
+  // Review, 2026-12-02: a waiting sub-lead was offered for closing while the worker it started was still busy.
+  test("started offers no session with a session under it that isn't ready to close", () => {
+    const started = AGENT_COMMANDS.find((command) => command.name === "started")!;
+    const sessions = [
+      { id: "sub-lead", label: "Sub-lead", status: "waiting", startedBy: "lead" },
+      { id: "its-worker", label: "Its worker", status: "waiting", startedBy: "sub-lead" },
+      { id: "its-busy-one", label: "Its busy one", status: "working", startedBy: "its-worker" },
+      { id: "done", label: "Done", status: "waiting", startedBy: "lead" },
+    ];
+    const last = renderAgentAnswer(started, { sessions }, false).split("\n").at(-1)!;
+    const commands = last.slice(last.indexOf("conch agent close")).split(" && ").map((line) => shellWords(line));
+    expect(commands.flatMap((one) => run(one.words.slice(2)).args.sessions)).toEqual(["done"]);
   });
 
   // 2026-11-29: an agent's note can't pass for more of the user's words: his come first, each note after, with its author.
