@@ -74,6 +74,7 @@ export interface InboxItem {
   route?: { why: string; confidence?: number; correctedFrom?: string; tries?: number };
   links: Array<{ kind: LinkKind; ref: string }>;
   deliveries: ItemDelivery[];
+  /** Each route proposed for it, oldest first (`INBOX_LIMITS.routeHistory`). */
   routeHistory?: ItemRouteHistory[];
   /** Agents' notes on how it is going, oldest first (`INBOX_LIMITS.notes`). */
   notes?: ItemNote[];
@@ -142,7 +143,7 @@ export interface StoredRoute {
 }
 
 export const EMPTY_INBOX: ChiefInbox = { v: 1, items: [] };
-export const INBOX_LIMITS = { items: 2_000, text: 32_000, id: 200, why: 600, links: 16, link: 2_000, deliveries: 16, notes: 20, note: 600, sends: 512, unfiled: 50, unproven: 8, evidence: 400 } as const;
+export const INBOX_LIMITS = { items: 2_000, text: 32_000, id: 200, why: 600, links: 16, link: 2_000, deliveries: 16, routeHistory: 32, notes: 20, note: 600, sends: 512, unfiled: 50, unproven: 8, evidence: 400 } as const;
 
 export const LINK_KINDS = ["pr", "atlas", "deliverable", "session", "url"] as const;
 export type LinkKind = (typeof LINK_KINDS)[number];
@@ -194,7 +195,7 @@ function checkItem(raw: unknown, now: number): InboxItem | null {
       ...(typeof one.sentAt === "number" ? { sentAt: stamp(one.sentAt) } : {}),
       ...(typeof one.cancelledAt === "number" ? { cancelledAt: stamp(one.cancelledAt) } : {}),
       ...(typeof one.takenBackAt === "number" ? { takenBackAt: stamp(one.takenBackAt) } : {}) }];
-  });
+  }).slice(-INBOX_LIMITS.routeHistory);
   // What the mic heard and nobody has been given yet is read as unconfirmed, whatever the file says: the flag is one
   // deleted line away from gone, and nothing has acted on the item that would be undone.
   const unconfirmed = raw.unconfirmed === true || (raw.source === "voice" && deliveries.length === 0);

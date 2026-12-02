@@ -515,7 +515,7 @@ export class ChiefRouter {
       due: this.#now() + seconds * 1_000,
       cancel: () => {},
     });
-    if (!this.#save(request.id, (item) => ({ ...item, routeHistory: [...(item.routeHistory ?? []), proposed] }))) {
+    if (!this.#save(request.id, (item) => ({ ...item, routeHistory: [...(item.routeHistory ?? []), proposed].slice(-INBOX_LIMITS.routeHistory) }))) {
       // Memory goes back to what it was, so nothing resumes the route he was told won't be sent.
       this.#pending.delete(request.id);
       this.#save(request.id, (item) => {

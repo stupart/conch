@@ -434,6 +434,17 @@ describe("a route waits, and no stops it", () => {
       { at: 18_000, to: "lead-b", why: "it is the Harbor work", sentAt: 26_000 },
     ]);
   });
+  test("an item keeps its last 32 proposed routes", () => {
+    const d = desk([item("i-1", "make the hero bigger")]);
+    for (let n = 0; n < 40; n += 1) {
+      d.world.now += 1;
+      d.route("i-1", "lead-a");
+      d.router.cancel({ kind: "chief-inbox", action: "cancel", caller: "chief", id: "i-1" });
+    }
+    const history = d.held("i-1").routeHistory!;
+    expect(history).toHaveLength(32);
+    expect([history[0]!.at, history.at(-1)!.at]).toEqual([10_009, 10_040]);
+  });
   test("waiting, the chief sees where and when; cancelled, nothing is typed; and it never waits less than 3 seconds", async () => {
     const d = desk([item("i-1", "make the hero bigger")], { delay: 0 });
     d.route("i-1", "lead-a");
