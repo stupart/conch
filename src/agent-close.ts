@@ -21,10 +21,10 @@ import { conchHome } from "./home.ts";
 
 /**
  * Who started a session through conch, or from its own shell (`reconcileStarters`). Kept past the starter's end, so what
- * it started stays under whoever is above. `ended`: its session has been seen ended since, so the next run of it is its
- * starter's only if the process tree says so.
+ * it started stays under whoever is above. `endedAt`: when its session was first seen ended, or missing from a listing,
+ * since; a run of it seen long after that is its starter's only if the process tree says so.
  */
-export interface StartedRecord { sessionId: string; by: string; at: number; ended?: true }
+export interface StartedRecord { sessionId: string; by: string; at: number; endedAt?: number }
 export interface StartedSessions { v: 1; started: StartedRecord[] }
 
 export const EMPTY_STARTED_SESSIONS: StartedSessions = { v: 1, started: [] };
@@ -48,7 +48,7 @@ export function readStartedSessions(path = startedSessionsPath()): StartedSessio
     if (!object(raw) || raw.v !== 1 || !Array.isArray(raw.started)) return EMPTY_STARTED_SESSIONS;
     const started = raw.started.filter((one): one is StartedRecord =>
       object(one) && sessionKey(one.sessionId) && sessionKey(one.by) && typeof one.at === "number" && Number.isFinite(one.at))
-      .map(({ sessionId, by, at, ended }) => ({ sessionId, by, at, ...(ended === true ? { ended: true as const } : {}) }));
+      .map(({ sessionId, by, at, endedAt }) => ({ sessionId, by, at, ...(typeof endedAt === "number" && Number.isFinite(endedAt) ? { endedAt } : {}) }));
     return { v: 1, started: started.slice(-STARTED_SESSIONS_MAX) };
   } catch {
     return EMPTY_STARTED_SESSIONS;
@@ -82,11 +82,19 @@ export function dropStarted(store: StartedSessions, sessionId: string): StartedS
 }
 
 /**
- * The records against every session a complete registry read lists (`listed`):
- * - a record's session listed ended, or not listed at all, is marked `ended`, which outlasts a restart of the daemon;
- * - one marked so and seen running again is its starter's only if the process tree puts that starter above it. Run
- *   again by anyone else (the user's own `codex resume` in their Terminal), it is theirs: a Codex row has no start time
- *   for `startedUnder`'s check of the run to go by.
+ * How long a session may read ended, or be missing from a listing, and still be the run it was when seen running again:
+ * a restart's new process registering, a Codex thread's lock passing to the new window, one listing that missed it.
+ */
+export const STARTED_ENDED_GRACE_MS = 90_000;
+
+/**
+ * The records against every session a complete registry read lists (`listed`), at `now`:
+ * - a record's session listed ended, or not listed at all, is stamped `endedAt`, which outlasts a restart of the daemon;
+ *   one seen running again within `STARTED_ENDED_GRACE_MS` was never gone, and its stamp is cleared;
+ * - one seen running later than that is its starter's only if the process tree puts that starter above it. Run again by
+ *   anyone else (the user's own `codex resume` in their Terminal), it is theirs: a Codex row has no start time for
+ *   `startedUnder`'s check of the run to go by. A relaunch conch makes of it (a restart, a recovery) stamps its record
+ *   afresh, ahead of now (`at`), and nothing is read into a record before that time.
  * - the process tree's starters are kept as records: once a session started from an agent's shell has ended, the tree
  *   no longer says whose it was, and its row stays shown (a closed Codex thread, for hours).
  */
@@ -94,15 +102,17 @@ export function reconcileStarters(store: StartedSessions, listed: readonly LiveS
   const sessions = new Map(listed.map((one) => [one.sessionId, one]));
   let changed = false;
   const started = store.started.flatMap((record): StartedRecord[] => {
+    if (record.at > now) return [record];
     const session = sessions.get(record.sessionId);
     if (!session || session.ended) {
-      if (record.ended) return [record];
+      if (record.endedAt !== undefined) return [record];
       changed = true;
-      return [{ ...record, ended: true }];
+      return [{ ...record, endedAt: now }];
     }
-    if (!record.ended) return [record];
+    if (record.endedAt === undefined) return [record];
     changed = true;
-    return treeStarter(session, listed) === record.by ? [{ sessionId: record.sessionId, by: record.by, at: record.at }] : [];
+    const { endedAt, ...kept } = record;
+    return now - endedAt <= STARTED_ENDED_GRACE_MS || treeStarter(session, listed) === record.by ? [kept] : [];
   });
   let next: StartedSessions = changed ? { v: 1, started } : store;
   for (const one of listed) {
@@ -146,7 +156,7 @@ export interface LiveSession {
    * Claude window whose process exited. A close of it only takes the row away.
    */
   ended?: true;
-  /** A reply of its is queued, being read aloud, or held for the user, who hasn't heard it: a close would drop it. */
+  /** A reply of its is queued, being read aloud, or held for the user, who hasn't heard it, and a dismissal would drop. */
   unheard?: true;
 }
 
@@ -211,8 +221,9 @@ export interface AgentClose extends StartedSession { end: boolean; dismiss: bool
 
 /**
  * Whether `caller` may close every session it named, now: all of them, or none with why. A session that isn't under the
- * caller is refused whatever its state; one that is busy, or has a reply the user hasn't heard, is refused unless
- * forced. One that has already ended is busy with nothing.
+ * caller is refused whatever its state; one that is busy is refused unless forced. One that has already ended is busy
+ * with nothing. One with a reply the user hasn't heard (`unheard`) closes, and keeps its row until they have
+ * (`heardSinceClose`).
  */
 export function checkAgentClose(
   caller: string,
@@ -238,8 +249,6 @@ export function checkAgentClose(
     else if (busy && session.status === undefined) refused.push(`conch can't tell whether ${named} is mid-turn; pass --force to close it anyway`);
     else if (busy && session.status === "working") refused.push(`${named} is mid-turn; close it once it has finished, or pass --force to stop it now`);
     else if (busy && session.status === "needs") refused.push(`${named} is waiting on the user for an answer; pass --force to close it anyway`);
-    // Taking its row away drops what it said that is still to be read aloud; a restart keeps the row, and that with it.
-    else if (!force && !restart && session.unheard) refused.push(`${named} has a reply the user hasn't heard yet; close it once they have, or pass --force to close it anyway`);
     else close.push({ ...owned, end: restart || !session.ended, dismiss: !restart });
   }
   return refused.length ? { ok: false, error: `refused, and nothing was closed: ${refused.join("; ")}` } : { ok: true, close };
@@ -265,6 +274,23 @@ export function resumedSinceClose(
     else next.set(sessionId, seenEnded || ended);
   }
   return { watch: next, resumed };
+}
+
+/**
+ * The sessions an agent closed whose rows wait for the user to hear a reply they hadn't when it closed them: the rows to
+ * take away now, heard since, and those still waiting. One run again since (resumed) or no longer listed waits no more,
+ * and its row stays. `waiting` maps a session to whether it has been seen ended (`resumedSinceClose`); so does each one
+ * to take away.
+ */
+export function heardSinceClose(
+  waiting: ReadonlyMap<string, boolean>,
+  rows: ReadonlyArray<{ sessionId: string; ended: boolean; unheard: boolean }>,
+): { waiting: Map<string, boolean>; dismiss: Array<{ sessionId: string; ended: boolean }> } {
+  const seen = resumedSinceClose(waiting, rows);
+  const unheard = new Set(rows.filter((row) => row.unheard).map((row) => row.sessionId));
+  const dismiss = [...seen.watch].filter(([sessionId]) => !unheard.has(sessionId)).map(([sessionId, ended]) => ({ sessionId, ended }));
+  for (const { sessionId } of dismiss) seen.watch.delete(sessionId);
+  return { waiting: seen.watch, dismiss };
 }
 
 /** `conch agent started` and `conch agent close`, as the daemon gets them. `caller` is the session the CLI verified. */

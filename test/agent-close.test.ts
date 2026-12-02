@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  acceptStarter, checkAgentClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose, startedUnder, writeStartedSessions,
+  acceptStarter, checkAgentClose, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose, startedUnder, writeStartedSessions,
   type LiveSession, type StartedSessions,
 } from "../src/agent-close.ts";
 import { isMacAppOnlyRequest } from "../src/phone-bridge.ts";
@@ -122,20 +122,40 @@ describe("an agent closes the sessions it started", () => {
   // Review, 2026-12-01: a Codex row has no start time, so a record outlived the run it was of. An agent ran `codex` in
   // its shell (or `conch agent start`ed it); it ended; the user ran `codex resume` in their own Terminal; the agent could
   // still close it.
-  test("a session someone else runs again after it ended is no longer its starter's, across a restart of the daemon", () => {
-    const lead: LiveSession = { sessionId: "lead", label: "Lead", status: "working" };
-    const fromShell = reconcileStarters({ v: 1, started: [] }, [lead, { sessionId: "shell-codex", label: "Codex", status: "waiting", startedBy: "lead" }], 1);
-    const both = recordStarted(fromShell, { sessionId: "started-codex", by: "lead", at: 2 });
-    const ended = reconcileStarters(both, [lead, { sessionId: "shell-codex", label: "Codex", ended: true }, { sessionId: "started-codex", label: "Started", ended: true }], 3);
+  const lead: LiveSession = { sessionId: "lead", label: "Lead", status: "working" };
+  const minute = 60_000;
+  test("ended for five minutes, then run again by someone else, a session is no longer its starter's, across a restart of the daemon", () => {
+    const fromShell = reconcileStarters({ v: 1, started: [] }, [lead, { sessionId: "shell-codex", label: "Codex", status: "waiting", startedBy: "lead" }], 1_000);
+    const both = recordStarted(fromShell, { sessionId: "started-codex", by: "lead", at: 2_000 });
+    const ended = reconcileStarters(both, [lead, { sessionId: "shell-codex", label: "Codex", ended: true }, { sessionId: "started-codex", label: "Started", ended: true }], 3_000);
     const file = join(mkdtempSync(join(tmpdir(), "conch-started-")), "started-sessions.json");
     writeStartedSessions(ended, file);
     const resumedByUser: LiveSession[] = [lead, { sessionId: "shell-codex", label: "Codex", status: "waiting" }, { sessionId: "started-codex", label: "Started", status: "waiting" }];
-    const after = reconcileStarters(readStartedSessions(file), resumedByUser, 4);
+    const after = reconcileStarters(readStartedSessions(file), resumedByUser, 3_000 + 5 * minute);
     expect(startedUnder("lead", resumedByUser, after)).toEqual([]);
     expect(checkAgentClose("lead", ["shell-codex"], resumedByUser, after, true).ok).toBe(false);
     // Run again from its starter's shell, it is still the starter's.
     const resumedByLead: LiveSession[] = [lead, { sessionId: "shell-codex", label: "Codex", status: "waiting", startedBy: "lead" }];
-    expect(startedUnder("lead", resumedByLead, reconcileStarters(ended, resumedByLead, 4)).map((one) => one.sessionId)).toEqual(["shell-codex"]);
+    expect(startedUnder("lead", resumedByLead, reconcileStarters(ended, resumedByLead, 3_000 + 5 * minute)).map((one) => one.sessionId)).toEqual(["shell-codex"]);
+  });
+
+  // Second review, 2026-12-01: one listing that read a session ended, or missed it, cost its starter the record.
+  test("an agent's restart keeps its record, as does a listing that missed the session once", () => {
+    const running: LiveSession[] = [lead, { sessionId: "worker", label: "Worker", status: "waiting" }];
+    const closedForRestart: LiveSession[] = [lead, { sessionId: "worker", label: "Worker", ended: true }];
+    // Its record stamped a minute ahead before the old process ends (the daemon's `refreshStarter`).
+    let restarted = recordStarted({ v: 1, started: [] }, { sessionId: "worker", by: "lead", at: 10 * minute + minute });
+    restarted = reconcileStarters(restarted, closedForRestart, 10 * minute + 10_000);
+    restarted = reconcileStarters(restarted, running, 10 * minute + 20_000);
+    expect(startedUnder("lead", running, restarted).map((one) => one.sessionId)).toEqual(["worker"]);
+    // The new window takes a while past the stamp: ended for under the grace, it is the same run.
+    restarted = reconcileStarters(restarted, closedForRestart, 12 * minute);
+    restarted = reconcileStarters(restarted, running, 12 * minute + 45_000);
+    expect(startedUnder("lead", running, restarted).map((one) => one.sessionId)).toEqual(["worker"]);
+    let missed = recordStarted({ v: 1, started: [] }, { sessionId: "worker", by: "lead", at: 1_000 });
+    missed = reconcileStarters(missed, [lead], 5_000);
+    missed = reconcileStarters(missed, running, 6_000);
+    expect(startedUnder("lead", running, missed).map((one) => one.sessionId)).toEqual(["worker"]);
   });
 
   // Review, 2026-12-01: after a restart a dead row's pid can be a Terminal tab's `login`, and the user's new session
@@ -150,12 +170,18 @@ describe("an agent closes the sessions it started", () => {
     expect(startedUnder("lead", rows, reconcileStarters(recorded, rows, 2)).map((one) => one.sessionId)).toEqual(["dead-worker"]);
   });
 
-  test("a session with a reply the user hasn't heard yet is refused until forced, and a restart, which keeps it, isn't", () => {
+  // Second review, 2026-12-01: refusing these pushed agents to --force whenever the user was away or in manual mode.
+  test("a session with a reply the user hasn't heard closes unforced, and its row goes only once they have heard it", () => {
     const telling: LiveSession[] = [...live, { sessionId: "telling", label: "Telling", status: "waiting", unheard: true }];
     const told = recordStarted(store, { sessionId: "telling", by: "lead", at: 7 });
-    expect(checkAgentClose("lead", ["telling"], telling, told).ok).toBe(false);
-    expect(checkAgentClose("lead", ["telling"], telling, told, true).ok).toBe(true);
-    expect(checkAgentClose("lead", ["telling"], telling, told, false, true).ok).toBe(true);
+    const checked = checkAgentClose("lead", ["telling"], telling, told);
+    expect(checked.ok && checked.close.map(({ sessionId, unheard }) => ({ sessionId, unheard }))).toEqual([{ sessionId: "telling", unheard: true }]);
+    const waiting = heardSinceClose(new Map([["telling", false]]), [{ sessionId: "telling", ended: true, unheard: true }]);
+    expect(waiting).toEqual({ waiting: new Map([["telling", true]]), dismiss: [] });
+    expect(heardSinceClose(waiting.waiting, [{ sessionId: "telling", ended: true, unheard: false }]))
+      .toEqual({ waiting: new Map(), dismiss: [{ sessionId: "telling", ended: true }] });
+    // Resumed before it was heard, its row stays: it is running again.
+    expect(heardSinceClose(waiting.waiting, [{ sessionId: "telling", ended: false, unheard: true }])).toEqual({ waiting: new Map(), dismiss: [] });
   });
 
   test("someone else's ended session is refused, forced or not", () => {
