@@ -178,7 +178,7 @@ import { startedSessionFor } from "./session-start-wait.ts";
 import { TeamDesk, teamDeskPaths, teamFolderExists } from "./team-desk.ts";
 import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACED_STARTER } from "./project-teams.ts";
 import { PausedTeams, type PausedMember } from "./paused-teams.ts";
-import { authorizeTeamPause, recordedMember, TeamLiveness, TeamPause, type TeamPauseMember } from "./team-pause.ts";
+import { authorizeTeamPause, chiefClosable, recordedMember, TeamLiveness, TeamPause, type TeamPauseMember } from "./team-pause.ts";
 import { checkMemberStart } from "./team-member-start.ts";
 import { forkTeamWorktree, hasGitFile, memberWorktree, teamWorktree } from "./team-worktree.ts";
 import { teamAgentChoices } from "./teams.ts";
@@ -5364,6 +5364,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         return { closed: true as const };
       } catch (error) { return { closed: false as const, why: error instanceof Error ? error.message : String(error) }; }
     },
+    // What `conch agent close` would let the chief close, plus what a lead it started started (team-pause.ts).
+    chiefClosable: (chiefSession, group) => chiefClosable(chiefSession, sidebarLayout.groups.find((one) => one.id === group)?.lead, liveForAgents(), startedSessions),
     mark: (group, state) => {
       const next = { ...sidebarLayout, groups: sidebarLayout.groups.map((one) => {
         if (one.id !== group) return one;
@@ -5824,7 +5826,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
             appRefusal: (connection) => appPeers.refusal(connection),
             walk: (pid) => sessionForCallerPid(pid, { infos: [...panelSessions.values()], claudeDir: cfg.claudeDir }),
             isChief: (id) => chief.met(id), enabled: () => cfg.chiefLeads, readable: () => chief.readable(),
-            handle: (checked) => teamPause.handle(checked),
+            handle: (checked, caller) => teamPause.handle(checked, caller),
           });
         }
         return authorizeProjectEdit(request, peerPid(), {

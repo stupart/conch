@@ -3,11 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PausedTeams, type PausedMember } from "../src/paused-teams.ts";
-import { authorizeTeamPause, recordedMember, TeamPause, type TeamPauseDeps, type TeamPauseMember } from "../src/team-pause.ts";
+import { authorizeTeamPause, chiefClosable, recordedMember, TeamPause, type TeamPauseDeps, type TeamPauseMember } from "../src/team-pause.ts";
 import type { SessionInfo } from "../src/sessions.ts";
 import type { SidebarGroups } from "../src/sidebar-groups.ts";
 
 const folders: string[] = [];
+const app = { by: "app" } as const;
 afterEach(() => { for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true }); });
 
 function world() {
@@ -21,6 +22,8 @@ function world() {
     ["lead", { saved: { sessionId: "lead", conversationId: "c-lead", backend: "claude", cwd: folder, label: "Lead", lead: true }, status: "waiting" }],
   ]);
   const starts: string[] = [];
+  // conch's record of who started whom (agent-close.ts): the chief started the lead, the lead its worker.
+  const started = { v: 1 as const, started: [{ sessionId: "lead", by: "chief", at: 0 }, { sessionId: "worker", by: "lead", at: 0 }] };
   let restored: Array<[string, string]> = [];
   let scheduled: (() => void) | undefined;
   const deps: TeamPauseDeps = {
@@ -29,6 +32,8 @@ function world() {
     member: async (group, id) => { const member = members.get(id); return member ? { ...member, belongs: layout.placements[id] === group } : undefined; },
     eligible: (group, member) => store.get(group) ? recordedMember(layout, group, member.sessionId) : layout.placements[member.sessionId] === group,
     close: async (_group, id) => { members.delete(id); return { closed: true }; },
+    chiefClosable: (chief, group) => chiefClosable(chief, layout.groups.find((one) => one.id === group)?.lead,
+      [{ sessionId: "chief", label: "Chief" }, ...[...members.values()].map((member) => ({ sessionId: member.saved.sessionId, label: member.saved.label }))], started),
     mark: (group, state) => { layout = { ...layout, groups: layout.groups.map((one) => {
       if (one.id !== group) return one;
       const { paused: _paused, pausedMembers: _members, ...rest } = one;
@@ -49,14 +54,14 @@ function world() {
 
 test("pause records all live members before closing an idle one and leaves a working member", async () => {
   const w = world();
-  const result = await w.desk.handle({ action: "pause", group: "A", whenIdle: true });
+  const result = await w.desk.handle({ action: "pause", group: "A", whenIdle: true }, app);
   expect(result).toMatchObject({ kind: "focus-groups", closed: ["lead"], waiting: [{ id: "worker" }], whenIdle: true });
   expect(w.store.get("group:a")?.members.map((member) => member.sessionId)).toEqual(["worker", "lead"]);
   expect(w.layout().groups[0]?.paused).toBeUndefined();
   expect([...w.members.keys()]).toEqual(["worker"]);
   expect(w.schedule()).toBeDefined();
   // Resume cancels the pending idle close, and starts only the member that actually stopped.
-  expect(await w.desk.handle({ action: "resume", group: "A" })).toMatchObject({ kind: "focus-groups", planned: 1 });
+  expect(await w.desk.handle({ action: "resume", group: "A" }, app)).toMatchObject({ kind: "focus-groups", planned: 1 });
   expect(w.schedule()).toBeUndefined();
   expect(w.starts).toEqual(["lead"]);
   expect(w.members.has("worker")).toBe(true);
@@ -72,7 +77,7 @@ test("a proved chief needs the setting and a verified open item to resume; a dif
     isChief: (id: string) => id === "chief", enabled: () => enabled,
     readable: () => ({ v: 1 as const, items: [{ id: "i-open", text: "test words", at: 1, source: "terminal" as const,
       status: "new" as const, links: [], deliveries: [] }] }),
-    handle: (request: Parameters<TeamPause["handle"]>[0]) => w.desk.handle(request),
+    handle: (request: Parameters<TeamPause["handle"]>[0], caller: Parameters<TeamPause["handle"]>[1]) => w.desk.handle(request, caller),
   };
   const peer = { pid: 1, version: 1, image: "test" };
   expect(await authorizeTeamPause({ action: "pause", group: "A", caller: "chief" }, peer, () => 2, deps)).toMatchObject({ kind: "focus-groups-error" });
@@ -85,7 +90,7 @@ test("a proved chief needs the setting and a verified open item to resume; a dif
 
 test("waiting to pause closes the remaining member only after it becomes idle", async () => {
   const w = world();
-  await w.desk.handle({ action: "pause", group: "A", whenIdle: true });
+  await w.desk.handle({ action: "pause", group: "A", whenIdle: true }, app);
   w.members.get("worker")!.status = "waiting";
   w.schedule()?.();
   for (let i = 0; i < 20 && !w.layout().groups[0]?.paused; i++) await Bun.sleep(1);
@@ -97,7 +102,7 @@ test("waiting to pause closes the remaining member only after it becomes idle", 
 test("a member whose current state cannot be read stays open and prevents a completed pause", async () => {
   const w = world();
   w.members.get("worker")!.status = "unknown";
-  const result = await w.desk.handle({ action: "pause", group: "A" });
+  const result = await w.desk.handle({ action: "pause", group: "A" }, app);
   expect(result).toMatchObject({ kind: "focus-groups", closed: ["lead"], waiting: [{ id: "worker" }] });
   expect(w.members.has("worker")).toBe(true);
   expect(w.layout().groups[0]?.paused).toBeUndefined();
@@ -110,9 +115,9 @@ test("a resume racing the first close cancels the waiter installed by that pause
   const closing = new Promise<void>((resolve) => { entered = resolve; });
   const released = new Promise<void>((resolve) => { release = resolve; });
   w.deps.close = async (_group, id) => { entered(); await released; w.members.delete(id); return { closed: true }; };
-  const pause = w.desk.handle({ action: "pause", group: "A", whenIdle: true });
+  const pause = w.desk.handle({ action: "pause", group: "A", whenIdle: true }, app);
   await closing;
-  const resume = w.desk.handle({ action: "resume", group: "A" });
+  const resume = w.desk.handle({ action: "resume", group: "A" }, app);
   release();
   await pause;
   expect(await resume).toMatchObject({ kind: "focus-groups", planned: 1 });
@@ -125,7 +130,7 @@ test("resume keeps the snapshot while a member may still be running but cannot b
   w.store.put({ group: "group:a", members: [...w.members.values()].map((member) => member.saved) });
   w.deps.mark("group:a", { paused: true, members: ["worker", "lead"] });
   w.members.get("worker")!.status = "unknown";
-  expect(await w.desk.handle({ action: "resume", group: "A" })).toMatchObject({ kind: "focus-groups-error" });
+  expect(await w.desk.handle({ action: "resume", group: "A" }, app)).toMatchObject({ kind: "focus-groups-error" });
   expect(w.store.get("group:a")?.members).toHaveLength(2);
   expect(w.starts).toEqual([]);
 });
@@ -137,18 +142,18 @@ test("resume starts the lead first, reports a missing folder and clears the snap
   w.store.put({ group: "group:a", members: [worker, lead] });
   w.deps.mark("group:a", { paused: true, members: ["worker", "lead"] });
   w.members.clear();
-  expect(await w.desk.handle({ action: "resume", group: "A" })).toMatchObject({ kind: "focus-groups", planned: 2,
+  expect(await w.desk.handle({ action: "resume", group: "A" }, app)).toMatchObject({ kind: "focus-groups", planned: 2,
     started: [{ from: "lead", session: "new-lead" }], reported: [{ id: "worker" }] });
   expect(w.starts).toEqual(["lead", "worker"]);
   expect(w.restored()).toEqual([["lead", "new-lead"]]);
   expect(w.store.get("group:a")).toBeUndefined();
-  expect(await w.desk.handle({ action: "resume", group: "A" })).toMatchObject({ kind: "focus-groups-error" });
+  expect(await w.desk.handle({ action: "resume", group: "A" }, app)).toMatchObject({ kind: "focus-groups-error" });
 });
 
 test("a worktree member prevents a fork unless a fresh worktree was requested", async () => {
   const w = world();
   w.members.get("worker")!.saved.worktree = "/repo/.worktrees/worker";
-  expect(await w.desk.handle({ action: "fork", group: "A", name: "New" })).toMatchObject({ kind: "focus-groups-error" });
+  expect(await w.desk.handle({ action: "fork", group: "A", name: "New" }, app)).toMatchObject({ kind: "focus-groups-error" });
   expect(w.layout().groups.map((group) => group.id)).toEqual(["group:a"]);
   expect(w.starts).toEqual([]);
 });
@@ -160,7 +165,7 @@ test("resume starts only the sessions the pause recorded in the layout, whatever
   w.store.put({ group: "group:a", members: [lead, added] });
   w.deps.mark("group:a", { paused: true, members: ["lead"] });
   w.members.clear();
-  expect(await w.desk.handle({ action: "resume", group: "A" })).toMatchObject({ kind: "focus-groups",
+  expect(await w.desk.handle({ action: "resume", group: "A" }, app)).toMatchObject({ kind: "focus-groups",
     started: [{ from: "lead", session: "new-lead" }], reported: [{ id: "intruder" }] });
   expect(w.starts).toEqual(["lead"]);
 });
@@ -168,8 +173,26 @@ test("resume starts only the sessions the pause recorded in the layout, whatever
 test("a team marked paused with no snapshot resumes to an ordinary team with nothing started, and can pause again", async () => {
   const w = world();
   w.deps.mark("group:a", { paused: true, members: ["worker", "lead"] });
-  expect(await w.desk.handle({ action: "resume", group: "A" })).toMatchObject({ kind: "focus-groups", planned: 0, started: [] });
+  expect(await w.desk.handle({ action: "resume", group: "A" }, app)).toMatchObject({ kind: "focus-groups", planned: 0, started: [] });
   expect(w.starts).toEqual([]);
   expect(w.layout().groups[0]).toEqual({ id: "group:a", name: "A", lead: "lead" });
-  expect(await w.desk.handle({ action: "pause", group: "A" })).toMatchObject({ kind: "focus-groups", closed: ["lead"] });
+  expect(await w.desk.handle({ action: "pause", group: "A" }, app)).toMatchObject({ kind: "focus-groups", closed: ["lead"] });
 });
+
+test("the chief's pause closes only what it or the lead it started started; the app's pause closes the rest", async () => {
+  const w = world();
+  w.members.get("worker")!.status = "waiting";
+  // The user's own session, placed in the team by anyone: not the chief's to close.
+  w.members.set("own", { saved: { sessionId: "own", conversationId: "own", backend: "claude", cwd: w.folder, label: "Own" }, status: "waiting" });
+  w.layout().placements.own = "group:a";
+  const chief = await w.desk.handle({ action: "pause", group: "A" }, { by: "chief", session: "chief" });
+  expect(chief).toMatchObject({ kind: "focus-groups", closed: ["worker", "lead"], waiting: [{ id: "own" }] });
+  expect([...w.members.keys()]).toEqual(["own"]);
+  expect(w.layout().groups[0]?.paused).toBeUndefined();
+  expect(w.store.get("group:a")?.members.map((member) => member.sessionId)).toEqual(["worker", "lead", "own"]);
+  expect(await w.desk.handle({ action: "pause", group: "A" }, app)).toMatchObject({ kind: "focus-groups", closed: ["own"], waiting: [] });
+  expect(w.members.size).toBe(0);
+  expect(w.layout().groups[0]?.paused).toBe(true);
+});
+
+

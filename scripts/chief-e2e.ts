@@ -497,22 +497,34 @@ async function main(): Promise<void> {
   check(closed.closed?.some((session: any) => session.id === child) && !closed.sessions?.some((session: any) => session.id === child),
     "close ends the child the chief started", closed);
 
+  // A worker the chief starts, with a first message so it has a conversation to resume, beside the target, which the
+  // chief didn't start: the user's own session, as far as the chief's pause is concerned.
+  const startedWorker = await agent(chief, "start", "--backend", "claude", "--folder", childWork, "--host", "background");
+  const worker = startedWorker.sessionId;
+  if (typeof worker !== "string") throw new Error(`agent start did not return a session: ${JSON.stringify(startedWorker)}`);
+  await until(`session ${worker} ready`, () => readJson(join(root, "control", worker, "ready")));
+  check((await command(chief, ["message", worker, "A synthetic first task."])).code === 0, "the chief gives its worker a first task");
+  await until("the worker's first task", () => received(worker).some((text) => text.includes("A synthetic first task")), 20_000);
   await agent(chief, "teams", "new", "Sandbox team");
-  await agent(chief, "teams", "add", "Sandbox team", target);
+  await agent(chief, "teams", "add", "Sandbox team", target, worker);
   const deniedPause = await command(outsider, ["agent", "teams", "pause", "Sandbox team"]);
   check(deniedPause.code === REFUSED && !existsSync(join(config, "paused-teams.json")) && rows().some((row) => row.id === target),
     "another session cannot pause the chief's project team", deniedPause);
-  await until("the team member is idle", () => rows().some((row) => row.id === target && row.status === "waiting"));
+  await until("the team members are idle", () => [target, worker].every((id) => rows().some((row) => row.id === id && row.status === "waiting")));
   const paused = await agent(chief, "teams", "pause", "Sandbox team");
   const snapshot = readJson(join(config, "paused-teams.json"));
-  check(snapshot?.teams?.length === 1 && snapshot.teams[0].members.some((member: any) => member.sessionId === target)
-    && !snapshot.teams[0].members.some((member: any) => member.sessionId === chief) && paused.closed?.includes(target),
-    "the chief's pause snapshots and closes the idle team member, excluding the chief", { paused, snapshot });
+  const savedIds = (snapshot?.teams?.[0]?.members ?? []).map((member: any) => member.sessionId);
+  check(snapshot?.teams?.length === 1 && savedIds.includes(target) && savedIds.includes(worker) && !savedIds.includes(chief),
+    "the chief's pause snapshots every team member, excluding the chief", { paused, snapshot });
+  await until("the worker closed", () => !rows().some((row) => row.id === worker));
+  check(paused.closed?.includes(worker) && !paused.closed?.includes(target) && paused.waiting?.some((one: any) => one.id === target)
+    && rows().some((row) => row.id === target),
+    "the chief's pause closes the worker it started and leaves the session it didn't start running", paused);
   const resumed = await agent(chief, "teams", "resume", "Sandbox team", "--for", cancelItem.id, "--host", "background");
-  await until("the paused member runs again", () => rows().some((row) => row.id === target));
-  check(resumed.started?.some((one: any) => one.from === target && one.session === target)
+  await until("the paused worker runs again", () => rows().some((row) => row.id === worker));
+  check(resumed.started?.some((one: any) => one.from === worker && one.session === worker)
     && !readJson(join(config, "paused-teams.json"))?.teams?.length,
-    "the chief resumes the original conversation and clears the snapshot", resumed);
+    "the chief resumes the worker's original conversation and clears the snapshot", resumed);
 
   const unprovenTotal = (entries: any[] | undefined) => (entries ?? []).reduce((sum: number, entry: any) => sum + (entry.count ?? 0), 0);
   await until("the forged claim judged", () => unprovenTotal(inbox()?.unproven) > 0, 18_000);

@@ -1,5 +1,6 @@
 import { projectTeam } from "./project-teams.ts";
 import { provenCaller } from "./chief-route.ts";
+import { startedUnder, type LiveSession, type StartedSessions } from "./agent-close.ts";
 import type { CallerBinding } from "./caller-session.ts";
 import type { ChiefInbox } from "./chief-inbox.ts";
 import { PAUSED_TEAM_LIMITS, type PausedMember, type PausedTeam, type PausedTeams } from "./paused-teams.ts";
@@ -98,6 +99,8 @@ export interface TeamPauseDeps {
   eligible(group: string, member: PausedMember): boolean;
   rememberStarters?(members: readonly PausedMember[]): void;
   close(group: string, session: string): Promise<{ closed: true } | { closed: false; why: string }>;
+  /** The members the chief's pause may close now (`chiefClosable`). */
+  chiefClosable(chief: string, group: string): ReadonlySet<string>;
   /** Save the team's pause in the layout: whether it is paused, and the sessions its pause recorded (`recordedMember`). */
   mark(group: string, state: { paused?: true; members?: string[] }): void;
   start(member: PausedMember, fork: boolean, newWorktrees: boolean, host?: "terminal" | "background"): Promise<{ sessionId: string } | { error: string }>;
@@ -128,11 +131,11 @@ export function recordedMember(layout: SidebarGroups, group: string, session: st
 export async function authorizeTeamPause(
   request: TeamPauseRequest & { caller?: string; item?: string }, peer: ConnectionPeer | null, peerPid: () => number | null,
   deps: { appRefusal(peer: ConnectionPeer | null): Promise<string | undefined>; walk(pid: number): Promise<CallerBinding>;
-    isChief(id: string): boolean; enabled(): boolean; readable(): ChiefInbox; handle(request: TeamPauseRequest): Promise<Record<string, unknown>> },
+    isChief(id: string): boolean; enabled(): boolean; readable(): ChiefInbox; handle(request: TeamPauseRequest, caller: TeamPauseCaller): Promise<Record<string, unknown>> },
 ): Promise<Record<string, unknown>> {
   const no = (error: string) => ({ kind: "focus-groups-error", error });
   const refused = await deps.appRefusal(peer);
-  if (!refused) return deps.handle(request);
+  if (!refused) return deps.handle(request, { by: "app" });
   if (request.action === "fork") return no("only conch's Mac app can fork a project team");
   if (!request.caller) return no(refused);
   const proven = await provenCaller(request.caller, peerPid(), { walk: deps.walk, isChief: deps.isChief, chiefOnly: true,
@@ -145,10 +148,28 @@ export async function authorizeTeamPause(
       return no("--for must name a verified, open, confirmed inbox item");
     }
   }
-  return deps.handle(request);
+  return deps.handle(request, { by: "chief", session: proven.caller });
 }
 
-interface Waiter { cancelled: boolean; expires: number; closed: Set<string>; cancelTimer?: () => void }
+/** Who asked, as the socket proved it: conch's Mac app, the user's, or the chief of staff's session. */
+export type TeamPauseCaller = { by: "app" } | { by: "chief"; session: string };
+
+/**
+ * The members the chief of staff's pause may close: those `conch agent close` already lets it close (agent-close.ts
+ * `startedUnder`: the sessions it started, and those they started), and those the team's lead started, directly or not,
+ * when the chief started that lead. Never more: any agent can place a session in a team (`teams add`), so being a member
+ * is no authority to close one, and the user's own sessions stay open.
+ */
+export function chiefClosable(chief: string, lead: string | undefined, live: readonly LiveSession[], store: StartedSessions): Set<string> {
+  const mine = startedUnder(chief, live, store).map((one) => one.sessionId);
+  const ledBy = lead === undefined ? undefined : mine.find((id) => parseWindowKey(id).sessionId === lead);
+  return new Set([...mine, ...(ledBy ? startedUnder(ledBy, live, store).map((one) => one.sessionId) : [])]);
+}
+
+/** Said of a member the chief's pause leaves open; the app's pause can close it. */
+const LEFT_RUNNING = "left running: not started by the chief or its lead";
+
+interface Waiter { cancelled: boolean; expires: number; closed: Set<string>; chief?: string; cancelTimer?: () => void }
 const WAIT_MS = 10 * 60_000;
 const POLL_MS = 5_000;
 
@@ -162,7 +183,7 @@ export class TeamPause {
 
   constructor(private readonly deps: TeamPauseDeps) {}
 
-  async handle(request: TeamPauseRequest): Promise<Record<string, unknown>> {
+  async handle(request: TeamPauseRequest, caller: TeamPauseCaller): Promise<Record<string, unknown>> {
     const group = projectTeam(this.deps.layout(), request.group);
     if (!group) return this.no("there is no such project team");
     if (this.deps.store.error) return this.no(this.deps.store.error);
@@ -190,7 +211,7 @@ export class TeamPause {
       cancel();
     }
     if (this.running.has(group.id)) return this.no("another operation is already running for this team");
-    const task = request.action === "pause" ? this.pause(group.id, request.whenIdle === true)
+    const task = request.action === "pause" ? this.pause(group.id, request.whenIdle === true, caller.by === "chief" ? caller.session : undefined)
       : request.action === "resume" ? this.resume(group.id, request.host)
       : this.fork(group.id, request.name, request.newWorktrees === true, request.host);
     this.running.set(group.id, task);
@@ -201,10 +222,13 @@ export class TeamPause {
 
   private no(error: string): Record<string, unknown> { return { kind: "focus-groups-error", error }; }
 
-  private async pause(group: string, whenIdle: boolean): Promise<Record<string, unknown>> {
+  private async pause(group: string, whenIdle: boolean, chief?: string): Promise<Record<string, unknown>> {
     const current = this.deps.layout().groups.find((one) => one.id === group)!;
     if (current.paused) return this.no("that team is already paused");
-    if (this.waiting.has(group)) return this.no("that team is already waiting to pause");
+    const pending = this.waiting.get(group);
+    // The app may finish what the chief's pause left: its wait gives way to the app's.
+    if (pending && !chief && pending.chief) { pending.cancelled = true; pending.cancelTimer?.(); this.waiting.delete(group); }
+    else if (pending) return this.no("that team is already waiting to pause");
     let snapshot = this.deps.store.get(group);
     const reported: Array<{ id: string; label: string; error: string }> = [];
     if (!snapshot) {
@@ -217,22 +241,26 @@ export class TeamPause {
       this.deps.mark(group, { members: snapshot.members.map((member) => member.sessionId) });
       this.deps.store.put(snapshot);
     }
-    const waiter: Waiter = { cancelled: false, expires: this.deps.now() + WAIT_MS, closed: new Set() };
+    const waiter: Waiter = { cancelled: false, expires: this.deps.now() + WAIT_MS, closed: new Set(), ...(chief ? { chief } : {}) };
     const outcome = await this.closeIdle(group, snapshot, waiter);
-    if (outcome.waiting.length && whenIdle && !waiter.cancelled) {
+    if (outcome.waiting.length > outcome.left && whenIdle && !waiter.cancelled) {
       this.waiting.set(group, waiter);
       this.schedule(group, waiter);
     }
-    return { kind: "focus-groups", done: outcome.waiting.length ? "team pause is incomplete" : "team paused",
+    return { kind: "focus-groups", done: outcome.left ? "team partly paused: the sessions left running weren't started by the chief or its lead; the app can finish the pause"
+      : outcome.waiting.length ? "team pause is incomplete" : "team paused",
       closed: outcome.closed, waiting: outcome.waiting, ...(whenIdle && outcome.waiting.length ? { whenIdle: true } : {}),
       ...(reported.length ? { reported } : {}), ...(snapshot.invalidMembers ? { invalidMembers: snapshot.invalidMembers } : {}) };
   }
 
   private async closeIdle(group: string, snapshot: PausedTeam, waiter: Waiter): Promise<{
-    closed: string[]; waiting: Array<{ id: string; label: string; why: string }>;
+    closed: string[]; waiting: Array<{ id: string; label: string; why: string }>; left: number;
   }> {
     const waiting: Array<{ id: string; label: string; why: string }> = [];
     const closed: string[] = [];
+    // Read before any close: one member's close mustn't change what the chief may close of the rest.
+    const allowed = waiter.chief ? this.deps.chiefClosable(waiter.chief, group) : undefined;
+    let left = 0;
     for (const saved of snapshot.members) {
       if (waiter.cancelled) break;
       if (waiter.closed.has(saved.sessionId)) continue;
@@ -247,6 +275,7 @@ export class TeamPause {
         waiting.push({ id: saved.sessionId, label: saved.label, why: "no longer a member of this team" }); continue;
       }
       if (current.protected) { waiting.push({ id: saved.sessionId, label: saved.label, why: "protected session" }); continue; }
+      if (allowed && !allowed.has(saved.sessionId)) { waiting.push({ id: saved.sessionId, label: saved.label, why: LEFT_RUNNING }); left += 1; continue; }
       if (current.status !== "waiting" || current.backgroundWork) {
         const why = current.backgroundWork ? "background work is running" : current.status === "working" ? "mid-turn"
           : current.status === "needs" ? "waiting for the user" : "its current state is unknown";
@@ -268,7 +297,7 @@ export class TeamPause {
       this.deps.mark(group, { paused: true, members: snapshot.members.map((member) => member.sessionId) });
       this.deps.changed();
     }
-    return { closed, waiting };
+    return { closed, waiting, left };
   }
 
   private schedule(group: string, waiter: Waiter): void {
@@ -284,7 +313,7 @@ export class TeamPause {
       const task = this.closeIdle(group, snapshot, waiter);
       this.running.set(group, task);
       void task.then((result) => {
-        if (!waiter.cancelled && result.waiting.length && this.waiting.get(group) === waiter) this.schedule(group, waiter);
+        if (!waiter.cancelled && result.waiting.length > result.left && this.waiting.get(group) === waiter) this.schedule(group, waiter);
         else if (this.waiting.get(group) === waiter) this.waiting.delete(group);
       }, () => { this.waiting.delete(group); this.deps.changed(); }).finally(() => {
         if (this.running.get(group) === task) this.running.delete(group);
