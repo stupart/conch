@@ -661,9 +661,13 @@ export class ChiefRouter {
   userCancel(id: string, to: string): Answer {
     const pending = this.#pending.get(id);
     const item = this.#deps.readable().items.find((one) => one.id === id);
-    const current = pending ? bare(pending.to.id) : this.#interrupted.get(id) ? bare(this.#interrupted.get(id)!.to) : item && holding(item)?.to;
+    const interrupted = this.#interrupted.get(id);
+    const current = pending ? bare(pending.to.id) : interrupted ? bare(interrupted.to)
+      : (item && holding(item)?.to) ?? (item?.held?.uncertain ? item.held.to : undefined);
     if (!current || current !== to) return { kind: "chief-route-error", code: "stale-route", error: "This route has changed. Refresh and try again." };
-    if (!pending || pending.sending) return { kind: "chief-route-error", code: "already-sent", error: "This route has started sending. Take it back once it has gone." };
+    if (!pending || pending.sending) return { kind: "chief-route-error", code: "already-sent", error: !pending && item?.held?.uncertain
+      ? "This route may have been typed. Ask the chief to check the session before taking it back."
+      : "This route has started sending. Take it back once it has gone." };
     return this.#cancel(id, true);
   }
 
@@ -709,6 +713,10 @@ export class ChiefRouter {
   async userTakeBack(id: string, to: string): Promise<Answer> {
     const item = this.#deps.readable().items.find((one) => one.id === id);
     const pending = this.#pending.get(id);
+    if (!pending && item?.held?.uncertain && !holding(item)) {
+      if (item.held.to !== to) return { kind: "chief-route-error", code: "stale-route", error: "This route has changed. Refresh and try again." };
+      return { kind: "chief-route-error", code: "delivery-uncertain", error: "This route may have been typed. Ask the chief to check the session before taking it back." };
+    }
     const current = pending ? bare(pending.to.id) : item && holding(item)?.to;
     if (!current || current !== to) return { kind: "chief-route-error", code: "stale-route", error: "This route has changed. Refresh and try again." };
     if (pending) return { kind: "chief-route-error", code: "not-sent", error: "This route has not finished sending. Try again when it has gone." };

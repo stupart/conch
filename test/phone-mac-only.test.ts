@@ -30,8 +30,8 @@ function earlyDispatch(): string {
   return server.slice(start, end);
 }
 
-/** What the phone may send through that part of the dispatch: a liveness ping, the envelope, history reads, the audio's handoffs. */
-const PHONE_MAY_SEND = { decoders: new Set(["decodeAudioCommand"]), kinds: new Set(["ping", "control-envelope", "history-page", "history-item"]) };
+/** The phone's controls, including the route actions whose daemon handler checks the forwarder's stamp. */
+const PHONE_MAY_SEND = { decoders: new Set(["decodeAudioCommand", "decodeUserRouteRequest"]), kinds: new Set(["ping", "control-envelope", "history-page", "history-item"]) };
 
 /** Every Mac-app-only request, each as its sender would shape it and as a malformed one: a refusal can't depend on the fields. */
 function macOnlyBodies(): Array<{ kind: string; body: Record<string, unknown> }> {
@@ -99,6 +99,8 @@ describe("every request the control server takes before a session is one side's 
       { kind: "audio-take" },
       { kind: "history-page", sessionId: "s" },
       { kind: "phone-device" },
+      { kind: "chief-route-cancel", item: "i-1", to: "lead" },
+      { kind: "control-envelope", body: { kind: "chief-route-take-back", item: "i-1", to: "lead" } },
       { kind: "control-envelope", body: { type: "resume", sessionId: "", label: "", announce: "" } },
       null, "setup-install", [{ kind: "setup-install" }],
     ]) {

@@ -61,6 +61,8 @@ final class ChiefInboxTests: XCTestCase {
         XCTAssertEqual(ChiefInboxPresentation.routeControl(pending("pending", 9_000), now: now), .cancel(to: "lead", seconds: 0))
         XCTAssertEqual(ChiefInboxPresentation.routeControl(pending("waiting"), now: now), .cancel(to: "lead", seconds: nil))
         XCTAssertEqual(ChiefInboxPresentation.routeControl(pending("routing"), now: now), .takeBack(to: "lead"))
+        XCTAssertEqual(ChiefInboxPresentation.routeControl(ChiefInboxItem(id: "i-1", at: 0, status: "held",
+            held: .init(to: "lead", why: "Unknown", uncertain: true)), now: now), .takeBack(to: "lead"))
         XCTAssertEqual(ChiefInboxPresentation.routeControl(ChiefInboxItem(id: "i-1", at: 0, status: "working", owner: .init(sessionId: "lead")), now: now), .takeBack(to: "lead"))
         XCTAssertNil(ChiefInboxPresentation.routeControl(ChiefInboxItem(id: "i-1", at: 0, status: "done", owner: .init(sessionId: "lead")), now: now))
         XCTAssertNil(ChiefInboxPresentation.routeControl(ChiefInboxItem(id: "i-1", at: 0, status: "new"), now: now))

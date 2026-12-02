@@ -154,6 +154,7 @@ public enum ChiefInboxPresentation {
             let seconds = pending.dueAt.map { max(0, Int(ceil(($0 - now.timeIntervalSince1970 * 1_000) / 1_000))) }
             return .cancel(to: pending.to, seconds: seconds)
         }
+        if item.status == "held", let held = item.held, held.uncertain == true { return .takeBack(to: held.to) }
         guard ["routed", "working", "needs-you"].contains(item.status), let owner = item.owner else { return nil }
         return .takeBack(to: owner.sessionId)
     }
@@ -299,7 +300,7 @@ public struct ChiefRouteActionView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     if let destination {
-                        Text("\(item.id) · \(item.pending == nil ? "With" : "Going to") \(destination)").lineLimit(1)
+                        Text("\(item.id) · \(item.held?.uncertain == true ? "May have reached" : item.pending == nil ? "With" : "Going to") \(destination)").lineLimit(1)
                     }
                     Button {
                         busy = true; message = nil

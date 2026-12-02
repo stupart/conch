@@ -176,6 +176,16 @@ test("a user cannot cancel after typing has begun, even before a delivery is rec
   expect(d.router.pendingForApps("i-1")).toMatchObject({ state: "routing", to: "lead-a" });
 });
 
+test("a route that may have been typed stays held until the chief checks it", async () => {
+  const d = desk([item("i-1", "A request")], { outcomes: [{ delivered: false, why: "No confirmation", uncertain: true }] });
+  d.route("i-1", "lead-a");
+  await d.elapse();
+  const before = d.state.file;
+  expect(d.router.userCancel("i-1", "lead-a")).toMatchObject({ kind: "chief-route-error", code: "already-sent" });
+  expect(await d.router.userTakeBack("i-1", "lead-a")).toMatchObject({ kind: "chief-route-error", code: "delivery-uncertain" });
+  expect(d.state.file).toBe(before);
+});
+
 test("the destination is checked after an app's asynchronous identity check", async () => {
   const d = desk([item("i-1", "A request")]);
   let confirm!: (refusal: string | undefined) => void;
