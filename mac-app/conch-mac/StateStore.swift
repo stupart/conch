@@ -903,8 +903,9 @@ final class StateStore: ObservableObject {
     }
 
     /// The sidebar's layout after a drag or a Move to (ConchDesign/SidebarLayout.swift), saved by the daemon, which
-    /// publishes it back. Whether it was saved: the ledger shows its own copy until the published one catches up.
-    func saveSidebarGroups(_ layout: SidebarLayout) async -> Bool {
+    /// publishes it back. Nil when it was saved (the ledger shows its own copy until the published one catches up), else
+    /// why not, for the sidebar to say.
+    func saveSidebarGroups(_ layout: SidebarLayout) async -> String? {
         let failure: String?
         switch await socketClient.request(ConchSidebarGroupsRequest(layout: layout), timeout: 3) {
         case let .reply(data):
@@ -916,7 +917,7 @@ final class StateStore: ObservableObject {
             failure = "Daemon did not reply"
         }
         if let failure { reportAppError(operation: "sidebar-groups", message: failure) }
-        return failure == nil
+        return failure
     }
 
     func forkSession(_ row: SessionRow) {

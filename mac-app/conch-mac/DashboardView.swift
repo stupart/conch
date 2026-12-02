@@ -685,8 +685,8 @@ private struct SessionLedger: View {
     /// Whether the chief's inbox is open, nil when this daemon publishes none; its control is on the chief's row.
     var chiefInboxOpen: Bool? = nil
     var onToggleChiefInbox: () -> Void = {}
-    /// Saves the sidebar's layout (StateStore `saveSidebarGroups`): whether it was saved.
-    var onSaveLayout: (SidebarLayout) async -> Bool = { _ in false }
+    /// Saves the sidebar's layout (StateStore `saveSidebarGroups`): nil when it was saved, else why not.
+    var onSaveLayout: (SidebarLayout) async -> String? = { _ in "Not connected to conch" }
     /// Not in conch's action on an agent, once asked (StateStore `actOnElsewhere`): nil when done, else why not.
     var onElsewhere: (ElsewhereAgent, ElsewhereAgent.Action, String) async -> String? = { _, _, _ in "Not connected to conch" }
     /// Start the stopped chief through the same daemon request as the New Session sheet.
@@ -723,6 +723,8 @@ private struct SessionLedger: View {
     /// Tyler's groups and order (2026-11-12, "would also love to drag and drop for organization"; ConchDesign/
     /// SidebarLayout.swift): the daemon's, as published, or this list's own copy of a change until it is published back.
     @State private var pendingLayout: SidebarLayout?
+    /// Why the last change to the layout was undone, said under the list's top until the next change or a few seconds.
+    @State private var layoutFailure: String?
     /// The row a dragged session is over: it lands just above it, where the drop line is drawn.
     @State private var dropTargetRowID: String?
     @State private var draggingSessionID: String?
@@ -816,16 +818,20 @@ private struct SessionLedger: View {
         }
     }
 
-    /// A change shown at once and sent to the daemon, which saves it and publishes it back; one it refused is undone.
+    /// A change shown at once and sent to the daemon, which saves it and publishes it back; one it refused is undone,
+    /// and why is said where the drag was, not only in Failures.
     private func apply(_ next: SidebarLayout) {
         guard next != layout else { return }
+        layoutFailure = nil
         // §4: a list changing shape is a morph, and Reduce Motion drops the bounce rather
         // than the move (mac-phase1-source.test.ts guards the form).
         withAnimation(ConchMotion.morph.animation(reduceMotion: reduceMotion)) { pendingLayout = next }
         Task { @MainActor in
-            if await !onSaveLayout(next), pendingLayout == next {
-                withAnimation(ConchMotion.morph.animation(reduceMotion: reduceMotion)) { pendingLayout = nil }
-            }
+            guard let failure = await onSaveLayout(next), pendingLayout == next else { return }
+            withAnimation(ConchMotion.morph.animation(reduceMotion: reduceMotion)) { pendingLayout = nil }
+            layoutFailure = failure
+            try? await Task.sleep(for: .seconds(8))
+            if layoutFailure == failure { layoutFailure = nil }
         }
     }
 
@@ -979,6 +985,13 @@ private struct SessionLedger: View {
                     PeriodicClock(every: 10) { now in pinnedChief(state, now: now, plan: plan) }
                         .padding(.horizontal, 8)
                         .padding(.top, 8)
+                }
+                if let layoutFailure {
+                    Text("Not saved: \(layoutFailure)")
+                        .font(.system(size: 11)).foregroundStyle(ConchPalette.textDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 18).padding(.top, 6)
                 }
                 ScrollViewReader { proxy in
                     // The rows' ages on a ten-second clock that the window's frame clock never reaches (`PeriodicClock`):
