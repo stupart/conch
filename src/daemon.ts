@@ -84,7 +84,7 @@ export {
   startsConversationByListening,
 } from "./voice-loop.ts";
 import { currentTurnText } from "./transcript-turn.ts";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { hostname, tmpdir, totalmem } from "node:os";
 import { deviceExecutionCatalog } from "./execution-model.ts";
@@ -311,7 +311,7 @@ import { ParkedJobAttacher } from "./parked-jobs.ts";
 import { claudeSwapRuns } from "./claude-swap-runs.ts";
 import { canonicalDir, elsewhereAccountLabel, elsewhereResumeRequest, ElsewhereWatch, registeredAccount, type ElsewhereRequest } from "./elsewhere.ts";
 import {
-  editSidebarGroups, familyHead, FOCUS_RANK, focusPriority, hasSidebarGroups, keepLeads, listFocusGroups, readSidebarGroups, validateSidebarGroups,
+  editSidebarGroups, familyHead, FOCUS_RANK, focusPriority, hasSidebarGroups, keepLeads, layoutForSave, listFocusGroups, readSidebarGroups,
   writeSidebarGroups, type FocusGroupsRequest, type SidebarGroups,
 } from "./sidebar-groups.ts";
 import { transcriptFolder } from "./review-roots.ts";
@@ -1084,8 +1084,38 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    * Tyler's project teams and order (sidebar-groups.ts): read once, replaced whole when the Mac app saves a change or an
    * agent's `conch agent teams` makes one. Read here, before the queue, since a group's priority orders its hand-off.
    */
-  let sidebarLayout: SidebarGroups = readSidebarGroups();
+  let sidebarLayout: SidebarGroups = readSidebarGroups(undefined, log);
   const projectStarts = new Set<string>();
+  /**
+   * Every write of the layout the daemon makes, fitted and checked first (sidebar-groups.ts `layoutForSave`), so the file
+   * always reads back: one refused leaves the layout held, and the file, as they were, and is logged.
+   */
+  function saveLayout(next: SidebarGroups, what: string): { ok: true; value: SidebarGroups } | { ok: false; error: string } {
+    const running = new Set([...panelSessions.keys()].map((id) => parseWindowKey(id).sessionId));
+    const fitted = layoutForSave(next, {
+      running: (session) => running.has(parseWindowKey(session).sessionId),
+      // When the session last wrote its transcript; none found is gone longest.
+      lastActive: (session) => {
+        const transcript = findTranscript(cfg.claudeDir, session);
+        try { return transcript ? statSync(transcript).mtimeMs : undefined; } catch { return undefined; }
+      },
+      now: Date.now(),
+    });
+    if (!fitted.ok) {
+      log(`project teams: kept the layout as it was, since ${what} would have saved one that doesn't read back: ${fitted.error}`);
+      return fitted;
+    }
+    try { writeSidebarGroups(fitted.value); }
+    catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      log(`project teams: couldn't save ${what}: ${why}`);
+      return { ok: false, error: `conch couldn't save the project teams: ${why}` };
+    }
+    if (fitted.pruned.length) log(`project teams: let go of the places of ${fitted.pruned.length} sessions gone a month or more, to make room for ${what}`);
+    sidebarLayout = fitted.value;
+    void renderSessionPanel();
+    return fitted;
+  }
   /** Who started which session through conch (agent-close.ts): what an agent may close. */
   let startedSessions: StartedSessions = readStartedSessions();
   /**
@@ -2017,12 +2047,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       isChief: (sessionId) => chief.isChief(sessionId),
     });
     if (!edited.ok) return { kind: "focus-groups-error", error: edited.error };
-    const checked = validateSidebarGroups(edited.value, { preserveStoredFolders: true });
-    if (!checked.ok) return { kind: "focus-groups-error", error: checked.error };
-    writeSidebarGroups(checked.value);
-    sidebarLayout = checked.value;
+    const saved = saveLayout(edited.value, "an agent's change");
+    if (!saved.ok) return { kind: "focus-groups-error", error: saved.error };
     log(`project teams, by an agent: ${edited.said}`);
-    void renderSessionPanel();
     return { kind: "focus-groups", done: edited.said, ...listed() };
   }
   /** The agents running outside conch (elsewhere.ts), looked for after a registry read, at most every ten seconds. */
@@ -5016,9 +5043,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         const planned = planProjectTeam(sidebarLayout, { ...input, id: `group:${crypto.randomUUID()}`, ...(by ? { agent: { session: by, group: projectOf(by) } } : {}) });
         if (!planned.ok) return { error: planned.error };
         if (planned.value !== sidebarLayout) {
-          writeSidebarGroups(planned.value);
-          sidebarLayout = planned.value;
-          void renderSessionPanel();
+          const saved = saveLayout(planned.value, "a team start");
+          if (!saved.ok) return { error: saved.error };
         }
         projectStarts.add(planned.id);
         return { id: planned.id, folder: planned.folder, name: planned.name };
@@ -5026,9 +5052,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       member: (group, session, lead) => {
         const next = placeProjectMember(sidebarLayout, group, session, lead);
         if (!next) throw new Error("the project team was deleted or acquired another lead while the member started");
-        writeSidebarGroups(next);
-        sidebarLayout = next;
-        void renderSessionPanel();
+        const saved = saveLayout(next, "a team member's place");
+        if (!saved.ok) throw new Error(saved.error);
       },
       release: (group) => { projectStarts.delete(group); },
     },
@@ -5109,9 +5134,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     place: (group, session) => {
       const next = placeProjectMember(sidebarLayout, group, session, true);
       if (!next) return false;
-      writeSidebarGroups(next);
-      sidebarLayout = next;
-      void renderSessionPanel();
+      const saved = saveLayout(next, "a fresh lead's place");
+      if (!saved.ok) throw new Error(saved.error);
       return true;
     },
     record: (group, session, folder, name, goal, model) => teamDesk.recordFreshLead(group, session, folder, name, goal, model),
@@ -5477,11 +5501,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     sidebarGroups: {
       save: (saved) => {
         // The Mac app doesn't send leads yet: the ones held here stay (sidebar-groups.ts `keepLeads`).
-        const layout = keepLeads(saved, sidebarLayout);
-        writeSidebarGroups(layout);
-        sidebarLayout = layout;
-        void renderSessionPanel();
-        return { kind: "sidebar-groups", layout };
+        const result = saveLayout(keepLeads(saved, sidebarLayout), "the Mac's change");
+        return result.ok ? { kind: "sidebar-groups", layout: result.value } : { kind: "sidebar-groups-error", error: result.error };
       },
       edit: (request, peerPid) => authorizeProjectEdit(request, peerPid(), {
         isChief: (id) => chief.met(id),

@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { ControlFrameReader, encodeControlFrame } from "./control-framing.ts";
 import { conchHome } from "./home.ts";
 import { oneLine } from "./one-line.ts";
+import { parseWindowKey } from "./window-key.ts";
 
 /**
  * Tyler's own sidebar groups, and the order he dragged sessions and sections into (2026-11-12).
@@ -58,7 +59,8 @@ export const isFocusPriority = (value: unknown): value is FocusPriority =>
 /**
  * ponytail: a placement or a section's order outlives its session on purpose (a session resumed tomorrow keeps its
  * place), so nothing prunes them by liveness; these caps keep a year of sessions from growing the file without bound.
- * The Mac drops the oldest placements first (SidebarLayout.capped).
+ * The Mac drops the oldest placements first (SidebarLayout.capped); the daemon, only to make room, those of sessions
+ * gone a month or more (`layoutForSave`).
  */
 export const SIDEBAR_LIMITS = { groups: 64, name: 60, placements: 2_000, sections: 500, rowsPerSection: 500, id: 200, path: 4_096 } as const;
 
@@ -137,15 +139,56 @@ export function validateSidebarGroups(value: unknown, options: { templateExists?
   return { ok: true, value: { v: 1, groups: kept, placements: placed, rows: ordered, sections: order } };
 }
 
-/** The saved layout; the empty one when there is none yet, or it can't be read (it is never half-read). */
-export function readSidebarGroups(path = sidebarGroupsPath()): SidebarGroups {
+/**
+ * The saved layout; the empty one when there is none yet, or it can't be read (it is never half-read). One that can't
+ * be read is set aside beside it (`.unreadable-<ms>`), never overwritten by the next save, and said in `log`.
+ */
+export function readSidebarGroups(path = sidebarGroupsPath(), log: (line: string) => void = () => {}): SidebarGroups {
+  let raw: string;
+  try { raw = readFileSync(path, "utf8"); } catch { return EMPTY_SIDEBAR_GROUPS; }
+  let why: string;
   try {
     // A folder that was valid when set may since have gone away. Keep the team; a future start checks the folder again.
-    const checked = validateSidebarGroups(JSON.parse(readFileSync(path, "utf8")), { preserveStoredFolders: true });
-    return checked.ok ? checked.value : EMPTY_SIDEBAR_GROUPS;
-  } catch {
-    return EMPTY_SIDEBAR_GROUPS;
+    const checked = validateSidebarGroups(JSON.parse(raw), { preserveStoredFolders: true });
+    if (checked.ok) return checked.value;
+    why = checked.error;
+  } catch { why = "it isn't JSON"; }
+  const aside = `${path}.unreadable-${Date.now()}`;
+  try {
+    renameSync(path, aside);
+    log(`project teams: ${path} didn't read back (${why}), so the sidebar starts empty; it was set aside as ${aside}`);
+  } catch (error) {
+    log(`project teams: ${path} didn't read back (${why}), and couldn't be set aside: ${error instanceof Error ? error.message : String(error)}`);
   }
+  return EMPTY_SIDEBAR_GROUPS;
+}
+
+/** A placement whose session has been gone this long may make room once the file holds as many as conch keeps. */
+export const PLACEMENT_GONE_MS = 30 * 24 * 60 * 60_000;
+
+/**
+ * A layout the daemon is about to save, made to fit and checked as a save is, so a file that wouldn't read back is never
+ * written. Past `SIDEBAR_LIMITS.placements`, the placements of sessions gone longest go first: gone `PLACEMENT_GONE_MS`
+ * or more (`lastActive`; nothing known is longest), never a team's lead's or a running session's (`running`). Refused,
+ * with why, when it still doesn't check: the daemon keeps the layout it has.
+ */
+export function layoutForSave(next: SidebarGroups, options: { running(session: string): boolean; lastActive(session: string): number | undefined; now: number }):
+  { ok: true; value: SidebarGroups; pruned: string[] } | { ok: false; error: string } {
+  const sessions = Object.keys(next.placements);
+  const over = sessions.length - SIDEBAR_LIMITS.placements;
+  let pruned: string[] = [];
+  if (over > 0) {
+    const leads = new Set(next.groups.flatMap((group) => group.lead ? [group.lead] : []));
+    const gone = sessions.filter((session) => !leads.has(parseWindowKey(session).sessionId) && !options.running(session))
+      .map((session) => ({ session, at: options.lastActive(session) ?? 0 }))
+      .filter(({ at }) => options.now - at >= PLACEMENT_GONE_MS)
+      .sort((a, b) => a.at - b.at || a.session.localeCompare(b.session));
+    if (gone.length >= over) pruned = gone.slice(0, over).map(({ session }) => session);
+  }
+  const placements = { ...next.placements };
+  for (const session of pruned) delete placements[session];
+  const checked = validateSidebarGroups({ ...next, placements }, { preserveStoredFolders: true });
+  return checked.ok ? { ok: true, value: checked.value, pruned } : checked;
 }
 
 /** Saved whole, replaced atomically, readable by this user only. */
@@ -356,8 +399,8 @@ export function editSidebarGroups(
         const head = options.headOf(session);
         if (head !== session) return { ok: false, error: `${session} goes with the session above it, ${head}: put that one in instead` };
       }
+      // Past the cap, the daemon's save makes room or refuses (`layoutForSave`).
       for (const session of request.sessions) next.placements[session] = group.id;
-      if (Object.keys(next.placements).length > SIDEBAR_LIMITS.placements) return { ok: false, error: `that's as many placements as conch keeps (${SIDEBAR_LIMITS.placements})` };
       return { ok: true, value: next, said: `put ${request.sessions.join(", ")} in ${group.name}` };
     }
     case "remove": {

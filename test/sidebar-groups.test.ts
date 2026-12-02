@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +7,7 @@ import { createControlServer, type ControlApplication } from "../src/control-ser
 import type { ElsewhereRequest } from "../src/elsewhere.ts";
 import {
   decodeFocusGroupsRequest, decodeSidebarGroupsRequest, editSidebarGroups, EMPTY_SIDEBAR_GROUPS, focusPriority, hasSidebarGroups,
-  keepLeads, listFocusGroups, readSidebarGroups, validateSidebarGroups, writeSidebarGroups, type SidebarGroups,
+  keepLeads, layoutForSave, listFocusGroups, readSidebarGroups, validateSidebarGroups, writeSidebarGroups, type SidebarGroups,
 } from "../src/sidebar-groups.ts";
 
 // 2026-11-12, Tyler: "would also love to drag and drop for organization." His groups, which session is in which, and the
@@ -71,16 +71,43 @@ test("project team metadata is checked, canonicalized, and survives a Mac layout
   expect(keepLeads({ ...body, groups: [{ id: group.id, name: "Renamed" }] }, body).groups).toEqual([{ ...group, name: "Renamed" }]);
 });
 
-test("the file is replaced whole, readable by this user only, and an unreadable one reads as empty", () => {
+test("the file is replaced whole, readable by this user only, and an unreadable one reads as empty, set aside and said", () => {
   const path = join(root, "conch", "sidebar-groups.json");
-  expect(readSidebarGroups(path)).toEqual(EMPTY_SIDEBAR_GROUPS);
+  const logged: string[] = [];
+  expect(readSidebarGroups(path, (line) => logged.push(line))).toEqual(EMPTY_SIDEBAR_GROUPS);
+  expect(logged).toEqual([]);
   const checked = validateSidebarGroups(layout);
   if (!checked.ok) throw new Error(checked.error);
   writeSidebarGroups(checked.value, path);
   expect(readSidebarGroups(path)).toEqual(checked.value);
   expect(statSync(path).mode & 0o777).toBe(0o600);
-  writeFileSync(path, "{ torn");
-  expect(readSidebarGroups(path)).toEqual(EMPTY_SIDEBAR_GROUPS);
+  const tooMany = JSON.stringify({ ...checked.value, placements: Object.fromEntries(Array.from({ length: 2_001 }, (_, i) => [`s-${i}`, "group:site"])) });
+  for (const unreadable of ["{ torn", tooMany]) {
+    writeFileSync(path, unreadable);
+    expect(readSidebarGroups(path, (line) => logged.push(line))).toEqual(EMPTY_SIDEBAR_GROUPS);
+    const aside = readdirSync(join(root, "conch")).filter((name) => name.startsWith("sidebar-groups.json.unreadable-"));
+    expect(aside).toHaveLength(1);
+    expect(readFileSync(join(root, "conch", aside[0]!), "utf8")).toBe(unreadable);
+    expect(existsSync(path)).toBe(false);
+    rmSync(join(root, "conch", aside[0]!));
+  }
+  expect(logged).toHaveLength(2);
+});
+
+test("a save past the placements cap lets go of the sessions gone longest, never a lead or a running one, or is refused", () => {
+  const day = 24 * 60 * 60_000;
+  const now = 100 * day;
+  const placements: Record<string, string> = Object.fromEntries(Array.from({ length: 1_996 }, (_, i) => [`live-${i}`, "group:harbor"]));
+  Object.assign(placements, { lead: "group:harbor", "old-a": "group:harbor", "old-b": "group:site", recent: "group:site", new: "group:site" });
+  const full: SidebarGroups = { ...EMPTY_SIDEBAR_GROUPS, groups: [{ id: "group:harbor", name: "Harbor", lead: "lead" }, { id: "group:site", name: "Site" }], placements };
+  const seen: Record<string, number> = { "old-a": 10 * day, "old-b": 40 * day, recent: 90 * day, lead: 1 };
+  const options = { running: (id: string) => id.startsWith("live-") || id === "new", lastActive: (id: string) => seen[id], now };
+  const fitted = layoutForSave(full, options);
+  expect(fitted.ok && fitted.pruned).toEqual(["old-a"]);
+  expect(fitted.ok && Object.keys(fitted.value.placements)).toHaveLength(2_000);
+  expect(fitted.ok && fitted.value.placements.lead).toBe("group:harbor");
+  // Nothing gone long enough to let go of: refused, and nothing is dropped.
+  expect(layoutForSave(full, { ...options, lastActive: (id: string) => (id === "lead" ? 1 : now) })).toMatchObject({ ok: false });
 });
 
 test("a previously saved team survives its folder being removed", () => {
