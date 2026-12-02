@@ -109,7 +109,8 @@ Terminal keeps an agent's rights either way.
 
 If you build and sign conch.app with your own Apple developer team, set `DEVELOPMENT_TEAM` in
 `mac-app/conch-mac.xcodeproj` and `TEAM_ID` in `scripts/build-app.sh` to your team ID, keep the bundle identifier, then
-name your team in `~/.config/conch/settings.json` and restart the daemon:
+name your team in `~/.config/conch/settings.json` and restart the daemon (`build-app.sh` installs a clean checkout at
+`origin/main`; for your own changes, `scripts/build-app.sh --unreviewed` at a terminal):
 
 ```json
 { "app-signing-team": "ABCDE12345" }
