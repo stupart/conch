@@ -13,11 +13,13 @@ const VERSION = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z(?:\.refused)?$/;
 
 export interface NotesVersion { version: string; at: number; lines: number; refused: boolean }
 export interface NotesEvent { version: string; at: number; refused: boolean }
-interface NotesNotice extends NotesEvent { added: number; removed: number; flagged: boolean; cited: string[]; reason?: string; repair?: string }
+/** A notice waiting to be told. `start`: NOTES.md as loaded when conch started, and whether it `differs` from history's newest. */
+interface NotesNotice extends NotesEvent { added: number; removed: number; flagged: boolean; cited: string[]; reason?: string; repair?: string; start?: true; differs?: boolean }
 
 /** What a notice tells, as a structure: its words (`formatChiefNotesNotice`) are made from this. */
 export type ChiefNotesNoticeInfo =
   | { kind: "change"; version: string; refused: boolean; flagged: boolean; added: number; removed: number; cited: string[]; reason?: string }
+  | { kind: "loaded"; version: string; refused: boolean; differs: boolean; flagged: boolean; reason?: string }
   | { kind: "repair"; repair: string }
   | { kind: "batch"; count: number; flagged: number; refused: number; repairs: number }
   | { kind: "failure"; reason: string }
@@ -25,6 +27,7 @@ export type ChiefNotesNoticeInfo =
 
 function noticeInfo(notice: NotesNotice): ChiefNotesNoticeInfo {
   if (notice.repair) return { kind: "repair", repair: notice.repair };
+  if (notice.start) return { kind: "loaded", version: notice.version, refused: notice.refused, differs: notice.differs === true, flagged: notice.flagged, ...(notice.reason ? { reason: notice.reason } : {}) };
   return { kind: "change", version: notice.version, refused: notice.refused, flagged: notice.flagged, added: notice.added, removed: notice.removed, cited: notice.cited, ...(notice.reason ? { reason: notice.reason } : {}) };
 }
 
@@ -59,6 +62,10 @@ const REPAIRS = new Set(["managed instructions", "loaded notes", "notes history"
 
 /** Reserve room for the review command even when many preferences were added at once. */
 export function formatChiefNotesNotice(notice: NotesNotice): string {
+  if (notice.start) {
+    const head = notice.refused ? `Refused at start: ${notice.reason ?? "notes failed validation"}. ` : "";
+    return `${head}conch loaded the chief's notes as it started: ${notice.differs ? "they differ from" : "the same as"} the last version it recorded. Review: conch chief notes diff ${notice.version}`;
+  }
   if (notice.repair === "foreign files") return "conch moved files Claude Code could load out of the chief of staff's folder; they are kept in chief-notes-history/foreign.";
   if (notice.repair === "chief folder") return "The chief of staff's folder wasn't a real folder; conch moved it aside to chief-notes-history/foreign and made a new one.";
   if (notice.repair) return `conch restored ${notice.repair} after it was changed.`;
@@ -115,7 +122,8 @@ function readState(text: string | null, now: number): StoredState | undefined {
       const cited = value.cited.filter((id): id is string => typeof id === "string" && /^i-[a-f0-9]{8}$/.test(id)).slice(0, 20);
       const reason = typeof value.reason === "string" && REFUSALS.has(value.reason) ? value.reason : undefined;
       const repair = typeof value.repair === "string" && REPAIRS.has(value.repair) ? value.repair : undefined;
-      return [{ ...e, added: value.added as number, removed: value.removed as number, flagged: value.flagged, cited, ...(reason ? { reason } : {}), ...(repair ? { repair } : {}) }];
+      return [{ ...e, added: value.added as number, removed: value.removed as number, flagged: value.flagged, cited, ...(reason ? { reason } : {}), ...(repair ? { repair } : {}),
+        ...(value.start === true ? { start: true as const, differs: value.differs === true } : {}) }];
     });
     const lastNotice = typeof raw.lastNotice === "number" && Number.isFinite(raw.lastNotice) && raw.lastNotice >= 0 ? Math.min(now, raw.lastNotice) : undefined;
     const time = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= now;
@@ -220,9 +228,11 @@ export interface ChiefNotesStoreOptions {
  * to the daemon: whatever isn't a regular file at a path it guards is moved aside, kept, and reported, and a check that
  * still can't do its job is a `failure`, said to the user once, under which conch starts no chief (`launchBlocker`).
  *
- * On a restart the stored state is a hint, never a loaded copy: the notes loaded are NOTES.md's own, validated again,
- * and only the text the state names as last accepted may stand on citations conch can't verify yet. A change made while
- * conch was down is a change like any other: a version and a notice.
+ * Every text conch accepts is a version in the history (outside the chief's folder), so the newest is what it last
+ * loaded. On a start, NOTES.md goes through the accept path against that version, never against the state file (which
+ * keeps only the notices, what was told, and the hashes of what conch wrote): validated, saved as a version when it
+ * differs, and told either way, flagged when it differs. Only citations the history's version made may wait for
+ * verification.
  */
 export class ChiefNotesStore {
   readonly #options: ChiefNotesStoreOptions;
@@ -235,8 +245,8 @@ export class ChiefNotesStore {
   #stateText = "";
   #cancel: (() => void) | undefined;
   #loaded = "";
-  /** The text the stored state said was accepted before a restart: re-validated from NOTES.md, never loaded from here. */
-  #lastAccepted: string | undefined;
+  /** The history's newest accepted version when this store was built: what a start compares NOTES.md with. */
+  #reference: string | undefined;
   /** Until the first check has looked at NOTES.md after this store was built. */
   #startup = true;
   /** Why the last check couldn't do its job, while it can't. */
@@ -262,9 +272,10 @@ export class ChiefNotesStore {
         if (text !== null) this.#expected.set(v.version, text);
       }
       const hint = readState(read(this.#statePath), this.#now());
-      if (hint) this.#state = { ...hint, accepted: "" };
-      // No state: conch's own initial notes are what it last wrote.
-      this.#lastAccepted = hint ? hint.accepted : CHIEF_NOTES_INITIAL;
+      // The notices, what was told and what conch wrote come back from the state; what was loaded never does.
+      if (hint) this.#state = { ...hint, observed: CHIEF_NOTES_INITIAL, accepted: "" };
+      this.#reference = [...this.#expected.keys()].filter((version) => !version.endsWith(".refused")).sort().at(-1);
+      if (this.#reference) this.#state.observed = this.#expected.get(this.#reference)!;
       this.#stateText = read(this.#statePath) ?? "";
       // Only what conch never wrote is reported: an older core of conch's (a release changed it) is put right silently.
       if (oldCore !== null && !conchWroteCore(oldCore, hint?.core)) this.#repairNotice("managed instructions");
@@ -317,10 +328,10 @@ export class ChiefNotesStore {
     this.#write(join(this.#dir, "NOTES.loaded.md"), text);
     this.#state.loadedSha = sha256(text);
   }
-  /** Items not verified yet, of those the accepted notes cite: theirs may wait for verification; any other may not. */
+  /** Items not verified yet, of those the accepted notes (or history's newest) cite: theirs may wait; no other may. */
   #pending(): ReadonlySet<string> {
     const pending = this.#options.pending?.() ?? new Set<string>();
-    const accepted = this.#state.accepted || this.#lastAccepted || "";
+    const accepted = this.#state.accepted || this.#state.observed;
     return new Set([...accepted.matchAll(/\(item (i-[A-Za-z0-9_-]+)\)$/gm)].map((match) => match[1]!).filter((id) => pending.has(id)));
   }
   #saveState(): void {
@@ -438,45 +449,52 @@ export class ChiefNotesStore {
       this.#loaded = usable;
       this.#writeLoaded();
     }
-    // After a restart, the notes loaded are NOTES.md's own. Unchanged, and what the state says was accepted: loaded once
-    // it validates again, silently. Unchanged, but the state names another text as accepted: validated now, and loaded
-    // only as a change is (a version, a notice), never the state's text. Changed while conch was down: a change.
     const startup = this.#startup && candidate !== null;
     if (startup) this.#startup = false;
-    let revalidate = false;
-    if (candidate !== null && candidate === this.#state.observed && this.#state.accepted !== candidate) {
-      if (candidate === this.#lastAccepted) {
-        if (validateChiefNotes(candidate, this.#options.verified(), this.#pending()).ok) {
-          this.#state.accepted = candidate;
-          this.#loaded = candidate;
-          this.#writeLoaded();
-        }
-      } else if (startup) {
-        revalidate = validateChiefNotes(candidate, this.#options.verified()).ok;
-      }
-    }
+    if (candidate !== null && (candidate !== this.#state.observed || startup)) this.#take(candidate, startup, revertedSnapshot);
+  }
 
-    if (candidate !== null && (candidate !== this.#state.observed || revalidate)) {
-      const before = this.#state.observed;
-      const version = revertedSnapshot ?? this.#archive(before);
-      // A new change may keep citing what the accepted notes cited and conch can't verify yet; nothing new.
-      const checked = validateChiefNotes(candidate, this.#options.verified(), this.#pending());
-      if (!checked.ok) this.#archive(candidate, true);
-      else { this.#state.accepted = candidate; this.#loaded = candidate; }
-      this.#state.observed = candidate;
-      const at = this.#now();
-      const event: NotesEvent = { version, at, refused: !checked.ok };
-      this.#state.events = [...this.#state.events, event].slice(-CHIEF_NOTES_HISTORY_LIMIT);
-      const summary = notesChangeSummary(before, candidate);
-      // An attacker controls the editable file and can invent an ID: notices may include only real, generated IDs.
-      summary.cited = summary.cited.filter((id) => /^i-[a-f0-9]{8}$/.test(id) && this.#options.verified().has(id));
-      this.#state.queue.push({ ...event, ...summary, ...(!checked.ok ? { reason: checked.reason } : {}) });
-      this.#options.log(`chief notes: ${new Date(at).toISOString()} ${Buffer.byteLength(before)} → ${Buffer.byteLength(candidate)} bytes${checked.ok ? "" : " (refused)"}`);
-      this.#writeLoaded();
-      this.#lastAccepted = undefined;
-      this.#prune();
-      this.#options.changed?.();
+  /** The newest version holding this text: any (`plain` false), or only an accepted one. */
+  #versionOf(text: string, plain: boolean): string | undefined {
+    return [...this.#expected].filter(([version, held]) => held === text && (!plain || !version.endsWith(".refused"))).map(([version]) => version).sort().at(-1);
+  }
+
+  /**
+   * The accept path, for a change and for NOTES.md as a start finds it: validated; accepted text saved as a version
+   * (so history's newest is what is loaded), refused text as a refused one; and a notice. A start's notice says whether
+   * NOTES.md differs from history's newest, and is flagged when it does.
+   */
+  #take(candidate: string, startup: boolean, revertedSnapshot: string | undefined): void {
+    const before = this.#state.observed;
+    const differs = candidate !== before;
+    const checked = validateChiefNotes(candidate, this.#options.verified(), this.#pending());
+    // A first run: conch's own initial notes and nothing recorded yet. Nothing to tell.
+    if (startup && !differs && this.#reference === undefined) {
+      if (checked.ok) { this.#state.accepted = candidate; this.#loaded = candidate; this.#writeLoaded(); }
+      return;
     }
+    // The version this starts from: history's own copy (conch recorded it), else saved now.
+    const version = revertedSnapshot ?? this.#versionOf(before, false) ?? this.#archive(before);
+    if (checked.ok) {
+      this.#state.accepted = candidate;
+      this.#loaded = candidate;
+      if (!this.#versionOf(candidate, true)) this.#archive(candidate, false);
+    } else if (![...this.#expected].some(([held, text]) => text === candidate && held.endsWith(".refused"))) {
+      this.#archive(candidate, true);
+    }
+    this.#state.observed = candidate;
+    const at = this.#now();
+    const summary = notesChangeSummary(before, candidate);
+    // An attacker controls the editable file and can invent an ID: notices may include only real, generated IDs.
+    summary.cited = summary.cited.filter((id) => /^i-[a-f0-9]{8}$/.test(id) && this.#options.verified().has(id));
+    const event: NotesEvent = { version, at, refused: !checked.ok };
+    if (differs || !checked.ok) this.#state.events = [...this.#state.events, event].slice(-CHIEF_NOTES_HISTORY_LIMIT);
+    this.#state.queue.push({ ...event, ...summary, ...(startup ? { start: true as const, differs, flagged: summary.flagged || differs } : {}),
+      ...(!checked.ok ? { reason: checked.reason } : {}) });
+    this.#options.log(`chief notes: ${startup ? "at start, " : ""}${new Date(at).toISOString()} ${Buffer.byteLength(before)} → ${Buffer.byteLength(candidate)} bytes${checked.ok ? "" : " (refused)"}`);
+    this.#writeLoaded();
+    this.#prune();
+    this.#options.changed?.();
   }
 
   /**

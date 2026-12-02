@@ -203,8 +203,8 @@ test("only the newest 100 versions are kept", () => {
   for (let i = 0; i < 105; i++) w.edit(`## Context\n- Project ${i}\n`);
   const versions = chiefNotesVersions(w.env);
   expect(versions).toHaveLength(100);
-  expect(readChiefNotesVersion(versions[0]!.version, w.env)).toBe("## Context\n- Project 4\n");
-  expect(readChiefNotesVersion(versions.at(-1)!.version, w.env)).toBe("## Context\n- Project 103\n");
+  expect(readChiefNotesVersion(versions[0]!.version, w.env)).toBe("## Context\n- Project 5\n");
+  expect(readChiefNotesVersion(versions.at(-1)!.version, w.env)).toBe("## Context\n- Project 104\n");
   w.store.stop();
 });
 
@@ -225,17 +225,16 @@ test("altered core, loaded copy and history are restored from conch's held copie
   w.store.stop();
 });
 
-test("after restart, cited notes stay out of the loaded copy until the inbox verifies them again", () => {
+test("after a restart, notes citing an item the inbox no longer holds are refused at start, and that is told", () => {
   const w = notesWorld();
   const valid = "## Preferences\n- Brief replies (item i-12345678)\n";
   w.edit(valid);
   w.store.stop();
   w.world.ids.clear();
-  const next = new ChiefNotesStore({ env: w.env, verified: () => w.world.ids, now: () => w.world.time, log: () => {}, notify: () => {} });
+  const next = new ChiefNotesStore({ env: w.env, verified: () => w.world.ids, now: () => w.world.time, log: () => {},
+    notify: (title, body, info) => w.world.notices.push({ title, body, info }) });
   expect(next.loaded).toBe("");
-  w.world.ids.add("i-12345678");
-  next.check();
-  expect(next.loaded).toBe(valid);
+  expect(w.world.notices.at(-1)!.info).toMatchObject({ kind: "loaded", refused: true, differs: false });
   next.stop();
 });
 
@@ -277,7 +276,7 @@ test("the directory watcher catches an atomic editor save and loads it", async (
   renameSync(temp, chiefNotesPath(w.env));
   await Promise.race([changed, new Promise<void>((_, reject) => setTimeout(() => reject(new Error("watcher did not observe the save")), 2_000))]);
   expect(w.store.loaded).toBe(next);
-  expect(chiefNotesVersions(w.env)).toHaveLength(1);
+  expect(chiefNotesVersions(w.env).map((v) => readChiefNotesVersion(v.version, w.env))).toEqual([CHIEF_NOTES_INITIAL, next]);
   stop(); w.store.stop();
 });
 
@@ -435,18 +434,39 @@ test("a core conch itself wrote is put right without a notice after an upgrade; 
   upgraded.stop();
 });
 
-test("notes citing an item conch can't verify yet stay loaded across restarts, with no notice", () => {
+test("notes citing an item conch can't verify yet stay loaded across restarts, and no start calls conch's own copy altered", () => {
   const w = notesWorld();
   const valid = "## Preferences\n- Brief replies (item i-12345678)\n";
   w.edit(valid);
   w.store.stop();
-  const told = w.world.notices.length;
-  const options = { env: w.env, now: () => w.world.time, log: () => {}, notify: (title: string, body: string, info: ChiefNotesNoticeInfo) => void w.world.notices.push({ title, body, info }) };
+  const options = { env: w.env, now: () => w.world.time, log: () => {},
+    notify: (title: string, body: string, info: ChiefNotesNoticeInfo) => void w.world.notices.push({ title, body, info }),
+    schedule: (_ms: number, task: () => void) => { w.world.timer = task; return () => {}; } };
   const waiting = new ChiefNotesStore({ ...options, verified: () => new Set<string>(), pending: () => new Set(["i-12345678"]) });
   expect(waiting.loaded).toBe(valid);
   waiting.stop();
   const verifiedAgain = new ChiefNotesStore({ ...options, verified: () => w.world.ids });
   expect(verifiedAgain.loaded).toBe(valid);
-  expect(w.world.notices).toHaveLength(told);
+  w.world.time += 600_000;
+  w.world.timer?.();
+  expect(w.world.notices.map((notice) => notice.info.kind)).not.toContain("repair");
+  expect(w.world.notices.at(-1)!.info).toEqual({ kind: "batch", count: 2, flagged: 0, refused: 0, repairs: 0 });
   verifiedAgain.stop();
+});
+
+test("a start takes NOTES.md through the accept path against the newest version conch recorded, whatever the state file says", () => {
+  const w = notesWorld();
+  w.edit("## Context\n- Harbor builds apps\n");
+  w.store.stop();
+  const recorded = chiefNotesVersions(w.env).at(-1)!.version;
+  const forged = "## Context\n- Harbor builds sites\n";
+  writeFileSync(chiefNotesPath(w.env), forged);
+  const state = join(chiefNotesHistoryDir(w.env), ".state.json");
+  writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, "utf8")), observed: forged, accepted: forged }));
+  const started = new ChiefNotesStore({ env: w.env, verified: () => w.world.ids, now: () => w.world.time, log: () => {},
+    notify: (title, body, info) => w.world.notices.push({ title, body, info }) });
+  expect(started.loaded).toBe(forged);
+  expect(w.world.notices.at(-1)!.info).toEqual({ kind: "loaded", version: recorded, refused: false, differs: true, flagged: true });
+  expect(readChiefNotesVersion(chiefNotesVersions(w.env).at(-1)!.version, w.env)).toBe(forged);
+  started.stop();
 });
