@@ -320,7 +320,7 @@ import {
 import { transcriptFolder } from "./review-roots.ts";
 import { helpSessionDir } from "./help-session.ts";
 import { CHIEF_SESSION_LABEL, chiefConfigDir, chiefLaunchArgs, chiefLaunchPaths, chiefSessionDir, isChiefFolder, onChiefCoreRepaired, syncChiefHint, teamFolderRefusal } from "./chief-session.ts";
-import { atlasMcpServer, chiefCommandLineProblems, ChiefLaunchFiles, chiefLaunchFiles, chiefProfileInput, chiefReadFolders, chiefWiring, unwiredChiefAction } from "./chief-launch.ts";
+import { atlasMcpServer, chiefCommandLineOutcome, ChiefLaunchFiles, chiefLaunchFiles, chiefProfileInput, chiefReadFolders, chiefWiring, unwiredChiefAction } from "./chief-launch.ts";
 import { answerChiefDigest, answerChiefInbox, ChiefCapture, chiefInboxPath, chiefRunning, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
 import { publishedChiefInbox } from "./chief-inbox-summary.ts";
 import { ChiefNotesStore, chiefNotesHistoryDir } from "./chief-notes-store.ts";
@@ -4490,11 +4490,29 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     if (!pid || chiefWiringPid === pid) return;
     chiefWiringPid = pid;
     const expected = chiefLaunchArgs(chiefLaunchPaths());
-    const args = await readProcessArgs(pid).catch(() => null);
-    const commandLine = args ? args.join(" ") : null;
-    chiefChecked.set(pid, commandLine !== null && !chiefCommandLineProblems(commandLine, expected).length);
+    const id = parseWindowKey(sessionId).sessionId;
+    // A command line `ps` couldn't read is unknown, never a failed check: looked at again, every few seconds, and only
+    // one that was read and isn't conch's profile drops the chief (chief-launch.ts `chiefCommandLineOutcome`).
+    chiefChecked.set(pid, false);
     for (const old of chiefChecked.keys()) { if (chiefChecked.size <= 8) break; chiefChecked.delete(old); }
-    if (!chiefChecked.get(pid)) return dropChief(sessionId, ["conch's launch settings"]);
+    let commandLine: string | null = null;
+    let told = false;
+    for (const unreadableSince = Date.now(); ;) {
+      const args = await readProcessArgs(pid).catch(() => null);
+      commandLine = args ? args.join(" ") : null;
+      const outcome = chiefCommandLineOutcome({ commandLine, alive: pidAlive(pid), unreadableSince, now: Date.now() }, expected);
+      if (outcome === "wired") break;
+      if (outcome === "unwired") return dropChief(sessionId, ["conch's launch settings"]);
+      if (outcome === "gone" || chief.inbox.chief?.sessionId !== id) return;
+      if (outcome === "unverifiable" && !told) {
+        told = true;
+        void notifier.notify({ title: "conch can't verify the chief of staff", source: "conch",
+          body: `It can't read the command line of "${labelForSessionId(sessionId)}" to check it runs as conch started it, so nothing said there is filed or routed. It is still running; conch keeps looking.` })
+          .catch((error: unknown) => log(`chief wiring notice: ${error}`));
+      }
+      await Bun.sleep(outcome === "unverifiable" ? 30_000 : 5_000);
+    }
+    chiefChecked.set(pid, true);
     const until = Date.now() + 60_000;
     let verdict: ReturnType<typeof chiefWiring>;
     for (;;) {

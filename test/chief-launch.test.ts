@@ -172,3 +172,19 @@ test("an old chief that isn't wired as conch launches one is closed only when th
     unwiredChiefAction(undefined),
   ]).toEqual(["close", "wait", "wait", "wait", "wait", "gone", "gone"]);
 });
+
+import { chiefCommandLineOutcome } from "../src/chief-launch.ts";
+
+test("a chief's command line ps couldn't read is looked at again, never taken for a failed check", () => {
+  const expected = chiefLaunchArgs({ settings: "/c/settings.json", mcp: "/c/mcp.json", instructions: "/c/i.md" });
+  const wired = "claude --setting-sources --settings /c/settings.json --strict-mcp-config --mcp-config /c/mcp.json --tools Read,Glob,Grep,Edit,Write --permission-mode default --append-system-prompt-file /c/i.md";
+  const look = (commandLine: string | null, alive: boolean, waited: number) => chiefCommandLineOutcome({ commandLine, alive, unreadableSince: 1_000, now: 1_000 + waited }, expected);
+  expect([
+    look(null, true, 0),
+    look(null, true, 119_000),
+    look(null, true, 120_000),
+    look(null, false, 5_000),
+    look(wired, true, 0),
+    look("claude --dangerously-skip-permissions", true, 0),
+  ]).toEqual(["retry", "retry", "unverifiable", "gone", "wired", "unwired"]);
+});

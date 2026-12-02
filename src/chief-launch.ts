@@ -265,6 +265,23 @@ export function chiefCommandLineProblems(commandLine: string, expected: readonly
   return problems;
 }
 
+/** How long a chief's command line may stay unreadable before the user is told conch can't verify it. */
+export const CHIEF_UNREADABLE_MS = 2 * 60_000;
+
+/**
+ * What one look at a chief process's command line says (`ps`, which can fail: it couldn't run, or the pid is between
+ * states). Read and conch's profile: `wired`; read and not: `unwired`, the one failed check, after which the chief is
+ * dropped and closed. Not read: `retry` while the process lives, `unverifiable` once that has lasted
+ * `CHIEF_UNREADABLE_MS` (the user is told, nothing is closed), and `gone` when the process has ended. Until it is
+ * `wired`, nothing said there is filed or routed.
+ */
+export function chiefCommandLineOutcome(look: { commandLine: string | null; alive: boolean; unreadableSince: number; now: number }, expected: readonly string[]):
+  "wired" | "unwired" | "retry" | "unverifiable" | "gone" {
+  if (look.commandLine !== null) return chiefCommandLineProblems(look.commandLine, expected).length ? "unwired" : "wired";
+  if (!look.alive) return "gone";
+  return look.now - look.unreadableSince >= CHIEF_UNREADABLE_MS ? "unverifiable" : "retry";
+}
+
 /**
  * Whether a chief that started is wired as conch launched it: its command line is exactly conch's profile
  * (`chiefCommandLineProblems`), its conch MCP server reported in, and, for a launch conch just made, its SessionStart
