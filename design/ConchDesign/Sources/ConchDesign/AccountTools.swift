@@ -33,9 +33,35 @@ public struct AccountToolsReply: Decodable {
     public let operation: Operation?
 }
 
+/// Why a Plugins & MCP request failed, from the daemon's refusal. A change only conch's Mac app makes (`mac-only`,
+/// src/settings.ts `MAC_ONLY_REQUESTS`) was refused before anything started, so it never says an update may still be
+/// running; anything else may have started first.
+public enum AccountToolsFailure: Equatable, Sendable {
+    case macOnly(String)
+    case mayStillBeRunning(String)
+
+    public init(error: String, code: String?) {
+        self = code == "mac-only" ? .macOnly(error) : .mayStillBeRunning(error)
+    }
+
+    /// As shown: on the phone a Mac-only change says where it is made; on the Mac, the daemon's own words, which say why
+    /// and what else does it where the app can't be proved.
+    public func message(onPhone: Bool) -> String {
+        switch self {
+        case let .macOnly(error): onPhone ? "Change this on your Mac" : error
+        case let .mayStillBeRunning(error): "\(error) If an update was already started, it may still be running. Refresh to check before trying again."
+        }
+    }
+}
+
 /// One account-scoped tools screen shared by Mac and iPhone. Provider CLIs run on the connected Mac.
+///
+/// `changesOnMac`: what the daemon publishes (src/settings.ts `MAC_ONLY_REQUESTS`) says only the Mac app changes these,
+/// so the lists show and every control that changes something is replaced by "Change this on your Mac". A `mac-only`
+/// refusal from a daemon newer than the list does the same on the phone.
 public struct AccountToolsView: View {
     private let transport: @MainActor (AccountToolsRequest) async throws -> Data
+    private let changesOnMac: Bool
     @Environment(\.colorScheme) private var scheme
     @State private var backend = "claude"
     @State private var accountId = "default"
@@ -51,8 +77,21 @@ public struct AccountToolsView: View {
     @State private var serverCommand = ""
     @State private var serverArgs = ""
     @State private var removal: AccountToolsReply.Item?
+    /// A change was refused as the Mac app's, on the phone.
+    @State private var refusedAsMacOnly = false
 
-    public init(transport: @escaping @MainActor (AccountToolsRequest) async throws -> Data) { self.transport = transport }
+    public init(changesOnMac: Bool = false, transport: @escaping @MainActor (AccountToolsRequest) async throws -> Data) {
+        self.changesOnMac = changesOnMac
+        self.transport = transport
+    }
+    private var readOnly: Bool { changesOnMac || refusedAsMacOnly }
+    private var onPhone: Bool {
+        #if os(iOS)
+        true
+        #else
+        false
+        #endif
+    }
     private var selectionKey: String { "\(backend):\(accountId)" }
     private var foreground: Color { ConchColor.textPrimary.color(scheme) }
     private var secondary: Color { ConchColor.textSecondary.color(scheme) }
@@ -84,9 +123,11 @@ public struct AccountToolsView: View {
                             }
                         }
                     }
-                    #if os(iOS)
-                    Label("Changes apply on your connected Mac", systemImage: "desktopcomputer").font(.caption).foregroundStyle(secondary)
-                    #endif
+                    if readOnly {
+                        Label("Change this on your Mac", systemImage: "desktopcomputer").font(.caption).foregroundStyle(secondary)
+                    } else if onPhone {
+                        Label("Changes apply on your connected Mac", systemImage: "desktopcomputer").font(.caption).foregroundStyle(secondary)
+                    }
                 }.disabled(busy)
                 if busy { HStack { ProgressView().controlSize(.small); Text("Updating account tools…").foregroundStyle(secondary) } }
                 if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
@@ -104,7 +145,7 @@ public struct AccountToolsView: View {
                     ForEach(items, id: \.rowId) { item in itemRow(item) }
                 }
                 if tab == "plugin" { pluginLibrary }
-                if tab == "mcp-server" { mcpForm }
+                if tab == "mcp-server" && !readOnly { mcpForm }
                 Text(tab == "skill" ? "Skills included in plugins appear here. Install or enable their plugin to use them in this account."
                      : backend == "claude" ? "Changes apply to new sessions. In a running Claude session, use /reload-plugins for plugins or /mcp to connect a server."
                      : "Changes apply to new Codex sessions. Restart an existing session to load updated tools. Servers may open a browser for sign-in.")
@@ -130,7 +171,7 @@ public struct AccountToolsView: View {
                 if let enabled = item.enabled { Text(enabled ? "Enabled for new sessions" : "Disabled").font(.caption).foregroundStyle(secondary) }
             }
             Spacer(minLength: 4)
-            if !item.managed {
+            if !item.managed && !readOnly {
                 Menu {
                     if item.kind == "plugin" || backend == "codex" {
                         Button(item.enabled == false ? "Enable" : "Disable") {
@@ -154,9 +195,17 @@ public struct AccountToolsView: View {
                         Text(plugin.id).font(.caption).foregroundStyle(secondary)
                     }
                     Spacer()
-                    Button("Install") { Task { await perform(action: "install-plugin", id: plugin.id, source: plugin.source) } }.disabled(busy)
+                    if !readOnly {
+                        Button("Install") { Task { await perform(action: "install-plugin", id: plugin.id, source: plugin.source) } }.disabled(busy)
+                    }
                 }
             }
+            if !readOnly { addPlugin }
+        }
+    }
+
+    private var addPlugin: some View {
+        VStack(alignment: .leading, spacing: 0) {
             DisclosureGroup("Add another plugin") {
                 VStack(alignment: .leading, spacing: 10) {
                     TextField("name@marketplace", text: $pluginId).textFieldStyle(.roundedBorder)
@@ -205,8 +254,14 @@ public struct AccountToolsView: View {
             while true {
                 try Task.checkCancellation()
                 let data = try await transport(request)
-                struct Failure: Decodable { let error: String }
-                if let failure = try? JSONDecoder().decode(Failure.self, from: data) { throw NSError(domain: "ConchTools", code: 1, userInfo: [NSLocalizedDescriptionKey: failure.error]) }
+                struct Failure: Decodable { let error: String; let code: String? }
+                if let failure = try? JSONDecoder().decode(Failure.self, from: data) {
+                    let refused = AccountToolsFailure(error: failure.error, code: failure.code)
+                    guard key == selectionKey else { return }
+                    if case .macOnly = refused, onPhone { refusedAsMacOnly = true }
+                    error = refused.message(onPhone: onPhone)
+                    return
+                }
                 let result = try JSONDecoder().decode(AccountToolsReply.self, from: data)
                 guard key == selectionKey else { return }
                 guard result.kind == "account-tools", result.backend == backend, result.accountId == accountId else { throw NSError(domain: "ConchTools", code: 2, userInfo: [NSLocalizedDescriptionKey: "The response was for a different account. Refresh to check this account."]) }
@@ -216,6 +271,6 @@ public struct AccountToolsView: View {
                 request = AccountToolsRequest(backend: backend, accountId: accountId)
             }
         } catch is CancellationError { }
-        catch { if key == selectionKey { self.error = "\(error.localizedDescription) If an update was already started, it may still be running. Refresh to check before trying again." } }
+        catch { if key == selectionKey { self.error = AccountToolsFailure.mayStillBeRunning(error.localizedDescription).message(onPhone: onPhone) } }
     }
 }

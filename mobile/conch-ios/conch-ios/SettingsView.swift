@@ -51,7 +51,9 @@ struct SettingsView: View {
                             } label: { Label("Providers", systemImage: "person.2.badge.key") }
                             .listRowBackground(Palette.bg)
                             NavigationLink {
-                                AccountToolsView { request in try await bridge.accountTools(request) }
+                                // Read-only where the daemon says only the Mac app changes them (src/settings.ts
+                                // `MAC_ONLY_REQUESTS`): the lists show, the changes are the Mac's.
+                                AccountToolsView(changesOnMac: !access.canSend("account-tools")) { request in try await bridge.accountTools(request) }
                                     .navigationTitle("Plugins & MCP")
                             } label: { Label("Plugins & MCP", systemImage: "puzzlepiece.extension") }
                             .listRowBackground(Palette.bg)
