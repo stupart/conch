@@ -942,6 +942,19 @@ final class StateStore: ObservableObject {
         return failure
     }
 
+    func userRouteAction(_ kind: String, item: String, to: String) async -> ChiefRouteActionResult {
+        switch await socketClient.request(["kind": kind, "item": item, "to": to], timeout: 10) {
+        case let .reply(data):
+            guard let reply = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let kind = reply["kind"] as? String else {
+                return .init(message: "Unexpected reply from daemon.")
+            }
+            if kind == "chief-route-ok" { return .init(message: reply["notTold"] as? String) }
+            return .init(code: reply["code"] as? String, message: reply["error"] as? String ?? "The route could not be changed.")
+        case .connectFailed: return .init(message: "Daemon not running.")
+        case .timeout: return .init(message: "Daemon did not reply. Check the item before trying again.")
+        }
+    }
+
     struct TeamPausePlan: Sendable { let message: String; let ok: Bool }
     struct TeamStartRefusal: Error, Sendable { let message: String }
 

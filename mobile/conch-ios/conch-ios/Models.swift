@@ -36,6 +36,10 @@ struct PublishedState: Decodable, Equatable {
     var elsewhere: [ElsewhereAgent] = []
     /// Tyler's own sidebar groups and order, arranged on the Mac (src/sidebar-groups.ts): the list draws them the same.
     var sidebarGroups: SidebarLayout?
+    var chief: ChiefJournal?
+    var chiefInbox: PublishedChiefInbox?
+    /// Mac clock at the phone bridge's transmission, including when the snapshot itself is older.
+    var phoneNow: Double?
 
     struct Restore: Decodable, Equatable {
         struct Session: Decodable, Equatable {
@@ -52,6 +56,7 @@ struct PublishedState: Decodable, Equatable {
         var sessionHosts: Int?
         /// `session-start` takes `help: true`: Help with conch, which the phone can't name a folder for.
         var helpSession: Int?
+        var chiefRouteCancel: Int?
     }
 
     struct Delivery: Decodable, Equatable {
@@ -434,7 +439,7 @@ struct PublishedState: Decodable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case v, ts, mode, live, rows, dismissed, dismissedRows, reply, conversations
         case ownerDeviceId, deliveries, sessionSettings, naturalVoices, speechEngine, features, restore
-        case elsewhere, sidebarGroups
+        case elsewhere, sidebarGroups, chief, chiefInbox, phoneNow
     }
 
     init() {}
@@ -494,6 +499,9 @@ struct PublishedState: Decodable, Equatable {
             }
         }
         sidebarGroups = try? c.decodeIfPresent(SidebarLayout.self, forKey: .sidebarGroups)
+        chief = try? c.decodeIfPresent(ChiefJournal.self, forKey: .chief)
+        chiefInbox = try? c.decodeIfPresent(PublishedChiefInbox.self, forKey: .chiefInbox)
+        phoneNow = try? c.decodeIfPresent(Double.self, forKey: .phoneNow)
         // Declared since deliverables were versioned and never read, so everything the daemon gates on
         // it (Background sessions, the viewed state) read as unsupported on every Mac.
         features = try? c.decodeIfPresent(Features.self, forKey: .features)

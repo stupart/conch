@@ -116,6 +116,19 @@ describe("the auth gate", () => {
 });
 
 describe("transport-independent request handler", () => {
+  test("a reconnect sends the Mac's current clock even when the stored snapshot is old", () => {
+    const app = makeApplication({ getState: () => ({ v: 1, ts: 100, rows: [] }) });
+    const frames: Array<Record<string, unknown>> = [];
+    const before = Date.now();
+    app.subscribeState({ send: (frame) => { frames.push(JSON.parse(frame)); return frame.length; } });
+    const after = Date.now();
+    expect(frames).toHaveLength(1);
+    expect(frames[0]?.ts).toBe(100);
+    expect(frames[0]?.phoneNow).toBeGreaterThanOrEqual(before);
+    expect(frames[0]?.phoneNow).toBeLessThanOrEqual(after);
+    app.publish();
+    expect(frames).toHaveLength(1);
+  });
   test("the shared handler itself owns the auth gate for every protected route", async () => {
     const application = makeApplication();
     const routes: Array<{ path: string; init?: RequestInit }> = [

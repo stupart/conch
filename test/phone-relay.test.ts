@@ -426,10 +426,13 @@ describe("Mac phone relay adapter", () => {
     await settle(() => harness.sent.length >= 5, "5 relay frames");
     const frames = await openSent(harness.phone, harness.sent);
     const chunks = frames.filter((frame) => frame.header.kind === "response-chunk");
-    expect(chunks.map((frame) => frame.body.byteLength)).toEqual([65_536, 65_536, 18_962]);
+    expect(chunks).toHaveLength(3);
+    expect(chunks.slice(0, 2).map((frame) => frame.body.byteLength)).toEqual([65_536, 65_536]);
+    expect(chunks[2]!.body.byteLength).toBeGreaterThan(0);
+    expect(chunks[2]!.body.byteLength).toBeLessThanOrEqual(65_536);
     expect(JSON.parse(
       new TextDecoder().decode(responseBody(frames, "large-state-subscription")),
-    )).toEqual(state);
+    )).toEqual({ ...state, phoneNow: expect.any(Number) });
   });
 
   test("serializes hello acceptance before immediately following application frames", async () => {

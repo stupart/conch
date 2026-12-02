@@ -518,7 +518,8 @@ export class PhoneBridgeApplication {
     // Only the first subscriber has now seen this snapshot. A joining observer
     // must not consume a pending update meant for the existing subscribers.
     if (this.#stateSinks.size === 1) this.#lastPublishedFrame = normalisedFrame(frame);
-    if (!sendPhoneFrame(sink, frame)) {
+    // `ts` is the snapshot's time and can be old on reconnect. This is the Mac's clock at transmission.
+    if (!sendPhoneFrame(sink, JSON.stringify({ ...state, phoneNow: Date.now() }))) {
       this.unsubscribeState(sink);
     }
   }
@@ -559,11 +560,12 @@ export class PhoneBridgeApplication {
     const comparable = normalisedFrame(frame);
     if (comparable === this.#lastPublishedFrame) return;
     this.#lastPublishedFrame = comparable;
+    const phoneFrame = JSON.stringify({ ...state, phoneNow: Date.now() });
     const previousCount = this.clientCount();
     for (const sink of this.#stateSinks.keys()) {
       // A sink that cannot be written to is gone; keeping it in the set makes
       // the audio lease look alive forever.
-      if (!sendPhoneFrame(sink, frame)) {
+      if (!sendPhoneFrame(sink, phoneFrame)) {
         this.#stateSinks.delete(sink);
       }
     }

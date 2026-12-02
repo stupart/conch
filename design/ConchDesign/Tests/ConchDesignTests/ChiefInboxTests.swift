@@ -52,6 +52,29 @@ final class ChiefInboxTests: XCTestCase {
         XCTAssertEqual(ChiefInboxPresentation.statusKind(ChiefInboxItem(id: "x", at: 0, status: "future-status"), now: now), .other("future-status"))
     }
 
+    func testRouteControlsFollowTheDaemonState() {
+        let now = Date(timeIntervalSince1970: 10)
+        func pending(_ state: String, _ due: Double? = nil) -> ChiefInboxItem {
+            ChiefInboxItem(id: "i-1", at: 0, status: state, pending: .init(to: "lead", why: "Fit", state: state, dueAt: due))
+        }
+        XCTAssertEqual(ChiefInboxPresentation.routeControl(pending("pending", 18_100), now: now), .cancel(to: "lead", seconds: 9))
+        XCTAssertEqual(ChiefInboxPresentation.routeControl(pending("pending", 9_000), now: now), .cancel(to: "lead", seconds: 0))
+        XCTAssertEqual(ChiefInboxPresentation.routeControl(pending("waiting"), now: now), .cancel(to: "lead", seconds: nil))
+        XCTAssertEqual(ChiefInboxPresentation.routeControl(pending("routing"), now: now), .takeBack(to: "lead"))
+        XCTAssertEqual(ChiefInboxPresentation.routeControl(ChiefInboxItem(id: "i-1", at: 0, status: "working", owner: .init(sessionId: "lead")), now: now), .takeBack(to: "lead"))
+        XCTAssertNil(ChiefInboxPresentation.routeControl(ChiefInboxItem(id: "i-1", at: 0, status: "done", owner: .init(sessionId: "lead")), now: now))
+        XCTAssertNil(ChiefInboxPresentation.routeControl(ChiefInboxItem(id: "i-1", at: 0, status: "new"), now: now))
+    }
+
+    func testPhoneCountdownUsesMacClockAtReceiptEvenWhenPhoneClockDiffers() {
+        let received = Date(timeIntervalSince1970: 500)
+        let localNow = Date(timeIntervalSince1970: 502.2)
+        let now = ChiefInboxPresentation.macNow(localNow: localNow, macAtReceipt: 10_000, receivedAt: received)
+        let item = ChiefInboxItem(id: "i-1", at: 0, status: "pending",
+                                  pending: .init(to: "lead", why: "Fit", state: "pending", dueAt: 18_000))
+        XCTAssertEqual(ChiefInboxPresentation.routeControl(item, now: now), .cancel(to: "lead", seconds: 6))
+    }
+
     func testSessionReferencesNeverChooseAmongMultipleWindows() {
         XCTAssertEqual(ChiefInboxPresentation.uniqueSession("lead", among: ["lead#10", "other"]), "lead#10")
         XCTAssertNil(ChiefInboxPresentation.uniqueSession("lead", among: ["lead#10", "lead#20"]))

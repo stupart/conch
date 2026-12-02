@@ -133,6 +133,35 @@ public enum ChiefInboxPresentation {
     public enum Status: Equatable {
         case new, pending(Int?), routing, waiting, routed, working, needsYou, done, dropped, held(uncertain: Bool), other(String)
     }
+
+    public enum RouteControl: Equatable, Sendable {
+        case cancel(to: String, seconds: Int?)
+        case takeBack(to: String)
+
+        public var to: String {
+            switch self { case let .cancel(to, _), let .takeBack(to): return to }
+        }
+        public var kind: String {
+            switch self { case .cancel: return "chief-route-cancel"; case .takeBack: return "chief-route-take-back" }
+        }
+    }
+
+    /// The countdown is informative only. The daemon decides whether a cancellation is still possible.
+    public static func routeControl(_ item: ChiefInboxItem, now: Date) -> RouteControl? {
+        if let pending = item.pending {
+            if pending.state == "routing" { return .takeBack(to: pending.to) }
+            guard pending.state == "pending" || pending.state == "waiting" else { return nil }
+            let seconds = pending.dueAt.map { max(0, Int(ceil(($0 - now.timeIntervalSince1970 * 1_000) / 1_000))) }
+            return .cancel(to: pending.to, seconds: seconds)
+        }
+        guard ["routed", "working", "needs-you"].contains(item.status), let owner = item.owner else { return nil }
+        return .takeBack(to: owner.sessionId)
+    }
+
+    /// Estimate the Mac's current time from a fresh transmission and the phone's receipt time.
+    public static func macNow(localNow: Date, macAtReceipt: Double, receivedAt: Date) -> Date {
+        Date(timeIntervalSince1970: macAtReceipt / 1_000 + localNow.timeIntervalSince(receivedAt))
+    }
     public static func sorted(_ items: [ChiefInboxItem]) -> [ChiefInboxItem] {
         func rank(_ item: ChiefInboxItem) -> Int {
             if item.status == "held" || item.status == "needs-you" { return 0 }
@@ -243,6 +272,66 @@ public enum ChiefInboxPresentation {
     }
 }
 
+public struct ChiefRouteActionResult: Sendable {
+    public let code: String?
+    public let message: String?
+    public init(code: String? = nil, message: String? = nil) { self.code = code; self.message = message }
+}
+
+/// Shared by the inbox, the pinned chief and the phone's chief conversation.
+public struct ChiefRouteActionView: View {
+    private let item: ChiefInboxItem
+    private let now: Date
+    private let destination: String?
+    private let action: (String, String, String) async -> ChiefRouteActionResult
+    @State private var message: String?
+    @State private var takingBack: String?
+    @State private var busy = false
+
+    public init(item: ChiefInboxItem, now: Date, destination: String? = nil,
+                action: @escaping (String, String, String) async -> ChiefRouteActionResult) {
+        self.item = item; self.now = now; self.destination = destination; self.action = action
+    }
+
+    public var body: some View {
+        if let control = ChiefInboxPresentation.routeControl(item, now: now) {
+            let selected: ChiefInboxPresentation.RouteControl = takingBack == control.to ? .takeBack(to: control.to) : control
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    if let destination {
+                        Text("\(item.id) · \(item.pending == nil ? "With" : "Going to") \(destination)").lineLimit(1)
+                    }
+                    Button {
+                        busy = true; message = nil
+                        Task { @MainActor in
+                            let result = await action(selected.kind, item.id, selected.to)
+                            if result.code == "already-sent" { takingBack = selected.to }
+                            message = result.message
+                            busy = false
+                        }
+                    } label: {
+                        Group {
+                            switch selected {
+                            case let .cancel(_, seconds): Text(seconds.map { "Cancel · \($0)s" } ?? "Cancel")
+                            case .takeBack: Text("Take back")
+                            }
+                        }
+                        .padding(.horizontal, 9).frame(minHeight: 36)
+                        .background(ConchColor.fill, in: Capsule())
+                    }
+                    .disabled(busy)
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .foregroundStyle(ConchColor.textPrimary)
+                }
+                if let message { Text(message).fixedSize(horizontal: false, vertical: true) }
+            }
+            .font(ConchType.meta.monospacedDigit())
+            .foregroundStyle(ConchColor.textSecondary)
+        }
+    }
+}
+
 /// The chief's inbox, opened and closed from the chief's row: its own control, never the row's selection. `compact` is
 /// the glyph alone, for the row's name line.
 public struct ChiefInboxToggle: View {
@@ -282,6 +371,7 @@ public struct ChiefInboxPane: View {
     private let linkTarget: (ChiefInboxItem, ChiefInboxItem.ItemLink) -> ChiefInboxLinkTarget?
     private let onLink: (ChiefInboxLinkTarget) -> Void
     private let onClose: () -> Void
+    private let onRouteAction: ((String, String, String) async -> ChiefRouteActionResult)?
 
     /// `linkTarget` is what a link opens (`ChiefInboxPresentation.linkTarget` over the app's sessions); a link it has
     /// none for is drawn, but isn't a button.
@@ -289,9 +379,11 @@ public struct ChiefInboxPane: View {
                 onConversation: @escaping () -> Void,
                 linkTarget: @escaping (ChiefInboxItem, ChiefInboxItem.ItemLink) -> ChiefInboxLinkTarget?,
                 onLink: @escaping (ChiefInboxLinkTarget) -> Void,
-                onClose: @escaping () -> Void) {
+                onClose: @escaping () -> Void,
+                onRouteAction: ((String, String, String) async -> ChiefRouteActionResult)? = nil) {
         self.inbox = inbox; self.labels = labels; self.now = now
         self.onConversation = onConversation; self.linkTarget = linkTarget; self.onLink = onLink; self.onClose = onClose
+        self.onRouteAction = onRouteAction
     }
 
     private func label(_ id: String) -> String {
@@ -402,6 +494,9 @@ public struct ChiefInboxPane: View {
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            if let onRouteAction {
+                ChiefRouteActionView(item: item, now: now, action: onRouteAction)
+            }
             if !item.links.isEmpty {
                 // A vertical stack keeps long or numerous links reachable in a narrow pane.
                 VStack(alignment: .leading, spacing: 6) {
