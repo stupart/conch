@@ -32,8 +32,9 @@ import { parseWindowKey } from "./window-key.ts";
  * What is read back from the file at start is believed as little as it can be: an item is shown only once its words
  * are found again in the chief's own conversation as a prompt typed there, in no wording that is never his
  * (`ChiefCapture.verify`, `notHisWording`), and the chief it names is the chief only once met (`tend`). The rest of a
- * verified item, and the ledger of what conch typed, are taken as read: what a process with a shell can change by
- * editing the file and restarting the daemon, and what it can't, is in docs/chief-of-staff.md (Threat model).
+ * verified item, the ledger of what conch typed and the records it declined to file are taken as read, so an edit can
+ * turn a prompt conch declined into an item: what a process with a shell can change by editing the file and restarting
+ * the daemon, and what it can't, is in docs/chief-of-staff.md (Threat model).
  */
 
 /** Where Tyler's words came in. */
