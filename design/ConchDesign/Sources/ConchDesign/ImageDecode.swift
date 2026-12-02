@@ -23,16 +23,17 @@ public enum ConchImage {
 
     /// The same, remembered: a row rebuilt — its revision moved, or it scrolled away and back —
     /// is not decoded again. `key` names the source; bounded by pixels, let go under pressure.
-    public static func cached(_ key: String, maxPixelSize: Int, decode: () -> CGImage?) -> CGImage? {
-        if let hit = hit(key, maxPixelSize: maxPixelSize) { return hit }
+    public static func cached(_ key: String, maxPixelSize: Int, in memory: Remembered<NSString, CGImage> = decodes,
+                              decode: () -> CGImage?) -> CGImage? {
+        if let hit = hit(key, maxPixelSize: maxPixelSize, in: memory) { return hit }
         guard let image = decode() else { return nil }
-        cache.setObject(Box(image), forKey: name(key, maxPixelSize), cost: image.bytesPerRow * image.height)
+        memory.remember(image, for: name(key, maxPixelSize), cost: image.bytesPerRow * image.height)
         return image
     }
 
     /// Only what is already decoded under `key`: never a decode.
-    public static func hit(_ key: String, maxPixelSize: Int) -> CGImage? {
-        cache.object(forKey: name(key, maxPixelSize))?.image
+    public static func hit(_ key: String, maxPixelSize: Int, in memory: Remembered<NSString, CGImage> = decodes) -> CGImage? {
+        memory[name(key, maxPixelSize)]
     }
 
     // MARK: A picture a row draws
@@ -95,8 +96,8 @@ public enum ConchImage {
 
     /// Decoded for a row, and remembered under its key. A large picture takes tens of
     /// milliseconds: call it off the main thread.
-    public static func decode(_ picture: Picture, maxPixelSize: Int) -> CGImage? {
-        cached(picture.key, maxPixelSize: maxPixelSize) {
+    public static func decode(_ picture: Picture, maxPixelSize: Int, in memory: Remembered<NSString, CGImage> = decodes) -> CGImage? {
+        cached(picture.key, maxPixelSize: maxPixelSize, in: memory) {
             switch picture.source {
             case let .path(path): thumbnail(atPath: path, maxPixelSize: maxPixelSize)
             case let .data(data): thumbnail(data: data, maxPixelSize: maxPixelSize)
@@ -105,8 +106,8 @@ public enum ConchImage {
     }
 
     /// Already decoded for a row: drawn in the same frame, with nothing to wait for.
-    public static func decoded(_ picture: Picture, maxPixelSize: Int) -> CGImage? {
-        hit(picture.key, maxPixelSize: maxPixelSize)
+    public static func decoded(_ picture: Picture, maxPixelSize: Int, in memory: Remembered<NSString, CGImage> = decodes) -> CGImage? {
+        hit(picture.key, maxPixelSize: maxPixelSize, in: memory)
     }
 
     /// What names the file at `path` in the cache: its path, and the modification time and size
@@ -166,20 +167,12 @@ public enum ConchImage {
 
     // MARK: Storage
 
-    private final class Box {
-        let image: CGImage
-        init(_ image: CGImage) { self.image = image }
-    }
-
     private static func name(_ key: String, _ maxPixelSize: Int) -> NSString {
         "\(maxPixelSize)|\(key)" as NSString
     }
 
-    private static let cache: NSCache<NSString, Box> = {
-        let cache = NSCache<NSString, Box>()
-        cache.totalCostLimit = 64 * 1024 * 1024
-        return cache
-    }()
+    /// The app's decodes, bounded by their pixels' bytes.
+    @usableFromInline static let decodes = Remembered<NSString, CGImage>(costLimit: 64 * 1024 * 1024)
 
     /// A picture's size in pixels and in points, upright.
     final class Shape {

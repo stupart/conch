@@ -597,7 +597,15 @@ struct MarkdownTableLayout: Layout {
 /// the revision: a message that changed is a different key, and one that did not is found again.
 /// Bounded, and NSCache lets it go under memory pressure.
 final class MarkdownPieceCache: @unchecked Sendable {
-    static let shared = MarkdownPieceCache()
+    // Rows, not bytes, is what a scroll revisits; the cost keeps one enormous paste from holding the rest out.
+    static let shared = MarkdownPieceCache(Remembered(costLimit: 24 * 1024 * 1024, countLimit: 400))
+
+    /// A test's own: every layout kept, and only its own parses counted (`Remembered`).
+    static func keepingEverything() -> MarkdownPieceCache { MarkdownPieceCache(Remembered()) }
+
+    private init(_ cache: Remembered<Key, [MarkdownView.Placed]>) {
+        self.cache = cache
+    }
 
     private final class Key: NSObject {
         let text: String
@@ -627,19 +635,7 @@ final class MarkdownPieceCache: @unchecked Sendable {
         }
     }
 
-    private final class Entry {
-        let placed: [MarkdownView.Placed]
-        init(_ placed: [MarkdownView.Placed]) { self.placed = placed }
-    }
-
-    private let cache: NSCache<Key, Entry> = {
-        let cache = NSCache<Key, Entry>()
-        // Rows, not bytes, is what a scroll revisits; the cost keeps one enormous paste from
-        // holding the rest out.
-        cache.countLimit = 400
-        cache.totalCostLimit = 24 * 1024 * 1024
-        return cache
-    }()
+    private let cache: Remembered<Key, [MarkdownView.Placed]>
 
     /// Parses since launch: what the tests and the scroll benchmark count.
     private(set) var parses = 0
@@ -651,9 +647,9 @@ final class MarkdownPieceCache: @unchecked Sendable {
 
     func placed(_ text: String, size: CGFloat, lineSpacing: CGFloat, images: Bool) -> [MarkdownView.Placed] {
         let key = Key(text, size: size, lineSpacing: lineSpacing, images: images)
-        if let hit = cache.object(forKey: key) { return hit.placed }
+        if let hit = cache[key] { return hit }
         let placed = MarkdownView.placed(MarkdownDocument.blocks(text), size: size, lineSpacing: lineSpacing, images: images)
-        cache.setObject(Entry(placed), forKey: key, cost: text.utf8.count * 4)
+        cache.remember(placed, for: key, cost: text.utf8.count * 4)
         lock.lock()
         parses += 1
         lock.unlock()
