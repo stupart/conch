@@ -175,7 +175,7 @@ import type { PendingApproval } from "./approval.ts";
 import { awaitForkStart, FORK_ADOPT_WITHIN_MS, forkRequest, inheritedState, pendingForkFor, type PendingFork } from "./session-fork.ts";
 import { startedSessionFor } from "./session-start-wait.ts";
 import { TeamDesk, teamDeskPaths, teamFolderExists } from "./team-desk.ts";
-import { planProjectTeam, placeProjectMember, projectTeam } from "./project-teams.ts";
+import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam } from "./project-teams.ts";
 import { authorizeProjectEdit, FreshLeads, NotLaunched, type LeadStart } from "./chief-leads.ts";
 import { lastTabLines, tabAgentState, terminalTabCommands } from "./agent-alive.ts";
 import { MCP_TOOL_NAMES } from "./mcp-toolset.ts";
@@ -1159,6 +1159,12 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   // A lead is still its starter's to close, but its own project team is the root of the sidebar and hand-off family.
   const projectAbove = (sessionId: string): string | undefined =>
     sidebarLayout.groups.some((group) => group.lead === parseWindowKey(sessionId).sessionId) ? undefined : sessionAbove(sessionId);
+  /** A session and those above it (its parent's, its starter's, and theirs), nearest first: whose team an agent may fill. */
+  const sessionChain = (sessionId: string): string[] => {
+    const chain = [sessionId];
+    for (let above = sessionAbove(sessionId); above !== undefined && !chain.includes(above); above = sessionAbove(above)) chain.push(above);
+    return chain;
+  };
   /** The project team a session is in: the one its family's head leads, else the one that head is placed in. */
   const projectOf = (sessionId: string): string | undefined => {
     const head = familyHead(sessionId, projectAbove);
@@ -5066,10 +5072,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     folderTrusted: async (backend, cwd) => (await startFolderTrust(runtimeControlDispatchOptions, backend, cwd)).trusted,
     isFolder: teamFolderExists,
     projectTeams: {
-      // An agent is told the folder of its own project team only: another's is none of its business.
+      // An agent is told the folder only of a team it may fill (project-teams.ts `agentMayFill`).
       folder: (ref, by) => {
         const group = projectTeam(sidebarLayout, ref);
-        return by === undefined || (group && projectOf(by) === group.id) ? group?.folder : undefined;
+        return by === undefined || (group && agentMayFill(group, sessionChain(by))) ? group?.folder : undefined;
       },
       reserve: ({ by, ...input }) => {
         const existing = input.team ? projectTeam(sidebarLayout, input.team) : undefined;
@@ -5077,7 +5083,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         // Only the user's start names a lead (project-teams.ts), so only it waits on one that may still be running.
         if (!by && existing && inboxFile.inbox.leadPending?.some((one) => one.group === existing.id)) return { error: "a previous lead start may have succeeded; check sessions, then clear or set the lead first" };
         if (!by && existing && (teamDeskReady?.hasLiveLead(existing.id) || (existing.previousLead && [...panelSessions.keys()].some((id) => parseWindowKey(id).sessionId === existing.previousLead)))) return { error: "the previous lead is still running; close it first" };
-        const planned = planProjectTeam(sidebarLayout, { ...input, id: `group:${crypto.randomUUID()}`, ...(by ? { agent: { session: by, group: projectOf(by) } } : {}) });
+        const planned = planProjectTeam(sidebarLayout, { ...input, id: `group:${crypto.randomUUID()}`, ...(by ? { agent: { session: by, chain: sessionChain(by) } } : {}) });
         if (!planned.ok) return { error: planned.error };
         if (planned.value !== sidebarLayout) {
           const saved = saveLayout(planned.value, "a team start");

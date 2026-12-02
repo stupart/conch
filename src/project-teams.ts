@@ -1,11 +1,22 @@
 import { realpathSync } from "node:fs";
 import { oneLine } from "./one-line.ts";
+import { parseWindowKey } from "./window-key.ts";
 import { SIDEBAR_LIMITS, validateSidebarGroups, type SidebarGroups } from "./sidebar-groups.ts";
 
 /** Find a project team by id or by its unique name, case insensitively. */
 export function projectTeam(layout: SidebarGroups, ref: string): SidebarGroups["groups"][number] | undefined {
   const name = ref.trim();
   return layout.groups.find((group) => group.id === name) ?? layout.groups.find((group) => group.name.toLowerCase() === name.toLowerCase());
+}
+
+/**
+ * Whether an agent may start a template run into a project team: one it started, or one led by it or by a session above
+ * it (`chain`: the agent, then its parent's, its starter's and theirs, nearest first). Being placed in a team is no claim:
+ * any agent may place any session, itself included (`teams add`).
+ */
+export function agentMayFill(group: SidebarGroups["groups"][number], chain: readonly string[]): boolean {
+  const ids = new Set(chain.map((id) => parseWindowKey(id).sessionId));
+  return (group.startedBy !== undefined && ids.has(parseWindowKey(group.startedBy).sessionId)) || (group.lead !== undefined && ids.has(group.lead));
 }
 
 /** A name no other project team has, in any case: `base`, else `base 2`, `base 3`… within the name limit. */
@@ -25,13 +36,13 @@ function uniqueName(layout: SidebarGroups, wanted: string): string {
  *
  * The chief routes the user's words by a team's name, goal and lead, so only the user's own start (the Mac app, or
  * `conch team` from a shell no session owns) names a new team from its task, records that line as its goal, gives it a
- * folder, and fills a leadless team named with `--team`. An agent's start (`agent`, with the project team the agent is
- * in) fills only that team, writing nothing of it but its members' places; without `--team` it makes a team named for
- * the template, with no goal and no folder, marked as that agent's (`startedBy`). Neither ever names a lead here: the
+ * folder, and fills a leadless team named with `--team`. An agent's start (`agent`, with the sessions above it) fills
+ * only a team it may (`agentMayFill`), writing nothing of it but its members' places; without `--team` it makes a team
+ * named for the template, with no goal and no folder, marked as that agent's (`startedBy`). Neither ever names a lead here: the
  * desk places a user's run's lead (`placeProjectMember`), and never an agent's.
  */
 export function planProjectTeam(layout: SidebarGroups, input: {
-  team?: string; task: string; cwd: string; template: string; templateName: string; id: string; agent?: { session: string; group?: string };
+  team?: string; task: string; cwd: string; template: string; templateName: string; id: string; agent?: { session: string; chain: readonly string[] };
 }): { ok: true; value: SidebarGroups; id: string; folder: string; name: string } | { ok: false; error: string } {
   const existing = input.team ? projectTeam(layout, input.team) : undefined;
   if (input.team && !existing) return { ok: false, error: `there is no project team called ${input.team}` };
@@ -40,7 +51,9 @@ export function planProjectTeam(layout: SidebarGroups, input: {
     catch { return { ok: false, error: "the project team's folder is no longer an existing canonical folder" }; }
   }
   if (input.agent && existing) {
-    if (existing.id !== input.agent.group) return { ok: false, error: `an agent's team start fills only the project team it is in itself, not ${existing.name}` };
+    if (!agentMayFill(existing, input.agent.chain)) {
+      return { ok: false, error: `an agent's team start fills only a project team it started, or one led by it or a session above it, and ${existing.name} is neither` };
+    }
     return { ok: true, value: layout, id: existing.id, folder: existing.folder ?? input.cwd, name: existing.name };
   }
   const goal = input.task.trim().split(/\r?\n/)[0]!.trim();

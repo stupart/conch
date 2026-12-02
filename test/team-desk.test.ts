@@ -20,7 +20,7 @@ import { isMacAppOnlyRequest } from "../src/phone-bridge.ts";
 import { applyRuntimeControlMessage } from "../src/control-server.ts";
 import { validateRuntimeControlMessage, type RuntimeControlMessage } from "../src/settings.ts";
 import { STARTER_TEAM_TYPES, type TeamType } from "../src/teams.ts";
-import { planProjectTeam, placeProjectMember, projectTeam } from "../src/project-teams.ts";
+import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam } from "../src/project-teams.ts";
 import { EMPTY_SIDEBAR_GROUPS, type SidebarGroups } from "../src/sidebar-groups.ts";
 
 // 2026-11-12, Tyler: "… and then i can spin up or pass tasks to team types." The daemon's desk, with the daemon's own
@@ -216,16 +216,20 @@ describe("starting a team on a task", () => {
     expect(layout.placements).toMatchObject({ old: "group:existing", "s-3": "group:existing", "s-4": "group:existing" });
     expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Third", cwd: folder, team: "Existing" })).toMatchObject({ kind: "team-error", code: "refused" });
   });
-  test("an agent's template start names no lead, fills only its own project team, and writes nothing of a team it fills", async () => {
+  test("an agent's template start names no lead, fills only a team it started or one led above it, and writes nothing of a team it fills", async () => {
     const folder = realpathSync(mkdtempSync(join(tmpdir(), "conch-project-folder-")));
     let layout: SidebarGroups = { ...structuredClone(EMPTY_SIDEBAR_GROUPS), groups: [
       { id: "group:theirs", name: "Theirs", folder, goal: "The user's goal" },
-      { id: "group:mine", name: "Mine" },
-    ], placements: { "agent-1": "group:mine" } };
+      { id: "group:joined", name: "Joined" },
+      { id: "group:led", name: "Led", lead: "boss" },
+    ], placements: { "agent-1": "group:joined" } };
+    // agent-1 was started by boss, which leads Led; agent-1 put itself in Joined, which is no claim on it.
+    const above: Record<string, string> = { "agent-1": "boss" };
+    const chain = (session: string) => [session, ...(above[session] ? [above[session]] : [])];
     const projectTeams: NonNullable<TeamDeskDependencies["projectTeams"]> = {
-      folder: (ref, by) => { const group = projectTeam(layout, ref); return !by || layout.placements[by] === group?.id ? group?.folder : undefined; },
+      folder: (ref, by) => { const group = projectTeam(layout, ref); return !by || (group && agentMayFill(group, chain(by))) ? group?.folder : undefined; },
       reserve: ({ by, ...input }) => {
-        const result = planProjectTeam(layout, { ...input, id: "group:new-1", ...(by ? { agent: { session: by, group: layout.placements[by] } } : {}) });
+        const result = planProjectTeam(layout, { ...input, id: "group:new-1", ...(by ? { agent: { session: by, chain: chain(by) } } : {}) });
         if (!result.ok) return result;
         layout = result.value;
         return { id: result.id, folder: result.folder, name: result.name };
@@ -236,17 +240,22 @@ describe("starting a team on a task", () => {
     const w = world({ isFolder: () => true, projectTeams });
     w.callers.set(4242, { sessionId: "agent-1", label: "Planner", cwd: folder });
     const agent = { callerPid: 4242, fromAgent: true as const };
-    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Rename the project\nand lead it", team: "Theirs", ...agent })).toMatchObject({ kind: "team-error", code: "refused" });
+    for (const team of ["Theirs", "Joined"]) {
+      expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Rename the project\nand lead it", team, ...agent })).toMatchObject({ kind: "team-error", code: "refused" });
+    }
     expect(await w.desk.handle({ kind: "team-task", team: "build-review", task: "Rename the project", ...agent })).toMatchObject({ kind: "team-started", team: { group: "group:new-1", name: "Build + review" } });
     await w.desk.settled();
-    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "More work", team: "Mine", ...agent })).toMatchObject({ kind: "team-started", team: { group: "group:mine" } });
-    await w.desk.settled();
+    for (const team of ["Build + review", "Led"]) {
+      expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "More work", team, ...agent })).toMatchObject({ kind: "team-started" });
+      await w.desk.settled();
+    }
     expect(layout.groups).toEqual([
       { id: "group:theirs", name: "Theirs", folder, goal: "The user's goal" },
-      { id: "group:mine", name: "Mine" },
+      { id: "group:joined", name: "Joined" },
+      { id: "group:led", name: "Led", lead: "boss" },
       { id: "group:new-1", name: "Build + review", template: "build-review", startedBy: "agent-1" },
     ]);
-    expect(layout.placements).toEqual({ "agent-1": "group:mine", "s-1": "group:new-1", "s-2": "group:mine" });
+    expect(layout.placements).toEqual({ "agent-1": "group:joined", "s-1": "group:new-1", "s-2": "group:new-1", "s-3": "group:led" });
   });
   test("the lead starts first, on the role's agent, with its brief as one first line; the team is published as it goes", async () => {
     const custom = structuredClone(STARTER_TEAM_TYPES[0]!);
@@ -561,7 +570,7 @@ describe("who is asking is the connection's process, never the body", () => {
     const projectTeams: NonNullable<TeamDeskDependencies["projectTeams"]> = {
       folder: (ref, by) => (by ? undefined : projectTeam(layout, ref)?.folder),
       reserve: ({ by, ...input }) => {
-        const result = planProjectTeam(layout, { ...input, id: "group:new-1", ...(by ? { agent: { session: by, group: layout.placements[by] } } : {}) });
+        const result = planProjectTeam(layout, { ...input, id: "group:new-1", ...(by ? { agent: { session: by, chain: [by] } } : {}) });
         if (!result.ok) return result;
         layout = result.value;
         return { id: result.id, folder: result.folder, name: result.name };
