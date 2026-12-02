@@ -19,8 +19,8 @@ import { isFocusPriority } from "./sidebar-groups.ts";
 
 /** A command line conch_agent couldn't read: said with the command's usage, and counted as the agent's input error. */
 export class AgentUsageError extends Error {
-  constructor(message: string, readonly command?: AgentCommandText) {
-    super(message);
+  constructor(message: string, readonly command?: AgentCommandText, readonly hint?: { flag: string } | { pathInAnswer: true }) {
+    super(`${message}${hint ? "flag" in hint ? `; use --${hint.flag}` : "; the path is in the answer" : ""}`);
     this.name = "AgentUsageError";
   }
 }
@@ -57,8 +57,8 @@ const URL_LIKE = /^[a-z][a-z\d+.-]*:\/\//i;
 
 const usage = (command: AgentCommandText) => `usage: conch agent ${command.usage}`;
 
-function fail(command: AgentCommandText, message: string): never {
-  throw new AgentUsageError(message, command);
+function fail(command: AgentCommandText, message: string, hint?: AgentUsageError["hint"]): never {
+  throw new AgentUsageError(message, command, hint);
 }
 
 /** A path as the handler should get it: absolute against the shell's folder, or as given. A URL stays a URL. */
@@ -197,10 +197,10 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
     },
   },
   folders: {
-    flags: {},
+    flags: { add: "bool" },
     build(parsed, context, command) {
       words(parsed, command, 1, Infinity, "a folder");
-      return { folders: parsed.words.map((folder) => pathArg(folder, context)) };
+      return defined({ folders: parsed.words.map((folder) => pathArg(folder, context)), add: parsed.bools.has("add") || undefined });
     },
   },
   atlas: {
@@ -282,9 +282,13 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
     build: (parsed, _context, command) => defined({ tab: parsed.values.get("tab"), reason: rest(parsed, command, "the reason") }),
   },
   "browser close": {
-    flags: {},
+    flags: { tab: "value" },
     build(parsed, _context, command) {
-      const [tab] = words(parsed, command, 1, 1, "the tab's id (browser tabs lists them)");
+      const [bare] = words(parsed, command, 0, 1, "the tab's id (browser tabs lists them)");
+      const flagged = parsed.values.get("tab");
+      if (bare && flagged) fail(command, "name the tab once, either by itself or with --tab");
+      const tab = bare ?? flagged;
+      if (!tab) fail(command, "the tab's id is missing (browser tabs lists them)");
       return { tab };
     },
   },
@@ -580,7 +584,11 @@ export function readFlags(argv: readonly string[], flags: Readonly<Record<string
     const kind = flags[name];
     if (!kind) {
       const known = Object.keys(flags);
-      fail(command, `unknown option --${name}${known.length ? `; it takes ${known.map((flag) => `--${flag}`).join(", ")}` : "; it takes none"}`);
+      const hint = (name === "width" || name === "height") && flags.size ? { flag: "size" }
+        : name === "lines" && flags.sentences ? { flag: "sentences" }
+        : name === "out" && (command.name === "capture" || command.name === "browser screenshot") ? { pathInAnswer: true as const }
+        : undefined;
+      fail(command, `unknown option --${name}${known.length ? `; it takes ${known.map((flag) => `--${flag}`).join(", ")}` : "; it takes none"}`, hint);
     }
     if (kind === "bool") {
       if (equals > 0) fail(command, `--${name} takes no value`);

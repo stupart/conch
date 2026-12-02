@@ -111,7 +111,7 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
       "--scene is what the pill click brings forward: auto (the link, else conch's window, else your terminal), link, conversation (conch's window on your session: for a written explanation, kept whole in your reply) or terminal. --inspect is one line on what to check.",
       "--marks draws ink over what you published, where conch shows it as published (the iPhone draws it), never over a browser or another app, so a result with marks opens in conch's window. As JSON: [{\"id\":\"cta\",\"kind\":\"box\",\"frame\":{\"selector\":\".hero .cta\"},\"label\":\"Moved up\"}]. kind is arrow, box, ellipse, highlight, text (needs a label), pin or stroke; frame is exactly one of selector or quote (in the page you link, which conch finds itself: no numbers) or image (an absolute path). On an image: rect [x, y, w, h] for box, ellipse and highlight, at [x, y] for pin and text (and to, for an arrow's head), 2-64 pts for stroke, as fractions 0-1 from the top left, or pixels with \"units\":\"px\" (and \"size\":[w, h] of the picture you measured on). No colour: conch draws them in your colour. Up to 12, 4096 bytes in all; the skill has more.",
       "--approve LABEL asks for the user's yes, only when you are waiting on it to proceed, never by default: they get Approve, and about 10 s after they press it you get \"Approved: LABEL.\" (\"\" for no label).",
-      "The answer: outcome filed (accepted and unconfirmed from an older conch), the artifact and version it is, and surfaces, where the user can see it (mac showing, running or not-running; phone connected, paired-not-connected, unpaired or off; audio mac, phone, other-mac or manual): tell the user from that. It repeats nothing you passed: a link only when conch filed another (a copy, or an absolute path), a kind only when it read one off the link. For a live page conch looks for a login wall: warning says what to do about a sign-in page, with access (what the Mac, with its review pane's sign-ins, and a device without them were shown) and snapshot (the Mac's picture, which the phone shows first). relabel suggests a new label for your session. deliverables lists each filing's id.",
+      "The answer: outcome filed (accepted and unconfirmed from an older conch), the filing's id, artifact and version, and surfaces, where the user can see it (mac showing, running or not-running; phone connected, paired-not-connected, unpaired or off; audio mac, phone, other-mac or manual): tell the user from that. It repeats nothing you passed: a link only when conch filed another (a copy, or an absolute path), a kind only when it read one off the link. For a live page conch looks for a login wall: warning says what to do about a sign-in page, with access (what the Mac, with its review pane's sign-ins, and a device without them were shown) and snapshot (the Mac's picture, which the phone shows first). relabel suggests a new label for your session. deliverables lists each filing's id.",
     ].join("\n\n"),
   },
   {
@@ -142,9 +142,9 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     name: "folders",
     tool: "conch_working_folders",
     group: "Show your work",
-    usage: "folders <dir>...",
+    usage: "folders [--add] <dir>...",
     summary: "tell conch the folders you actually work in",
-    help: "When they differ from where this session started: conch's file tree, file viewer and sidebar grouping follow them, and your deliverable links may sit under them. Relative to your shell's folder; each must exist; the first is where the file tree opens. Once is enough, again only if you move. Your own session only.",
+    help: "When they differ from where this session started: conch's file tree, file viewer and sidebar grouping follow them, and your deliverable links may sit under them. Relative to your shell's folder; each must exist; the first is where the file tree opens. It replaces the folders you declared before; --add keeps them and adds these after. /, your home folder and the folders above it are refused. Once is enough, again only if you move. Your own session only.",
   },
   // 2026-10-16, Tyler: "are u showing me the atals pages in conch? if not please do". Atlas has no web view of a page.
   // 2026-11-11: the Markdown comes from a file, not the call: a page is no longer pasted into the agent's context twice.
@@ -221,9 +221,9 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     name: "browser close",
     tool: "browser_close",
     group: "Browse for the user, in conch's browser, where they can watch",
-    usage: "browser close <tab>",
+    usage: "browser close [<tab> | --tab T]",
     summary: "close one of your tabs",
-    help: "By its id, from browser tabs. A session may keep only a few tabs open: close the ones you are done with.",
+    help: "By its id, from browser tabs, either as a word or with --tab. A session may keep only a few tabs open: close the ones you are done with.",
   },
   // 2026-10-18 review: the tool returned the whole published state, 272K-455K characters, too large for every Claude Code
   // call; the compact list is one line a session here.

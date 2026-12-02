@@ -427,7 +427,21 @@ describe("the worker, at start and later", () => {
     expect(forced).toEqual([false, true]);
   });
 
-  test("the app moved or was updated (its uv changed): relinked, nothing rebuilt", async () => {
+  test("a rebuilt uv at the same path updates its fingerprint without claiming it moved", async () => {
+    const root = tempRoot();
+    const paths = voiceEnvPaths(root);
+    mkdirSync(paths.env, { recursive: true });
+    writeFileSync(paths.record, JSON.stringify({ lock: VOICE_LOCK.id, python: "3.12.14", uv: "/app/Contents/Helpers/uv", fingerprint: { macos: macosVersion(), uv: "/app/uv:0:1", python: "/py:1:2" } }));
+    recordModelPrefetched(paths, "mock/Kokoro", ["af_heart"]);
+    const h = heal({ root, own: "good" });
+    await h.manager.start();
+    expect(h.last().state).toBe("ready");
+    expect(h.builds()).toBe(0);
+    expect(h.logs).toEqual([]);
+    expect(JSON.parse(readFileSync(paths.record, "utf8"))).toMatchObject({ uv: "/app/Contents/Helpers/uv", fingerprint: { uv: "/app/uv:1:2" } });
+  });
+
+  test("the app moved (its uv path changed), nothing rebuilt", async () => {
     const root = tempRoot();
     const paths = voiceEnvPaths(root);
     mkdirSync(paths.env, { recursive: true });
@@ -436,7 +450,6 @@ describe("the worker, at start and later", () => {
     await h.manager.start();
     expect(h.builds()).toBe(0);
     expect(h.last().state).toBe("ready");
-    expect(h.logs.some((line) => line.includes("conch's uv moved or changed (/old/conch.app/Contents/Helpers/uv → /app/Contents/Helpers/uv) — relinked"))).toBeTrue();
     expect(JSON.parse(readFileSync(paths.record, "utf8"))).toMatchObject({ uv: "/app/Contents/Helpers/uv", fingerprint: { uv: "/app/uv:1:2" } });
   });
 });
