@@ -691,6 +691,19 @@ export function pruneSessionCommandSets(
 }
 
 /**
+ * What a complete registry read says still runs, so the ledger forgets the rest: every row's id and every id the
+ * registries name. Gone means the registries positively lack it: an id they still name without a row of its own (the
+ * plain id two windows of one conversation share, a session conch doesn't show) is not forgotten because a listing left
+ * it out.
+ */
+export function stillLiveSessionIds(
+  rows: ReadonlyArray<Pick<SessionInfo, "sessionId">>,
+  registryIds: ReadonlySet<string>,
+): Set<string> {
+  return new Set([...rows.map((row) => row.sessionId), ...registryIds]);
+}
+
+/**
  * One record per unresolved interval preserves the signal without adding the same row every 20 seconds.
  * A row that says why it has no pid (`noTerminal`: closed, or an app-server holds it) is not a miss.
  */
@@ -3095,11 +3108,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     // Prune a latch only on a COMPLETE snapshot — a torn/unreadable file must not
     // delete a live session's latch (e.g. a pending "needs"), which never re-fires.
     if (snap?.complete) {
-      // Gone means the registries positively lack it: an id they still name without a row of its own (the plain id two
-      // windows of one conversation share, a session conch doesn't show) is not forgotten because a listing left it out.
-      const liveIds = new Set([...registryLive.map((s) => s.sessionId), ...snap.liveIds]);
       // Said, since it is where a closed session's deliverables go: after a long spell of incomplete reads it is many at once.
-      const forgotten = ledger.forgetGone(liveIds);
+      const forgotten = ledger.forgetGone(stillLiveSessionIds(registryLive, snap.liveIds));
       if (forgotten.length) log(`forgot ${forgotten.length} closed session${forgotten.length === 1 ? "" : "s"} and their deliverables: ${forgotten.map((one) => `"${labelForSessionId(one.sessionId)}" (${one.sessionId}, ${one.deliverables})`).join(", ")}`);
       // Every conversation running anywhere, so nothing is brought back while it still runs somewhere else. By
       // its process, not its registry file: an agent killed outright leaves its file behind, and that conversation
