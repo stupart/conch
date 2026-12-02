@@ -331,7 +331,7 @@ export type FocusGroupsRequest = { kind: "focus-groups" } & (
   | { action: "lead-new"; group: string; item: string; caller: string }
   | { action: "pause"; group: string; caller?: string; whenIdle?: true; preview?: true }
   | { action: "resume"; group: string; caller?: string; item?: string; preview?: true; host?: "terminal" | "background" }
-  | { action: "fork"; group: string; name: string; caller?: string; newWorktrees?: true; host?: "terminal" | "background" }
+  | { action: "fork"; group: string; name: string; caller?: string; newWorktrees?: true; host?: "terminal" | "background"; preview?: true }
   /** Where a fresh lead starts (chief-leads.ts): an absolute folder that exists, set by the chief of staff alone, as `lead`. */
   | { action: "folder"; group: string; folder: string; caller: string }
 );
@@ -373,9 +373,10 @@ export function decodeFocusGroupsRequest(body: unknown): FocusGroupsRequest | { 
     }
     if (!text(body.name, SIDEBAR_LIMITS.name)) return { error: `a project team's name is 1–${SIDEBAR_LIMITS.name} printable characters` };
     if (body.newWorktrees !== undefined && body.newWorktrees !== true) return { error: "newWorktrees must be true when present" };
+    if (body.preview !== undefined && body.preview !== true) return { error: "preview must be true when present" };
     if (body.host !== undefined && body.host !== "terminal" && body.host !== "background") return { error: "host is terminal or background" };
     return { kind: "focus-groups", action, group, name: body.name as string, ...caller, ...(body.newWorktrees === true ? { newWorktrees: true as const } : {}),
-      ...(body.host ? { host: body.host as "terminal" | "background" } : {}) };
+      ...(body.host ? { host: body.host as "terminal" | "background" } : {}), ...(body.preview === true ? { preview: true as const } : {}) };
   }
   if (action === "lead-new") {
     if (!sessionKey(body.item)) return { error: "item is the inbox item's id" };

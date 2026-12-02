@@ -126,7 +126,7 @@ export interface TeamPauseDeps {
 export type TeamPauseRequest =
   | { action: "pause"; group: string; whenIdle?: true; preview?: true }
   | { action: "resume"; group: string; preview?: true; host?: "terminal" | "background" }
-  | { action: "fork"; group: string; name: string; newWorktrees?: true; host?: "terminal" | "background" };
+  | { action: "fork"; group: string; name: string; newWorktrees?: true; host?: "terminal" | "background"; preview?: true };
 
 /**
  * Whether `session` may be started again for a paused team: its pause recorded it in the layout (`pausedMembers`, which
@@ -211,6 +211,12 @@ export function roomToStart(reading: LoadReading | undefined, lastStart: number 
   if (!reading || reading.level === "red") return false;
   return reading.level === "green" || lastStart === undefined || reading.at > lastStart;
 }
+
+/**
+ * The most sessions the chief's resume starts in one call: the rest stay in the snapshot, and its next `resume --for`
+ * continues. The app's resume isn't capped; the Mac asks the user first above as many (ConchDesign TeamBurst).
+ */
+export const CHIEF_RESUME_MAX = 8;
 
 /** How long a resume or fork waits for room before each start; past it the rest are left for the next one. */
 export const ROOM_WAIT_MS = 2 * 60_000;
@@ -300,6 +306,7 @@ export class TeamPause {
       cancel();
     }
     if (request.action === "pause" && request.preview) return this.pausePreview(group.id, caller.by === "chief" ? caller.session : undefined);
+    if (request.action === "fork" && request.preview) return { kind: "focus-groups", planned: (await this.forkMembers(group.id)).filter((member) => this.deps.eligible(group.id, member)).length };
     if (this.running.has(group.id)) return this.no("another operation is already running for this team");
     const task = request.action === "pause" ? this.pause(group.id, request.whenIdle === true, caller.by === "chief" ? caller.session : undefined)
       : request.action === "resume" ? this.resume(group.id, request.host, caller.by === "app")
@@ -526,8 +533,9 @@ export class TeamPause {
     let launched = 0;
     let refused = 0;
     const toStart = order.filter((member) => !existing.has(member.sessionId) && closedSet.has(member.sessionId) && this.deps.eligible(group, member)).length;
-    // Members left for a later resume: no room under the load budget in time.
+    // Members left for a later resume: no room under the load budget in time, or past the chief's cap for one call.
     let left = 0;
+    let capped = 0;
     let lastStart: number | undefined;
     for (const member of order) {
       if (!this.deps.eligible(group, member) || existing.get(member.sessionId)?.belongs === false) {
@@ -538,6 +546,7 @@ export class TeamPause {
       if (!closedSet.has(member.sessionId)) {
         reported.push({ id: member.sessionId, label: member.label, error: "the pause left it running and didn't close it, so a resume doesn't start it" }); continue;
       }
+      if (!app && launched >= CHIEF_RESUME_MAX) { capped += 1; continue; }
       if (left || !(await this.room(lastStart))) { reported.push({ id: member.sessionId, label: member.label, error: NO_ROOM }); left += 1; continue; }
       const result = await this.deps.start(member, false, false, host);
       lastStart = this.deps.now();
@@ -553,14 +562,15 @@ export class TeamPause {
       }
     }
     this.deps.restoreStarters(group, started, order, false);
-    if (left) {
+    if (left || capped) {
       // The snapshot keeps every member, so the next resume starts those left and finds the rest running. Once some
       // run, the team is partly paused, not paused.
       const held = this.deps.layout().groups.find((one) => one.id === group);
       if (launched && held) this.deps.mark(group, { members: held.pausedMembers ?? [], closed: held.pausedClosed ?? [] });
       this.deps.changed();
-      return { kind: "focus-groups", done: `started ${launched} team members; ${left} left for the next resume, for lack of room under the agents' load budget`,
-        planned: toStart, remaining: left, started: [...started.entries()].map(([from, session]) => ({ from, session })), reported,
+      const why = [...(capped ? [`the chief starts at most ${CHIEF_RESUME_MAX} a call`] : []), ...(left ? ["there was no room under the agents' load budget"] : [])];
+      return { kind: "focus-groups", done: `started ${launched} team members; ${left + capped} remain, since ${why.join(" and ")}: resume again to continue`,
+        planned: toStart, remaining: left + capped, started: [...started.entries()].map(([from, session]) => ({ from, session })), reported,
         ...(snapshot.invalidMembers ? { invalidMembers: snapshot.invalidMembers } : {}) };
     }
     if (!launched && refused) {
@@ -578,9 +588,14 @@ export class TeamPause {
       ...(snapshot.invalidMembers ? { invalidMembers: snapshot.invalidMembers } : {}) };
   }
 
+  /** What a fork copies: a paused team's snapshot, else its running members. */
+  private async forkMembers(group: string): Promise<PausedMember[]> {
+    return this.deps.store.get(group)?.members ?? (await this.deps.members(group)).filter((member) => !member.protected).map((member) => member.saved);
+  }
+
   private async fork(group: string, name: string, newWorktrees: boolean, host?: "terminal" | "background"): Promise<Record<string, unknown>> {
     const snapshot = this.deps.store.get(group);
-    const members = snapshot?.members ?? (await this.deps.members(group)).filter((member) => !member.protected).map((member) => member.saved);
+    const members = await this.forkMembers(group);
     if (members.length > PAUSED_TEAM_LIMITS.members) return this.limit(new PausedTeamsLimit("too-many-members", PAUSED_TEAM_LIMITS.members));
     // Refuse before creating a team or starting anything: the original worktree may still have a live session in it.
     if (!newWorktrees && members.some((member) => member.worktree)) return this.no("a member uses a git worktree; pass --new-worktrees to fork it");

@@ -366,3 +366,29 @@ test("a resume with no room under the load budget leaves its members in the snap
   expect(w.starts).toEqual(["lead", "worker"]);
   expect(w.store.get("group:a")).toBeUndefined();
 });
+
+test("the chief's resume starts at most eight sessions a call and its next resume continues; the app's isn't capped", async () => {
+  const team = () => {
+    const w = world();
+    w.members.get("worker")!.status = "waiting";
+    for (let i = 1; i <= 8; i++) {
+      w.members.set(`w${i}`, { saved: { sessionId: `w${i}`, conversationId: `w${i}`, backend: "claude", cwd: w.work, label: `W${i}` }, status: "waiting" });
+      w.record(`w${i}`, "claude", w.work);
+      w.layout().placements[`w${i}`] = "group:a";
+    }
+    return w;
+  };
+  const chief = { by: "chief", session: "chief" } as const;
+  const byChief = team();
+  await byChief.desk.handle({ action: "pause", group: "A" }, app);
+  expect(await byChief.desk.handle({ action: "resume", group: "A" }, chief)).toMatchObject({ kind: "focus-groups", remaining: 2 });
+  expect(byChief.starts).toHaveLength(8);
+  expect(byChief.store.get("group:a")?.members).toHaveLength(10);
+  expect(await byChief.desk.handle({ action: "resume", group: "A" }, chief)).toMatchObject({ kind: "focus-groups", reported: [] });
+  expect(byChief.starts).toHaveLength(10);
+  expect(byChief.store.get("group:a")).toBeUndefined();
+  const byApp = team();
+  await byApp.desk.handle({ action: "pause", group: "A" }, app);
+  expect(await byApp.desk.handle({ action: "resume", group: "A" }, app)).toMatchObject({ kind: "focus-groups", reported: [] });
+  expect(byApp.starts).toHaveLength(10);
+});

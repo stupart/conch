@@ -127,6 +127,7 @@ struct DashboardView: View {
                             await store.changeTeamPause(action, group: group, whenIdle: whenIdle, name: name, newWorktrees: worktrees, host: host)
                         },
                         onTeamPausePlan: { await store.teamPausePlan(group: $0) },
+                        onTeamStartCount: { await store.teamStartCount($0, group: $1, name: $2) },
                         onElsewhere: { await store.actOnElsewhere($0, action: $1, host: $2) },
                         onStartChief: { host in
                             switch await store.startSession(backend: .claude, host: host, resumeSessionId: nil,
@@ -694,6 +695,8 @@ private struct SessionLedger: View {
     var onTeamPause: (String, String, Bool, String?, Bool, String?) async -> String = { _, _, _, _, _, _ in "Not connected to conch" }
     /// What pausing a team would close and leave open now (StateStore `teamPausePlan`), for the Pause dialog to say.
     var onTeamPausePlan: (String) async -> StateStore.TeamPausePlan = { _ in StateStore.TeamPausePlan(message: "Not connected to conch", ok: false) }
+    /// How many sessions a team's resume or fork would start now (StateStore `teamStartCount`): above a few, he confirms.
+    var onTeamStartCount: (TeamBurst.Action, String, String?) async -> Result<Int, StateStore.TeamStartRefusal> = { _, _, _ in .failure(.init(message: "Not connected to conch")) }
     /// Not in conch's action on an agent, once asked (StateStore `actOnElsewhere`): nil when done, else why not.
     var onElsewhere: (ElsewhereAgent, ElsewhereAgent.Action, String) async -> String? = { _, _, _ in "Not connected to conch" }
     /// Start the stopped chief through the same daemon request as the New Session sheet.
@@ -739,6 +742,9 @@ private struct SessionLedger: View {
     @State private var teamPauseResult: String?
     @State private var forkingTeam: SessionFolder?
     @State private var forkTeamName = ""
+    /// How many sessions the resume or fork being asked about would start (`TeamBurst`).
+    @State private var resumeCount = 0
+    @State private var forkCount = 0
     /// The row a dragged session is over: it lands just above it, where the drop line is drawn.
     @State private var dropTargetRowID: String?
     @State private var draggingSessionID: String?
@@ -1309,17 +1315,18 @@ private struct SessionLedger: View {
         } message: { _ in
             Text(pausePlan)
         }
-        .confirmationDialog(resumingTeam.map { "Resume \($0.name)?" } ?? "", isPresented: Binding(
+        // Asked only before a burst (`planResume`): more sessions than TeamBurst lets start without asking.
+        .confirmationDialog(resumeQuestion, isPresented: Binding(
             get: { resumingTeam != nil }, set: { if !$0 { resumingTeam = nil } }
         ), presenting: resumingTeam) { team in
-            Button("Resume team") { Task { teamPauseResult = await onTeamPause("resume", team.id, false, nil, false, sessionHost) } }
-        } message: { team in
-            Text("\(layout.group(team.id)?.pausedCount ?? 0) saved members will be checked and started one at a time.")
+            Button("Resume \(resumeCount) sessions") { Task { teamPauseResult = await onTeamPause("resume", team.id, false, nil, false, sessionHost) } }
+        } message: { _ in
+            Text("Each is checked and started one at a time, as the agents' load budget has room.")
         }
         .alert("Team", isPresented: Binding(get: { teamPauseResult != nil }, set: { if !$0 { teamPauseResult = nil } })) {
             Button("OK") { teamPauseResult = nil }
         } message: { Text(teamPauseResult ?? "") }
-        .alert("Fork team", isPresented: Binding(get: { forkingTeam != nil }, set: { if !$0 { forkingTeam = nil } })) {
+        .alert(forkTitle, isPresented: Binding(get: { forkingTeam != nil }, set: { if !$0 { forkingTeam = nil } })) {
             TextField("New team name", text: $forkTeamName)
             Button("Fork") { forkTeam(newWorktrees: false) }
             Button("Fork in new worktrees") { forkTeam(newWorktrees: true) }
@@ -1373,12 +1380,12 @@ private struct SessionLedger: View {
     private func sectionMenu(_ folder: SessionFolder, divided: Bool = true) -> some View {
         if folder.isGroup {
             if layout.group(folder.id)?.paused == true || layout.group(folder.id)?.pausePending == true {
-                Button("Resume team…") { resumingTeam = folder }
+                Button("Resume team…") { planResume(folder) }
             }
             if layout.group(folder.id)?.paused != true {
                 Button("Pause team…") { planPause(folder) }
             }
-            Button("Fork team…") { forkTeamName = "\(folder.name) copy"; forkingTeam = folder }
+            Button("Fork team…") { planFork(folder) }
             if divided { Divider() }
             if let run = state?.teams.first(where: { $0.group == folder.id && $0.endedAt == nil }) {
                 Button("Pass task…") { passingTaskTo = run }
@@ -1416,6 +1423,38 @@ private struct SessionLedger: View {
         Task {
             let plan = await onTeamPausePlan(folder.id)
             if plan.ok { pausePlan = plan.message; pausingTeam = folder } else { teamPauseResult = plan.message }
+        }
+    }
+
+    private var resumeQuestion: String {
+        guard let team = resumingTeam else { return "" }
+        return TeamBurst.question(.resume, count: resumeCount, team: team.name) ?? "Resume \(team.name)?"
+    }
+
+    private var forkTitle: String {
+        guard let team = forkingTeam else { return "Fork team" }
+        return TeamBurst.question(.fork, count: forkCount, team: team.name) ?? "Fork team"
+    }
+
+    /// Resume at once when it starts a few sessions; ask first, naming how many, when it would start more (`TeamBurst`).
+    private func planResume(_ folder: SessionFolder) {
+        Task {
+            switch await onTeamStartCount(.resume, folder.id, nil) {
+            case let .failure(refusal): teamPauseResult = refusal.message
+            case let .success(count) where TeamBurst.needsConfirmation(count): resumeCount = count; resumingTeam = folder
+            case .success: teamPauseResult = await onTeamPause("resume", folder.id, false, nil, false, sessionHost)
+            }
+        }
+    }
+
+    /// The fork's name is always asked; above a few sessions, the question names how many it starts (`TeamBurst`).
+    private func planFork(_ folder: SessionFolder) {
+        Task {
+            let name = "\(folder.name) copy"
+            switch await onTeamStartCount(.fork, folder.id, name) {
+            case let .failure(refusal): teamPauseResult = refusal.message
+            case let .success(count): forkCount = count; forkTeamName = name; forkingTeam = folder
+            }
         }
     }
 

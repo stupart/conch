@@ -921,6 +921,20 @@ final class StateStore: ObservableObject {
     }
 
     struct TeamPausePlan: Sendable { let message: String; let ok: Bool }
+    struct TeamStartRefusal: Error, Sendable { let message: String }
+
+    /// How many sessions a team's resume or fork would start now, as the daemon's preview counts them; changes nothing.
+    func teamStartCount(_ action: TeamBurst.Action, group: String, name: String?) async -> Result<Int, TeamStartRefusal> {
+        let request = ConchTeamPauseRequest(action: action == .resume ? "resume" : "fork", group: group, name: name, preview: true)
+        switch await socketClient.request(request, timeout: 30) {
+        case let .reply(data):
+            guard let reply = try? JSONDecoder().decode(ConchTeamPauseReply.self, from: data) else { return .failure(.init(message: "Unexpected reply from daemon.")) }
+            if let error = reply.error { return .failure(.init(message: error)) }
+            return .success(reply.planned ?? 0)
+        case .connectFailed: return .failure(.init(message: "Daemon not running."))
+        case .timeout: return .failure(.init(message: "The daemon did not answer in time."))
+        }
+    }
 
     func changeTeamPause(_ action: String, group: String, whenIdle: Bool = false, name: String? = nil, newWorktrees: Bool = false, host: String? = nil) async -> String {
         switch await socketClient.request(ConchTeamPauseRequest(action: action, group: group, whenIdle: whenIdle ? true : nil,

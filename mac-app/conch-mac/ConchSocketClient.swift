@@ -387,6 +387,8 @@ struct ConchTeamPauseReply: Decodable, Sendable {
     /// A pause preview's members it would close, and those it would leave open with why.
     let close: [Planned]?
     let leave: [Waiting]?
+    /// A resume or fork preview's count of the sessions it would start.
+    let planned: Int?
 }
 
 /// The daemon's answer to either: `elsewhere-done` / `sidebar-groups`, or an error naming what was wrong.
