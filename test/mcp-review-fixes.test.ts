@@ -129,6 +129,38 @@ describe("conch_fork: the daemon's fork, answered once it is running", () => {
 });
 
 describe("conch_transcript_tail: a cursor, and a wait instead of a poll", () => {
+  test("a newly started session can be tailed, including while its transcript appears and a long wait is capped", async () => {
+    let clock = 0;
+    let path: string | undefined;
+    const live = { ...SESSION, transcriptPath: "/virtual/own.jsonl" };
+    const handlers = createMcpToolHandlers(CONFIG, fakes({
+      async findSessionByName() { return path ? live : SESSION; },
+      findTranscript() { return path; },
+      async assistantTail(file) { return { text: file === "/virtual/own.jsonl" ? "Own reply." : "Wrong reply.", midTurn: false }; },
+      now: () => clock,
+      async sleep(ms) { clock += ms; },
+    }));
+    const initial = await call(handlers, "conch_transcript_tail", { session: "Build" });
+    expect(initial.error).toBe(false);
+    expect(initial.json()).toMatchObject({ sessionId: SESSION.sessionId, status: "working" });
+    expect(initial.json()).not.toHaveProperty("text");
+    const capped = (await call(handlers, "conch_transcript_tail", { session: "Build", wait: 45 })).json();
+    expect(capped).toMatchObject({ waitedSeconds: 30, waitCappedAt: 30, status: "working" });
+    path = "/virtual/old.jsonl";
+    const own = (await call(handlers, "conch_transcript_tail", { session: "Build" })).json();
+    expect(own.text).toBe("Own reply.");
+    clock = 0;
+    path = undefined;
+    const appearing = createMcpToolHandlers(CONFIG, fakes({
+      async findSessionByName() { return path ? live : SESSION; },
+      findTranscript() { return path; },
+      async assistantTail() { return { text: "First reply.", midTurn: false }; },
+      now: () => clock,
+      async sleep(ms) { clock += ms; if (clock >= 2_000) path = "/virtual/old.jsonl"; },
+    }));
+    expect((await call(appearing, "conch_transcript_tail", { session: "Build", wait: 10 })).json())
+      .toMatchObject({ text: "First reply.", waitedSeconds: 2 });
+  });
   const conversation = (...items: Array<{ uuid: string; type: "assistant" | "user"; text?: string; tool?: boolean }>) =>
     buildConversation("s", items.map((item) => JSON.stringify(item.type === "assistant"
       ? { type: "assistant", uuid: item.uuid, message: { content: item.tool ? [{ type: "tool_use", id: `c-${item.uuid}`, name: "Bash", input: { command: "ls" } }] : [{ type: "text", text: item.text }] } }
@@ -178,7 +210,6 @@ describe("conch_transcript_tail: a cursor, and a wait instead of a poll", () => 
     expect(waited.cursor).not.toBe(first.cursor);
     const quiet = (await call(handlers, "conch_transcript_tail", { session: "Build", since: waited.cursor, wait: 5 })).json();
     expect(quiet).toMatchObject({ unchanged: true, note: "no new text since your cursor, after waiting 5 s", waitedSeconds: 5 });
-    expect((await call(handlers, "conch_transcript_tail", { session: "Build", wait: 31 })).text).toBe("wait must be 0 to 30 seconds");
   });
 
   test("no reply text at all says so in a note rather than returning an empty string", async () => {

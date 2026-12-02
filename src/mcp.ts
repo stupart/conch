@@ -2633,24 +2633,24 @@ export function createMcpToolHandlers(
         throw new ToolInputError("sentences must be an integer at least 1");
       }
       const since = optionalString(argumentsObject, "since")?.trim();
-      const waitValue = argumentsObject.wait ?? 0;
-      if (typeof waitValue !== "number" || !Number.isFinite(waitValue) || waitValue < 0 || waitValue > TAIL_WAIT_MAX_S) {
-        throw new ToolInputError(`wait must be 0 to ${TAIL_WAIT_MAX_S} seconds`);
+      const requestedWait = argumentsObject.wait ?? 0;
+      if (typeof requestedWait !== "number" || !Number.isFinite(requestedWait) || requestedWait < 0) {
+        throw new ToolInputError("wait must be a non-negative number of seconds");
       }
+      const waitValue = Math.min(requestedWait, TAIL_WAIT_MAX_S);
       const session = await resolveSession(query, config, dependencies);
-      const transcriptPath = dependencies.findTranscript(
-        config.claudeDir,
-        session.sessionId,
-      );
       const label = dependencies.sessionLabel(session, session.cwd);
-      if (!transcriptPath) {
-        throw new Error(
-          `transcript not found for "${label}"`,
-        );
-      }
-      const read = async (): Promise<AssistantTail> => dependencies.assistantTail
-        ? dependencies.assistantTail(transcriptPath, session)
-        : { text: await dependencies.lastAssistantText(transcriptPath, session), midTurn: false };
+      let row = session;
+      let firstRead = true;
+      const read = async (): Promise<AssistantTail> => {
+        if (!firstRead && !row.transcriptPath) row = await dependencies.findSessionByName(config.claudeDir, session.sessionId).catch(() => null) ?? row;
+        firstRead = false;
+        const path = row.transcriptPath ?? dependencies.findTranscript(config.claudeDir, session.sessionId);
+        if (!path) return { text: "", midTurn: false };
+        return dependencies.assistantTail
+          ? dependencies.assistantTail(path, row)
+          : { text: await dependencies.lastAssistantText(path, row), midTurn: false };
+      };
       const { tail, cursor, waitedMs, unchanged } = await waitForTail(read, {
         ...(since ? { since } : {}),
         waitMs: waitValue * 1000,
@@ -2666,13 +2666,14 @@ export function createMcpToolHandlers(
         status: reconcileStatus(current, undefined, dependencies.now()),
         cursor,
         ...(waitValue > 0 ? { waitedSeconds: Math.round(waitedMs / 100) / 10 } : {}),
+        ...(requestedWait > waitValue ? { waitCappedAt: TAIL_WAIT_MAX_S } : {}),
       };
+      if (!tail.text) {
+        return { ...said, note: `no reply text yet: "${label}" has written none in its transcript's recent entries (it may be mid-turn, in tool calls)` };
+      }
       if (unchanged) {
         const how = since !== undefined ? "since your cursor" : "since this call came";
         return { ...said, unchanged: true, note: `no new text ${how}${waitValue > 0 ? `, after waiting ${said.waitedSeconds} s` : ""}` };
-      }
-      if (!tail.text) {
-        return { ...said, note: `no reply text yet: "${label}" has written none in its transcript's recent entries (it may be mid-turn, in tool calls)` };
       }
       return {
         ...said,
