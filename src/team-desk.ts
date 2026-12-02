@@ -6,6 +6,7 @@ import { resolveSessionSignIn, type ClaudeSessionSignIn } from "./claude-session
 import { conchHome } from "./home.ts";
 import { writeSettingsFileAtomic } from "./settings.ts";
 import { isSidebarGroupId } from "./sidebar-groups.ts";
+import { parseWindowKey } from "./window-key.ts";
 import {
   leadRole,
   FRESH_LEAD_TEMPLATE,
@@ -252,6 +253,8 @@ export interface TeamDeskDependencies {
   };
   /** A live session's status in conch, by id; undefined once conch doesn't have it. */
   sessionStatus(sessionId: string): "working" | "waiting" | "needs" | undefined;
+  /** How long `callerOf` may take to say who is asking (`ORIGIN_PROOF_MS`). */
+  originProofMs?: number;
   /**
    * The session a process belongs to (caller-session.ts): verified, null when it isn't any session's (the user's own
    * Terminal), or why conch can't tell.
@@ -267,6 +270,10 @@ export interface TeamDeskDependencies {
 }
 
 type Origin = { kind: "user" } | { kind: "session"; caller: TeamCaller };
+
+/** How long conch looks for the session a connection's process is under before refusing it (as chief-route.ts `PROVE_CALLER_MS`). */
+export const ORIGIN_PROOF_MS = 2_000;
+const bare = (id: string) => parseWindowKey(id).sessionId;
 type TeamErrorReply = Extract<TeamReply, { kind: "team-error" }>;
 
 const refused = (error: string, field?: string): TeamErrorReply => ({ kind: "team-error", code: "refused", error, ...(field ? { field } : {}) });
@@ -433,18 +440,28 @@ export class TeamDesk {
 
   // MARK: requests
 
-  async handle(request: TeamRequest): Promise<TeamReply> {
+  /**
+   * One request, as it came on one connection: `peer` is the process that opened it (control-server.ts, from
+   * `socketPeerPid`), null when the kernel didn't say. Who is asking is decided from it (`origin`), never from the body.
+   */
+  async handle(request: TeamRequest, peer: number | null): Promise<TeamReply> {
     try {
+      if (request.kind === "teams") return await this.list(peer);
+      const origin = await this.origin("callerPid" in request || "fromAgent" in request ? request : {}, peer);
+      if ("error" in origin) return origin;
       switch (request.kind) {
-        case "teams": return await this.list(request.callerPid);
+        // A template's roles become its members' briefs, a lead's included: the user's to write, in Settings › Team templates.
+        case "team-type-save":
+        case "team-type-delete":
+        case "team-type-duplicate":
+        case "team-types-restore":
+          if (origin.kind !== "user") return refused("team templates are the user's to change, in Settings › Team templates");
+      }
+      switch (request.kind) {
         case "team-type-save": return this.saveType(request.type, request.previousId);
         case "team-type-delete": return this.deleteType(request.id);
         case "team-type-duplicate": return this.duplicateType(request.id);
         case "team-types-restore": return this.restoreStarters();
-      }
-      const origin = await this.origin(request);
-      if ("error" in origin) return origin;
-      switch (request.kind) {
         // An agent's start works where it works, unless it names another folder.
         case "team-start": return await this.start(request.type, request.task, (request.team ? this.deps.projectTeams?.folder(request.team, origin.kind === "session" ? origin.caller.sessionId : undefined) : undefined) ?? request.cwd ?? callerCwd(origin), origin, request.trustFolder, request.team);
         case "team-task": return await this.passTask(request.team, request.task, request.cwd ?? callerCwd(origin), origin);
@@ -459,29 +476,44 @@ export class TeamDesk {
   }
 
   /**
-   * Who is asking. The Mac app names no process: the user. `conch team` names its shell, walked up to its session: an
-   * agent's, or none (the user's own Terminal). One that says it runs inside an agent (`fromAgent`, from Claude Code's
-   * and Codex's environment) but that conch can't place is refused rather than taken for the user, whose words go into
-   * a session as the user's.
+   * Who is asking, from the connection (2026-12-02 review: a body that named no process was taken for the user, so any
+   * agent could write one and start a run whose lead became a project team's). The process that opened it is walked up
+   * to a session: under one, it is that session, whatever the body says; under none, the user (the Mac app, or `conch
+   * team` in the user's own Terminal). One conch can't place, or not within `ORIGIN_PROOF_MS`, is refused: it can't be
+   * the user, and with no session it can't be an agent either. The body's `callerPid` is only a cross-check, and
+   * `fromAgent` (Claude Code's and Codex's environment) keeps a process conch can't find a session for from being the user.
    */
-  private async origin(request: { callerPid?: number; fromAgent?: true }): Promise<Origin | TeamErrorReply> {
-    if (request.callerPid === undefined) {
-      return request.fromAgent ? refused("conch can't tell which session is asking: run this from the agent's own shell") : { kind: "user" };
+  private async origin(request: { callerPid?: number; fromAgent?: true }, peer: number | null): Promise<Origin | TeamErrorReply> {
+    const cant = (why?: string) => refused(`conch can't tell which session is asking${why ? ` (${why})` : ""}`);
+    if (peer === null) return cant("the connection didn't say which process opened it");
+    const found = await this.lookUp(peer);
+    if (found === "late") return cant("looking took too long; try again");
+    if (found && "unverified" in found) return cant(found.unverified);
+    if (request.callerPid !== undefined && request.callerPid !== peer) {
+      const claimed = await this.lookUp(request.callerPid);
+      const same = claimed === null ? found === null
+        : claimed !== "late" && "sessionId" in claimed && found !== null && bare(claimed.sessionId) === bare(found.sessionId);
+      if (!same) return refused(`this names pid ${request.callerPid}, but it came from ${found ? `session ${bare(found.sessionId)}` : "outside any session"}: conch goes by the process that asked`);
     }
-    const found = await this.deps.callerOf(request.callerPid);
-    if (found && "sessionId" in found) return { kind: "session", caller: found };
-    if (request.fromAgent || (found && "unverified" in found)) {
-      return refused(`conch can't tell which session is asking${found && "unverified" in found ? ` (${found.unverified})` : ""}`);
-    }
+    if (found) return { kind: "session", caller: found };
+    if (request.fromAgent) return cant();
     return { kind: "user" };
   }
 
-  private async list(callerPid?: number): Promise<TeamsReply> {
+  /** The session a process is under (`callerOf`), or "late" past `ORIGIN_PROOF_MS`. */
+  private async lookUp(pid: number): Promise<TeamCaller | null | { unverified: string } | "late"> {
+    let stop = (): void => {};
+    const late = new Promise<"late">((resolve) => { const timer = setTimeout(() => resolve("late"), this.deps.originProofMs ?? ORIGIN_PROOF_MS); stop = () => clearTimeout(timer); });
+    const found = this.deps.callerOf(pid).catch((error: unknown) => ({ unverified: error instanceof Error ? error.message : String(error) }));
+    return Promise.race([found, late]).finally(stop);
+  }
+
+  private async list(peer: number | null): Promise<TeamsReply> {
     this.observe();
     let caller: TeamsReply["caller"];
-    if (callerPid !== undefined) {
-      const found = await this.deps.callerOf(callerPid);
-      if (found && "sessionId" in found) caller = this.teamForSession(found.sessionId);
+    if (peer !== null) {
+      const found = await this.lookUp(peer);
+      if (found && found !== "late" && "sessionId" in found) caller = this.teamForSession(found.sessionId);
     }
     return this.reply(undefined, caller);
   }

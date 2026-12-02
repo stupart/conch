@@ -11,6 +11,7 @@ import {
   type TeamCaller,
   type TeamDeskDependencies,
   type TeamReply,
+  type TeamRequest,
   type TeamStartOutcome,
   type TeamStartRequest,
   type TeamsReply,
@@ -25,8 +26,12 @@ import { EMPTY_SIDEBAR_GROUPS, type SidebarGroups } from "../src/sidebar-groups.
 // 2026-11-12, Tyler: "… and then i can spin up or pass tasks to team types." The daemon's desk, with the daemon's own
 // start, delivery and caller lookup faked: nothing here starts a session or touches a running conch.
 
+/** A process under no session: the Mac app's, or the user's own Terminal's. */
+const MAC_APP = 4_000_000;
+
 interface World {
-  desk: TeamDesk;
+  /** `handle`'s connection is from the process the body names (`callerPid`), else the Mac app, unless a test names one. */
+  desk: Omit<TeamDesk, "handle"> & { handle(request: TeamRequest, peer?: number | null): Promise<TeamReply> };
   deps: TeamDeskDependencies;
   dir: string;
   starts: TeamStartRequest[];
@@ -67,7 +72,12 @@ function world(overrides: Partial<TeamDeskDependencies> & { outcome?: (request: 
     changed: () => {},
     ...rest,
   };
-  return { desk: new TeamDesk(deps), deps, dir, starts, delivered, statuses, callers, clock, logs };
+  const desk = new TeamDesk(deps);
+  const handle = desk.handle.bind(desk);
+  const connected = Object.assign(desk, {
+    handle: (request: TeamRequest, peer: number | null = ("callerPid" in request ? request.callerPid : undefined) ?? MAC_APP) => handle(request, peer),
+  });
+  return { desk: connected, deps, dir, starts, delivered, statuses, callers, clock, logs };
 }
 
 const list = async (w: World) => (await w.desk.handle({ kind: "teams" })) as TeamsReply;
@@ -541,6 +551,39 @@ describe("through the daemon's own start (#601)", () => {
         label: "Builder · Add a dark mode to Settings", wait: true, startedBy: "s-1",
       },
     ]);
+  });
+});
+
+describe("who is asking is the connection's process, never the body", () => {
+  test("a body that claims the user from a process under a session is that session; under none it is the user; one conch can't place sets no lead", async () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), "conch-project-folder-")));
+    let layout: SidebarGroups = { ...structuredClone(EMPTY_SIDEBAR_GROUPS), groups: [{ id: "group:payments", name: "Payments", folder }] };
+    const projectTeams: NonNullable<TeamDeskDependencies["projectTeams"]> = {
+      folder: (ref, by) => (by ? undefined : projectTeam(layout, ref)?.folder),
+      reserve: ({ by, ...input }) => {
+        const result = planProjectTeam(layout, { ...input, id: "group:new-1", ...(by ? { agent: { session: by, group: layout.placements[by] } } : {}) });
+        if (!result.ok) return result;
+        layout = result.value;
+        return { id: result.id, folder: result.folder, name: result.name };
+      },
+      member: (group, session, lead) => { layout = placeProjectMember(layout, group, session, lead) ?? layout; },
+      release: () => {},
+    };
+    const w = world({ isFolder: () => true, projectTeams });
+    w.callers.set(4242, { sessionId: "agent-1", label: "Planner", cwd: folder });
+    w.callers.set(555, { unverified: "pid 555 runs 2 sessions" });
+    const asUser = { kind: "team-start", type: "build-review", task: "Payments", team: "Payments" } as const;
+    expect(await w.desk.handle(asUser, 4242)).toMatchObject({ kind: "team-error", code: "refused" });
+    expect(await w.desk.handle(asUser, 555)).toMatchObject({ kind: "team-error", code: "refused" });
+    expect(await w.desk.handle(asUser, null)).toMatchObject({ kind: "team-error", code: "refused" });
+    // The body's process is only checked against the connection's.
+    expect(await w.desk.handle({ ...asUser, callerPid: 4242 }, MAC_APP)).toMatchObject({ kind: "team-error", code: "refused" });
+    expect(await w.desk.handle({ kind: "team-types-restore" }, 4242)).toMatchObject({ kind: "team-error", code: "refused" });
+    expect(w.starts).toEqual([]);
+    expect(layout.groups).toEqual([{ id: "group:payments", name: "Payments", folder }]);
+    expect(await w.desk.handle(asUser, MAC_APP)).toMatchObject({ kind: "team-started", team: { group: "group:payments" } });
+    await w.desk.settled();
+    expect(layout.groups).toEqual([{ id: "group:payments", name: "Payments", folder, goal: "Payments", template: "build-review", lead: "s-1" }]);
   });
 });
 

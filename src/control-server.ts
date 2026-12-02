@@ -1815,7 +1815,8 @@ export function createControlServer(options: ControlServerOptions): ControlServe
         if (team) {
           const reply = "error" in team
             ? { kind: "team-error", code: "invalid", error: team.error }
-            : options.teams ? await options.teams.handle(team) : { kind: "team-error", code: "failed", error: "This conch has no teams." };
+            // Who is asking is the process that opened this connection, never what the body says (team-desk.ts `origin`).
+            : options.teams ? await options.teams.handle(team, socketPeerPid(sock)) : { kind: "team-error", code: "failed", error: "This conch has no teams." };
           let frame: Buffer;
           try { frame = encodeControlFrame(JSON.stringify(reply)); }
           catch { frame = encodeControlFrame(JSON.stringify({ kind: "team-error", code: "failed", error: "That was too large to send." })); }
