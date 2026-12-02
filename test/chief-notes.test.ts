@@ -113,12 +113,12 @@ test("diff counts and flags added notes without putting their text into the summ
 
 import { statSync } from "node:fs";
 import { CHIEF_OF_STAFF } from "../src/agent-instructions.ts";
-import { ChiefNotesStore, chiefNotesHistoryDir, chiefNotesPath, chiefNotesVersions, diffChiefNotes, readChiefNotesVersion, revertChiefNotes } from "../src/chief-notes-store.ts";
+import { ChiefNotesStore, chiefNotesHistoryDir, chiefNotesPath, chiefNotesVersions, diffChiefNotes, readChiefNotesVersion, revertChiefNotes, type ChiefNotesNoticeInfo } from "../src/chief-notes-store.ts";
 
 function notesWorld(env: { CONCH_CONFIG_DIR: string } = { CONCH_CONFIG_DIR: scratch() }) {
-  const world = { time: Date.parse("2026-01-01T00:00:00Z"), ids: new Set(["i-12345678"]), notices: [] as Array<{ title: string; body: string }>, logs: [] as string[], timer: undefined as (() => void) | undefined };
+  const world = { time: Date.parse("2026-01-01T00:00:00Z"), ids: new Set(["i-12345678"]), notices: [] as Array<{ title: string; body: string; info: ChiefNotesNoticeInfo }>, logs: [] as string[], timer: undefined as (() => void) | undefined };
   const store = new ChiefNotesStore({ env, verified: () => world.ids, now: () => world.time,
-    log: (line) => world.logs.push(line), notify: (title, body) => world.notices.push({ title, body }),
+    log: (line) => world.logs.push(line), notify: (title, body, info) => world.notices.push({ title, body, info }),
     schedule: (_ms, callback) => { world.timer = callback; return () => { world.timer = undefined; }; },
   });
   const edit = (text: string) => { writeFileSync(chiefNotesPath(env), text); world.time++; store.check(); };
@@ -154,7 +154,7 @@ test("a flagged change is told at once; routine changes are told together every 
   expect(w.world.notices).toHaveLength(2);
   w.store.stop();
   const restarted = new ChiefNotesStore({ env: w.env, verified: () => w.world.ids, now: () => w.world.time,
-    log: (line) => w.world.logs.push(line), notify: (title, body) => w.world.notices.push({ title, body }),
+    log: (line) => w.world.logs.push(line), notify: (title, body, info) => w.world.notices.push({ title, body, info }),
     schedule: (_ms, callback) => { w.world.timer = callback; return () => { w.world.timer = undefined; }; },
   });
   expect(w.world.notices).toHaveLength(2);
@@ -172,7 +172,7 @@ test("a burst of flagged changes is told a few a minute, the rest as one notice 
   w.world.time += 60_000;
   w.world.timer?.();
   expect(w.world.notices).toHaveLength(6);
-  expect(w.world.notices[5]!.body).toContain("flagged");
+  expect(w.world.notices[5]!.info).toEqual({ kind: "batch", count: 3, flagged: 3, refused: 0, repairs: 0 });
   w.store.stop();
 });
 
@@ -301,7 +301,7 @@ test("a notice leaves room for its review command even with many citations", () 
   const body = w.world.notices[0]!.body;
   expect(body.length).toBeLessThanOrEqual(280);
   expect(body).toContain(`conch chief notes diff ${chiefNotesVersions(w.env)[0]!.version}`);
-  expect(body).toContain("more");
+  expect(w.world.notices[0]!.info).toMatchObject({ kind: "change", flagged: true, cited: entries });
   expect(body).not.toContain("Team note");
   w.store.stop();
 });
@@ -315,7 +315,7 @@ test("a session start that repairs the core before the watcher still records the
     writeFileSync(core, "forged");
     ensureChiefSession(w.env);
     expect(readFileSync(core, "utf8")).toBe(CHIEF_OF_STAFF.claudeMd);
-    expect(w.world.notices[0]!.body).toContain("managed instructions");
+    expect(w.world.notices.map((notice) => notice.info)).toEqual([{ kind: "repair", repair: "managed instructions" }]);
   } finally { onChiefCoreRepaired(undefined); w.store.stop(); }
 });
 
@@ -426,7 +426,7 @@ test("a core conch itself wrote is put right without a notice after an upgrade; 
   const earlier = "# conch's chief of staff, as an earlier release wrote it\n";
   writeFileSync(core, earlier);
   writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, "utf8")), core: new Bun.CryptoHasher("sha256").update(earlier).digest("hex") }));
-  const upgraded = new ChiefNotesStore({ env: w.env, verified: () => w.world.ids, now: () => w.world.time, log: () => {}, notify: (title, body) => w.world.notices.push({ title, body }) });
+  const upgraded = new ChiefNotesStore({ env: w.env, verified: () => w.world.ids, now: () => w.world.time, log: () => {}, notify: (title, body, info) => w.world.notices.push({ title, body, info }) });
   expect(readFileSync(core, "utf8")).toBe(CHIEF_OF_STAFF.claudeMd);
   expect(w.world.notices).toHaveLength(0);
   writeFileSync(core, "# forged\n");
@@ -441,7 +441,7 @@ test("notes citing an item conch can't verify yet stay loaded across restarts, w
   w.edit(valid);
   w.store.stop();
   const told = w.world.notices.length;
-  const options = { env: w.env, now: () => w.world.time, log: () => {}, notify: (title: string, body: string) => void w.world.notices.push({ title, body }) };
+  const options = { env: w.env, now: () => w.world.time, log: () => {}, notify: (title: string, body: string, info: ChiefNotesNoticeInfo) => void w.world.notices.push({ title, body, info }) };
   const waiting = new ChiefNotesStore({ ...options, verified: () => new Set<string>(), pending: () => new Set(["i-12345678"]) });
   expect(waiting.loaded).toBe(valid);
   waiting.stop();

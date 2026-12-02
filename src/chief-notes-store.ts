@@ -14,6 +14,28 @@ const VERSION = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z(?:\.refused)?$/;
 export interface NotesVersion { version: string; at: number; lines: number; refused: boolean }
 export interface NotesEvent { version: string; at: number; refused: boolean }
 interface NotesNotice extends NotesEvent { added: number; removed: number; flagged: boolean; cited: string[]; reason?: string; repair?: string }
+
+/** What a notice tells, as a structure: its words (`formatChiefNotesNotice`) are made from this. */
+export type ChiefNotesNoticeInfo =
+  | { kind: "change"; version: string; refused: boolean; flagged: boolean; added: number; removed: number; cited: string[]; reason?: string }
+  | { kind: "repair"; repair: string }
+  | { kind: "batch"; count: number; flagged: number; refused: number; repairs: number }
+  | { kind: "failure"; reason: string }
+  | { kind: "parent"; path: string };
+
+function noticeInfo(notice: NotesNotice): ChiefNotesNoticeInfo {
+  if (notice.repair) return { kind: "repair", repair: notice.repair };
+  return { kind: "change", version: notice.version, refused: notice.refused, flagged: notice.flagged, added: notice.added, removed: notice.removed, cited: notice.cited, ...(notice.reason ? { reason: notice.reason } : {}) };
+}
+
+function batchInfo(notices: readonly NotesNotice[]): Extract<ChiefNotesNoticeInfo, { kind: "batch" }> {
+  return {
+    kind: "batch", count: notices.length,
+    flagged: notices.filter((notice) => !notice.repair && !notice.refused && notice.flagged).length,
+    refused: notices.filter((notice) => !notice.repair && notice.refused).length,
+    repairs: notices.filter((notice) => notice.repair).length,
+  };
+}
 /**
  * `lastNotice`: when routine changes were last told. `urgentSent`: when each of the last minute's urgent notices went.
  * `noticed`: each version an urgent notice named, and when, so it isn't pruned before the user could look.
@@ -184,7 +206,8 @@ export interface ChiefNotesStoreOptions {
   pending?(): ReadonlySet<string>;
   now?(): number;
   log(line: string): void;
-  notify(title: string, body: string): void;
+  /** A notice for the user: its title and words, and what it tells as a structure (the daemon needs only the words). */
+  notify(title: string, body: string, info: ChiefNotesNoticeInfo): void;
   changed?(): void;
   schedule?(delay: number, task: () => void): () => void;
 }
@@ -327,7 +350,8 @@ export class ChiefNotesStore {
     this.#options.log(`chief notes: couldn't check the chief of staff's files: ${reason}`);
     if (this.#failure !== reason) {
       this.#options.notify("conch can't check the chief of staff's files",
-        `${reason}. Its instructions can't be verified, so conch won't start the chief, and one already running may not have what conch gave it.`.slice(0, NOTICE_BODY_MAX));
+        `${reason}. Its instructions can't be verified, so conch won't start the chief, and one already running may not have what conch gave it.`.slice(0, NOTICE_BODY_MAX),
+        { kind: "failure", reason });
     }
     this.#failure = reason;
   }
@@ -376,7 +400,8 @@ export class ChiefNotesStore {
       if (this.#said.has(path)) continue;
       this.#said.add(path);
       this.#options.notify("An instruction file sits above the chief's folder",
-        `${path} could be loaded into the chief of staff. conch won't start the chief while it is there; move it elsewhere.`.slice(0, NOTICE_BODY_MAX));
+        `${path} could be loaded into the chief of staff. conch won't start the chief while it is there; move it elsewhere.`.slice(0, NOTICE_BODY_MAX),
+        { kind: "parent", path });
     }
     for (const path of this.#said) if (!parents.includes(path)) this.#said.delete(path);
     const candidate = read(chiefNotesPath(this.#env));
@@ -462,14 +487,14 @@ export class ChiefNotesStore {
     this.#cancel?.(); this.#cancel = undefined;
     const now = this.#now();
     const sent = (this.#state.urgentSent ?? []).filter((at) => at > now - 60_000 && at <= now);
-    const out: Array<{ title: string; body: string; versions: string[]; urgent?: true }> = [];
+    const out: Array<{ title: string; body: string; info: ChiefNotesNoticeInfo; versions: string[]; urgent?: true }> = [];
     const pending = this.#state.queue.filter(urgent);
     const slots = URGENT_PER_MINUTE - sent.length;
     if (pending.length && slots > 0) {
       const one = pending.length <= slots ? pending : pending.slice(0, slots - 1);
-      for (const notice of one) out.push({ title: noticeTitle(notice), body: formatChiefNotesNotice(notice), versions: [notice.version], urgent: true });
+      for (const notice of one) out.push({ title: noticeTitle(notice), body: formatChiefNotesNotice(notice), info: noticeInfo(notice), versions: [notice.version], urgent: true });
       const rest = pending.slice(one.length);
-      if (rest.length) out.push({ title: "The chief of staff's notes need a look", body: formatChiefNotesNotices(rest), versions: rest.map((notice) => notice.version), urgent: true });
+      if (rest.length) out.push({ title: "The chief of staff's notes need a look", body: formatChiefNotesNotices(rest), info: batchInfo(rest), versions: rest.map((notice) => notice.version), urgent: true });
       for (const _ of out) sent.push(now);
       this.#state.queue = this.#state.queue.filter((notice) => !urgent(notice));
     }
@@ -477,8 +502,8 @@ export class ChiefNotesStore {
     const due = this.#state.lastNotice === undefined ? now : this.#state.lastNotice + CHIEF_NOTES_NOTICE_MS;
     if (routine.length && now >= due) {
       out.push(routine.length === 1
-        ? { title: noticeTitle(routine[0]!), body: formatChiefNotesNotice(routine[0]!), versions: [routine[0]!.version] }
-        : { title: "The chief of staff updated its notes", body: formatChiefNotesNotices(routine), versions: routine.map((notice) => notice.version) });
+        ? { title: noticeTitle(routine[0]!), body: formatChiefNotesNotice(routine[0]!), info: noticeInfo(routine[0]!), versions: [routine[0]!.version] }
+        : { title: "The chief of staff updated its notes", body: formatChiefNotesNotices(routine), info: batchInfo(routine), versions: routine.map((notice) => notice.version) });
       this.#state.queue = this.#state.queue.filter(urgent);
       this.#state.lastNotice = now;
     }
@@ -487,7 +512,7 @@ export class ChiefNotesStore {
       this.#state.noticed = [...(this.#state.noticed ?? []), ...out.flatMap((one) => one.urgent ? one.versions.map((version) => ({ version, at: now })) : [])]
         .slice(-CHIEF_NOTES_HISTORY_LIMIT);
       this.#saveState();
-      for (const one of out) this.#options.notify(one.title, one.body);
+      for (const one of out) this.#options.notify(one.title, one.body, one.info);
     }
     const waits = [
       this.#state.queue.some(urgent) ? Math.max(1, (sent[0] ?? now) + 60_000 - now) : Infinity,
