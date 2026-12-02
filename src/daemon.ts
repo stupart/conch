@@ -901,6 +901,8 @@ export function injectTimeoutFor(line: string): number {
     // Opening, adding or trying a skill from an index can download its repository first.
     if (kind === "skills-library") return 60_000;
     if (kind === "inject") return 25_000;
+    // A take-back answers once it hears whether the session that had the item was told (`TAKE_BACK_TOLD_MS`, 6 s).
+    if (kind === "chief-route-take-back") return 12_000;
     // A truthful close waits for the agent pid to disappear after Ctrl-D; the
     // bridge must not invent a failure while that clean shutdown is in flight.
     // Its timed steps take up to 39.3 s on a slow Terminal (`CLOSE_TIMED_STEPS_MS`),
