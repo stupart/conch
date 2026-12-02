@@ -19,6 +19,7 @@ import {
   readSessionSignIns,
   readSessionSignInsQuietly,
   removeSessionSignIn,
+  SIGN_IN_KEYCHAIN_SERVICE,
   SessionSignInLedger,
   setupTokenFolder,
   withSessionSignIn,
@@ -176,6 +177,11 @@ import { awaitForkStart, FORK_ADOPT_WITHIN_MS, forkRequest, inheritedState, pend
 import { startedSessionFor } from "./session-start-wait.ts";
 import { TeamDesk, teamDeskPaths, teamFolderExists } from "./team-desk.ts";
 import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACED_STARTER } from "./project-teams.ts";
+import { PausedTeams, type PausedMember } from "./paused-teams.ts";
+import { authorizeTeamPause, TeamPause, type TeamPauseMember } from "./team-pause.ts";
+import { forkTeamWorktree, hasGitFile, teamWorktree } from "./team-worktree.ts";
+import { readCodexCandidates } from "./resumable.ts";
+import { teamAgentChoices } from "./teams.ts";
 import { APP_UNAVAILABLE, AppPeers, appSigningTeams } from "./app-peer.ts";
 import { verifyPeerProof } from "./socket-ownership.ts";
 import { authorizeProjectEdit, FreshLeads, NotLaunched, type LeadStart } from "./chief-leads.ts";
@@ -349,6 +355,7 @@ import {
 import { claudeTranscriptGuess, readContinuedIn } from "./claude-title.ts";
 import {
   FORGOTTEN_KEEP_MS,
+  MissingClock,
   SessionLedger,
 } from "./session-ledger.ts";
 export { TurnEventOrder } from "./session-ledger.ts";
@@ -1099,6 +1106,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    * agent's `conch agent teams` makes one. Read here, before the queue, since a group's priority orders its hand-off.
    */
   let sidebarLayout: SidebarGroups = readSidebarGroups(undefined, log);
+  const pausedTeams = new PausedTeams();
+  if (pausedTeams.error) log(`paused teams: ${pausedTeams.error}`);
   const projectStarts = new Set<string>();
   /**
    * Every write of the layout the daemon makes, fitted and checked first (sidebar-groups.ts `layoutForSave`), so the file
@@ -1191,6 +1200,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   let panelOrder: string[] = [];
   let panelLabels = new Map<string, string>();
   let panelSessions = new Map<string, SessionInfo>();
+  // The registry can briefly omit a running session. Keep its identity in memory through the ledger's same grace;
+  // a missing row is unknown, never an idle session to close.
+  const teamLive = new Map<string, SessionInfo>();
+  const teamLiveClock = new MissingClock();
   /** How long session reads have been incomplete, and which readers have been named for it (sessions.ts). */
   const incompleteReads = new IncompleteReads();
   /** What runs, as the chief's "owner closed" reads it: a session one read misses counted in for the grace. */
@@ -2056,6 +2069,15 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       .map((id) => ({ id, label: labelForSessionId(id) })));
     if (request.action === "list") return { kind: "focus-groups", ...listed() };
     if (request.action === "lead-new") return { kind: "focus-groups-error", error: "a fresh lead must be started through the chief's verified connection" };
+    if (request.action === "pause" || request.action === "resume" || request.action === "fork") return { kind: "focus-groups-error", error: "team pause operations require a verified connection" };
+    if (request.action === "add") {
+      const target = projectTeam(sidebarLayout, request.group);
+      if (target && pausedTeams.get(target.id)) return { kind: "focus-groups-error", error: "resume this team before adding members" };
+    }
+    if (request.action === "remove" && request.sessions.some((id) => {
+      const group = projectOf(id);
+      return group !== undefined && pausedTeams.get(group) !== undefined;
+    })) return { kind: "focus-groups-error", error: "resume this team before removing members" };
     if ((request.action === "lead" || request.action === "rename" || request.action === "folder") && projectStarts.has(projectTeam(sidebarLayout, request.group)?.id ?? "")) {
       return { kind: "focus-groups-error", error: "a lead is starting for that project team; wait for it to finish" };
     }
@@ -3112,6 +3134,16 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
 
   function reconcileSessionSnapshot(snap: Awaited<ReturnType<typeof registrySnapshot>>): void {
     const registryLive = snap?.infos ?? [];
+    if (snap) {
+      const named = stillLiveSessionIds(registryLive, snap.liveIds);
+      if (snap.complete) {
+        const kept = teamLiveClock.view(new Set(teamLive.keys()), named, Date.now());
+        for (const id of teamLive.keys()) if (!kept.has(id)) teamLive.delete(id);
+      } else teamLiveClock.named(named, Date.now());
+      for (const session of registryLive) {
+        if (!session.parentSessionId && !sessionProcessEnded(session)) teamLive.set(session.sessionId, session);
+      }
+    }
     // Reads mostly incomplete stop forgetting and every check of what has gone: said, naming the reader (`IncompleteReads`).
     const starved = incompleteReads.observe(snap, Date.now());
     for (const reader of starved.readers) {
@@ -3590,7 +3622,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       // (sidebar-groups.ts): each only when it says something.
       const outside = elsewhere.published();
       if (outside.length) lastPublishedPanelState.elsewhere = outside;
-      if (hasSidebarGroups(sidebarLayout)) lastPublishedPanelState.sidebarGroups = sidebarLayout;
+      if (hasSidebarGroups(sidebarLayout)) lastPublishedPanelState.sidebarGroups = { ...sidebarLayout, groups: sidebarLayout.groups.map((group) => {
+        const snapshot = pausedTeams.get(group.id);
+        return snapshot ? { ...group, pausedCount: snapshot.members.length + (snapshot.invalidMembers ?? 0), ...(!group.paused ? { pausePending: true as const } : {}) } : group;
+      }) };
       // The chief of staff's journal (chief-route.ts): which items each session has, and the routes waiting, as ids from
       // the daemon's record, for the apps to draw without reading anyone's words.
       const routed = routeJournal(chief.readable());
@@ -4350,7 +4385,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   };
 
   const startLiveSession = async (request: StartSessionRequest, label?: string): Promise<{ sessionId?: string; label?: string; running?: string; backgroundId?: string }> => {
-    const asked = { backend: request.backend, at: Date.now(), before: new Set(panelSessions.keys()) };
+    const asked = { backend: request.backend, at: Date.now(), before: new Set(panelSessions.keys()),
+      ...(request.resumeSessionId ? { resuming: request.resumeSessionId } : {}) };
     const launched = await launchSession(request);
     const tty = launched?.tty;
     const backgroundId = launched?.backgroundId;
@@ -5021,7 +5057,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       const refused = wait || startedBy ? chiefStartRefusal({ ...(message.cwd ? { cwd: message.cwd } : {}), ...(message.resumeSessionId ? { resumeSessionId: message.resumeSessionId } : {}) }, chief.inbox.chief, chiefSessionDir()) : undefined;
       if (refused) throw new Error(`refused: ${refused}`);
       // A conversation resumed by the user (the Start sheet, waited on or not) is theirs from here, whoever started it first.
-      if (message.resumeSessionId && !startedBy) saveStartedSessions(dropStarted(startedSessions, message.resumeSessionId), "the resume");
+      const forking = message.options?.["fork-session"] === true || ("fork" in message && message.fork === true);
+      if (message.resumeSessionId && !startedBy && !forking) saveStartedSessions(dropStarted(startedSessions, message.resumeSessionId), "the resume");
       const request = { ...asked, bypassPermissions: cfg.bypassPermissions };
       if (message.host === "background" && message.resumeSessionId && !message.claudeSourceAccountId && message.options?.["fork-session"] !== true) {
         // A retired profile's conversation is listed, and resumed, as Default's: one still running there is running.
@@ -5235,6 +5272,185 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     notify: async (body) => { await notifier.notify({ title: "conch", body, source: "conch" }); },
     log,
     now: Date.now,
+  });
+  const resumingLeads = new Map<string, { old: string; next: string }>();
+  /** Membership is based on placements, leads and the daemon's own starter records, never a saved label. */
+  const pauseMemberOf = (group: string, sessionId: string, seen = new Set<string>()): boolean => {
+    if (seen.has(sessionId)) return false;
+    seen.add(sessionId);
+    const target = sidebarLayout.groups.find((one) => one.id === group);
+    if (!target) return false;
+    if (target.lead === parseWindowKey(sessionId).sessionId) return true;
+    const replacing = resumingLeads.get(group);
+    if (replacing && target.lead === replacing.next && replacing.old === sessionId) return true;
+    const placed = sidebarLayout.placements[sessionId];
+    if (placed) return placed === group;
+    const by = teamLive.get(sessionId)?.startedBySessionId ?? startedSessions.started.find((one) => one.sessionId === sessionId)?.by;
+    return by ? pauseMemberOf(group, by, seen) : false;
+  };
+  const pauseMember = async (group: string, session: SessionInfo): Promise<TeamPauseMember> => {
+    const row = lastPublishedPanelState?.rows.find((one) => one.id === session.sessionId);
+    const present = panelSessions.has(session.sessionId) && !sessionProcessEnded(session);
+    const role = teamDesk.published().find((team) => team.group === group)?.members.find((member) => member.sessionId === session.sessionId)?.roleName;
+    const settings = sessionSettingsSamples.get(session.sessionId);
+    const folders = [...new Set([...(session.cwd ? [session.cwd] : []), ...(session.workDirs ?? [])])];
+    const found = await Promise.all(folders.map(async (folder) => {
+      const tree = await teamWorktree(folder);
+      if (!tree && hasGitFile(folder)) throw new Error("a member's git worktree could not be verified");
+      return tree;
+    }));
+    const worktrees = [...new Set(found.flatMap((tree) => tree ? [tree.top] : []))];
+    if (worktrees.length > 1) throw new Error("a member works in more than one git worktree, which a team pause cannot record");
+    const starter = session.startedBySessionId ?? startedSessions.started.find((one) => one.sessionId === session.sessionId)?.by;
+    const lead = sidebarLayout.groups.find((one) => one.id === group)?.lead === parseWindowKey(session.sessionId).sessionId;
+    const saved: PausedMember = {
+      sessionId: session.sessionId, conversationId: session.agentSessionId ?? parseWindowKey(session.sessionId).sessionId,
+      backend: session.backend ?? "claude", label: labelForSessionId(session.sessionId),
+      ...(session.cwd ? { cwd: session.cwd } : {}), ...(worktrees[0] ? { worktree: worktrees[0] } : {}),
+      ...(role ? { role } : {}), ...(settings?.model ? { model: settings.model } : {}), ...(settings?.effort ? { effort: settings.effort } : {}),
+      ...((session.claudeAccountId ?? session.codexAccountId) ? { accountId: session.claudeAccountId ?? session.codexAccountId } : {}),
+      ...(session.claudeSignInId ? { signInId: session.claudeSignInId } : {}), ...(starter ? { startedBy: starter } : {}),
+      ...(lead ? { lead: true as const } : {}),
+    };
+    return { saved, status: present && (row?.status === "waiting" || row?.status === "working" || row?.status === "needs") ? row.status : "unknown",
+      ...(row?.waitingOnAgents || (session.jobId && jobHasBackgroundTasks(session.claudeConfigDir ?? cfg.claudeDir, session.jobId)) ? { backgroundWork: true } : {}),
+      ...(session.cwd === helpSessionDir() || chief.isChief(session.sessionId) ? { protected: true } : {}),
+      belongs: pauseMemberOf(group, session.sessionId) };
+  };
+  // A normal resume drops the old starter as it launches. Keep the verified record long enough to map the family.
+  const resumingStarters = new Map<string, string>();
+  const teamPause = new TeamPause({
+    store: pausedTeams,
+    layout: () => sidebarLayout,
+    members: async (group) => {
+      if (!sessionsRead) throw new Error("conch hasn't completed a session read yet; try again");
+      return Promise.all([...teamLive.values()].filter((session) => pauseMemberOf(group, session.sessionId)).map((session) => pauseMember(group, session)));
+    },
+    member: async (group, id) => {
+      const saved = pausedTeams.get(group)?.members.find((one) => one.sessionId === id);
+      const session = teamLive.get(id) ?? (saved?.conversationId ? [...teamLive.values()].find((one) =>
+        (one.agentSessionId ?? parseWindowKey(one.sessionId).sessionId) === saved.conversationId
+        && (one.backend ?? "claude") === saved.backend && (one.claudeAccountId ?? one.codexAccountId ?? "default") === (saved.accountId ?? "default")) : undefined);
+      return session ? pauseMember(group, session) : undefined;
+    },
+    eligible: (group, member) => pauseMemberOf(group, member.sessionId)
+      && (!member.lead || (sidebarLayout.groups.find((one) => one.id === group)?.lead === parseWindowKey(member.sessionId).sessionId
+        && member.conversationId === parseWindowKey(member.sessionId).sessionId)),
+    rememberStarters: (members) => {
+      for (const member of members) if (member.startedBy && teamLive.has(member.sessionId) && teamLive.has(member.startedBy)) keepStarter(member.sessionId, member.startedBy);
+    },
+    close: async (group, id) => {
+      // Recheck both membership and activity after any earlier member's close has awaited I/O.
+      const session = teamLive.get(id);
+      if (!session || !pauseMemberOf(group, id)) return { closed: false as const, why: "the session is no longer in the team" };
+      const now = await pauseMember(group, session);
+      if (now.protected || now.status !== "waiting" || now.backgroundWork) return { closed: false as const, why: "the session is no longer idle" };
+      try {
+        const result = await closeLiveSession(id, false, true);
+        if (result?.note) return { closed: false as const, why: result.note };
+        teamLive.delete(id);
+        return { closed: true as const };
+      } catch (error) { return { closed: false as const, why: error instanceof Error ? error.message : String(error) }; }
+    },
+    paused: (group, value) => {
+      const next = { ...sidebarLayout, groups: sidebarLayout.groups.map((one) => {
+        if (one.id !== group) return one;
+        const { paused: _paused, ...rest } = one;
+        return value ? { ...rest, paused: true as const } : rest;
+      }) };
+      const saved = saveLayout(next, "a team pause");
+      if (!saved.ok) throw new Error(saved.error);
+    },
+    start: async (member, fork, newWorktrees, host) => {
+      try {
+        const priorStarter = startedSessions.started.find((one) => one.sessionId === member.sessionId)?.by;
+        if (priorStarter && priorStarter === member.startedBy) resumingStarters.set(member.sessionId, priorStarter);
+        if (!member.cwd || !statSync(member.cwd).isDirectory()) return { error: "the folder is missing" };
+        if (!member.conversationId) return { error: "the conversation is missing" };
+        let folder = member.cwd;
+        const accountId = member.accountId ?? "default";
+        if (member.backend === "claude") {
+          const account = requireClaudeAccount(accountId, cfg.claudeDir);
+          if (account.retired) return { error: "the recorded account is retired" };
+          if (member.signInId) {
+            if (!readSessionSignIns().some((one) => one.id === member.signInId)) return { error: "the recorded sign-in is no longer available" };
+            const check = Bun.spawn(["/usr/bin/security", "find-generic-password", "-s", SIGN_IN_KEYCHAIN_SERVICE, "-a", member.signInId],
+              { stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 5_000 });
+            if (await check.exited !== 0) return { error: "the recorded sign-in is not available in the Keychain" };
+          } else if ((await readClaudeAccountStatus(account, true)).status !== "signed-in") return { error: "the recorded account is not signed in" };
+          if (!findTranscript(account.configDir, member.conversationId)) return { error: "the conversation is missing from the recorded account" };
+        } else {
+          const account = requireCodexAccount(accountId);
+          if (account.retired || (await cachedCodexAccount(account, true)).account.status !== "signed-in") return { error: "the recorded account is not signed in" };
+          if (!readCodexCandidates({ codexHome: account.configDir }).candidates.some((one) => one.sessionId === member.conversationId)) return { error: "the conversation is missing from the recorded account" };
+        }
+        const worktree = await teamWorktree(folder);
+        if (fork && !worktree && hasGitFile(folder)) return { error: "the member's git worktree could not be verified" };
+        if (fork && (worktree || member.worktree)) {
+          if (!newWorktrees) return { error: "the member uses a git worktree; pass --new-worktrees" };
+          if (!worktree || (member.worktree && worktree.top !== member.worktree)) return { error: "the original worktree is no longer available" };
+          folder = await forkTeamWorktree(worktree);
+          if (!existsSync(folder)) return { error: `the folder is missing in the new worktree (${folder})` };
+        }
+        const choices = teamAgentChoices(member.backend);
+        const options: Record<string, string | boolean> = {};
+        if (member.model) options.model = member.model;
+        if (member.effort && choices.effortOption) options[choices.effortOption] = member.effort;
+        if (fork && member.backend === "claude") options["fork-session"] = true;
+        const checked = validateRuntimeControlMessage({ kind: "session-start", backend: member.backend, cwd: folder, ...(host ? { host } : {}),
+          resumeSessionId: member.conversationId, label: member.label, wait: true, options,
+          ...(member.backend === "claude" ? { claudeAccountId: accountId, ...(member.signInId ? { claudeSignInId: member.signInId } : {}) } : { codexAccountId: accountId }) });
+        if (!checked.ok || checked.value.kind !== "session-start") return { error: checked.ok ? "invalid start" : checked.err };
+        const pending: PendingFork | undefined = fork ? { parentId: member.sessionId, conversationId: member.conversationId, label: member.label, at: Date.now(), forkLabel: member.label } : undefined;
+        if (pending) pendingForks.push(pending);
+        const launch = fork && member.backend === "codex" ? { ...checked.value, fork: true as const } : checked.value;
+        const reply = await applyRuntimeControlMessage(launch, runtimeControlDispatchOptions);
+        if (reply.kind !== "session-started" || !reply.sessionId) {
+          if (pending) pendingForks.splice(pendingForks.indexOf(pending), 1);
+          return { error: reply.kind === "session-needs-trust" ? "the folder needs the user's trust" : reply.kind === "session-error" ? reply.error : "the session may have started but conch hasn't seen its id" };
+        }
+        return { sessionId: reply.sessionId };
+      } catch (error) { return { error: error instanceof Error ? error.message : String(error) }; }
+    },
+    place: (group, original, id, lead, fork) => {
+      let layout = sidebarLayout;
+      if (lead) {
+        const held = layout.groups.find((one) => one.id === group);
+        if (!held || held.lead !== parseWindowKey(original.sessionId).sessionId || original.conversationId !== parseWindowKey(original.sessionId).sessionId) throw new Error("the recorded lead no longer matches this team's lead");
+        layout = { ...layout, groups: layout.groups.map((one) => one.id === group ? { ...one, lead: id } : one) };
+      }
+      const next = placeProjectMember(layout, group, id, lead);
+      if (!next) throw new Error("the team or its lead changed while starting");
+      const saved = saveLayout(next, "a resumed team member's place");
+      if (!saved.ok) throw new Error(saved.error);
+      if (lead) resumingLeads.set(group, { old: original.sessionId, next: id });
+      if (!fork && original.conversationId === parseWindowKey(original.sessionId).sessionId
+        && original.conversationId === parseWindowKey(id).sessionId) ledger.restoreResumedWindow(original.sessionId, id);
+      if (fork) {
+        const forgotten = ledger.forgottenForFork(original.sessionId);
+        const copied = inheritedState(forgotten, ledger.sessionStates.get(id), original.label, Date.now());
+        if (copied) { ledger.sessionStates.set(id, copied); ledger.saveReviews(); }
+      }
+      if (!fork) teamDesk.rebindResumedMember(group, original.sessionId, id);
+    },
+    restoreStarters: (group, mapping, members) => {
+      for (const member of members) {
+        if (!member.startedBy) continue;
+        const session = mapping.get(member.sessionId), by = mapping.get(member.startedBy) ?? (teamLive.has(member.startedBy) ? member.startedBy : undefined);
+        const known = resumingStarters.get(member.sessionId) ?? startedSessions.started.find((one) => one.sessionId === member.sessionId)?.by;
+        resumingStarters.delete(member.sessionId);
+        if (session && by && known === member.startedBy) saveStartedSessions(recordStarted(startedSessions, { sessionId: session, by, at: Date.now() + 60_000 }), "resumed team ownership");
+      }
+      resumingLeads.delete(group);
+    },
+    newTeam: (name) => {
+      const made = editSidebarGroups(sidebarLayout, { kind: "focus-groups", action: "new", name }, { newId: () => `group:${crypto.randomUUID()}`, headOf: (id) => id });
+      if (!made.ok) return { error: made.error };
+      const saved = saveLayout(made.value, "a forked team");
+      if (!saved.ok) return { error: saved.error };
+      return { id: made.value.groups.at(-1)!.id };
+    },
+    changed: () => void renderSessionPanel(), now: Date.now,
   });
   /** The rows a route may name: every live one conch publishes, with its label and status. */
   const routeSessions = (): RouteSession[] => liveRouteSessions((lastPublishedPanelState?.rows ?? []).flatMap((row): RouteSession[] => {
@@ -5593,8 +5809,27 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     teams: teamDesk,
     elsewhere: { act: actOnElsewhere },
     sidebarGroups: {
-      save: appLayoutSave({ peers: appPeers, held: () => sidebarLayout, save: (layout) => saveLayout(layout, "the Mac's change") }),
-      edit: (request, peerPid) => authorizeProjectEdit(request, peerPid(), {
+      save: appLayoutSave({ peers: appPeers, held: () => sidebarLayout, save: (layout) => {
+        const held = sidebarLayout.groups.filter((group) => pausedTeams.get(group.id));
+        if (held.some((group) => !layout.groups.some((one) => one.id === group.id))) return { ok: false, error: "resume a paused team before deleting it" };
+        const frozen = new Set(held.map((group) => group.id));
+        if (Object.entries(layout.placements).some(([id, group]) => frozen.has(group) && sidebarLayout.placements[id] !== group)) {
+          return { ok: false, error: "resume a paused team before adding a member" };
+        }
+        const placements = { ...layout.placements };
+        for (const [id, group] of Object.entries(sidebarLayout.placements)) if (frozen.has(group)) placements[id] = group;
+        return saveLayout({ ...layout, placements }, "the Mac's change");
+      } }),
+      edit: (request, peerPid, peer) => {
+        if (request.action === "pause" || request.action === "resume" || request.action === "fork") {
+          return authorizeTeamPause(request, peer, peerPid, {
+            appRefusal: (connection) => appPeers.refusal(connection),
+            walk: (pid) => sessionForCallerPid(pid, { infos: [...panelSessions.values()], claudeDir: cfg.claudeDir }),
+            isChief: (id) => chief.met(id), enabled: () => cfg.chiefLeads, readable: () => chief.readable(),
+            handle: (checked) => teamPause.handle(checked),
+          });
+        }
+        return authorizeProjectEdit(request, peerPid(), {
         isChief: (id) => chief.met(id),
         walk: (pid) => sessionForCallerPid(pid, { infos: [...panelSessions.values()], claudeDir: cfg.claudeDir }),
         edit: (checked) => {
@@ -5608,7 +5843,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
           return result;
         },
         fresh: (checked) => freshLeads.start(checked),
-      }),
+        });
+      },
     },
     agentSessions,
     // The chief of staff's inbox, its routes and the roster it routes from (chief-inbox.ts, chief-route.ts).

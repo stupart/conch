@@ -1,0 +1,258 @@
+import { projectTeam } from "./project-teams.ts";
+import { provenCaller } from "./chief-route.ts";
+import type { CallerBinding } from "./caller-session.ts";
+import type { ChiefInbox } from "./chief-inbox.ts";
+import { PAUSED_TEAM_LIMITS, type PausedMember, type PausedTeam, type PausedTeams } from "./paused-teams.ts";
+import type { SidebarGroups } from "./sidebar-groups.ts";
+import type { ConnectionPeer } from "./socket-ownership.ts";
+
+/** A current member, read from the daemon's still-live view; unknown is never safe to close. */
+export interface TeamPauseMember {
+  saved: PausedMember;
+  status: "waiting" | "working" | "needs" | "unknown";
+  backgroundWork?: boolean;
+  protected?: boolean;
+  /** False when the same session now belongs somewhere else. */
+  belongs?: boolean;
+}
+
+export interface TeamPauseDeps {
+  store: Pick<PausedTeams, "get" | "put" | "delete" | "error">;
+  layout(): SidebarGroups;
+  members(group: string): Promise<TeamPauseMember[]>;
+  /** Find a session even if it moved out; neither an old snapshot nor a label is authority to close. */
+  member(group: string, session: string): Promise<TeamPauseMember | undefined>;
+  /** Whether the original placement still belongs to this team, including when its session is no longer running. */
+  eligible(group: string, member: PausedMember): boolean;
+  rememberStarters?(members: readonly PausedMember[]): void;
+  close(group: string, session: string): Promise<{ closed: true } | { closed: false; why: string }>;
+  paused(group: string, value: boolean): void;
+  start(member: PausedMember, fork: boolean, newWorktrees: boolean, host?: "terminal" | "background"): Promise<{ sessionId: string } | { error: string }>;
+  place(group: string, original: PausedMember, started: string, lead: boolean, fork: boolean): void;
+  restoreStarters(group: string, started: ReadonlyMap<string, string>, members: readonly PausedMember[]): void;
+  newTeam(name: string): { id: string } | { error: string };
+  changed(): void;
+  now(): number;
+  /** Optional scheduler for tests; defaults to an unreferenced timer. */
+  schedule?(ms: number, work: () => void): () => void;
+}
+
+export type TeamPauseRequest =
+  | { action: "pause"; group: string; whenIdle?: true }
+  | { action: "resume"; group: string; preview?: true; host?: "terminal" | "background" }
+  | { action: "fork"; group: string; name: string; newWorktrees?: true; host?: "terminal" | "background" };
+
+/** The wire's claims are not authority: the app's signature or the chief's proved process is. */
+export async function authorizeTeamPause(
+  request: TeamPauseRequest & { caller?: string; item?: string }, peer: ConnectionPeer | null, peerPid: () => number | null,
+  deps: { appRefusal(peer: ConnectionPeer | null): Promise<string | undefined>; walk(pid: number): Promise<CallerBinding>;
+    isChief(id: string): boolean; enabled(): boolean; readable(): ChiefInbox; handle(request: TeamPauseRequest): Promise<Record<string, unknown>> },
+): Promise<Record<string, unknown>> {
+  const no = (error: string) => ({ kind: "focus-groups-error", error });
+  const refused = await deps.appRefusal(peer);
+  if (!refused) return deps.handle(request);
+  if (request.action === "fork") return no("only conch's Mac app can fork a project team");
+  if (!request.caller) return no(refused);
+  const proven = await provenCaller(request.caller, peerPid(), { walk: deps.walk, isChief: deps.isChief, chiefOnly: true,
+    chiefAction: request.action === "pause" ? "pauses a project team" : "resumes a project team" });
+  if ("error" in proven) return no(proven.error);
+  if (request.action === "resume") {
+    if (!deps.enabled()) return no("the user hasn't turned fresh leads on (chief-leads is off)");
+    const item = deps.readable().items.find((one) => one.id === request.item);
+    if (!item || item.status === "done" || item.status === "dropped" || item.unconfirmed) {
+      return no("--for must name a verified, open, confirmed inbox item");
+    }
+  }
+  return deps.handle(request);
+}
+
+interface Waiter { cancelled: boolean; expires: number; closed: Set<string>; cancelTimer?: () => void }
+const WAIT_MS = 10 * 60_000;
+const POLL_MS = 5_000;
+
+/**
+ * Daemon-owned operations after the socket has proved the app or chief. A snapshot is made before any close, and a
+ * session is closed only after a fresh membership and activity check. A missing or unknown row is left alone.
+ */
+export class TeamPause {
+  private readonly waiting = new Map<string, Waiter>();
+  private readonly running = new Map<string, Promise<unknown>>();
+
+  constructor(private readonly deps: TeamPauseDeps) {}
+
+  async handle(request: TeamPauseRequest): Promise<Record<string, unknown>> {
+    const group = projectTeam(this.deps.layout(), request.group);
+    if (!group) return this.no("there is no such project team");
+    if (this.deps.store.error) return this.no(this.deps.store.error);
+    if (request.action === "resume" && request.preview) {
+      const snapshot = this.deps.store.get(group.id);
+      if (!snapshot) return this.no("that team is not paused");
+      let planned = 0;
+      for (const member of snapshot.members) if (this.deps.eligible(group.id, member) && !await this.deps.member(group.id, member.sessionId)) planned += 1;
+      return { kind: "focus-groups", planned };
+    }
+    if (request.action === "resume") {
+      const pending = this.waiting.get(group.id);
+      if (pending) { pending.cancelled = true; pending.cancelTimer?.(); this.waiting.delete(group.id); }
+      // A close already underway settles before a resume can start the same conversation.
+      await this.running.get(group.id)?.catch(() => {});
+    }
+    if (this.running.has(group.id)) return this.no("another operation is already running for this team");
+    const task = request.action === "pause" ? this.pause(group.id, request.whenIdle === true)
+      : request.action === "resume" ? this.resume(group.id, request.host)
+      : this.fork(group.id, request.name, request.newWorktrees === true, request.host);
+    this.running.set(group.id, task);
+    try { return await task; }
+    catch (error) { return this.no(error instanceof Error ? error.message : String(error)); }
+    finally { if (this.running.get(group.id) === task) this.running.delete(group.id); }
+  }
+
+  private no(error: string): Record<string, unknown> { return { kind: "focus-groups-error", error }; }
+
+  private async pause(group: string, whenIdle: boolean): Promise<Record<string, unknown>> {
+    const current = this.deps.layout().groups.find((one) => one.id === group)!;
+    if (current.paused) return this.no("that team is already paused");
+    if (this.waiting.has(group)) return this.no("that team is already waiting to pause");
+    let snapshot = this.deps.store.get(group);
+    if (!snapshot) {
+      const live = (await this.deps.members(group)).filter((member) => !member.protected);
+      if (live.length > PAUSED_TEAM_LIMITS.members) return this.no(`a team can have at most ${PAUSED_TEAM_LIMITS.members} members`);
+      snapshot = { group, members: live.map((member) => member.saved) };
+      this.deps.rememberStarters?.(snapshot.members);
+      this.deps.store.put(snapshot); // No close if the snapshot couldn't be saved.
+    }
+    const waiter: Waiter = { cancelled: false, expires: this.deps.now() + WAIT_MS, closed: new Set() };
+    const outcome = await this.closeIdle(group, snapshot, waiter);
+    if (outcome.waiting.length && whenIdle && !waiter.cancelled) {
+      this.waiting.set(group, waiter);
+      this.schedule(group, waiter);
+    }
+    return { kind: "focus-groups", done: outcome.waiting.length ? "team pause is incomplete" : "team paused",
+      closed: outcome.closed, waiting: outcome.waiting, ...(whenIdle && outcome.waiting.length ? { whenIdle: true } : {}),
+      ...(snapshot.invalidMembers ? { invalidMembers: snapshot.invalidMembers } : {}) };
+  }
+
+  private async closeIdle(group: string, snapshot: PausedTeam, waiter: Waiter): Promise<{
+    closed: string[]; waiting: Array<{ id: string; label: string; why: string }>;
+  }> {
+    const waiting: Array<{ id: string; label: string; why: string }> = [];
+    const closed: string[] = [];
+    for (const saved of snapshot.members) {
+      if (waiter.cancelled) break;
+      if (waiter.closed.has(saved.sessionId)) continue;
+      const current = await this.deps.member(group, saved.sessionId);
+      if (waiter.cancelled) break;
+      if (!current) {
+        if (!this.deps.eligible(group, saved)) waiting.push({ id: saved.sessionId, label: saved.label, why: "no longer a member of this team" });
+        else waiter.closed.add(saved.sessionId);
+        continue;
+      }
+      if (current.belongs === false || !this.deps.eligible(group, saved)) {
+        waiting.push({ id: saved.sessionId, label: saved.label, why: "no longer a member of this team" }); continue;
+      }
+      if (current.protected) { waiting.push({ id: saved.sessionId, label: saved.label, why: "protected session" }); continue; }
+      if (current.status !== "waiting" || current.backgroundWork) {
+        const why = current.backgroundWork ? "background work is running" : current.status === "working" ? "mid-turn"
+          : current.status === "needs" ? "waiting for the user" : "its current state is unknown";
+        waiting.push({ id: saved.sessionId, label: saved.label, why });
+        continue;
+      }
+      const result = await this.deps.close(group, saved.sessionId);
+      if (result.closed) { waiter.closed.add(saved.sessionId); closed.push(saved.sessionId); }
+      else waiting.push({ id: saved.sessionId, label: saved.label, why: result.why });
+    }
+    // A session added while closing was never snapshotted and must not be hidden by a paused team.
+    const snapIds = new Set(snapshot.members.map((member) => member.sessionId));
+    for (const member of await this.deps.members(group)) {
+      if (!member.protected && !snapIds.has(member.saved.sessionId)) {
+        waiting.push({ id: member.saved.sessionId, label: member.saved.label, why: "joined after the snapshot" });
+      }
+    }
+    if (!waiting.length && !waiter.cancelled) {
+      this.deps.paused(group, true);
+      this.deps.changed();
+    }
+    return { closed, waiting };
+  }
+
+  private schedule(group: string, waiter: Waiter): void {
+    const schedule = this.deps.schedule ?? ((ms: number, work: () => void) => {
+      const timer = setTimeout(work, ms); timer.unref?.(); return () => clearTimeout(timer);
+    });
+    waiter.cancelTimer = schedule(POLL_MS, () => {
+      if (waiter.cancelled || this.waiting.get(group) !== waiter) return;
+      if (this.deps.now() >= waiter.expires) { this.waiting.delete(group); this.deps.changed(); return; }
+      if (this.running.has(group)) { this.schedule(group, waiter); return; }
+      const snapshot = this.deps.store.get(group);
+      if (!snapshot) { this.waiting.delete(group); return; }
+      const task = this.closeIdle(group, snapshot, waiter);
+      this.running.set(group, task);
+      void task.then((result) => {
+        if (!waiter.cancelled && result.waiting.length && this.waiting.get(group) === waiter) this.schedule(group, waiter);
+        else if (this.waiting.get(group) === waiter) this.waiting.delete(group);
+      }, () => { this.waiting.delete(group); this.deps.changed(); }).finally(() => {
+        if (this.running.get(group) === task) this.running.delete(group);
+      });
+    });
+  }
+
+  private async resume(group: string, host?: "terminal" | "background"): Promise<Record<string, unknown>> {
+    const snapshot = this.deps.store.get(group);
+    if (!snapshot) return this.no("that team is not paused");
+    const order = [...snapshot.members].sort((a, b) => Number(b.lead === true) - Number(a.lead === true));
+    const existing = new Map<string, TeamPauseMember>();
+    for (const member of order) {
+      const current = await this.deps.member(group, member.sessionId);
+      if (current) existing.set(member.sessionId, current);
+    }
+    const started = new Map<string, string>();
+    const reported: Array<{ id: string; label: string; error: string }> = [];
+    const toStart = order.filter((member) => !existing.has(member.sessionId)).length;
+    for (const member of order) {
+      if (!this.deps.eligible(group, member) || existing.get(member.sessionId)?.belongs === false) {
+        reported.push({ id: member.sessionId, label: member.label, error: "no longer a member of this team" }); continue;
+      }
+      const already = existing.get(member.sessionId);
+      if (already) { started.set(member.sessionId, already.saved.sessionId); continue; }
+      const result = await this.deps.start(member, false, false, host);
+      if ("error" in result) { reported.push({ id: member.sessionId, label: member.label, error: result.error }); continue; }
+      try {
+        this.deps.place(group, member, result.sessionId, member.lead === true, false);
+        started.set(member.sessionId, result.sessionId);
+      } catch (error) {
+        reported.push({ id: member.sessionId, label: member.label, error: `started as ${result.sessionId}, but ${error instanceof Error ? error.message : String(error)}` });
+      }
+    }
+    this.deps.restoreStarters(group, started, order);
+    this.deps.paused(group, false);
+    this.deps.store.delete(group);
+    this.deps.changed();
+    return { kind: "focus-groups", done: `resumed ${started.size} team members`, planned: toStart,
+      started: [...started.entries()].map(([from, session]) => ({ from, session })), reported,
+      ...(snapshot.invalidMembers ? { invalidMembers: snapshot.invalidMembers } : {}) };
+  }
+
+  private async fork(group: string, name: string, newWorktrees: boolean, host?: "terminal" | "background"): Promise<Record<string, unknown>> {
+    const snapshot = this.deps.store.get(group);
+    const members = snapshot?.members ?? (await this.deps.members(group)).filter((member) => !member.protected).map((member) => member.saved);
+    if (members.length > PAUSED_TEAM_LIMITS.members) return this.no(`a team can have at most ${PAUSED_TEAM_LIMITS.members} members`);
+    // Refuse before creating a team or starting anything: the original worktree may still have a live session in it.
+    if (!newWorktrees && members.some((member) => member.worktree)) return this.no("a member uses a git worktree; pass --new-worktrees to fork it");
+    const created = this.deps.newTeam(name);
+    if ("error" in created) return this.no(created.error);
+    const started = new Map<string, string>();
+    const reported: Array<{ id: string; label: string; error: string }> = [];
+    for (const member of [...members].sort((a, b) => Number(b.lead === true) - Number(a.lead === true))) {
+      if (!this.deps.eligible(group, member)) { reported.push({ id: member.sessionId, label: member.label, error: "no longer a member of this team" }); continue; }
+      const result = await this.deps.start(member, true, newWorktrees, host);
+      if ("error" in result) { reported.push({ id: member.sessionId, label: member.label, error: result.error }); continue; }
+      try { this.deps.place(created.id, member, result.sessionId, false, true); started.set(member.sessionId, result.sessionId); }
+      catch (error) { reported.push({ id: member.sessionId, label: member.label, error: `started as ${result.sessionId}, but ${error instanceof Error ? error.message : String(error)}` }); }
+    }
+    this.deps.restoreStarters(created.id, started, members);
+    this.deps.changed();
+    return { kind: "focus-groups", done: `forked ${started.size} team members`, group: created.id, planned: members.length,
+      started: [...started.entries()].map(([from, session]) => ({ from, session })), reported,
+      ...(snapshot?.invalidMembers ? { invalidMembers: snapshot.invalidMembers } : {}) };
+  }
+}

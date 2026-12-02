@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, tru
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { TurnEvent } from "../src/hook.ts";
+import { inheritedState } from "../src/session-fork.ts";
 import {
   MAX_FORGOTTEN_BYTES,
   MAX_FORGOTTEN_SESSIONS,
@@ -429,6 +430,23 @@ describe("a forgotten session's deliverables are kept for it", () => {
     const restarted = ledger();
     restarted.restoreReviews(forgotAt + 29 * DAY);
     expect(restarted.sessionStates.get("thread")?.review?.id).toBe("r1");
+  }));
+
+  test("a resumed window keeps its forgotten deliverable when its window key becomes the conversation id", () => withStore(({ ledger, copy }) => {
+    const before = ledger();
+    const review = { summary: "hero", link: copy, at: 1_000, id: "r1" };
+    before.sessionStates.set("thread#123", { label: "thread", status: "waiting", at: 0, review, reviews: [review] });
+    before.forget("thread#123", Date.now());
+    const after = ledger();
+    after.restoreReviews();
+    const fork = inheritedState(after.forgottenForFork("thread#123"), undefined, "fork", Date.now());
+    expect(fork?.reviews?.map((one) => one.id)).toEqual(["r1"]);
+    after.restoreResumedWindow("thread#123", "thread");
+    expect(after.sessionStates.get("thread")?.reviews?.map((one) => one.id)).toEqual(["r1"]);
+    const restarted = ledger();
+    restarted.restoreReviews();
+    expect(restarted.sessionStates.get("thread")?.reviews?.map((one) => one.id)).toEqual(["r1"]);
+    expect(restarted.restoreForgotten(new Set(["thread#123"]))).toEqual([]);
   }));
 
   test("after thirty days it is gone, and its copy with it", () => withStore(({ ledger, copy }) => {

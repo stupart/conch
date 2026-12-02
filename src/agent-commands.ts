@@ -411,14 +411,22 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
     },
   },
   teams: {
-    flags: { priority: "value", new: "bool", for: "value" },
+    flags: { priority: "value", new: "bool", for: "value", "when-idle": "bool", "new-worktrees": "bool", host: "value" },
     build(parsed, context, command) {
       const [action = "list", ...rest] = parsed.words;
       const priority = parsed.values.get("priority");
       const fresh = parsed.bools.has("new");
       const item = parsed.values.get("for");
+      const whenIdle = parsed.bools.has("when-idle");
+      const newWorktrees = parsed.bools.has("new-worktrees");
+      const host = parsed.values.get("host");
       if (priority !== undefined && action !== "new") fail(command, "--priority goes with new; for a project team there already: teams priority <team> top|working|shelf");
-      if ((fresh || item !== undefined) && action !== "lead") fail(command, "--new and --for go with teams lead");
+      if (fresh && action !== "lead") fail(command, "--new goes with teams lead");
+      if (item !== undefined && action !== "lead" && action !== "resume") fail(command, "--for goes with teams lead or teams resume");
+      if (whenIdle && action !== "pause") fail(command, "--when-idle goes with teams pause");
+      if (newWorktrees && action !== "fork") fail(command, "--new-worktrees goes with teams fork");
+      if (host !== undefined && (action !== "resume" && action !== "fork")) fail(command, "--host goes with teams resume or fork");
+      if (host !== undefined && host !== "terminal" && host !== "background") fail(command, "--host is terminal or background");
       const tier = (value: string | undefined): string => {
         if (!isFocusPriority(value)) fail(command, `a priority is top, working or shelf, not ${JSON.stringify(value ?? "")}`);
         return value;
@@ -455,6 +463,15 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
           // The folder is the last word, as a lead is; one relative to here is made absolute.
           if (rest.length < 2) fail(command, "the team and its folder are missing");
           return { action, group: rest.slice(0, -1).join(" "), folder: pathArg(rest[rest.length - 1]!, context) };
+        case "pause":
+          if (!rest.length) fail(command, "name the team to pause");
+          return defined({ action, group: rest.join(" "), whenIdle: whenIdle || undefined });
+        case "resume":
+          if (!rest.length) fail(command, "name the team to resume");
+          return defined({ action, group: rest.join(" "), item, host });
+        case "fork":
+          if (rest.length < 2) fail(command, "name the team and the new team (quote a team name with spaces)");
+          return defined({ action, group: rest[0], name: rest.slice(1).join(" "), newWorktrees: newWorktrees || undefined, host });
         default:
           return fail(command, `teams is list, new, rename, priority, add, remove, lead or folder, not ${JSON.stringify(action)}`);
       }

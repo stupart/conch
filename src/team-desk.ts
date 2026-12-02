@@ -363,6 +363,22 @@ export class TeamDesk {
       member.roleId === leadRole(team.type).id && member.sessionId !== undefined && this.deps.sessionStatus(member.sessionId) !== undefined));
   }
 
+  /** A resumed project member keeps the role and reporting key of its original template run. */
+  rebindResumedMember(group: string, original: string, session: string): void {
+    const team = [...this.teams].reverse().find((one) => one.group === group && one.members.some((member) => member.sessionId === original));
+    if (!team) return;
+    if (this.running().some((one) => one !== team && one.group === group)) throw new Error("another template run is already using this team");
+    const member = team.members.find((one) => one.sessionId === original)!;
+    member.sessionId = session;
+    member.state = "running";
+    delete member.error;
+    delete member.running;
+    delete team.endedAt;
+    this.missingSince.delete(`${team.id}/${member.key}`);
+    this.saveTeams();
+    this.deps.changed();
+  }
+
   /** A chief-started lead joins its project's template run, else is a one-role template run of its own, so team commands know its team. */
   recordFreshLead(group: string, session: string, cwd: string, name: string, goal: string | undefined, model: string): void {
     // If a template run already supplies this project's roles, its new lead joins that hierarchy as well. Its existing
