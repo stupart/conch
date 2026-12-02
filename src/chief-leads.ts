@@ -29,6 +29,11 @@ export async function authorizeProjectEdit(request: FocusGroupsRequest, peerPid:
   return deps.edit(request);
 }
 
+export interface LeadStart { cwd: string; prompt: string; label: string; model: string; startedBy: string }
+
+/** A start that failed before anything was launched: nothing may be running, so the allowance is given back. */
+export class NotLaunched extends Error {}
+
 export interface FreshLeadDeps {
   file: InboxFile;
   readable(): ChiefInbox;
@@ -41,7 +46,10 @@ export interface FreshLeadDeps {
   previousLeadRunning(group: string): boolean;
   reserve(group: string): boolean;
   release(group: string): void;
-  start(request: { cwd: string; prompt: string; label: string; model: string; startedBy: string }): Promise<{ sessionId: string } | { needsTrust: string } | { running: string }>;
+  /** Why the socket would refuse this start, if it would: asked before the allowance is touched. */
+  check(request: LeadStart): string | undefined;
+  /** Launch it. Throws `NotLaunched` when it failed before anything was launched; any other throw is an uncertain start. */
+  start(request: LeadStart): Promise<{ sessionId: string } | { needsTrust: string } | { running: string }>;
   place(group: string, session: string): boolean;
   record(group: string, session: string, folder: string, name: string, goal: string | undefined, model: string): void;
   notify(body: string): Promise<void>;
@@ -78,6 +86,12 @@ export class FreshLeads {
     const item = this.deps.readable().items.find((one) => one.id === request.item);
     if (!item || item.status === "done" || item.status === "dropped" || item.unconfirmed) return no("--for must name a verified, open, confirmed inbox item");
     if (item.links.length >= INBOX_LIMITS.links) return no("the inbox item has no room for a link to the new session");
+    const name = group.name.replace(/[\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, " ");
+    const launch: LeadStart = { cwd: folder, prompt: PROJECT_TEAM_LEAD.brief(name, group.goal), label: `Lead · ${group.name}`.slice(0, 80),
+      model: this.deps.model(), startedBy: request.caller };
+    // What the socket would refuse is refused here, before anything is counted: a start that can't launch uses nothing.
+    const invalid = this.deps.check(launch);
+    if (invalid) return no(`conch can't start that lead (${invalid}), so it started nothing`);
     const now = this.deps.now();
     const starts = (this.deps.file.inbox.leadStarts ?? []).map((at) => Math.min(at, now)).filter((at) => now - at < DAY);
     if (starts.length >= 2) return no("the chief has already started two fresh leads in the last 24 hours");
@@ -90,25 +104,30 @@ export class FreshLeads {
       this.deps.release(group.id);
       return no("conch couldn't save the fresh lead limit, so it started nothing");
     }
+    // Reached only before a launch: the reservation goes back unused.
+    const giveBack = () => {
+      const held = this.deps.file.inbox;
+      const kept = [...(held.leadStarts ?? [])];
+      const index = kept.lastIndexOf(now);
+      if (index >= 0) kept.splice(index, 1);
+      this.deps.file.save({ ...held, leadStarts: kept, leadPending: (held.leadPending ?? []).filter((one) => one.group !== group.id) });
+    };
     try {
-      const model = this.deps.model();
+      const { model } = launch;
       let result: Awaited<ReturnType<FreshLeadDeps["start"]>>;
       try {
-        const name = group.name.replace(/[\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, " ");
-        result = await this.deps.start({ cwd: folder, prompt: PROJECT_TEAM_LEAD.brief(name, group.goal),
-          label: `Lead · ${group.name}`.slice(0, 80), model, startedBy: request.caller });
+        result = await this.deps.start(launch);
       } catch (error) {
+        if (error instanceof NotLaunched) {
+          giveBack();
+          return no(`conch started nothing: ${error.message}`);
+        }
         this.deps.log(`fresh lead for project team ${group.id}, inbox item ${request.item}: start uncertain`);
         try { await this.deps.notify(`A fresh lead may have started for ${safeName}; check sessions.`); } catch { /* the start remains uncertain */ }
         return no(`the lead may have started, but conch couldn't confirm it: ${error instanceof Error ? error.message : String(error)}; check sessions before trying again`);
       }
       if ("needsTrust" in result) {
-        // This response is reached before a launch; give its unused reservation back.
-        const held = this.deps.file.inbox;
-        const kept = [...(held.leadStarts ?? [])];
-        const index = kept.lastIndexOf(now);
-        if (index >= 0) kept.splice(index, 1);
-        this.deps.file.save({ ...held, leadStarts: kept, leadPending: (held.leadPending ?? []).filter((one) => one.group !== group.id) });
+        giveBack();
         return no(`refused: Claude Code doesn't trust ${result.needsTrust} yet, so conch started nothing there. Ask the user to start it from conch's New session sheet, which asks them whether to trust the folder, or name a folder it trusts`);
       }
       if (!("sessionId" in result)) {

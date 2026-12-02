@@ -176,7 +176,7 @@ import { awaitForkStart, FORK_ADOPT_WITHIN_MS, forkRequest, inheritedState, pend
 import { startedSessionFor } from "./session-start-wait.ts";
 import { TeamDesk, teamDeskPaths, teamFolderExists } from "./team-desk.ts";
 import { planProjectTeam, placeProjectMember, projectTeam } from "./project-teams.ts";
-import { authorizeProjectEdit, FreshLeads } from "./chief-leads.ts";
+import { authorizeProjectEdit, FreshLeads, NotLaunched, type LeadStart } from "./chief-leads.ts";
 import { lastTabLines, tabAgentState, terminalTabCommands } from "./agent-alive.ts";
 import { MCP_TOOL_NAMES } from "./mcp-toolset.ts";
 import { listMcpServerProcesses, pidAlive, readMcpServerReports, toolsStaleFor, withToolsStale, type ToolsStale } from "./mcp-servers.ts";
@@ -5065,6 +5065,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     changed: () => void renderSessionPanel(),
   });
   teamDeskReady = teamDesk;
+  const leadStartMessage = ({ cwd, prompt, label, model, startedBy }: LeadStart) =>
+    ({ kind: "session-start", backend: "claude", cwd, prompt, label, options: { model }, wait: true, startedBy });
   const freshLeads = new FreshLeads({
     file: inboxFile,
     readable: () => chief.readable(),
@@ -5082,13 +5084,27 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     },
     reserve: (group) => { if (projectStarts.has(group)) return false; projectStarts.add(group); return true; },
     release: (group) => { projectStarts.delete(group); },
-    start: async ({ cwd, prompt, label, model, startedBy }) => {
-      const checked = validateRuntimeControlMessage({ kind: "session-start", backend: "claude", cwd, prompt, label, options: { model }, wait: true, startedBy });
-      if (!checked.ok) throw new Error(checked.err);
-      const response = await applyRuntimeControlMessage(checked.value, runtimeControlDispatchOptions);
-      if (response.kind === "session-needs-trust") return { needsTrust: response.cwd };
-      if (response.kind !== "session-started") throw new Error("the start answered something other than a session");
-      return response.sessionId ? { sessionId: response.sessionId } : { running: response.running ?? "a new Terminal window" };
+    check: (request) => {
+      const checked = validateRuntimeControlMessage(leadStartMessage(request));
+      return checked.ok ? undefined : checked.err;
+    },
+    start: async (request) => {
+      const checked = validateRuntimeControlMessage(leadStartMessage(request));
+      if (!checked.ok) throw new NotLaunched(checked.err);
+      // Only a throw once the launch itself was asked for leaves a lead that may be running (chief-leads.ts).
+      let launching = false;
+      try {
+        const response = await applyRuntimeControlMessage(checked.value, {
+          ...runtimeControlDispatchOptions,
+          start: (message) => { launching = true; return runtimeControlDispatchOptions.start(message); },
+        });
+        if (response.kind === "session-needs-trust") return { needsTrust: response.cwd };
+        if (response.kind !== "session-started") throw new Error("the start answered something other than a session");
+        return response.sessionId ? { sessionId: response.sessionId } : { running: response.running ?? "a new Terminal window" };
+      } catch (error) {
+        if (!launching && !(error instanceof NotLaunched)) throw new NotLaunched(error instanceof Error ? error.message : String(error));
+        throw error;
+      }
     },
     place: (group, session) => {
       const next = placeProjectMember(sidebarLayout, group, session, true);

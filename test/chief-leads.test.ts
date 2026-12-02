@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { authorizeProjectEdit, FreshLeads, type FreshLeadDeps } from "../src/chief-leads.ts";
+import { authorizeProjectEdit, FreshLeads, NotLaunched, type FreshLeadDeps } from "../src/chief-leads.ts";
 import { decodeInbox, InboxFile, type ChiefInbox } from "../src/chief-inbox.ts";
 import { applyRuntimeControlMessage } from "../src/control-server.ts";
 import { placeProjectMember } from "../src/project-teams.ts";
@@ -33,6 +33,10 @@ function world() {
     file, readable: () => file.inbox, isChief: (caller) => caller === "chief", enabled: () => held.enabled, model: () => "fable",
     layout: () => layout, memberFolders: () => [], previousLeadRunning: () => false, reserve: (id) => { if (reserved.has(id)) return false; reserved.add(id); return true; },
     release: (id) => { reserved.delete(id); },
+    check: ({ cwd, prompt, label, model, startedBy }) => {
+      const checked = validateRuntimeControlMessage({ kind: "session-start", backend: "claude", cwd, prompt, label, options: { model }, wait: true, startedBy });
+      return checked.ok ? undefined : checked.err;
+    },
     start: async (request) => { starts.push(request); return { sessionId: `s-${starts.length}` }; },
     place: (group, session) => { const next = placeProjectMember(layout, group, session, true); if (!next) return false; layout = next; return true; },
     record: (group, session) => { records.push(`${group}:${session}`); },
@@ -119,6 +123,20 @@ test("a socket claiming the chief cannot start a lead unless its process is unde
   expect(w.layout().groups[0]?.lead).toBeUndefined();
   expect(w.file.inbox.items[0]!.links).toEqual([]);
   expect(await authorizeProjectEdit(ask, 1, deps)).toMatchObject({ kind: "focus-groups", session: "s-1" });
+});
+
+test("a start that can't launch, refused before or failing before the launch, uses none of the allowance and says nothing started", async () => {
+  const w = world();
+  w.deps.model = () => "not a model";
+  expect(await w.desk.start({ caller: "chief", group: "a", item: "i-1" })).toMatchObject({ kind: "focus-groups-error", error: expect.stringContaining("started nothing") });
+  w.deps.model = () => "fable";
+  w.deps.start = async () => { throw new NotLaunched("the folder check failed"); };
+  expect(await w.desk.start({ caller: "chief", group: "a", item: "i-1" })).toMatchObject({ kind: "focus-groups-error", error: expect.stringContaining("started nothing") });
+  expect(w.file.inbox.leadStarts).toEqual([]);
+  expect(w.file.inbox.leadPending).toEqual([]);
+  expect(w.notices).toEqual([]);
+  w.deps.start = async (request) => { w.starts.push(request); return { sessionId: "s-1" }; };
+  expect(await w.desk.start({ caller: "chief", group: "a", item: "i-1" })).toMatchObject({ kind: "focus-groups", session: "s-1" });
 });
 
 test("a lead that may have started blocks another start for that team across a restart", async () => {
