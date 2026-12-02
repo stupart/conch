@@ -115,6 +115,10 @@ export interface TeamPauseDeps {
   newTeam(name: string): { id: string } | { error: string };
   changed(): void;
   now(): number;
+  /** The latest look at agents' load against their budget (resource-ledger.ts), or none yet. */
+  load(): LoadReading | undefined;
+  /** Waits between looks for room; defaults to a timer. */
+  wait?(ms: number): Promise<void>;
   /** Optional scheduler for tests; defaults to an unreferenced timer. */
   schedule?(ms: number, work: () => void): () => void;
 }
@@ -193,6 +197,25 @@ export async function authorizeTeamPause(
   }
   return deps.handle(request, { by: "chief", session: proven.caller });
 }
+
+/** One look at agents' load against their budget (resource-load.ts `budgetOf`): when it was taken, and its level. */
+export interface LoadReading { at: number; level: "green" | "yellow" | "red" }
+
+/**
+ * Whether a resume or fork may start its next session now, by the agents' load budget (`agent-budget-cpu`,
+ * `agent-budget-memory`, PR #618), as each start of `conch agent start` adds to it: never while over it (red); near it
+ * (yellow), only once a look taken after the last start has counted that start, so a burst can't overshoot between looks
+ * (one each 30 s); under it (green), at once. No look yet is no room.
+ */
+export function roomToStart(reading: LoadReading | undefined, lastStart: number | undefined): boolean {
+  if (!reading || reading.level === "red") return false;
+  return reading.level === "green" || lastStart === undefined || reading.at > lastStart;
+}
+
+/** How long a resume or fork waits for room before each start; past it the rest are left for the next one. */
+export const ROOM_WAIT_MS = 2 * 60_000;
+const ROOM_POLL_MS = 5_000;
+const NO_ROOM = "not started: no room under the agents' load budget; resume again to continue";
 
 /** Who asked, as the socket proved it: conch's Mac app, the user's, or the chief of staff's session. */
 export type TeamPauseCaller = { by: "app" } | { by: "chief"; session: string };
@@ -442,6 +465,16 @@ export class TeamPause {
     });
   }
 
+  /** Waits up to `ROOM_WAIT_MS` for the load budget to have room for the next start (`roomToStart`). */
+  private async room(lastStart: number | undefined): Promise<boolean> {
+    const until = this.deps.now() + ROOM_WAIT_MS;
+    for (;;) {
+      if (roomToStart(this.deps.load(), lastStart)) return true;
+      if (this.deps.now() >= until) return false;
+      await (this.deps.wait ?? ((ms: number) => Bun.sleep(ms)))(ROOM_POLL_MS);
+    }
+  }
+
   /** Marked paused in the layout with no snapshot to resume from (one never saved, or one that couldn't be read). */
   private stuck(group: string): boolean {
     const held = this.deps.layout().groups.find((one) => one.id === group);
@@ -493,6 +526,9 @@ export class TeamPause {
     let launched = 0;
     let refused = 0;
     const toStart = order.filter((member) => !existing.has(member.sessionId) && closedSet.has(member.sessionId) && this.deps.eligible(group, member)).length;
+    // Members left for a later resume: no room under the load budget in time.
+    let left = 0;
+    let lastStart: number | undefined;
     for (const member of order) {
       if (!this.deps.eligible(group, member) || existing.get(member.sessionId)?.belongs === false) {
         reported.push({ id: member.sessionId, label: member.label, error: "no longer a member of this team" }); refused += 1; continue;
@@ -502,7 +538,9 @@ export class TeamPause {
       if (!closedSet.has(member.sessionId)) {
         reported.push({ id: member.sessionId, label: member.label, error: "the pause left it running and didn't close it, so a resume doesn't start it" }); continue;
       }
+      if (left || !(await this.room(lastStart))) { reported.push({ id: member.sessionId, label: member.label, error: NO_ROOM }); left += 1; continue; }
       const result = await this.deps.start(member, false, false, host);
+      lastStart = this.deps.now();
       if ("error" in result) { reported.push({ id: member.sessionId, label: member.label, error: result.error }); refused += 1; continue; }
       launched += 1;
       try {
@@ -515,6 +553,16 @@ export class TeamPause {
       }
     }
     this.deps.restoreStarters(group, started, order, false);
+    if (left) {
+      // The snapshot keeps every member, so the next resume starts those left and finds the rest running. Once some
+      // run, the team is partly paused, not paused.
+      const held = this.deps.layout().groups.find((one) => one.id === group);
+      if (launched && held) this.deps.mark(group, { members: held.pausedMembers ?? [], closed: held.pausedClosed ?? [] });
+      this.deps.changed();
+      return { kind: "focus-groups", done: `started ${launched} team members; ${left} left for the next resume, for lack of room under the agents' load budget`,
+        planned: toStart, remaining: left, started: [...started.entries()].map(([from, session]) => ({ from, session })), reported,
+        ...(snapshot.invalidMembers ? { invalidMembers: snapshot.invalidMembers } : {}) };
+    }
     if (!launched && refused) {
       // Nothing started, and something was refused: the snapshot is all that is left of those members, so it stays.
       this.deps.changed();
@@ -540,9 +588,13 @@ export class TeamPause {
     if ("error" in created) return this.no(created.error);
     const started = new Map<string, string>();
     const reported: Array<{ id: string; label: string; error: string }> = [];
+    let lastStart: number | undefined;
+    let left = false;
     for (const member of [...members].sort((a, b) => Number(b.lead === true) - Number(a.lead === true))) {
       if (!this.deps.eligible(group, member)) { reported.push({ id: member.sessionId, label: member.label, error: "no longer a member of this team" }); continue; }
+      if (left || !(await this.room(lastStart))) { left = true; reported.push({ id: member.sessionId, label: member.label, error: "not started: no room under the agents' load budget" }); continue; }
       const result = await this.deps.start(member, true, newWorktrees, host);
+      lastStart = this.deps.now();
       if ("error" in result) { reported.push({ id: member.sessionId, label: member.label, error: result.error }); continue; }
       try { this.deps.place(created.id, member, result.sessionId, false, true); started.set(member.sessionId, result.sessionId); }
       catch (error) { reported.push({ id: member.sessionId, label: member.label, error: `started as ${result.sessionId}, but ${error instanceof Error ? error.message : String(error)}` }); }

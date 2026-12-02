@@ -5605,6 +5605,11 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       return { id: made.value.groups.at(-1)!.id };
     },
     changed: () => void renderSessionPanel(), now: Date.now,
+    // The agents' load against their budget, as the resource ledger's last look saw it (each 30 s).
+    load: () => {
+      const looked = resourceLedger.published();
+      return looked.sampledAt ? { at: looked.sampledAt, level: looked.budget.level } : undefined;
+    },
   });
   /** The rows a route may name: every live one conch publishes, with its label and status. */
   const routeSessions = (): RouteSession[] => liveRouteSessions((lastPublishedPanelState?.rows ?? []).flatMap((row): RouteSession[] => {

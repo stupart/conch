@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { SessionBackend } from "../src/agent-adapter.ts";
 import { PausedTeams, type PausedMember } from "../src/paused-teams.ts";
 import { checkMemberStart, type MemberStartRecords } from "../src/team-member-start.ts";
-import { authorizeTeamPause, chiefClosable, placeStarted, recordedMember, starterRecords, TeamPause, type TeamPauseDeps, type TeamPauseMember } from "../src/team-pause.ts";
+import { authorizeTeamPause, chiefClosable, placeStarted, recordedMember, roomToStart, starterRecords, TeamPause, type LoadReading, type TeamPauseDeps, type TeamPauseMember } from "../src/team-pause.ts";
 import type { SessionInfo } from "../src/sessions.ts";
 import type { SidebarGroups } from "../src/sidebar-groups.ts";
 
@@ -55,10 +55,18 @@ function world() {
   const running = (id: string) => id === "chief" || members.has(id);
   let restored: Array<{ sessionId: string; by: string }> = [];
   let scheduled: (() => void) | undefined;
+  // The clock a resume waits on, and the agents' load as the ledger's looks saw it: under budget unless a test says.
+  let clock = 1;
+  let load: (now: number) => LoadReading | undefined = (now) => ({ at: now, level: "green" });
   const deps: TeamPauseDeps = {
     store, layout: () => layout,
     members: async (group) => [...members.values()].filter((member) => layout.placements[member.saved.sessionId] === group),
-    member: async (group, id) => { const member = members.get(id); return member ? { ...member, belongs: layout.placements[id] === group } : undefined; },
+    // As the daemon finds one: by its session id, or a session now running the recorded member's conversation.
+    member: async (group, id) => {
+      const saved = store.get(group)?.members.find((one) => one.sessionId === id);
+      const member = members.get(id) ?? (saved ? [...members.values()].find((one) => one.saved.conversationId === saved.conversationId && one.saved.backend === saved.backend) : undefined);
+      return member ? { ...member, belongs: layout.placements[member.saved.sessionId] === group } : undefined;
+    },
     eligible: (group, member) => store.get(group) ? recordedMember(layout, group, member.sessionId) : layout.placements[member.sessionId] === group,
     close: async (_group, id) => { members.delete(id); return { closed: true }; },
     chiefClosable: (chief, group) => chiefClosable(chief, layout.groups.find((one) => one.id === group)?.lead,
@@ -83,10 +91,11 @@ function world() {
       restored = starterRecords(saved, mapping, fork, (id) => started.started.find((one) => one.sessionId === id)?.by, running);
     },
     newTeam: (name) => { layout.groups.push({ id: "group:fork", name }); return { id: "group:fork" }; },
-    changed: () => {}, now: () => 1,
+    changed: () => {}, now: () => clock,
+    load: () => load(clock), wait: async (ms) => { clock += ms; },
     schedule: (_ms, run) => { scheduled = run; return () => { scheduled = undefined; }; },
   };
-  return { folder, work, record, store, deps, members, started, starts, restored: () => restored, layout: () => layout, schedule: () => scheduled, desk: new TeamPause(deps) };
+  return { folder, work, record, store, deps, members, started, starts, setLoad: (reading: typeof load) => { load = reading; }, restored: () => restored, layout: () => layout, schedule: () => scheduled, desk: new TeamPause(deps) };
 }
 
 test("pause records all live members before closing an idle one and leaves a working member", async () => {
@@ -326,4 +335,34 @@ test("a chief's pause that could close none of the team's members is refused, na
   expect(w.store.get("group:a")).toBeUndefined();
   expect(w.layout().groups[0]).toEqual({ id: "group:a", name: "A", lead: "lead" });
   expect(w.members.size).toBe(2);
+});
+
+test("a start waits for room under the agents' load budget, and near it for a look that has counted the last start", () => {
+  expect(roomToStart(undefined, undefined)).toBe(false);
+  expect(roomToStart({ at: 10, level: "red" }, undefined)).toBe(false);
+  expect(roomToStart({ at: 10, level: "green" }, 20)).toBe(true);
+  expect(roomToStart({ at: 10, level: "yellow" }, undefined)).toBe(true);
+  expect(roomToStart({ at: 10, level: "yellow" }, 20)).toBe(false);
+  expect(roomToStart({ at: 30, level: "yellow" }, 20)).toBe(true);
+});
+
+test("a resume with no room under the load budget leaves its members in the snapshot, and the next resume starts them", async () => {
+  const w = world();
+  w.members.get("worker")!.status = "waiting";
+  await w.desk.handle({ action: "pause", group: "A" }, app);
+  w.setLoad((now) => ({ at: now, level: "red" }));
+  expect(await w.desk.handle({ action: "resume", group: "A" }, app)).toMatchObject({ kind: "focus-groups", remaining: 2,
+    started: [], reported: [{ id: "lead" }, { id: "worker" }] });
+  expect(w.starts).toEqual([]);
+  expect(w.store.get("group:a")?.members).toHaveLength(2);
+  // Room for one start: the second waits for a look after it, which never comes, and is left for the next resume.
+  w.setLoad(() => ({ at: 1, level: "yellow" }));
+  expect(await w.desk.handle({ action: "resume", group: "A" }, app)).toMatchObject({ remaining: 1,
+    started: [{ from: "lead", session: "new-lead" }], reported: [{ id: "worker" }] });
+  expect(w.layout().groups[0]?.paused).toBeUndefined();
+  w.setLoad((now) => ({ at: now, level: "green" }));
+  expect(await w.desk.handle({ action: "resume", group: "A" }, app)).toMatchObject({ kind: "focus-groups",
+    started: [{ from: "lead", session: "new-lead" }, { from: "worker", session: "new-worker" }], reported: [] });
+  expect(w.starts).toEqual(["lead", "worker"]);
+  expect(w.store.get("group:a")).toBeUndefined();
 });
