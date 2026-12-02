@@ -533,7 +533,8 @@ export const AGENT_COMMAND_ALIASES: Readonly<Record<string, string>> = {
 };
 
 /** The command the first words name: the longest name that fits, an alias's, or none. */
-function findCommand(argv: readonly string[]): { command: AgentCommandText; used: number; prefix: string[] } | undefined {
+/** The command the words name, from the words alone: no flag read, no file opened. */
+export function findCommand(argv: readonly string[]): { command: AgentCommandText; used: number; prefix: string[] } | undefined {
   for (const length of [2, 1]) {
     if (argv.length < length) continue;
     const said = argv.slice(0, length).join(" ");

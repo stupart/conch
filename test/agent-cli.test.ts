@@ -475,6 +475,19 @@ describe("the MCP that is left", () => {
     expect(publish.error).toEqual({ code: -32602, message: 'Unknown tool "review_to_front"' });
   });
 
+  test("the chief's server refuses a command by its name before it reads any file the command names", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "conch-chief-fifo-"));
+    const fifo = join(dir, "page.md");
+    Bun.spawnSync(["mkfifo", fifo]);
+    // A writer blocks until something opens the pipe to read: it finishes only if the server opened the file.
+    const writer = Bun.spawn(["sh", "-c", `echo page > "${fifo}"`]);
+    const handlers = createMcpToolHandlers(CONFIG, { ...dependencies({ parentPid: () => 500 }), chiefProfile: true });
+    await expect(handlers.conch_run({ command: `atlas projects/x --file ${fifo}` })).rejects.toThrow();
+    await Bun.sleep(300);
+    expect(writer.exitCode).toBeNull();
+    writer.kill();
+  });
+
   test("conch_run runs the command with this server's verified caller, answers its text, and logs the tool it ran", async () => {
     const path = join(mkdtempSync(join(tmpdir(), "conch-run-log-")), "mcp-usage.jsonl");
     const log = new McpCallLog({ path, caller: async () => ({ session: "s-alpha", backend: "claude" }) });

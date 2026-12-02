@@ -39,7 +39,7 @@ import {
   type SettingKey,
 } from "./settings.ts";
 import { AGENT_COMMANDS, AGENT_INSTRUCTIONS, MAX_SPEAK_CHARS, movedToolDescription, type AgentInstructions } from "./agent-instructions.ts";
-import { AgentUsageError, cliWorded, cliWording, parseAgentCommand, renderAgentAnswer, splitCommandLine, usageErrorText } from "./agent-commands.ts";
+import { AgentUsageError, cliWorded, cliWording, findCommand, parseAgentCommand, renderAgentAnswer, splitCommandLine, usageErrorText } from "./agent-commands.ts";
 import { checkBugReport, requestBugReport, bugRecord, BUG_REPORT_KIND, BUG_REPORT_REPLY_MS, type BugReportRequest } from "./bug-report.ts";
 import { decodeFocusGroupsRequest, requestFocusGroups, type FocusGroupsRequest } from "./sidebar-groups.ts";
 import { decodeAgentSessionsRequest, requestAgentSessions, type AgentSessionsRequest } from "./agent-close.ts";
@@ -1899,9 +1899,18 @@ export function createMcpToolHandlers(
       const line = requiredString(args, "command");
       let invocation: ReturnType<typeof parseAgentCommand>;
       try {
-        invocation = parseAgentCommand(splitCommandLine(line), {
+        const words = splitCommandLine(line);
+        // The chief's: its command is judged by name before anything of its arguments is read (an `atlas --file` could
+        // name a pipe that never ends), and none of its commands reads a file.
+        if (dependencies.chiefProfile) {
+          const named = findCommand(words);
+          if (named) refuseForChief(named.command.name);
+        }
+        invocation = parseAgentCommand(words, {
           // Relative to where this server runs, the folder the session started in; there is no stdin to read.
-          readFile: (path) => readFileSync(resolve(process.cwd(), path), "utf8"),
+          readFile: dependencies.chiefProfile
+            ? () => { throw new ToolInputError("refused: the chief of staff's commands read no files"); }
+            : (path) => readFileSync(resolve(process.cwd(), path), "utf8"),
         });
       } catch (error) {
         if (error instanceof AgentUsageError && error.command) refuseForChief(error.command.name);
