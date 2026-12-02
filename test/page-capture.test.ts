@@ -150,12 +150,49 @@ describe("the broker: the Mac app acknowledges, draws, and is trusted for nothin
     expect(await other).toEqual({ ok: false, error: "the page didn't load" });
   });
 
-  test("three at a time; a fourth is told to wait", async () => {
-    const { captures } = broker({ ackMs: 5_000, timeoutMs: 5_000 });
-    const waiting = [captures.ask(spec), captures.ask(spec), captures.ask(spec)];
-    expect(await captures.ask(spec)).toMatchObject({ ok: false, error: expect.stringMatching(/already drawing 3 pages/) });
-    for (const request of captures.requests()) await captures.answer({ request: request.id, error: "stopped" });
-    expect((await Promise.all(waiting)).every((outcome) => !outcome.ok)).toBe(true);
+  test("captures wait in a bounded queue, and the original deadline includes their wait", async () => {
+    let now = 1_000;
+    const timers = new Map<number, { at: number; run: () => void }>();
+    let next = 0;
+    const schedule = (delay: number, run: () => void) => {
+      const id = next++;
+      timers.set(id, { at: now + delay, run });
+      return () => { timers.delete(id); };
+    };
+    const advance = (ms: number) => {
+      const until = now + ms;
+      while (true) {
+        const due = [...timers].filter(([, timer]) => timer.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        now = due[1].at;
+        timers.delete(due[0]);
+        due[1].run();
+      }
+      now = until;
+    };
+    const folder = captureFolder(join(mkdtempSync(join(scratch, "queue-")), "captures"));
+    const captures = new PageCaptures({ publish: () => {}, folder: () => folder, now: () => now, schedule,
+      limit: 2, queueLimit: 2, ackMs: 200, timeoutMs: 1_000, renderMs: 800 });
+    const ask = (name: string) => captures.ask({ ...spec, url: `https://example.com/${name}` });
+    const a = ask("a"), b = ask("b"), c = ask("c"), d = ask("d");
+    try {
+      expect(captures.requests().map((request) => request.url)).toEqual(["https://example.com/a", "https://example.com/b"]);
+      expect(await ask("e")).toMatchObject({ ok: false, error: expect.stringMatching(/queue.*full/i) });
+      for (const request of captures.requests()) await captures.answer({ request: request.id, ack: true });
+      advance(150);
+      await captures.answer({ request: captures.requests()[0]!.id, error: "stopped" });
+      expect(await a).toMatchObject({ ok: false, error: "stopped" });
+      expect(captures.requests().map((request) => request.url)).toEqual(["https://example.com/b", "https://example.com/c"]);
+      expect(captures.requests()[1]!.deadline).toBe(1_950);
+      await captures.answer({ request: captures.requests()[1]!.id, ack: true });
+      advance(850);
+      expect(await d).toMatchObject({ ok: false, error: expect.stringMatching(/wait.*timed out|wait.*ran out/i) });
+      expect(await b).toMatchObject({ ok: false, error: expect.stringMatching(/didn't finish drawing/) });
+      expect(await c).toMatchObject({ ok: false, error: expect.stringMatching(/didn't finish drawing/) });
+      expect(captures.requests()).toEqual([]);
+    } finally {
+      for (const request of captures.requests()) await captures.answer({ request: request.id, error: "stopped" });
+    }
   });
 });
 

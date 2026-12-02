@@ -56,6 +56,8 @@ export const CAPTURE_RENDER_MS = 36_000;
 export const CAPTURE_REPLY_MS = 50_000;
 /** Pages drawn at once. Each is a web content process; an agent firing a dozen at once waits its turn instead. */
 export const CAPTURES_IN_FLIGHT = 3;
+/** Bound the number waiting as well as the number of web content processes. */
+export const CAPTURES_QUEUED = 12;
 /** An unreferenced capture is deleted after this long, and the oldest of them past this many. */
 export const CAPTURE_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
 export const CAPTURES_KEPT = 200;
@@ -386,7 +388,7 @@ function elementBox(value: unknown, size: { width: number; height: number }): Ca
 interface PendingCapture {
   request: CaptureRequest;
   started: boolean;
-  ackTimer: ReturnType<typeof setTimeout>;
+  cancelAck(): void;
   done(outcome: CaptureOutcome): void;
 }
 
@@ -405,10 +407,14 @@ export interface PageCapturesOptions {
   timeoutMs?: number;
   renderMs?: number;
   limit?: number;
+  queueLimit?: number;
+  /** Schedule against the same clock as `now`; returns a cancellation function. */
+  schedule?(delayMs: number, run: () => void): () => void;
 }
 
 export class PageCaptures {
   readonly #pending = new Map<string, PendingCapture>();
+  readonly #queue: Array<{ start(): void }> = [];
   readonly #options: PageCapturesOptions;
 
   constructor(options: PageCapturesOptions) {
@@ -418,6 +424,17 @@ export class PageCaptures {
   /** What the sessions file names while an answer is due. */
   requests(): CaptureRequest[] {
     return [...this.#pending.values()].map((pending) => pending.request);
+  }
+
+  #schedule(delayMs: number, run: () => void): () => void {
+    if (this.#options.schedule) return this.#options.schedule(delayMs, run);
+    const timer = setTimeout(run, delayMs);
+    return () => clearTimeout(timer);
+  }
+
+  #drain(): void {
+    const limit = this.#options.limit ?? CAPTURES_IN_FLIGHT;
+    while (this.#pending.size < limit && this.#queue.length) this.#queue.shift()!.start();
   }
 
   /**
@@ -430,44 +447,58 @@ export class PageCaptures {
     bounds: { ackMs?: number; timeoutMs?: number; renderMs?: number } = {},
   ): Promise<CaptureOutcome> {
     const limit = this.#options.limit ?? CAPTURES_IN_FLIGHT;
-    if (this.#pending.size >= limit) {
-      return Promise.resolve({ ok: false, error: `conch is already drawing ${this.#pending.size} pages; wait for them, then try again` });
+    if (this.#pending.size >= limit && this.#queue.length >= (this.#options.queueLimit ?? CAPTURES_QUEUED)) {
+      return Promise.resolve({ ok: false, error: "conch's capture queue is full; wait for a capture to finish, then try again" });
     }
-    const now = this.#options.now();
-    const id = `${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    let folder: string;
-    try {
-      folder = this.#options.folder();
-    } catch (error) {
-      return Promise.resolve({ ok: false, error: `conch couldn't make its capture folder: ${error instanceof Error ? error.message : String(error)}` });
-    }
-    const request: CaptureRequest = {
-      id,
-      url: spec.url,
-      ...(spec.target ? { target: spec.target } : {}),
-      viewport: spec.viewport,
-      fullPage: spec.fullPage,
-      folder,
-      deadline: now + (bounds.renderMs ?? this.#options.renderMs ?? CAPTURE_RENDER_MS),
-    };
     const timeoutMs = bounds.timeoutMs ?? this.#options.timeoutMs ?? CAPTURE_TIMEOUT_MS;
+    const deadline = this.#options.now() + timeoutMs;
     return new Promise((resolve) => {
-      const timer = setTimeout(() => finish({
-        ok: false,
-        error: `the page didn't finish drawing in ${Math.round(timeoutMs / 1000)} s; try again, or capture less of it (a target rather than fullPage)`,
-      }), timeoutMs);
-      const ackTimer = setTimeout(() => {
-        if (!this.#pending.get(id)?.started) finish({ ok: false, error: MAC_APP_DOWN });
-      }, bounds.ackMs ?? this.#options.ackMs ?? CAPTURE_ACK_MS);
+      let state: "queued" | "active" | "done" = "queued";
+      let id = "";
+      let cancelAck = () => {};
+      const timeout = (): CaptureOutcome => state === "queued"
+        ? { ok: false, error: "the wait for a capture slot ran out; try again when fewer pages are being drawn" }
+        : { ok: false, error: `the page didn't finish drawing in ${Math.round(timeoutMs / 1000)} s; try again, or capture less of it (a target rather than fullPage)` };
+      const cancelTimeout = this.#schedule(timeoutMs, () => finish(timeout()));
       const finish = (outcome: CaptureOutcome) => {
-        if (!this.#pending.delete(id)) return;
-        clearTimeout(timer);
-        clearTimeout(ackTimer);
-        this.#options.publish();
+        if (state === "done") return;
+        const wasActive = state === "active";
+        if (wasActive) this.#pending.delete(id);
+        else {
+          const index = this.#queue.indexOf(job);
+          if (index >= 0) this.#queue.splice(index, 1);
+        }
+        state = "done";
+        cancelTimeout();
+        cancelAck();
+        if (wasActive) this.#options.publish();
         resolve(outcome);
+        if (wasActive) this.#drain();
       };
-      this.#pending.set(id, { request, started: false, ackTimer, done: finish });
-      this.#options.publish();
+      const job = { start: () => {
+        const now = this.#options.now();
+        if (now >= deadline) { finish(timeout()); return; }
+        let folder: string;
+        try {
+          folder = this.#options.folder();
+        } catch (error) {
+          finish({ ok: false, error: `conch couldn't make its capture folder: ${error instanceof Error ? error.message : String(error)}` });
+          return;
+        }
+        id = `${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        const request: CaptureRequest = {
+          id, url: spec.url, ...(spec.target ? { target: spec.target } : {}), viewport: spec.viewport, fullPage: spec.fullPage, folder,
+          deadline: Math.min(deadline, now + (bounds.renderMs ?? this.#options.renderMs ?? CAPTURE_RENDER_MS)),
+        };
+        state = "active";
+        cancelAck = this.#schedule(bounds.ackMs ?? this.#options.ackMs ?? CAPTURE_ACK_MS, () => {
+          if (!this.#pending.get(id)?.started) finish({ ok: false, error: MAC_APP_DOWN });
+        });
+        this.#pending.set(id, { request, started: false, cancelAck, done: finish });
+        this.#options.publish();
+      } };
+      this.#queue.push(job);
+      this.#drain();
     });
   }
 
@@ -478,7 +509,7 @@ export class PageCaptures {
     const { request } = waiting;
     if (message.ack === true) {
       waiting.started = true;
-      clearTimeout(waiting.ackTimer);
+      waiting.cancelAck();
       return { ok: true };
     }
     if (typeof message.error === "string") {
