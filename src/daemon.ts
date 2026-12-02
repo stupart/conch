@@ -317,9 +317,10 @@ import {
 } from "./sidebar-groups.ts";
 import { transcriptFolder } from "./review-roots.ts";
 import { helpSessionDir } from "./help-session.ts";
-import { CHIEF_SESSION_LABEL, chiefSessionDir, clearChiefHint, readChiefHint, writeChiefHint } from "./chief-session.ts";
+import { CHIEF_SESSION_LABEL, chiefSessionDir, onChiefCoreRepaired, syncChiefHint } from "./chief-session.ts";
 import { answerChiefDigest, answerChiefInbox, ChiefCapture, chiefInboxPath, chiefRunning, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
 import { publishedChiefInbox } from "./chief-inbox-summary.ts";
+import { ChiefNotesStore, chiefNotesHistoryDir } from "./chief-notes-store.ts";
 import { ChiefWake, closedOwnerEvents } from "./chief-notify.ts";
 import { buildRoster, ChiefRouter, provenCaller, routeJournal, type RouteSession } from "./chief-route.ts";
 import { peerDeliveryReason } from "./peer-message-send.ts";
@@ -1363,6 +1364,17 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   const canonicalFolder = (path: string): string => { try { return realpathSync(path); } catch { return path; } };
   const inboxFile = new InboxFile(chiefInboxPath(), log);
   let chiefWakeReady: ChiefWake | undefined;
+  let chiefNotes: ChiefNotesStore | undefined;
+  let expectedChiefHint: string | null = null;
+  let hintInitialized = false;
+  let reportHintRepair: (() => void) | undefined;
+  const guardChiefHint = (sessionId: string | null, normalChange: boolean): void => {
+    if (!syncChiefHint(sessionId)) return;
+    if (!normalChange) {
+      log("chief: conch restored the altered chief hint");
+      reportHintRepair?.();
+    }
+  };
   const chief = new ChiefCapture({
     file: inboxFile,
     // Top-level sessions as the registry last read them, once it has read them all (`reconcileSessionSnapshot`).
@@ -1382,8 +1394,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     // The hook's hint (chief-session.ts), kept to what the record says: written only when it differs.
     hint: (sessionId) => {
       try {
-        if (readChiefHint() === sessionId) return;
-        if (sessionId) writeChiefHint(sessionId); else clearChiefHint();
+        const normal = !hintInitialized || expectedChiefHint !== sessionId;
+        expectedChiefHint = sessionId;
+        hintInitialized = true;
+        guardChiefHint(sessionId, normal);
       } catch (error) { log(`couldn't write which session the chief of staff is, so its prompts won't be filed: ${(error as Error).message}`); }
     },
     log,
@@ -3574,7 +3588,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       if (chiefId) {
         const live = chiefRunning(chiefId, sessionsRead ? [...panelSessions.values()] : null);
         lastPublishedPanelState.chief = { sessionId: chiefId, ...(live === undefined ? {} : { live }), ...(chiefRouterReady?.journal(chief.readable()) ?? { pending: [], waiting: [], held: [] }) };
-        lastPublishedPanelState.chiefInbox = publishedChiefInbox(chief.readable(), sidebarLayout, (id) => chiefRouterReady?.pendingForApps(id));
+        lastPublishedPanelState.chiefInbox = {
+          ...publishedChiefInbox(chief.readable(), sidebarLayout, (id) => chiefRouterReady?.pendingForApps(id)),
+          ...(chiefNotes?.events.length ? { notesChanges: [...chiefNotes.events] } : {}),
+        };
       }
       if (snap?.complete && chiefRouterReady && inboxFile.inbox.routes?.length) {
         void chief.verify().then(() => chiefRouterReady?.resume());
@@ -5244,6 +5261,23 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     },
     log,
   });
+  // Only verified inbox items can support a note. The daemon's own files and their snapshots are held separately from
+  // the editable notes, and the existing directory watcher catches atomic editor saves as well as ordinary writes.
+  await chief.verify();
+  chiefNotes = new ChiefNotesStore({
+    verified: () => new Set(chief.readable().items.filter((item) => !item.unconfirmed).map((item) => item.id)),
+    log,
+    notify: (title, body) => { void notifier.notify({ title, body, source: "conch" }).catch((error: unknown) => log(`chief notes notice: ${error}`)); },
+    changed: () => void renderSessionPanel(),
+  });
+  reportHintRepair = () => chiefNotes?.reportTampering("chief hint");
+  onChiefCoreRepaired(() => chiefNotes?.reportTampering("managed instructions"));
+  const checkChiefFiles = () => {
+    try { chiefNotes?.check(); guardChiefHint(expectedChiefHint, !hintInitialized); }
+    catch (error) { log(`chief notes: couldn't check the managed files: ${error instanceof Error ? error.message : String(error)}`); }
+  };
+  checkChiefFiles();
+  const stopChiefFilesWatch = watchSessionSources([chiefSessionDir(), dirname(chiefSessionDir()), chiefNotesHistoryDir()], checkChiefFiles, { debounceMs: 100 });
   const chiefRouter = new ChiefRouter({
     file: inboxFile,
     readable: () => chief.readable(),
@@ -5673,6 +5707,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     if (liveActivityTimer) clearTimeout(liveActivityTimer);
     transcriptWatch.stop();
     accountSourcesWatch.stop();
+    stopChiefFilesWatch();
+    onChiefCoreRepaired(undefined);
+    chiefNotes?.stop();
     onLiveDataChange(null);
     publishedStateWriter.flush();
     screen.close(); // the log's open state ends now, not with the process
@@ -5870,6 +5907,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   // Refresh periodically so killed sessions drop off even with no new events.
   const panelTimer = setInterval(() => {
     breadcrumb("timer: panel refresh (20 s)");
+    void chief.verify().then(checkChiefFiles);
     void renderSessionPanel();
   }, 20_000);
   panelTimer.unref?.();
