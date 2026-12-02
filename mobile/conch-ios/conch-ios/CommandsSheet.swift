@@ -32,6 +32,8 @@ struct CommandsSheet: View {
     @ObservedObject var bridge: BridgeClient
     let row: PublishedState.Row
     let everythingQuiet: Bool
+    /// False for the pinned chief of staff: dismissing it would hide it from both lists (`ChiefSidebar.Arrangement.canDismiss`).
+    var canDismiss = true
     /// Carried out by the session screen, which owns the composer, the alerts and the sheets, once
     /// this sheet has gone.
     let onAction: (Action) -> Void
@@ -67,10 +69,12 @@ struct CommandsSheet: View {
                 detail: "\(location.help), on your Mac", action: .reveal
             ))
         }
-        out.append(Entry(
-            id: "dismiss", group: .session, title: "Dismiss \(row.label)",
-            detail: "Hide it from the ledger and stop announcing it; the session keeps running", action: .dismiss
-        ))
+        if canDismiss {
+            out.append(Entry(
+                id: "dismiss", group: .session, title: "Dismiss \(row.label)",
+                detail: "Hide it from the ledger and stop announcing it; the session keeps running", action: .dismiss
+            ))
+        }
         out.append(Entry(
             id: "inspect", group: .session, title: "What \(row.label) carries…",
             detail: "Plugins, skills, MCP servers and their tools", action: .inspect
