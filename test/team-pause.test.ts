@@ -94,6 +94,32 @@ test("waiting to pause closes the remaining member only after it becomes idle", 
   expect(w.store.get("group:a")?.members.map((member) => member.sessionId)).toEqual(["worker", "lead"]);
 });
 
+test("a member whose current state cannot be read stays open and prevents a completed pause", async () => {
+  const w = world();
+  w.members.get("worker")!.status = "unknown";
+  const result = await w.desk.handle({ action: "pause", group: "A" });
+  expect(result).toMatchObject({ kind: "focus-groups", closed: ["lead"], waiting: [{ id: "worker" }] });
+  expect(w.members.has("worker")).toBe(true);
+  expect(w.layout().groups[0]?.paused).toBeUndefined();
+});
+
+test("a resume racing the first close cancels the waiter installed by that pause", async () => {
+  const w = world();
+  let entered!: () => void;
+  let release!: () => void;
+  const closing = new Promise<void>((resolve) => { entered = resolve; });
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  w.deps.close = async (_group, id) => { entered(); await released; w.members.delete(id); return { closed: true }; };
+  const pause = w.desk.handle({ action: "pause", group: "A", whenIdle: true });
+  await closing;
+  const resume = w.desk.handle({ action: "resume", group: "A" });
+  release();
+  await pause;
+  expect(await resume).toMatchObject({ kind: "focus-groups", planned: 1 });
+  expect(w.schedule()).toBeUndefined();
+  expect(w.members.has("worker")).toBe(true);
+});
+
 test("resume starts the lead first, reports a missing folder and clears the snapshot", async () => {
   const w = world();
   const worker: PausedMember = { ...w.members.get("worker")!.saved, cwd: "/missing" };

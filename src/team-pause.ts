@@ -92,10 +92,15 @@ export class TeamPause {
       return { kind: "focus-groups", planned };
     }
     if (request.action === "resume") {
-      const pending = this.waiting.get(group.id);
-      if (pending) { pending.cancelled = true; pending.cancelTimer?.(); this.waiting.delete(group.id); }
+      const cancel = () => {
+        const pending = this.waiting.get(group.id);
+        if (pending) { pending.cancelled = true; pending.cancelTimer?.(); this.waiting.delete(group.id); }
+      };
+      cancel();
       // A close already underway settles before a resume can start the same conversation.
       await this.running.get(group.id)?.catch(() => {});
+      // The initial pause may have installed its waiter while the resume waited for that close.
+      cancel();
     }
     if (this.running.has(group.id)) return this.no("another operation is already running for this team");
     const task = request.action === "pause" ? this.pause(group.id, request.whenIdle === true)

@@ -1204,6 +1204,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   // a missing row is unknown, never an idle session to close.
   const teamLive = new Map<string, SessionInfo>();
   const teamLiveClock = new MissingClock();
+  const teamUnknownClock = new MissingClock();
+  let teamUnknown = new Set<string>();
+  const teamClosedHere = new Set<string>();
   /** How long session reads have been incomplete, and which readers have been named for it (sessions.ts). */
   const incompleteReads = new IncompleteReads();
   /** What runs, as the chief's "owner closed" reads it: a session one read misses counted in for the grace. */
@@ -3141,8 +3144,19 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         for (const id of teamLive.keys()) if (!kept.has(id)) teamLive.delete(id);
       } else teamLiveClock.named(named, Date.now());
       for (const session of registryLive) {
-        if (!session.parentSessionId && !sessionProcessEnded(session)) teamLive.set(session.sessionId, session);
+        if (!session.parentSessionId && !sessionProcessEnded(session)) {
+          teamLive.set(session.sessionId, session);
+          teamClosedHere.delete(session.sessionId);
+        }
       }
+      if (snap.complete) for (const id of teamClosedHere) if (!named.has(id)) teamClosedHere.delete(id);
+      const describedIds = new Set([...teamLive.values()].flatMap((session) => [session.sessionId,
+        session.agentSessionId ?? parseWindowKey(session.sessionId).sessionId]));
+      const described = (id: string) => describedIds.has(id);
+      const withoutDetails = new Set([...snap.liveIds].filter((id) => !teamClosedHere.has(id) && !described(id)));
+      if (snap.complete) teamUnknown = teamUnknownClock.view(teamUnknown, withoutDetails, Date.now());
+      else { teamUnknownClock.named(withoutDetails, Date.now()); for (const id of withoutDetails) teamUnknown.add(id); }
+      for (const id of teamUnknown) if (described(id) || teamClosedHere.has(id)) teamUnknown.delete(id);
     }
     // Reads mostly incomplete stop forgetting and every check of what has gone: said, naming the reader (`IncompleteReads`).
     const starved = incompleteReads.observe(snap, Date.now());
@@ -5324,6 +5338,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     layout: () => sidebarLayout,
     members: async (group) => {
       if (!sessionsRead) throw new Error("conch hasn't completed a session read yet; try again");
+      if ([...teamUnknown].some((id) => pauseMemberOf(group, id))) throw new Error("a live team member's details are temporarily unavailable; try again when conch can read it");
       return Promise.all([...teamLive.values()].filter((session) => pauseMemberOf(group, session.sessionId)).map((session) => pauseMember(group, session)));
     },
     member: async (group, id) => {
@@ -5331,7 +5346,11 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       const session = teamLive.get(id) ?? (saved?.conversationId ? [...teamLive.values()].find((one) =>
         (one.agentSessionId ?? parseWindowKey(one.sessionId).sessionId) === saved.conversationId
         && (one.backend ?? "claude") === saved.backend && (one.claudeAccountId ?? one.codexAccountId ?? "default") === (saved.accountId ?? "default")) : undefined);
-      return session ? pauseMember(group, session) : undefined;
+      if (session) return pauseMember(group, session);
+      if (saved && (teamUnknown.has(id) || (saved.conversationId && teamUnknown.has(saved.conversationId)))) {
+        return { saved, status: "unknown", belongs: pauseMemberOf(group, id) };
+      }
+      return undefined;
     },
     eligible: (group, member) => pauseMemberOf(group, member.sessionId)
       && (!member.lead || (sidebarLayout.groups.find((one) => one.id === group)?.lead === parseWindowKey(member.sessionId).sessionId
@@ -5349,6 +5368,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         const result = await closeLiveSession(id, false, true);
         if (result?.note) return { closed: false as const, why: result.note };
         teamLive.delete(id);
+        teamClosedHere.add(id);
         return { closed: true as const };
       } catch (error) { return { closed: false as const, why: error instanceof Error ? error.message : String(error) }; }
     },
