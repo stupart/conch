@@ -71,7 +71,8 @@ struct LedgerView: View {
     var body: some View {
         NavigationStack(path: $path) {
             Group {
-                if let state = bridge.state, let sidebar = state.phoneSidebar {
+                if let state = bridge.state, let sidebar = state.phoneSidebar,
+                   !state.rows.isEmpty || !state.dismissedRows.isEmpty || (state.sidebarGroups?.groups.contains { $0.pauseState != nil } ?? false) {
                     let plan = sidebar.arrangement
                     List {
                         // A dead connection must be LEGIBLE, not a private 8px
@@ -168,13 +169,6 @@ struct LedgerView: View {
                             }
                         }
 
-                        if state.rows.isEmpty, state.dismissedRows.isEmpty, sidebar.sections(in: plan).isEmpty, !bridge.pairingRejected {
-                            emptyState
-                                .frame(minHeight: 280)
-                                .listRowBackground(Palette.bg)
-                                .listRowSeparator(.hidden)
-                        }
-
                         if !state.dismissedRows.isEmpty {
                             Section {
                                 ForEach(state.dismissedRows) { row in
@@ -256,7 +250,15 @@ struct LedgerView: View {
                         SessionView(bridge: bridge, speech: speech, talk: talk, sessionId: id)
                     }
                 } else {
-                    emptyState
+                    // Nothing listed: the chief's place above the empty screen, as the Mac's sidebar draws it.
+                    VStack(spacing: 0) {
+                        if let state = bridge.state, let plan = state.phoneSidebar?.arrangement {
+                            pinnedChief(state, plan: plan)
+                                .padding(.horizontal, 16)
+                            Divider().overlay(Palette.divider)
+                        }
+                        emptyState
+                    }
                 }
             }
             .background(Palette.bg)
@@ -432,8 +434,6 @@ struct LedgerView: View {
         switch ChiefSidebar.pinnedRow(chief: state.chief, rowID: plan.chiefRowID, starting: false) {
         case .start:
             ChiefStoppedRow(state.chief)
-                .listRowBackground(Palette.bg)
-                .listRowSeparatorTint(Palette.divider)
         case .session(let id):
             if let row = state.rows.first(where: { $0.id == id }) {
                 sessionLink(row, state: state, isChief: true, canDismiss: plan.canDismiss(row.id))
@@ -449,8 +449,6 @@ struct LedgerView: View {
                 if let chief = state.chief { ChiefRouteSummary(chief) }
             }
             .padding(.vertical, 8)
-            .listRowBackground(Palette.bg)
-            .listRowSeparatorTint(Palette.divider)
             .accessibilityElement(children: .combine)
         }
     }
