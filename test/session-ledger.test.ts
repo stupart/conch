@@ -476,6 +476,18 @@ describe("a forgotten session's deliverables are kept for it", () => {
     expect(twice.sessionStates.get("thread")?.reviews?.map((one) => one.id)).toEqual(["r1", "r2"]);
   }));
 
+  test("forgotten again and again, the kept entry is capped as a live session's deliverables are", () => withStore(({ ledger }) => {
+    // Appended uncapped, one session's entry grew past the file's bound and was dropped whole.
+    const often = ledger();
+    const now = Date.now();
+    for (let n = 0; n < MAX_SESSION_REVIEWS + 2; n += 1) {
+      often.sessionStates.set("thread", { label: "thread", status: "waiting", at: 0, review: { summary: `r${n}`, at: n, id: `r${n}`, artifact: `a${n}` } });
+      often.forget("thread", now + n);
+    }
+    const saved = JSON.parse(readFileSync(often.forgottenPath!, "utf8")) as Record<string, { reviews: unknown[] }>;
+    expect(saved.thread!.reviews.length).toBe(MAX_SESSION_REVIEWS);
+  }));
+
   test("their stored copies are bounded on disk: past it, the longest forgotten goes first, copy and all", () => withStore(({ ledger, copy }) => {
     // Two copies of 150 MB (sparse: no disk is written), each a different session's.
     const big = (name: string) => {

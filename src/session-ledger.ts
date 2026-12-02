@@ -354,11 +354,13 @@ export class SessionLedger {
     // What it holds goes to the forgotten, not away: it comes back if the session is seen again (`restoreForgotten`).
     const held = saved?.reviews?.length ? saved.reviews : saved?.review ? [saved.review] : [];
     if (saved && held.length) {
-      // Forgotten again before it was seen: what it filed since joins what was kept, rather than replacing it.
+      // Forgotten again before it was seen: what it filed since joins what was kept, rather than replacing it, capped as a
+      // live session's are; the numbers counted before the cap, so a filing it drops still holds its own.
       const kept = this.#forgotten.get(sessionId);
-      const versions = mergedVersions(kept?.versions, saved.versions);
+      const all = joinedReviews(kept?.reviews ?? [], held);
+      const versions = filedVersions(mergedVersions(kept?.versions, saved.versions), all);
       this.#forgotten.set(sessionId, {
-        label: saved.label, forgottenAt: now, reviews: joinedReviews(kept?.reviews ?? [], held), ...(versions ? { versions } : {}),
+        label: saved.label, forgottenAt: now, reviews: capReviews(all), ...(versions ? { versions } : {}),
       });
     }
     this.sessionStates.delete(sessionId);
