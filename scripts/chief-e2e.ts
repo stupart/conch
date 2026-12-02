@@ -716,6 +716,30 @@ async function main(): Promise<void> {
   check(serverReports.some((report: any) => report?.sessionPid === chiefPid) && inbox()?.chief?.sessionId === chief,
     "the stand-in chief runs the MCP server conch's launch names, and stays the chief", { chiefPid, serverReports, recorded: inbox()?.chief });
 
+  // An edited inbox file can't make conch's own words the user's (chief-inbox.ts `notHisWording`): with the record of
+  // conch's "route resumed" notice struck from the file's ledger and an item claiming it, the next daemon drops the item.
+  const chiefTranscript = readdirSync(join(claude, "projects")).map((dir) => join(claude, "projects", dir, `${chief}.jsonl`)).find((path) => existsSync(path));
+  const noticeRecord = chiefTranscript && readFileSync(chiefTranscript, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line))
+    .find((one: any) => one.type === "user" && one.message?.content === resumedNotice);
+  if (!noticeRecord) throw new Error("the chief's transcript holds no record of conch's notice");
+  if (!daemon || daemon.exitCode !== null || daemon.signalCode !== null) throw new Error("the sandbox daemon stopped before the inbox edit");
+  daemon.kill("SIGKILL");
+  await daemon.exited;
+  const edited = inbox();
+  const claimedNotice = "i-0c0c0c0c";
+  edited.conchs = (edited.conchs ?? []).filter((one: string) => one !== noticeRecord.uuid);
+  edited.sends = (edited.sends ?? []).filter((one: any) => one.origin !== "conch");
+  edited.items.push({ id: claimedNotice, text: resumedNotice, at: Date.now(), source: "terminal", status: "new", links: [], deliveries: [], evidence: { session: chief, record: noticeRecord.uuid } });
+  writeFileSync(join(config, "chief-inbox.json"), JSON.stringify(edited));
+  rmSync(state, { force: true });
+  await startDaemon();
+  await until("the file's items checked again", () => !inbox()?.items?.some((one: any) => one.id === claimedNotice), 20_000).catch(() => false);
+  const afterEdit = await agent(chief, "inbox", "--all");
+  check(!inbox()?.items?.some((one: any) => one.id === claimedNotice) && !afterEdit.items.some((one: any) => one.id === claimedNotice)
+    && afterEdit.items.some((one: any) => one.id === first.id),
+    "an item an edited inbox file claims from conch's own notice, struck from the file's ledger, is dropped by the next daemon",
+    { shown: afterEdit.items.map((one: any) => one.id), stored: inbox()?.items?.find((one: any) => one.id === claimedNotice) });
+
   await until("the forged claim judged", () => unprovenTotal(inbox()?.unproven) > 0, 18_000);
   const final = await agent(chief, "inbox", "--all");
   // One forged report was sent, so one is counted: a second would be a typed prompt the daemon failed to find.
