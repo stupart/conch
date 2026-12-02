@@ -37,9 +37,10 @@ export interface SidebarGroups {
    * template start made the team (project-teams.ts); such a team has no goal of the user's. `paused`: its members were
    * closed by a team pause; `pausedMembers`: the sessions that pause recorded (team-pause.ts), conch's own word for who
    * may be started again, whatever its snapshot file says; `pausedClosed`: those of them the pause itself closed, or saw
-   * stop while it waited, the only ones a resume starts. `pausedCount` and `pausePending` are published, never saved.
+   * stop while it waited, the only ones a resume starts. `pausedCount`, `pausePending` (a pause underway or partial) and
+   * `pausedRunning` (how many of its members still run then) are published, never saved.
    */
-  groups: Array<{ id: string; name: string; priority?: FocusPriority; lead?: string; previousLead?: string; folder?: string; goal?: string; template?: string; startedBy?: string; paused?: true; pausedMembers?: string[]; pausedClosed?: string[]; pausedCount?: number; pausePending?: true }>;
+  groups: Array<{ id: string; name: string; priority?: FocusPriority; lead?: string; previousLead?: string; folder?: string; goal?: string; template?: string; startedBy?: string; paused?: true; pausedMembers?: string[]; pausedClosed?: string[]; pausedCount?: number; pausePending?: true; pausedRunning?: number }>;
   /** Which group each session was put in, by session id. A session in none is under its folder. */
   placements: Record<string, string>;
   /** Each section's sessions in the order he dragged them, by section: a group's id or a folder's path. */
@@ -221,7 +222,7 @@ export function writeSidebarGroups(layout: SidebarGroups, path = sidebarGroupsPa
  * one a save names, from whatever wrote it, is not taken.
  */
 export function keepLeads(saved: SidebarGroups, held: SidebarGroups): SidebarGroups {
-  const groups = saved.groups.map(({ lead: _named, previousLead: _previous, folder: _folder, goal: _goal, template: _template, startedBy: _by, paused: _paused, pausedMembers: _members, pausedClosed: _closed, pausedCount: _count, pausePending: _pending, ...group }) => {
+  const groups = saved.groups.map(({ lead: _named, previousLead: _previous, folder: _folder, goal: _goal, template: _template, startedBy: _by, paused: _paused, pausedMembers: _members, pausedClosed: _closed, pausedCount: _count, pausePending: _pending, pausedRunning: _running, ...group }) => {
     const existing = held.groups.find((one) => one.id === group.id);
     return { ...group, ...(existing?.lead ? { lead: existing.lead } : {}), ...(existing?.previousLead ? { previousLead: existing.previousLead } : {}), ...(existing?.folder ? { folder: existing.folder } : {}),
       ...(existing?.goal ? { goal: existing.goal } : {}), ...(existing?.template ? { template: existing.template } : {}), ...(existing?.startedBy ? { startedBy: existing.startedBy } : {}),

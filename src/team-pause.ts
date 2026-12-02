@@ -303,6 +303,18 @@ export class TeamPause {
     if (pending && !chief && pending.chief) { pending.cancelled = true; pending.cancelTimer?.(); this.waiting.delete(group); }
     else if (pending) return this.no("that team is already waiting to pause");
     let snapshot = this.deps.store.get(group);
+    if (chief) {
+      // A chief's pause that could close nothing would only leave a team partly paused: refused before anything changes.
+      const running: PausedMember[] = [];
+      if (snapshot) { for (const saved of snapshot.members) if (await this.deps.member(group, saved.sessionId)) running.push(saved); }
+      else running.push(...(await this.deps.members(group)).filter((member) => !member.protected).map((member) => member.saved));
+      const allowed = this.deps.chiefClosable(chief, group);
+      if (!running.some((saved) => allowed.has(saved.sessionId))) {
+        const named = running.map((saved) => saved.label).join(", ");
+        return { ...this.no(`the chief may close none of this team's running members${named ? ` (${named})` : ""}: neither it nor its lead started them. `
+          + "The user can pause the team from conch's Mac app"), notClosable: running.map((saved) => ({ id: saved.sessionId, label: saved.label })) };
+      }
+    }
     const reported: Array<{ id: string; label: string; error: string }> = [];
     if (!snapshot) {
       const live = (await this.deps.members(group)).filter((member) => !member.protected);

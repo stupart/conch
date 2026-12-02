@@ -183,6 +183,16 @@ final class SidebarLayoutTests: XCTestCase {
         XCTAssertFalse(layout.accepts("b", into: "group:d", folder: site))
     }
 
+    func testPartlyPausedTeamSaysSoAndKeepsItsRunningMembersShown() throws {
+        let json = #"{"v":1,"groups":[{"id":"group:d","name":"Harbor","pausePending":true,"pausedCount":3,"pausedRunning":1},{"id":"group:e","name":"Dock","paused":true,"pausedCount":2}],"placements":{"a":"group:d"}}"#
+        let layout = try JSONDecoder().decode(SidebarLayout.self, from: Data(json.utf8))
+        XCTAssertEqual(layout.group("group:d")?.pauseState, .partly(running: 1))
+        XCTAssertEqual(layout.group("group:e")?.pauseState, .paused(members: 2))
+        XCTAssertNil(SidebarLayout.Group(id: "group:f", name: "Quay").pauseState)
+        XCTAssertNotEqual(layout.pausedSummary(of: "group:d"), layout.pausedSummary(of: "group:e"))
+        XCTAssertEqual(shown(layout).first(where: { $0.id == "group:d" })?.sessionIDs, ["a", "a-agent"])
+    }
+
     /// 2026-11-23, Tyler: "i can have certain ones have different priorities like "top" "working" "shelf"". A group's
     /// priority is set from its header and kept through a rename; the list keeps his order whatever it is.
     func testAFocusGroupsPriorityIsSetFromItsHeaderAndNeverMovesItInTheList() {

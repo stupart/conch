@@ -3616,7 +3616,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       if (outside.length) lastPublishedPanelState.elsewhere = outside;
       if (hasSidebarGroups(sidebarLayout)) lastPublishedPanelState.sidebarGroups = { ...sidebarLayout, groups: sidebarLayout.groups.map((group) => {
         const snapshot = pausedTeams.get(group.id);
-        return snapshot ? { ...group, pausedCount: snapshot.members.length + (snapshot.invalidMembers ?? 0), ...(!group.paused ? { pausePending: true as const } : {}) } : group;
+        if (!snapshot) return group;
+        // Partly paused: how many of its recorded members still run, for the sidebar to say so (SidebarLayout.pauseState).
+        const running = snapshot.members.filter((member) => teamLiveness.state(member.sessionId).state === "live").length;
+        return { ...group, pausedCount: snapshot.members.length + (snapshot.invalidMembers ?? 0), ...(!group.paused ? { pausePending: true as const, pausedRunning: running } : {}) };
       }) };
       // The chief of staff's journal (chief-route.ts): which items each session has, and the routes waiting, as ids from
       // the daemon's record, for the apps to draw without reading anyone's words.

@@ -46,7 +46,9 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
         /// The daemon alone changes a team's pause and supplies the snapshot count with its published layout.
         public var paused: Bool
         public var pausedCount: Int?
+        /// A pause underway or left partial (the chief's leaves what it didn't start running), and how many still run.
         public var pausePending: Bool
+        public var pausedRunning: Int?
 
         public init(id: String, name: String, priority: FocusPriority = .working, lead: String? = nil, paused: Bool = false, pausedCount: Int? = nil) {
             self.id = id
@@ -56,14 +58,35 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
             self.paused = paused
             self.pausedCount = pausedCount
             self.pausePending = false
+            self.pausedRunning = nil
         }
 
-        private enum CodingKeys: String, CodingKey { case id, name, priority, lead, paused, pausedCount, pausePending }
+        private enum CodingKeys: String, CodingKey { case id, name, priority, lead, paused, pausedCount, pausePending, pausedRunning }
 
+        /// Where a team's pause stands, as the daemon publishes it: paused with its saved members' count, or partly paused
+        /// with some still running (the app can finish it), or neither.
+        public enum PauseState: Equatable, Sendable {
+            case paused(members: Int?)
+            case partly(running: Int)
+        }
+
+        public var pauseState: PauseState? {
+            if paused { return .paused(members: pausedCount.flatMap { $0 >= 0 ? $0 : nil }) }
+            if pausePending { return .partly(running: max(0, pausedRunning ?? 0)) }
+            return nil
+        }
+
+        /// The header's word for it, on the Mac and the phone alike.
         public var pausedSummary: String? {
-            guard paused else { return nil }
-            guard let count = pausedCount, count >= 0 else { return "Paused" }
-            return "Paused · \(count) \(count == 1 ? "member" : "members")"
+            switch pauseState {
+            case .paused(let count)?:
+                guard let count else { return "Paused" }
+                return "Paused · \(count) \(count == 1 ? "member" : "members")"
+            case .partly(let running)?:
+                return "Partly paused · \(running) running"
+            case nil:
+                return nil
+            }
         }
 
         /// A priority this build doesn't know, or none (a daemon from before project teams' priorities), is Working: the
@@ -78,6 +101,7 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
             paused = (try? container.decodeIfPresent(Bool.self, forKey: .paused)) ?? false
             pausedCount = try? container.decodeIfPresent(Int.self, forKey: .pausedCount)
             pausePending = (try? container.decodeIfPresent(Bool.self, forKey: .pausePending)) ?? false
+            pausedRunning = try? container.decodeIfPresent(Int.self, forKey: .pausedRunning)
         }
 
         /// Working is left out, as the daemon saves it (src/sidebar-groups.ts): absent is the default.

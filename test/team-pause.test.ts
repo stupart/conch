@@ -86,7 +86,7 @@ function world() {
     changed: () => {}, now: () => 1,
     schedule: (_ms, run) => { scheduled = run; return () => { scheduled = undefined; }; },
   };
-  return { folder, work, record, store, deps, members, starts, restored: () => restored, layout: () => layout, schedule: () => scheduled, desk: new TeamPause(deps) };
+  return { folder, work, record, store, deps, members, started, starts, restored: () => restored, layout: () => layout, schedule: () => scheduled, desk: new TeamPause(deps) };
 }
 
 test("pause records all live members before closing an idle one and leaves a working member", async () => {
@@ -315,4 +315,15 @@ test("a resume that starts nothing because its members fail their checks keeps t
     reported: [{ id: "lead" }, { id: "worker" }] });
   expect(w.store.get("group:a")?.members).toHaveLength(2);
   expect(w.layout().groups[0]?.paused).toBe(true);
+});
+
+test("a chief's pause that could close none of the team's members is refused, naming them, and changes nothing", async () => {
+  const w = world();
+  // Neither the lead nor its worker was started by the chief.
+  w.started.started.length = 0;
+  expect(await w.desk.handle({ action: "pause", group: "A" }, { by: "chief", session: "chief" })).toMatchObject({ kind: "focus-groups-error",
+    notClosable: [{ id: "worker" }, { id: "lead" }] });
+  expect(w.store.get("group:a")).toBeUndefined();
+  expect(w.layout().groups[0]).toEqual({ id: "group:a", name: "A", lead: "lead" });
+  expect(w.members.size).toBe(2);
 });
