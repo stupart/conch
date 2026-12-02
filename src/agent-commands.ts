@@ -598,6 +598,7 @@ export function parseAgentCommand(argv: readonly string[], context: BuildContext
   if (first === undefined || first === "help" || first === "--help" || first === "-h") {
     const asked = argv.slice(1).filter((word) => word !== "--json");
     if (!asked.length) return { kind: "help", text: renderAgentHelp() };
+    if (asked[0] === "team") throw new AgentUsageError("team templates are started with `conch team start`, outside `conch agent`; `conch team --help` lists its commands");
     const found = findCommand(asked);
     if (!found) throw new AgentUsageError(`no conch agent command ${JSON.stringify(asked.join(" "))}${nearHint(asked[0]!)}`);
     return { kind: "help", text: renderAgentCommandHelp(found.command) };
@@ -605,6 +606,7 @@ export function parseAgentCommand(argv: readonly string[], context: BuildContext
   const found = findCommand(argv);
   if (!found) {
     // `conch agent browser` alone, or a command it doesn't have: the group's commands, or the near ones.
+    if (first === "team") throw new AgentUsageError("team templates are started with `conch team start`, outside `conch agent`; `conch team --help` lists its commands");
     if (first === "browser" || first === "tab") {
       throw new AgentUsageError(`browser takes a command: ${AGENT_COMMANDS.filter((command) => command.name.startsWith("browser ")).map((command) => command.name.slice(8)).join(", ")}`);
     }

@@ -173,6 +173,8 @@ describe("words to arguments", () => {
     expect(run(["whoami"]).tool).toBe("conch_whoami");
     expect(refused(["frobnicate"]).message).toContain("no conch agent command \"frobnicate\"");
     expect(refused(["sesions"]).message).toContain("did you mean `sessions`");
+    expect(refused(["team", "start", "build-review", "x"]).message).toContain("conch team");
+    expect(refused(["team", "start", "build-review", "x"]).message).not.toContain("did you mean");
   });
 
   // 2026-11-23: the user's focus groups (sidebar-groups.ts), one command with an action, as mode is.

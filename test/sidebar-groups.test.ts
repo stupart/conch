@@ -135,7 +135,7 @@ test("an agent's change that can't be made says why: a group no one has, a name 
   expect(edit({ kind: "focus-groups", action: "priority", group: "Nowhere", priority: "top" })).toMatchObject({ ok: false });
   expect(edit({ kind: "focus-groups", action: "new", name: "ship" })).toMatchObject({ ok: false });
   expect(edit({ kind: "focus-groups", action: "rename", group: "Ship", name: "SHIP" })).toMatchObject({ ok: true });
-  expect(edit({ kind: "focus-groups", action: "add", group: "Ship", sessions: ["helper"] })).toMatchObject({ ok: false });
+  expect(edit({ kind: "focus-groups", action: "add", group: "Ship", sessions: ["helper"] })).toMatchObject({ ok: false, error: expect.stringContaining("lead") });
   for (const body of [
     { kind: "focus-groups", action: "delete", group: "Ship" },
     { kind: "focus-groups", action: "new", name: "" },
