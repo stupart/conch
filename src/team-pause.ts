@@ -96,7 +96,8 @@ export interface TeamPauseDeps {
   eligible(group: string, member: PausedMember): boolean;
   rememberStarters?(members: readonly PausedMember[]): void;
   close(group: string, session: string): Promise<{ closed: true } | { closed: false; why: string }>;
-  paused(group: string, value: boolean): void;
+  /** Save the team's pause in the layout: whether it is paused, and the sessions its pause recorded (`recordedMember`). */
+  mark(group: string, state: { paused?: true; members?: string[] }): void;
   start(member: PausedMember, fork: boolean, newWorktrees: boolean, host?: "terminal" | "background"): Promise<{ sessionId: string } | { error: string }>;
   place(group: string, original: PausedMember, started: string, lead: boolean, fork: boolean): void;
   restoreStarters(group: string, started: ReadonlyMap<string, string>, members: readonly PausedMember[]): void;
@@ -111,6 +112,15 @@ export type TeamPauseRequest =
   | { action: "pause"; group: string; whenIdle?: true }
   | { action: "resume"; group: string; preview?: true; host?: "terminal" | "background" }
   | { action: "fork"; group: string; name: string; newWorktrees?: true; host?: "terminal" | "background" };
+
+/**
+ * Whether `session` may be started again for a paused team: its pause recorded it in the layout (`pausedMembers`, which
+ * conch alone writes), and it hasn't been placed in another team since. The snapshot file's list is only a hint.
+ */
+export function recordedMember(layout: SidebarGroups, group: string, session: string): boolean {
+  const placed = layout.placements[session];
+  return (layout.groups.find((one) => one.id === group)?.pausedMembers ?? []).includes(session) && (placed === undefined || placed === group);
+}
 
 /** The wire's claims are not authority: the app's signature or the chief's proved process is. */
 export async function authorizeTeamPause(
@@ -199,7 +209,9 @@ export class TeamPause {
       if (live.length > PAUSED_TEAM_LIMITS.members) return this.no(`a team can have at most ${PAUSED_TEAM_LIMITS.members} members`);
       snapshot = { group, members: live.map((member) => member.saved) };
       this.deps.rememberStarters?.(snapshot.members);
-      this.deps.store.put(snapshot); // No close if the snapshot couldn't be saved.
+      // Who may be started again is conch's own record in the layout, not the snapshot file. No close if either fails.
+      this.deps.mark(group, { members: snapshot.members.map((member) => member.sessionId) });
+      this.deps.store.put(snapshot);
     }
     const waiter: Waiter = { cancelled: false, expires: this.deps.now() + WAIT_MS, closed: new Set() };
     const outcome = await this.closeIdle(group, snapshot, waiter);
@@ -249,7 +261,7 @@ export class TeamPause {
       }
     }
     if (!waiting.length && !waiter.cancelled) {
-      this.deps.paused(group, true);
+      this.deps.mark(group, { paused: true, members: snapshot.members.map((member) => member.sessionId) });
       this.deps.changed();
     }
     return { closed, waiting };
@@ -307,7 +319,7 @@ export class TeamPause {
       }
     }
     this.deps.restoreStarters(group, started, order);
-    this.deps.paused(group, false);
+    this.deps.mark(group, {});
     this.deps.store.delete(group);
     this.deps.changed();
     return { kind: "focus-groups", done: `resumed ${started.size} team members`, planned: toStart,

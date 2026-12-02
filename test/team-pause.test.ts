@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PausedTeams, type PausedMember } from "../src/paused-teams.ts";
-import { authorizeTeamPause, TeamPause, type TeamPauseDeps, type TeamPauseMember } from "../src/team-pause.ts";
+import { authorizeTeamPause, recordedMember, TeamPause, type TeamPauseDeps, type TeamPauseMember } from "../src/team-pause.ts";
 import type { SessionInfo } from "../src/sessions.ts";
 import type { SidebarGroups } from "../src/sidebar-groups.ts";
 
@@ -27,12 +27,12 @@ function world() {
     store, layout: () => layout,
     members: async (group) => [...members.values()].filter((member) => layout.placements[member.saved.sessionId] === group),
     member: async (group, id) => { const member = members.get(id); return member ? { ...member, belongs: layout.placements[id] === group } : undefined; },
-    eligible: (group, member) => layout.placements[member.sessionId] === group,
+    eligible: (group, member) => store.get(group) ? recordedMember(layout, group, member.sessionId) : layout.placements[member.sessionId] === group,
     close: async (_group, id) => { members.delete(id); return { closed: true }; },
-    paused: (group, paused) => { layout = { ...layout, groups: layout.groups.map((one) => {
+    mark: (group, state) => { layout = { ...layout, groups: layout.groups.map((one) => {
       if (one.id !== group) return one;
-      const { paused: _paused, ...rest } = one;
-      return paused ? { ...rest, paused: true } : rest;
+      const { paused: _paused, pausedMembers: _members, ...rest } = one;
+      return { ...rest, ...(state.paused ? { paused: true as const } : {}), ...(state.members ? { pausedMembers: state.members } : {}) };
     }) }; },
     start: async (member) => {
       starts.push(member.sessionId);
@@ -123,7 +123,7 @@ test("a resume racing the first close cancels the waiter installed by that pause
 test("resume keeps the snapshot while a member may still be running but cannot be checked", async () => {
   const w = world();
   w.store.put({ group: "group:a", members: [...w.members.values()].map((member) => member.saved) });
-  w.deps.paused("group:a", true);
+  w.deps.mark("group:a", { paused: true, members: ["worker", "lead"] });
   w.members.get("worker")!.status = "unknown";
   expect(await w.desk.handle({ action: "resume", group: "A" })).toMatchObject({ kind: "focus-groups-error" });
   expect(w.store.get("group:a")?.members).toHaveLength(2);
@@ -135,7 +135,7 @@ test("resume starts the lead first, reports a missing folder and clears the snap
   const worker: PausedMember = { ...w.members.get("worker")!.saved, cwd: "/missing" };
   const lead = w.members.get("lead")!.saved;
   w.store.put({ group: "group:a", members: [worker, lead] });
-  w.deps.paused("group:a", true);
+  w.deps.mark("group:a", { paused: true, members: ["worker", "lead"] });
   w.members.clear();
   expect(await w.desk.handle({ action: "resume", group: "A" })).toMatchObject({ kind: "focus-groups", planned: 2,
     started: [{ from: "lead", session: "new-lead" }], reported: [{ id: "worker" }] });
@@ -151,4 +151,16 @@ test("a worktree member prevents a fork unless a fresh worktree was requested", 
   expect(await w.desk.handle({ action: "fork", group: "A", name: "New" })).toMatchObject({ kind: "focus-groups-error" });
   expect(w.layout().groups.map((group) => group.id)).toEqual(["group:a"]);
   expect(w.starts).toEqual([]);
+});
+
+test("resume starts only the sessions the pause recorded in the layout, whatever the snapshot file lists", async () => {
+  const w = world();
+  const lead = w.members.get("lead")!.saved;
+  const added: PausedMember = { sessionId: "intruder", conversationId: "intruder", backend: "claude", cwd: w.folder, label: "Added later" };
+  w.store.put({ group: "group:a", members: [lead, added] });
+  w.deps.mark("group:a", { paused: true, members: ["lead"] });
+  w.members.clear();
+  expect(await w.desk.handle({ action: "resume", group: "A" })).toMatchObject({ kind: "focus-groups",
+    started: [{ from: "lead", session: "new-lead" }], reported: [{ id: "intruder" }] });
+  expect(w.starts).toEqual(["lead"]);
 });

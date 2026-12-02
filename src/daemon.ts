@@ -178,9 +178,9 @@ import { startedSessionFor } from "./session-start-wait.ts";
 import { TeamDesk, teamDeskPaths, teamFolderExists } from "./team-desk.ts";
 import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACED_STARTER } from "./project-teams.ts";
 import { PausedTeams, type PausedMember } from "./paused-teams.ts";
-import { authorizeTeamPause, TeamLiveness, TeamPause, type TeamPauseMember } from "./team-pause.ts";
+import { authorizeTeamPause, recordedMember, TeamLiveness, TeamPause, type TeamPauseMember } from "./team-pause.ts";
+import { checkMemberStart } from "./team-member-start.ts";
 import { forkTeamWorktree, hasGitFile, teamWorktree } from "./team-worktree.ts";
-import { readCodexCandidates } from "./resumable.ts";
 import { teamAgentChoices } from "./teams.ts";
 import { APP_UNAVAILABLE, AppPeers, appSigningTeams } from "./app-peer.ts";
 import { tellOfUnreviewedBuild } from "./build-provenance.ts";
@@ -5309,6 +5309,24 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       ...(session.cwd === helpSessionDir() || chief.isChief(session.sessionId) ? { protected: true } : {}),
       belongs: pauseMemberOf(group, session.sessionId) };
   };
+  /** A paused member's recorded account, if it can still start there: not retired, and signed in (or its sign-in kept). */
+  const pausedMemberAccount = async (member: PausedMember): Promise<{ configDir: string } | { error: string }> => {
+    const accountId = member.accountId ?? "default";
+    if (member.backend === "codex") {
+      const account = requireCodexAccount(accountId);
+      if (account.retired || (await cachedCodexAccount(account, true)).account.status !== "signed-in") return { error: "the recorded account is not signed in" };
+      return { configDir: account.configDir };
+    }
+    const account = requireClaudeAccount(accountId, cfg.claudeDir);
+    if (account.retired) return { error: "the recorded account is retired" };
+    if (member.signInId) {
+      if (!readSessionSignIns().some((one) => one.id === member.signInId)) return { error: "the recorded sign-in is no longer available" };
+      const check = Bun.spawn(["/usr/bin/security", "find-generic-password", "-s", SIGN_IN_KEYCHAIN_SERVICE, "-a", member.signInId],
+        { stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 5_000 });
+      if (await check.exited !== 0) return { error: "the recorded sign-in is not available in the Keychain" };
+    } else if ((await readClaudeAccountStatus(account, true)).status !== "signed-in") return { error: "the recorded account is not signed in" };
+    return { configDir: account.configDir };
+  };
   // A normal resume drops the old starter as it launches. Keep the verified record long enough to map the family.
   const resumingStarters = new Map<string, string>();
   const teamPause = new TeamPause({
@@ -5331,7 +5349,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       }
       return undefined;
     },
-    eligible: (group, member) => pauseMemberOf(group, member.sessionId)
+    // A paused team's members are those its pause recorded in the layout, not whatever the snapshot file now lists.
+    eligible: (group, member) => (pausedTeams.get(group) ? recordedMember(sidebarLayout, group, member.sessionId) : pauseMemberOf(group, member.sessionId))
       && (!member.lead || (sidebarLayout.groups.find((one) => one.id === group)?.lead === parseWindowKey(member.sessionId).sessionId
         && member.conversationId === parseWindowKey(member.sessionId).sessionId)),
     rememberStarters: (members) => {
@@ -5351,11 +5370,11 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         return { closed: true as const };
       } catch (error) { return { closed: false as const, why: error instanceof Error ? error.message : String(error) }; }
     },
-    paused: (group, value) => {
+    mark: (group, state) => {
       const next = { ...sidebarLayout, groups: sidebarLayout.groups.map((one) => {
         if (one.id !== group) return one;
-        const { paused: _paused, ...rest } = one;
-        return value ? { ...rest, paused: true as const } : rest;
+        const { paused: _paused, pausedMembers: _members, ...rest } = one;
+        return { ...rest, ...(state.paused ? { paused: true as const } : {}), ...(state.members?.length ? { pausedMembers: state.members } : {}) };
       }) };
       const saved = saveLayout(next, "a team pause");
       if (!saved.ok) throw new Error(saved.error);
@@ -5364,45 +5383,31 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       try {
         const priorStarter = startedSessions.started.find((one) => one.sessionId === member.sessionId)?.by;
         if (priorStarter && priorStarter === member.startedBy) resumingStarters.set(member.sessionId, priorStarter);
-        if (!member.cwd || !statSync(member.cwd).isDirectory()) return { error: "the folder is missing" };
-        if (!member.conversationId) return { error: "the conversation is missing" };
-        let folder = member.cwd;
-        const accountId = member.accountId ?? "default";
-        if (member.backend === "claude") {
-          const account = requireClaudeAccount(accountId, cfg.claudeDir);
-          if (account.retired) return { error: "the recorded account is retired" };
-          if (member.signInId) {
-            if (!readSessionSignIns().some((one) => one.id === member.signInId)) return { error: "the recorded sign-in is no longer available" };
-            const check = Bun.spawn(["/usr/bin/security", "find-generic-password", "-s", SIGN_IN_KEYCHAIN_SERVICE, "-a", member.signInId],
-              { stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 5_000 });
-            if (await check.exited !== 0) return { error: "the recorded sign-in is not available in the Keychain" };
-          } else if ((await readClaudeAccountStatus(account, true)).status !== "signed-in") return { error: "the recorded account is not signed in" };
-          if (!findTranscript(account.configDir, member.conversationId)) return { error: "the conversation is missing from the recorded account" };
-        } else {
-          const account = requireCodexAccount(accountId);
-          if (account.retired || (await cachedCodexAccount(account, true)).account.status !== "signed-in") return { error: "the recorded account is not signed in" };
-          if (!readCodexCandidates({ codexHome: account.configDir }).candidates.some((one) => one.sessionId === member.conversationId)) return { error: "the conversation is missing from the recorded account" };
-        }
+        // The conversation, folder and model come from conch's own records for the session id (team-member-start.ts).
+        const checkedMember = await checkMemberStart(member, { account: pausedMemberAccount, catalog: (backend, accountId) =>
+          modelCatalogForSession(backend, sessionSettingsCatalog, backend === "claude" ? { claudeAccountId: accountId } : { codexAccountId: accountId })?.[backend] });
+        if (!checkedMember.ok) return { error: checkedMember.error };
+        const { launch: start } = checkedMember;
+        let folder = start.cwd;
         const worktree = await teamWorktree(folder);
         if (fork && !worktree && hasGitFile(folder)) return { error: "the member's git worktree could not be verified" };
-        if (fork && (worktree || member.worktree)) {
+        if (fork && worktree) {
           if (!newWorktrees) return { error: "the member uses a git worktree; pass --new-worktrees" };
-          if (!worktree || (member.worktree && worktree.top !== member.worktree)) return { error: "the original worktree is no longer available" };
           folder = await forkTeamWorktree(worktree);
           if (!existsSync(folder)) return { error: `the folder is missing in the new worktree (${folder})` };
         }
-        const choices = teamAgentChoices(member.backend);
+        const choices = teamAgentChoices(start.backend);
         const options: Record<string, string | boolean> = {};
-        if (member.model) options.model = member.model;
-        if (member.effort && choices.effortOption) options[choices.effortOption] = member.effort;
-        if (fork && member.backend === "claude") options["fork-session"] = true;
-        const checked = validateRuntimeControlMessage({ kind: "session-start", backend: member.backend, cwd: folder, ...(host ? { host } : {}),
-          resumeSessionId: member.conversationId, label: member.label, wait: true, options,
-          ...(member.backend === "claude" ? { claudeAccountId: accountId, ...(member.signInId ? { claudeSignInId: member.signInId } : {}) } : { codexAccountId: accountId }) });
+        if (start.model) options.model = start.model;
+        if (start.effort && choices.effortOption) options[choices.effortOption] = start.effort;
+        if (fork && start.backend === "claude") options["fork-session"] = true;
+        const checked = validateRuntimeControlMessage({ kind: "session-start", backend: start.backend, cwd: folder, ...(host ? { host } : {}),
+          resumeSessionId: start.conversationId, label: start.label, wait: true, options,
+          ...(start.backend === "claude" ? { claudeAccountId: start.accountId, ...(start.signInId ? { claudeSignInId: start.signInId } : {}) } : { codexAccountId: start.accountId }) });
         if (!checked.ok || checked.value.kind !== "session-start") return { error: checked.ok ? "invalid start" : checked.err };
-        const pending: PendingFork | undefined = fork ? { parentId: member.sessionId, conversationId: member.conversationId, label: member.label, at: Date.now(), forkLabel: member.label } : undefined;
+        const pending: PendingFork | undefined = fork ? { parentId: member.sessionId, conversationId: start.conversationId, label: start.label, at: Date.now(), forkLabel: start.label } : undefined;
         if (pending) pendingForks.push(pending);
-        const launch = fork && member.backend === "codex" ? { ...checked.value, fork: true as const } : checked.value;
+        const launch = fork && start.backend === "codex" ? { ...checked.value, fork: true as const } : checked.value;
         const reply = await applyRuntimeControlMessage(launch, runtimeControlDispatchOptions);
         if (reply.kind !== "session-started" || !reply.sessionId) {
           if (pending) pendingForks.splice(pendingForks.indexOf(pending), 1);

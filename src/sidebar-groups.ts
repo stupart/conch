@@ -34,9 +34,11 @@ export interface SidebarGroups {
   /**
    * His project teams, by id (`group:…`), the name he gave each, its priority (absent is working, the default), and its
    * lead's session id. A lead that isn't running is kept, and shown as none. `startedBy`: the agent session whose
-   * template start made the team (project-teams.ts); such a team has no goal of the user's.
+   * template start made the team (project-teams.ts); such a team has no goal of the user's. `paused`: its members were
+   * closed by a team pause; `pausedMembers`: the sessions that pause recorded (team-pause.ts), conch's own word for who
+   * may be started again, whatever its snapshot file says. `pausedCount` and `pausePending` are published, never saved.
    */
-  groups: Array<{ id: string; name: string; priority?: FocusPriority; lead?: string; previousLead?: string; folder?: string; goal?: string; template?: string; startedBy?: string; paused?: true; pausedCount?: number; pausePending?: true }>;
+  groups: Array<{ id: string; name: string; priority?: FocusPriority; lead?: string; previousLead?: string; folder?: string; goal?: string; template?: string; startedBy?: string; paused?: true; pausedMembers?: string[]; pausedCount?: number; pausePending?: true }>;
   /** Which group each session was put in, by session id. A session in none is under its folder. */
   placements: Record<string, string>;
   /** Each section's sessions in the order he dragged them, by section: a group's id or a folder's path. */
@@ -64,6 +66,8 @@ export const isFocusPriority = (value: unknown): value is FocusPriority =>
  * The Mac drops the oldest placements first (SidebarLayout.capped); the daemon, only to make room, those of sessions
  * gone a month or more (`layoutForSave`).
  */
+/** The most sessions a paused team records (paused-teams.ts `PAUSED_TEAM_LIMITS`). */
+const PAUSED_MEMBERS_MAX = 50;
 export const SIDEBAR_LIMITS = { groups: 64, name: 60, placements: 2_000, sections: 500, rowsPerSection: 500, id: 200, path: 4_096 } as const;
 
 export function sidebarGroupsPath(env: NodeJS.ProcessEnv = process.env): string {
@@ -113,10 +117,14 @@ export function validateSidebarGroups(value: unknown, options: { templateExists?
     if (group.startedBy !== undefined && !sessionKey(group.startedBy)) return { ok: false, error: "a project team's starting agent is a session id" };
     if (group.template !== undefined && (typeof group.template !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(group.template)
       || (options.templateExists && !options.templateExists(group.template)))) return { ok: false, error: "a project team's template must name an existing team template" };
+    // Read leniently, as the snapshot's members are: an entry that isn't a session id is dropped, never the layout.
+    const pausedMembers = Array.isArray(group.pausedMembers)
+      ? [...new Set((group.pausedMembers as unknown[]).filter(sessionKey))].slice(0, PAUSED_MEMBERS_MAX) : [];
     kept.push({ id: group.id, name, ...(priority ? { priority } : {}), ...(group.lead !== undefined ? { lead: group.lead as string } : {}),
       ...(typeof group.previousLead === "string" ? { previousLead: group.previousLead } : {}),
       ...(folder ? { folder } : {}), ...(typeof group.goal === "string" ? { goal: group.goal } : {}), ...(typeof group.template === "string" ? { template: group.template } : {}),
-      ...(typeof group.startedBy === "string" ? { startedBy: group.startedBy } : {}), ...(group.paused === true ? { paused: true as const } : {}) });
+      ...(typeof group.startedBy === "string" ? { startedBy: group.startedBy } : {}), ...(group.paused === true ? { paused: true as const } : {}),
+      ...(pausedMembers.length ? { pausedMembers } : {}) });
   }
   if (!object(placements) || Object.keys(placements).length > SIDEBAR_LIMITS.placements) return { ok: false, error: `at most ${SIDEBAR_LIMITS.placements} placements` };
   const placed: Record<string, string> = {};
@@ -211,11 +219,11 @@ export function writeSidebarGroups(layout: SidebarGroups, path = sidebarGroupsPa
  * one a save names, from whatever wrote it, is not taken.
  */
 export function keepLeads(saved: SidebarGroups, held: SidebarGroups): SidebarGroups {
-  const groups = saved.groups.map(({ lead: _named, previousLead: _previous, folder: _folder, goal: _goal, template: _template, startedBy: _by, paused: _paused, pausedCount: _count, pausePending: _pending, ...group }) => {
+  const groups = saved.groups.map(({ lead: _named, previousLead: _previous, folder: _folder, goal: _goal, template: _template, startedBy: _by, paused: _paused, pausedMembers: _members, pausedCount: _count, pausePending: _pending, ...group }) => {
     const existing = held.groups.find((one) => one.id === group.id);
     return { ...group, ...(existing?.lead ? { lead: existing.lead } : {}), ...(existing?.previousLead ? { previousLead: existing.previousLead } : {}), ...(existing?.folder ? { folder: existing.folder } : {}),
       ...(existing?.goal ? { goal: existing.goal } : {}), ...(existing?.template ? { template: existing.template } : {}), ...(existing?.startedBy ? { startedBy: existing.startedBy } : {}),
-      ...(existing?.paused ? { paused: true as const } : {}) };
+      ...(existing?.paused ? { paused: true as const } : {}), ...(existing?.pausedMembers ? { pausedMembers: existing.pausedMembers } : {}) };
   });
   return { ...saved, groups };
 }
