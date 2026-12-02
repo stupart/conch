@@ -43,6 +43,8 @@ struct DashboardActions {
     let onMoveUp: () -> Void
     let onMoveDown: () -> Void
     let onReleaseSelection: () -> Void
+    /// Open the conversation even when the lagoon is the current page.
+    var onOpenConversation: (SessionRow) -> Void = { _ in }
 }
 
 struct DashboardView: View {
@@ -60,7 +62,11 @@ struct DashboardView: View {
     @AppStorage("conch.sidebarWidth") private var storedSidebarWidth = 264.0
     /// The drag in progress, before it is banked into `storedSidebarWidth` on release.
     @State private var sidebarDrag: CGFloat = 0
+    @State private var chiefInboxOpen = false
+    @State private var suppressChiefInboxOnSelection = false
+    @State private var chiefInboxLinkFailure: String?
     @EnvironmentObject private var store: StateStore
+    @EnvironmentObject private var workspace: WorkspaceModel
     @EnvironmentObject private var daemon: DaemonHost
     @EnvironmentObject private var audio: AudioHolderStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -100,7 +106,8 @@ struct DashboardView: View {
                 WorkspaceNotices()
 
                 HStack(spacing: 0) {
-                    if !sidebarCollapsed {
+                    // At narrow window sizes the inbox takes the sidebar's place, leaving the conversation usable.
+                    if !sidebarCollapsed && !(chiefInboxOpen && state?.chiefInbox != nil && proxy.size.width < 860) {
                     // Drawn again only when something it reads changed (`SessionLedger ==`): the rows, and of the rest
                     // only what the list draws from (`PublishedState.forSidebar`).
                     SessionLedger(
@@ -112,6 +119,7 @@ struct DashboardView: View {
                         rowMessages: store.rowMessages,
                         undoDismissal: store.undoDismissal,
                         actions: actions,
+                        onShowChiefInbox: { chiefInboxOpen = true },
                         onSaveLayout: { await store.saveSidebarGroups($0) },
                         onElsewhere: { await store.actOnElsewhere($0, action: $1, host: $2) },
                         onStartChief: { host in
@@ -133,6 +141,20 @@ struct DashboardView: View {
                     )
 
                     sidebarResizer
+                    }
+
+                    if chiefInboxOpen, let state, let inbox = state.chiefInbox {
+                        let countingDown = inbox.items.contains { $0.status == "pending" && $0.pending?.dueAt != nil }
+                        PeriodicClock(every: countingDown ? 1 : 10) { now in
+                            ChiefInboxPane(inbox: inbox,
+                                           labels: Dictionary(state.rows.map { ($0.id, $0.label) }, uniquingKeysWith: { first, _ in first }),
+                                           now: now, onConversation: selectChiefConversation,
+                                           onLink: openChiefInboxLink, onClose: { chiefInboxOpen = false })
+                        }
+                        .id(countingDown)
+                        .frame(width: min(340, max(240, proxy.size.width * 0.32)))
+                        .overlay(alignment: .bottom) { LinkFailureLine(message: $chiefInboxLinkFailure) }
+                        Rectangle().fill(ConchPalette.divider).frame(width: 1)
                     }
 
                     // §3: the stage is a `surface` panel inset 8 from the window, radius 12,
@@ -208,11 +230,76 @@ struct DashboardView: View {
                     sidebarCollapsed.toggle()
                 }
             }
+            .onChange(of: selectedSessionID, initial: true) { _, selected in
+                guard let selected, let chief = chiefRow, selected == chief.id else {
+                    suppressChiefInboxOnSelection = false
+                    chiefInboxOpen = false
+                    return
+                }
+                if suppressChiefInboxOnSelection { suppressChiefInboxOnSelection = false }
+                else if state?.chiefInbox != nil { chiefInboxOpen = true }
+            }
+            .onChange(of: state?.chiefInbox != nil) { _, available in
+                if available, selectedSessionID == chiefRow?.id, selectedSessionID != nil { chiefInboxOpen = true }
+            }
         }
         .background(ConchPalette.bg)
         // No app-wide tracking. The -0.3 that sat here tightened the window's face before SF and, inherited,
         // every piece of SF in the window too; SF sets its own tracking at each size.
         .font(ConchTypography.font(size: 12.5))
+    }
+
+    private func sessionRow(_ id: String) -> SessionRow? {
+        guard let rows = state?.rows, let key = ChiefInboxPresentation.uniqueSession(id, among: rows.map(\.id)) else { return nil }
+        return rows.first { $0.id == key }
+    }
+
+    private var chiefRow: SessionRow? {
+        guard let chief = state?.chief, chief.live != false else { return nil }
+        return sessionRow(chief.sessionId)
+    }
+
+    private func selectChiefConversation() {
+        chiefInboxOpen = false
+        guard let row = chiefRow else {
+            chiefInboxLinkFailure = "The chief's conversation isn't available while its session is not running."
+            chiefInboxOpen = true
+            return
+        }
+        if selectedSessionID != row.id { suppressChiefInboxOnSelection = true }
+        if workspace.presentation(for: row.id).stage == .deliverable { workspace.show(stage: .conversation, for: row.id) }
+        actions.onOpenConversation(row)
+    }
+
+    /// Session and filed-deliverable IDs stay in conch; URLs and file links use the same door as deliverables.
+    private func openChiefInboxLink(_ item: ChiefInboxItem, _ link: ChiefInboxItem.ItemLink) {
+        chiefInboxLinkFailure = nil
+        if link.kind == "session" {
+            guard let row = sessionRow(link.ref) else {
+                chiefInboxLinkFailure = "That session isn't available as a single row."
+                return
+            }
+            chiefInboxOpen = false
+            if selectedSessionID != row.id, row.id == chiefRow?.id { suppressChiefInboxOnSelection = true }
+            actions.onOpenConversation(row)
+            return
+        }
+        let owner = item.owner.flatMap { sessionRow($0.sessionId) }
+        if link.kind == "deliverable", let owner,
+           let review = owner.held.first(where: { $0.id == link.ref || ReviewItem(row: owner, review: $0).id == link.ref }) {
+            let filed = ReviewItem(row: owner, review: review)
+            chiefInboxOpen = false
+            if selectedSessionID != owner.id, owner.id == chiefRow?.id { suppressChiefInboxOnSelection = true }
+            actions.onOpenConversation(owner)
+            workspace.show(stage: .sideBySide, for: owner.id)
+            workspace.show(work: .deliverable, for: owner.id)
+            workspace.select(deliverable: filed.id, for: owner.id)
+            if filed.viewedAt == nil, state?.features?.viewedState != nil { store.markReviewViewed(sessionId: owner.id, review: filed.id) }
+            return
+        }
+        let atlas = "atlas:\(link.ref)"
+        let target = link.kind == "atlas" && AtlasLink.page(of: atlas) != nil ? atlas : link.ref
+        store.openLink(target, cwd: owner?.cwd, rowId: owner?.id) { chiefInboxLinkFailure = $0 }
     }
 
     /// Fixed, at the spec's 264 (workspace-v1 §3). It used to scale with the window —
@@ -594,6 +681,7 @@ private struct SessionLedger: View {
     let rowMessages: [SessionRow.ID: String]
     let undoDismissal: SessionDismissUndo?
     let actions: DashboardActions
+    var onShowChiefInbox: () -> Void = {}
     /// Saves the sidebar's layout (StateStore `saveSidebarGroups`): whether it was saved.
     var onSaveLayout: (SidebarLayout) async -> Bool = { _ in false }
     /// Not in conch's action on an agent, once asked (StateStore `actOnElsewhere`): nil when done, else why not.
@@ -802,7 +890,7 @@ private struct SessionLedger: View {
             isFollowing: selectedSessionID == nil && focusID == row.id,
             isRenaming: renamingSessionID == row.id, renameDraft: $renameDraft,
             rowMessage: rowMessages[row.id], everythingQuiet: state.mode.paused,
-            onSelect: { actions.onSelectSession(row) }, onDoubleClick: { actions.onDoubleClickSession(row) },
+            onSelect: { actions.onSelectSession(row); if isChief && state.chiefInbox != nil { onShowChiefInbox() } }, onDoubleClick: { actions.onDoubleClickSession(row) },
             onToggleQuiet: { actions.onToggleQuiet(row) }, onBeginRename: { actions.onBeginRename(row) },
             onCommitRename: { actions.onCommitRename(row) }, onCancelRename: actions.onCancelRename,
             onDismiss: { actions.onDismiss(row) }, onFork: row.canFork ? { actions.onFork(row) } : nil,
@@ -820,13 +908,20 @@ private struct SessionLedger: View {
     private func pinnedChief(_ state: PublishedState, now: Date, plan: ChiefSidebar.Arrangement) -> some View {
         if let journal = state.chief {
             if journal.live == false {
-                ChiefStoppedRow(journal, starting: startingChief, failure: chiefStartFailure) {
-                    guard !startingChief else { return }
-                    startingChief = true
-                    chiefStartFailure = nil
-                    Task { @MainActor in
-                        chiefStartFailure = await onStartChief(sessionHost)
-                        startingChief = false
+                VStack(alignment: .leading, spacing: 0) {
+                    ChiefStoppedRow(journal, starting: startingChief, failure: chiefStartFailure) {
+                        guard !startingChief else { return }
+                        startingChief = true
+                        chiefStartFailure = nil
+                        Task { @MainActor in
+                            chiefStartFailure = await onStartChief(sessionHost)
+                            startingChief = false
+                        }
+                    }
+                    if state.chiefInbox != nil {
+                        Button("Inbox", action: onShowChiefInbox).buttonStyle(.plain)
+                            .font(ConchType.meta).foregroundStyle(ConchColor.textSecondary)
+                            .padding(.horizontal, 10).padding(.bottom, 6)
                     }
                 }
             } else if let id = plan.chiefRowID, let row = state.rows.first(where: { $0.id == id }) {
@@ -840,6 +935,9 @@ private struct SessionLedger: View {
                         SidebarRoleLabel("Chief")
                     }
                     if journal.routeSummary != nil { ChiefRouteSummary(journal) }
+                    if state.chiefInbox != nil {
+                        Button("Inbox", action: onShowChiefInbox).buttonStyle(.plain).font(ConchType.meta)
+                    }
                 }
                 .foregroundStyle(ConchPalette.textDim)
                 .padding(.horizontal, 10).padding(.vertical, 6)
@@ -4052,7 +4150,9 @@ extension PublishedState {
             // Not in conch, and Tyler's own groups and order: both drawn in the list.
             elsewhere: elsewhere,
             sidebarGroups: sidebarGroups,
-            chief: chief
+            chief: chief,
+            // The sidebar only needs to know whether this daemon can show the inbox.
+            chiefInbox: chiefInbox.map { _ in PublishedChiefInbox(items: []) }
         )
     }
 }
