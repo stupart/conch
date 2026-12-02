@@ -68,7 +68,8 @@ export function dialogFailureSentence(reason: string | undefined, label: string)
 
 /** Run an AppleScript (`-e` lines, then `--` argv) and read its stdout, bounded. */
 export interface OsaResult { text: string; timedOut: boolean; exitCode?: number; stderr?: string }
-export type OsaRunner = (lines: string[], argv?: string[]) => Promise<OsaResult>;
+/** `timeoutMs`, when given, bounds this one call below the runner's own: a step with one deadline for several calls. */
+export type OsaRunner = (lines: string[], argv?: string[], timeoutMs?: number) => Promise<OsaResult>;
 
 export interface InjectTextOptions {
   /** Set false to skip failure-only clipboard fallback; successful paste still uses it. */
@@ -180,10 +181,10 @@ async function injectKeysInTransaction(
   // Long enough for every key and gap: a script cut off mid-`keystroke` keeps
   // typing after conch has given up (see PASTE_OVER_CHARS).
   const timeoutMs = TERMINAL_SCRIPT_TIMEOUT_MS + keys.length * (ANSWER_KEY_GAP_MS + 100) + typed * 40;
-  const osa = safeOsa(options.osa ?? ((lines, argv = []) => runUICommand(
+  const osa = safeOsa(options.osa ?? ((lines, argv = [], bound) => runUICommand(
     ["osascript", ...lines.flatMap((line) => ["-e", line]), ...(argv.length ? ["--", ...argv] : [])],
     undefined,
-    { timeoutMs },
+    { timeoutMs: bound === undefined ? timeoutMs : Math.min(bound, timeoutMs) },
   )));
   const ttyForPid = options.ttyForPid ?? ttyOf;
   const sleep = options.sleep ?? Bun.sleep;
@@ -272,8 +273,8 @@ function osaFailure(result: OsaResult): NonNullable<InjectTextResult["reason"]> 
  */
 export const ACCESSIBILITY_REFUSED = /not allowed assistive access|not allowed to send keystrokes|-25211/i;
 function safeOsa(run: OsaRunner): OsaRunner {
-  return async (lines, argv) => {
-    try { return await run(lines, argv); }
+  return async (lines, argv, timeoutMs) => {
+    try { return await run(lines, argv, timeoutMs); }
     catch { return { text: "", timedOut: false, exitCode: -1 }; }
   };
 }
@@ -595,9 +596,9 @@ tell application "Terminal" to return contents of tab conchTab of window id conc
 
 /** The process deadline covers stdout, stderr, and exit, with per-call errors. As long as a busy Mac's Terminal can take
  * to answer (terminal-tab.ts): at four seconds, a session in a Terminal tab couldn't be sent to while the Mac was busy. */
-async function runOsa(lines: string[], argv: string[] = []): Promise<OsaResult> {
+async function runOsa(lines: string[], argv: string[] = [], timeoutMs?: number): Promise<OsaResult> {
   return runUICommand(["osascript", ...lines.flatMap((line) => ["-e", line]), ...(argv.length ? ["--", ...argv] : [])],
-    undefined, { timeoutMs: TERMINAL_SCRIPT_TIMEOUT_MS });
+    undefined, { timeoutMs: timeoutMs === undefined ? TERMINAL_SCRIPT_TIMEOUT_MS : Math.min(timeoutMs, TERMINAL_SCRIPT_TIMEOUT_MS) });
 }
 
 /** The controlling tty of a pid (`ttys003`), or "" when it has none. */
@@ -689,7 +690,7 @@ return "ok"`;
  * (steals focus) — only for injection, where keystrokes must land in it. The
  * session pid's controlling tty (ps) matches Terminal's per-tab `tty` property.
  */
-export async function focusSessionWindow(tty: string, osa: OsaRunner): Promise<OsaResult> {
+export async function focusSessionWindow(tty: string, osa: OsaRunner, timeoutMs?: number): Promise<OsaResult> {
   try {
     const script = `${terminalTabLookup(tty)}
 if conchTab = 0 then return "notfound"
@@ -700,7 +701,7 @@ tell application "Terminal"
   set selected tab of w to tab conchTab of w
 end tell
 return "ok"`;
-    return await osa([script]);
+    return await osa([script], undefined, timeoutMs);
   } catch {
     return { text: "", timedOut: false, exitCode: -1 };
   }
@@ -712,27 +713,39 @@ tell application "System Events" to set frontName to name of first application p
 if frontName is not "Terminal" then return "front:" & frontName
 tell application "Terminal" to return tty of selected tab of front window`;
 
+/**
+ * The longest the whole focus step (every look, the one re-raise and the look after it) holds the UI lock: one
+ * osascript timeout, about what the single look after a 300 ms settle could take before the step became a loop
+ * (2026-12-02). Each call gets what is left, not a timeout of its own.
+ */
+const FOCUS_STEP_MAX_MS = TERMINAL_SCRIPT_TIMEOUT_MS;
+
 /** Let an activated window settle, but never press a key unless the session's tty is in front. */
 async function waitForSessionFront(
   tty: string, osa: OsaRunner, sleep: (ms: number) => Promise<void>, mayInject: () => Promise<boolean>, options: InjectTextOptions,
 ): Promise<"ready" | "interrupted" | NonNullable<InjectTextResult["reason"]>> {
   const now = options.now ?? Date.now;
-  const deadline = now() + 1_500;
+  const started = now();
+  const deadline = started + 1_500;
+  const left = (): number => started + FOCUS_STEP_MAX_MS - now();
   let last: OsaResult | undefined;
   let raised = false;
   // The attempt bound also makes an injected, instantaneous sleep deterministic in tests.
   for (let attempt = 0; attempt < 15; attempt++) {
+    // The settle floor was 300 ms until 2026-12-02. A person at the Mac should confirm that no first characters are
+    // lost when the raise switches Spaces.
     await sleep(100);
     if (!(await mayInject())) return "interrupted";
-    last = await osa([FRONT_TTY_SCRIPT]);
+    if (left() <= 0) break;
+    last = await osa([FRONT_TTY_SCRIPT], undefined, left());
     if (!(await mayInject())) return "interrupted";
     if (osaSucceeded(last)) {
       if (last.text.trim() === `/dev/${tty}`) return "ready";
-      if (!raised) {
+      if (!raised && left() > 0) {
         raised = true;
-        const refused = raiseFailure(await focusSessionWindow(tty, osa));
+        const refused = raiseFailure(await focusSessionWindow(tty, osa, left()));
         if (refused) { logWrongFront(last, options); return refused; }
-        // Check once after the re-raise even if the first probe used the whole budget.
+        // Check once after the re-raise even if the first probe used the settle window, within the step's deadline.
         continue;
       }
     } else if (PERMISSION_REFUSED.has(osaFailure(last))) {

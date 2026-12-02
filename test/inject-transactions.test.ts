@@ -131,6 +131,30 @@ describe("UI injection transactions", () => {
     })).toEqual({ via: "osascript-focused" });
     expect(slow.actions.filter((action) => action === "focus:1")).toHaveLength(2);
   });
+  test("however slow each look and raise, the focus step gives up within one osascript timeout, 15 s", async () => {
+    const ui = fakeUI();
+    ui.onFocus(async () => ui.front("front:Finder"));
+    const options = ui.options(1);
+    let clock = 0;
+    let raises = 0;
+    // Every call takes 6 s, cut off at the bound it is given, as osascript is.
+    const slow = async (lines: string[], argv?: string[], timeoutMs?: number) => {
+      const raise = lines.join("\n").includes("activate");
+      if (raise && ++raises === 1) return options.osa(lines, argv);
+      if (timeoutMs !== undefined && timeoutMs < 6_000) {
+        clock += timeoutMs;
+        return { text: "", timedOut: true, exitCode: -1 };
+      }
+      clock += 6_000;
+      return options.osa(lines, argv);
+    };
+    const result = await injectText({ ...cfg, autoSubmit: false }, 1, "words", undefined, {
+      ...options, now: () => clock, sleep: async (ms) => { clock += ms; }, osa: slow,
+    });
+    expect(result).toMatchObject({ via: "none", failed: true });
+    expect(clock).toBeLessThanOrEqual(15_000);
+    expect(ui.actions.filter((action) => /^(type|key|paste):/.test(action))).toEqual([]);
+  });
   test("a re-raise that finds the session's tab gone says the window can't be focused, and a failed look is looked at again", async () => {
     for (const send of [
       (options: ReturnType<ReturnType<typeof fakeUI>["options"]>) => injectText({ ...cfg, autoSubmit: false }, 1, "words", undefined, options),
