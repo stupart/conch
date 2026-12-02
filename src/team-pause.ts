@@ -88,7 +88,12 @@ export class TeamPause {
       const snapshot = this.deps.store.get(group.id);
       if (!snapshot) return this.no("that team is not paused");
       let planned = 0;
-      for (const member of snapshot.members) if (this.deps.eligible(group.id, member) && !await this.deps.member(group.id, member.sessionId)) planned += 1;
+      for (const member of snapshot.members) {
+        if (!this.deps.eligible(group.id, member)) continue;
+        const current = await this.deps.member(group.id, member.sessionId);
+        if (current?.status === "unknown") return this.no("a member may still be running, but conch can't check it yet; try again");
+        if (!current) planned += 1;
+      }
       return { kind: "focus-groups", planned };
     }
     if (request.action === "resume") {
@@ -209,6 +214,9 @@ export class TeamPause {
     for (const member of order) {
       const current = await this.deps.member(group, member.sessionId);
       if (current) existing.set(member.sessionId, current);
+    }
+    if ([...existing.values()].some((member) => member.status === "unknown")) {
+      return this.no("a member may still be running, but conch can't check it yet; try again");
     }
     const started = new Map<string, string>();
     const reported: Array<{ id: string; label: string; error: string }> = [];

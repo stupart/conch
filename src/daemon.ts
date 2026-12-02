@@ -1205,7 +1205,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   const teamLive = new Map<string, SessionInfo>();
   const teamLiveClock = new MissingClock();
   const teamUnknownClock = new MissingClock();
-  let teamUnknown = new Set<string>();
+  // After a restart in the middle of a pause, a saved member may still be working. Until a complete read sees it, or
+  // the same missing grace has elapsed, don't mistake an empty cache for evidence that it stopped.
+  let teamUnknown = new Set(sidebarLayout.groups.filter((group) => !group.paused)
+    .flatMap((group) => pausedTeams.get(group.id)?.members.map((member) => member.sessionId) ?? []));
   const teamClosedHere = new Set<string>();
   /** How long session reads have been incomplete, and which readers have been named for it (sessions.ts). */
   const incompleteReads = new IncompleteReads();

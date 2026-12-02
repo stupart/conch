@@ -120,6 +120,16 @@ test("a resume racing the first close cancels the waiter installed by that pause
   expect(w.members.has("worker")).toBe(true);
 });
 
+test("resume keeps the snapshot while a member may still be running but cannot be checked", async () => {
+  const w = world();
+  w.store.put({ group: "group:a", members: [...w.members.values()].map((member) => member.saved) });
+  w.deps.paused("group:a", true);
+  w.members.get("worker")!.status = "unknown";
+  expect(await w.desk.handle({ action: "resume", group: "A" })).toMatchObject({ kind: "focus-groups-error" });
+  expect(w.store.get("group:a")?.members).toHaveLength(2);
+  expect(w.starts).toEqual([]);
+});
+
 test("resume starts the lead first, reports a missing folder and clears the snapshot", async () => {
   const w = world();
   const worker: PausedMember = { ...w.members.get("worker")!.saved, cwd: "/missing" };
