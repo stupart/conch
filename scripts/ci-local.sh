@@ -46,6 +46,14 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
+# Run from a git hook (pre-push), git has exported where ITS repository is: GIT_DIR, GIT_INDEX_FILE, GIT_WORK_TREE and
+# the rest. Anything below that runs git somewhere else, a test making a scratch repository above all, would then act on
+# THIS one: on 2026-12-02 a test's `git commit` in a temp folder landed on the branch being pushed, and its
+# `git push origin HEAD:main` was stopped only by having no credentials. Nothing in the gate needs them: it is run from
+# the checkout it checks.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+
 LOGS=build/ci-local
 PASSED=$LOGS/passed
 ESC=$(printf '\033')
