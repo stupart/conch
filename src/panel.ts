@@ -1,5 +1,6 @@
 import type { ElsewhereAgent } from "./elsewhere.ts";
 import type { SidebarGroups } from "./sidebar-groups.ts";
+import type { PublishedChiefInbox } from "./chief-inbox-summary.ts";
 import type { FailureDigest } from "./failure-tickets.ts";
 import type { PublishedResources } from "./resource-ledger.ts";
 import type { TeamSummary } from "./teams.ts";
@@ -602,6 +603,8 @@ export interface PublishedState {
    * the recorded session is running. Ids only. Absent when there is no chief, and from older daemons.
    */
   chief?: { sessionId: string; live?: boolean; pending: Array<{ item: string; to: string; at: number }>; waiting: string[]; held: string[] };
+  /** A bounded, text-free inbox projection. Never contains an item or note's words. */
+  chiefInbox?: PublishedChiefInbox;
 }
 
 const MAX_PUBLISHED_CONVERSATION_CHARS = 4_000;

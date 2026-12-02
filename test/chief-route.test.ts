@@ -14,6 +14,8 @@ import type { SessionInfo } from "../src/sessions.ts";
 import { parseSetting } from "../src/settings.ts";
 import { socketPeerPid } from "../src/socket-ownership.ts";
 import type { SidebarGroups } from "../src/sidebar-groups.ts";
+import { EMPTY_SIDEBAR_GROUPS } from "../src/sidebar-groups.ts";
+import { publishedChiefInbox } from "../src/chief-inbox-summary.ts";
 import { parseWindowKey } from "../src/window-key.ts";
 
 // 2026-11-29, Tyler: "routes my exact messages to the right team lead". A route names an item and a session; the daemon
@@ -83,6 +85,58 @@ function desk(items: InboxItem[], options: { stored?: ChiefInbox; now?: number; 
 }
 
 const heldFor = (reason: string): RouteDelivery => ({ delivered: false, why: `held: ${reason}`, reason });
+
+test("the app summary follows a route from delay through retry and delivery", async () => {
+  const d = desk([item("i-1", "private words")], { outcomes: [heldFor("would-take-focus"), { delivered: true }] });
+  const summary = () => publishedChiefInbox(d.inbox(), EMPTY_SIDEBAR_GROUPS, (id) => d.router.pendingForApps(id)).items[0]!;
+  d.route("i-1", "lead-a");
+  expect(summary()).toMatchObject({ status: "pending", pending: { to: "lead-a", dueAt: 18_000 }, routeWhy: "it is the Harbor work" });
+  await d.elapse();
+  const waiting = summary();
+  expect(waiting).toMatchObject({ status: "waiting", pending: { to: "lead-a", dueAt: 33_000 } });
+  expect(waiting.pending?.waitingWhy).toBeTruthy();
+  await d.elapse();
+  expect(summary()).toMatchObject({ status: "routed", owner: { sessionId: "lead-a", projectTeam: { id: "group:harbor" } }, routeWhy: "it is the Harbor work" });
+  expect(JSON.stringify(summary())).not.toContain("private words");
+});
+
+// The summary is part of the state the apps are sent: one that changed every second rewrote the sessions file and sent
+// the phone a whole frame each second for as long as a route waited. The apps count down from the deadline themselves.
+test("a waiting route's summary is the same a second later", () => {
+  const d = desk([item("i-1", "private words")]);
+  const summary = () => publishedChiefInbox(d.inbox(), EMPTY_SIDEBAR_GROUPS, (id) => d.router.pendingForApps(id));
+  d.route("i-1", "lead-a");
+  const before = summary();
+  d.world.now += 1_000;
+  expect(summary()).toEqual(before);
+});
+
+test("a route being typed and one waiting to resume do not promise a countdown", async () => {
+  const d = desk([item("i-1", "private words")], { outcomes: [new Promise(() => {})] });
+  d.route("i-1", "lead-a");
+  const restarted = desk([], { stored: JSON.parse(d.state.file) });
+  const waiting = restarted.router.pendingForApps("i-1");
+  expect(waiting).toMatchObject({ to: "lead-a", why: "it is the Harbor work", state: "waiting" });
+  expect(waiting?.waitingWhy).toBeTruthy();
+  expect(waiting).not.toHaveProperty("dueAt");
+  await d.elapse();
+  expect(d.router.pendingForApps("i-1")).toEqual({ to: "lead-a", why: "it is the Harbor work", state: "routing" });
+});
+
+test("a held route keeps the chief's reason through a restart", async () => {
+  const d = desk([item("i-1", "private words", { route: { why: "An earlier route" } })], { outcomes: [heldFor("auto-submit-off")] });
+  d.route("i-1", "lead-a", "The lead knows this project");
+  await d.elapse();
+  const restarted = desk([], { stored: JSON.parse(d.state.file) });
+  const summary = publishedChiefInbox(restarted.inbox(), EMPTY_SIDEBAR_GROUPS).items[0]!;
+  expect(summary).toMatchObject({ status: "held", routeWhy: "The lead knows this project", held: { to: "lead-a", why: "held: auto-submit-off" } });
+  expect(JSON.stringify(summary)).not.toContain("private words");
+  expect(itemFor(restarted.inbox(), "i-1", "chief")?.held).not.toHaveProperty("routeWhy");
+  const oldHold: ChiefInbox = { v: 1, items: [item("old", "private words", {
+    route: { why: "An earlier route" }, held: { to: "lead-a", why: "Not sent", at: 2 },
+  })] };
+  expect(publishedChiefInbox(oldHold, EMPTY_SIDEBAR_GROUPS).items[0]).not.toHaveProperty("routeWhy");
+});
 
 describe("routes survive a daemon restart", () => {
   test("a route read back waits for the chief and the item to be verified, then for its notice to land, then its full delay", async () => {
@@ -602,6 +656,34 @@ describe("taking an item back, and saying how it is going", () => {
     // A bidi control makes the words drawn after it read as other words.
     expect(decodeChiefInboxRequest({ ...update, note: "done \u202eyenom eht eriw" })).toHaveProperty("error");
     expect(decodeChiefInboxRequest({ ...update, note: "done \u2066isolated\u2069" })).toHaveProperty("error");
+  });
+
+  // A link's ref is an agent's, and the apps open it with one click: `--link pr /path/to/x.command` would run a script.
+  test("a link is kept only in the shape its kind opens", () => {
+    const update = { kind: "chief-inbox", action: "update", caller: "lead-a", id: "i-1", status: "done" };
+    const filing = `["lead-a",1764000000000,"${"ab".repeat(32)}"]`;
+    const kept: Array<[string, string]> = [
+      ["pr", "https://github.com/acme/site/pull/12"], ["url", "http://localhost:3000/review"],
+      ["atlas", "projects/conch/plan.md"], ["atlas", "work/acme/notes"],
+      ["session", "5e5e5e08-1c2d-4e5f-8a9b-0c1d2e3f4a5b"], ["session", "lead-a#4242"],
+      ["deliverable", filing], ["deliverable", "0123456789abcdef"],
+    ];
+    for (const [kind, ref] of kept) {
+      expect(decodeChiefInboxRequest({ ...update, links: [{ kind, ref }] })).toMatchObject({ action: "update", links: [{ kind, ref }] });
+    }
+    const refused: Array<[string, string]> = [
+      ["pr", "/path/to/x.command"], ["pr", "~/x.command"], ["url", "file:///tmp/x.command"], ["url", "javascript:alert(1)"],
+      ["url", "https://user:secret@example.com/"], ["pr", `https://example.com/${"a".repeat(2_100)}`], ["url", "x.command"],
+      ["atlas", "/etc/hosts"], ["atlas", "~/notes"], ["atlas", "projects/../../.ssh/id_rsa"], ["atlas", "atlas:projects/conch"],
+      ["atlas", "https://example.com/page"],
+      ["session", "/tmp/x.command"], ["session", "../lead-a"], ["session", "https://example.com"],
+      ["deliverable", "/tmp/result.png"], ["deliverable", "https://example.com/result"], ["deliverable", "0123456789ABCDEF"],
+      ["deliverable", `["lead-a", 1764000000000, "${"ab".repeat(32)}"]`],
+    ];
+    for (const [kind, ref] of refused) {
+      const answer = decodeChiefInboxRequest({ ...update, links: [{ kind, ref }] });
+      expect([kind, ref, answer && "error" in answer]).toEqual([kind, ref, true]);
+    }
   });
 });
 
