@@ -191,8 +191,8 @@ Mac app installed, the app hosts the daemon and is the dashboard. The launchd se
 
 ### Settings
 
-`conch settings` lists every setting with its value and where that value came from; `conch set` changes one and
-applies it live where it can. Every setting, its default, and the environment variables that have no setting are in
+`conch settings` lists every setting with its value and where that value came from; `conch set` changes ordinary settings
+and applies them live where it can. Authority settings are changed in the Mac app. Every setting, its default, and the environment variables that have no setting are in
 [docs/configuration.md](docs/configuration.md).
 
 ### Build from source

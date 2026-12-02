@@ -14,6 +14,8 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var entries: [ConchSetting] = []
+    @State private var access = PhoneSettingsAccess()
+    @State private var rowErrors: [String: String] = [:]
     @State private var loadError: String?
     @State private var loading = true
 
@@ -70,7 +72,7 @@ struct SettingsView: View {
                         }
 
                         ForEach($entries) { $entry in
-                            SettingRow(setting: $entry, onReset: { await reset(entry.key) }) { value in
+                            SettingRow(setting: $entry, macOnly: !access.canEdit(entry.key), error: rowErrors[entry.key], onReset: { await reset(entry.key) }) { value in
                                 await apply(entry.key, value)
                             }
                             .listRowBackground(Palette.bg)
@@ -143,7 +145,8 @@ struct SettingsView: View {
         loading = true
         loadError = nil
         switch await bridge.fetchSettings() {
-        case let .loaded(settings):
+        case let .loaded(settings, macOnly):
+            access = PhoneSettingsAccess(macOnlySettings: macOnly)
             // Alphabetical by the name shown, not by registry order — a list
             // ordered by something invisible cannot be scanned.
             // Read replies aloud first, as on the Mac: the switch people come here for.
@@ -158,24 +161,31 @@ struct SettingsView: View {
     }
 
     private func apply(_ key: String, _ value: ConchSettingValue) async {
-        guard await bridge.setSetting(key: key, value: value) else {
-            loadError = "That didn't apply — the Mac may have gone away."
-            return
-        }
-        await load()
+        await finish(key, result: bridge.setSetting(key: key, value: value))
     }
 
     private func reset(_ key: String) async {
-        guard await bridge.resetSetting(key: key) else {
-            loadError = "That didn't reset — the Mac may have gone away."
-            return
+        await finish(key, result: bridge.resetSetting(key: key))
+    }
+
+    private func finish(_ key: String, result: BridgeClient.SettingMutationResult) async {
+        switch result {
+        case .applied:
+            rowErrors[key] = nil
+            await load()
+        case let .refused(code, message):
+            access.recordRefusal(key: key, code: code)
+            rowErrors[key] = code == "mac-only-setting" ? nil : message
+        case .unavailable:
+            rowErrors[key] = "Couldn't reach your Mac."
         }
-        await load()
     }
 }
 
 private struct SettingRow: View {
     @Binding var setting: ConchSetting
+    let macOnly: Bool
+    let error: String?
     /// Back to the default, as the Mac's reset arrow: only on a value someone set.
     let onReset: () async -> Void
     let onChange: (ConchSettingValue) async -> Void
@@ -196,7 +206,11 @@ private struct SettingRow: View {
                 control
             }
 
-            if setting.isEnvLocked {
+            if macOnly {
+                Text("Change this on your Mac")
+                    .font(Type.caption)
+                    .foregroundStyle(Palette.textFaint)
+            } else if setting.isEnvLocked {
                 Text("Set by the environment — can't be changed from here.")
                     .font(Type.caption)
                     .foregroundStyle(Palette.textFaint)
@@ -208,6 +222,9 @@ private struct SettingRow: View {
                 .buttonStyle(.borderless)
                 .foregroundStyle(Palette.textDim)
                 .accessibilityLabel("Reset \(setting.displayName)")
+            }
+            if let error {
+                Text(error).font(Type.caption).foregroundStyle(Palette.needs)
             }
         }
         .padding(.vertical, 6)
@@ -222,7 +239,7 @@ private struct SettingRow: View {
                 set: { next in Task { await onChange(.bool(next)) } }
             ))
             .labelsHidden()
-            .disabled(setting.isEnvLocked)
+            .disabled(setting.isEnvLocked || macOnly)
         case let .number(value):
             Stepper(
                 value: Binding(
@@ -237,7 +254,7 @@ private struct SettingRow: View {
                     .foregroundStyle(Palette.textPrimary)
                     .monospacedDigit()
             }
-            .disabled(setting.isEnvLocked)
+            .disabled(setting.isEnvLocked || macOnly)
             .fixedSize()
         case let .string(current):
             if setting.choices.isEmpty {
@@ -255,7 +272,7 @@ private struct SettingRow: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
-                .disabled(setting.isEnvLocked)
+                .disabled(setting.isEnvLocked || macOnly)
             }
         }
     }

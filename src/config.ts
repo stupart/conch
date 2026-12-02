@@ -158,6 +158,8 @@ export interface Config {
   chiefRouteDelaySecs: number;
   /** Wake the chief about inbox changes (settings `chief-notify`). */
   chiefNotify: boolean;
+  /** The additional app signing team, read once when the daemon starts. */
+  appSigningTeam: string;
   socketPath: string;
   /** Override the Stop hook's trace when this conch runs separately from the user's. */
   hookTracePath?: string;
@@ -276,6 +278,7 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     chiefLeads: settings["chief-leads"].value as boolean,
     chiefRouteDelaySecs: settings["chief-route-delay"].value as number,
     chiefNotify: settings["chief-notify"].value as boolean,
+    appSigningTeam: settings["app-signing-team"].value as string,
     socketPath: env.CONCH_SOCKET ?? DEFAULT_SOCKET_PATH,
     ...(env.CONCH_HOOK_TRACE_PATH ? { hookTracePath: env.CONCH_HOOK_TRACE_PATH } : {}),
     claudeDir: env.CLAUDE_CONFIG_DIR ?? join(HOME, ".claude"),

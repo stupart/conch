@@ -141,6 +141,8 @@ export function peerProofNotice(): PeerProofNotice {
       "saving the sidebar layout",
       "starting or naming project team leads and editing team templates from the app",
       "the chief of staff's routing",
+      // settings.ts `MAC_ONLY_SETTINGS`: no one can change them until then, short of the file.
+      "changing the settings only the Mac app changes (edit settings.json and restart conch for those)",
     ],
     works: ["sessions", "voice", "sending", "deliverables"],
     action: "conch needs updating for this macOS",
@@ -246,7 +248,8 @@ function macOSVersion(): string {
 /**
  * The daemon's start-up check (`checkPeerProof`). When it fails, every proof of who is asking is refused, saying so
  * (`PEER_PROOF_UNAVAILABLE`), never allowed: the log says what failed and on which macOS, and the user is told once,
- * since the chief of staff's routing, team leads, team templates and layout saves are all refused until it is fixed.
+ * since the chief of staff's routing, team leads, team templates, layout saves and the Mac-only settings are all refused
+ * until it is fixed.
  */
 export async function verifyPeerProof(deps: {
   log(line: string): void;
