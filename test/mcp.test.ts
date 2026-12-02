@@ -2513,10 +2513,11 @@ describe("review_to_front waits for the daemon's verdict", () => {
     }));
     const result = JSON.parse(toolText(await callTool(handlers, "review_to_front", { summary: "the hero", link: "https://x.test/hero" })));
     // 2026-11-11: the link conch filed (its copy), the kind it read off the link, where it landed; not the summary,
-    // the original it copied from (the agent's own link), the session's id or the filing's.
+    // the original it copied from (the agent's own link), or the session's id.
     expect(result).toEqual({
       outcome: "filed",
       label: "Build label",
+      id: "daemon-id",
       artifact: "art-1",
       version: 4,
       surfaces,
@@ -2565,6 +2566,7 @@ describe("review_to_front waits for the daemon's verdict", () => {
     expect(behind).toEqual({
       outcome: "filed",
       label: "Build label",
+      id: "daemon-id",
       artifact: "art-2",
       version: 1,
       surfaces,
@@ -2578,7 +2580,7 @@ describe("review_to_front waits for the daemon's verdict", () => {
       verdict: { kind: "review-filed", filing, surfaces, access: { mac: "page", anonymous: "page", why: "both looks found the page" }, snapshot: "/caps/dash.png" },
     }));
     const fine = JSON.parse(toolText(await callTool(open.handlers, "review_to_front", { summary: "the dashboard", link: "https://x.test/dash", kind: "url" })));
-    expect(fine).toEqual({ outcome: "filed", label: "Build label", artifact: "art-2", version: 1, surfaces });
+    expect(fine).toEqual({ outcome: "filed", label: "Build label", id: "daemon-id", artifact: "art-2", version: 1, surfaces });
   });
 
   // 2026-11-11: answers were indented two spaces, 19% of browser_read's bytes and 10% of review_to_front's.

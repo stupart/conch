@@ -2859,8 +2859,7 @@ export function createMcpToolHandlers(
         ? relabelHints.take(session.sessionId, label, dependencies.labelSource(session), [summary, ...held.map((one) => one.summary).reverse()])
         : undefined;
       // 2026-11-11: what the agent acts on, and nothing it passed in. 278 replies in 7 days averaged 0.86 KB pretty-printed:
-      // the summary it had sent was the largest part (19%), then the filing's id (17%, a 130-character record key no
-      // call in 23 days used: the 5 removals went by artifact, and `conch agent deliverables` lists ids), the link
+      // the summary it had sent was the largest part (19%), then the filing's id (17%, a 130-character record key), the link
       // (13%), the session's id, and the scene, focus and approval it passed. What stays: where it landed (surfaces),
       // which artifact and version it is, its session's label, what conch changed (the link it copied or made absolute,
       // the kind it read off the link, a summary it cut, a kind alias it read), and what to act on (warning, with the
@@ -2879,6 +2878,7 @@ export function createMcpToolHandlers(
         return {
           outcome: "filed",
           label,
+          id: filing.id,
           // The artifact it is a version of, and which version, as the daemon filed them: what `conch agent
           // deliverables` lists and `unpublish --artifact` takes.
           artifact: filing.artifact,

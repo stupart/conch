@@ -18,6 +18,9 @@ import { buildConversation } from "../src/conversation.ts";
 import type { ControlResult } from "../src/settings.ts";
 import type { SessionInfo } from "../src/sessions.ts";
 import type { PublishReply } from "../src/review-verdict.ts";
+import { dispatchSessionControlMessage } from "../src/control-server.ts";
+import type { SessionActionsController } from "../src/session-actions-overlay.ts";
+import { parseAgentCommand, splitCommandLine } from "../src/agent-commands.ts";
 
 /**
  * The 2026-10-18 review's fixes on the agent-facing side (~/Documents/conch-notes/mcp-usage-review-2026-10-18.md):
@@ -226,6 +229,21 @@ describe("review_to_front's refusals name the fix", () => {
     verdict: { kind: "review-filed", filing: { id: "f-1", artifact: "a", version: 1, kind: "url", link: "https://acme.dev" } } as never,
   };
   const handlers = () => createMcpToolHandlers(CONFIG, fakes({ async publishForVerdict() { return filed; } }));
+
+  test("a filing exposes its id, and a missing id points to the command that lists the session's filings", async () => {
+    const published = (await call(handlers(), "review_to_front", { summary: "Dashboard", link: "https://acme.dev" })).json();
+    expect(published.id).toBe("f-1");
+    const result = dispatchSessionControlMessage(
+      { kind: "session-command", sessionId: "session-abc", command: "review-remove", review: "old" },
+      { controller: { removeReview: () => false } as unknown as SessionActionsController, pause: { open() {}, close() {} },
+        targetForSessionId: () => ({ sessionId: "session-abc", label: "Build" }) },
+    );
+    expect(result.kind).toBe("session-error");
+    if (result.kind !== "session-error") throw new Error("expected refusal");
+    const command = result.error.match(/conch agent deliverables/)?.[0];
+    expect(command).toBeDefined();
+    expect(parseAgentCommand(splitCommandLine(command!))).toMatchObject({ kind: "run", tool: "conch_deliverables" });
+  });
 
   test("a kind agents guess is read as what it means, and the result says so", async () => {
     expect(readDeliverableKind("link")).toEqual({ ok: true, alias: "link" });

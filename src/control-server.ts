@@ -222,7 +222,7 @@ function applySessionControlMessage(
         return {
           kind: "session-error",
           error: `nothing removed: "${target.label}" holds no deliverable with ${
-            "review" in which ? `id ${which.review}` : `artifact ${which.artifact}`}`,
+            "review" in which ? `id ${which.review}` : `artifact ${which.artifact}`}; conch agent deliverables lists what it holds`,
         };
       }
       return sessionCommandAck(message, true, target.label);
