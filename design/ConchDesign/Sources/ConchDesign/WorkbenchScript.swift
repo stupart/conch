@@ -344,19 +344,21 @@ public enum WorkbenchScript {
 
     // While an agent's real keys go to a field: a key the page would send anywhere else is stopped before the page has
     // it, in the capture phase at the window, the first place it goes. Installed once a page, in conch's world alone.
-    // Each key down and up is counted on its way (`keys`).
+    // Each key down and up is counted on its way from `focus-field` on (`keys`), the field's end too: a Return to submit
+    // comes after `end-field`, and is counted so the app can wait for it before the next typing starts its count.
     const guard = () => {
         if (state.guarded) return;
         state.guarded = true;
         const stray = (event) => {
-            const field = state.typing;
-            if (!field || !event.isTrusted) return;
-            if (event.type === "keydown" || event.type === "keyup") {
+            if (!event.isTrusted) return;
+            if (state.counting && (event.type === "keydown" || event.type === "keyup")) {
                 state.keys = (state.keys || 0) + 1;
                 const waiting = state.waiting || [];
                 state.waiting = waiting.filter((wait) => wait.wanted > state.keys);
                 waiting.filter((wait) => wait.wanted <= state.keys).forEach((wait) => wait.answer());
             }
+            const field = state.typing;
+            if (!field) return;
             const path = event.composedPath ? event.composedPath() : [event.target];
             if (path.indexOf(field) >= 0) return;
             state.strayed = true;
@@ -387,15 +389,16 @@ public enum WorkbenchScript {
         (state.waiting || []).forEach((wait) => wait.answer());
         state.keys = 0;
         state.waiting = [];
+        state.counting = true;
         return { ready: true };
     };
 
     // Once the page has heard `what` key downs and ups since `focus-field`, or after KEYS_WAIT_MS however many: how many.
     // WebKit hands a page one key at a time, the next when it is done with the last, but text an input method commits
-    // goes in at once, so the app asks here before it puts text in after keys, and before `end-field`.
+    // goes in at once, so the app asks here before it puts text in after keys, before `end-field`, and after a Return.
     const keys = () => new Promise((resolve) => {
         const answer = () => resolve({ keys: state.keys || 0 });
-        if (!state.typing || (state.keys || 0) >= Number(what)) return answer();
+        if (!state.counting || (state.keys || 0) >= Number(what)) return answer();
         const wait = { wanted: Number(what), answer };
         state.waiting.push(wait);
         W.setTimeout(() => { state.waiting = state.waiting.filter((other) => other !== wait); answer(); }, KEYS_WAIT_MS);

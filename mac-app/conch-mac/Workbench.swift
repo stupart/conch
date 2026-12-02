@@ -1001,7 +1001,7 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
               let window = view.window, !agentsPaused, !isClosed
         else { return nil }
         await click(view, at: point, in: window)
-        switch await script(view, op: "focus-field", target: target, text: nil, submit: false) {
+        switch await script(view, op: "focus-field", target: target, text: nil, submit: false, within: WorkbenchKeys.pageWait) {
         case let .failure(message): return .failure(WorkbenchFailure(words: message))
         case .success: break
         }
@@ -1012,7 +1012,7 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
         let keys = WorkbenchKeys(view: view, window: window, world: Self.world)
         await keys.strike(strokes, gap: WorkbenchInput.keyGap(count: strokes.count), stop: { agentsPaused || isClosed || Task.isCancelled })
         // The page gone from under the keys (it navigated as they landed): said, never typed again on whatever came.
-        guard case let .success(ended) = await script(view, op: "end-field", target: target, text: nil, submit: false) else {
+        guard case let .success(ended) = await script(view, op: "end-field", target: target, text: nil, submit: false, within: WorkbenchKeys.pageWait) else {
             return .failure(WorkbenchFailure(words: "the page changed while typing into \(found.what ?? "the field"); read it to see where it stands"))
         }
         // Not one key landed (an input method in the way, a field that ignores keys): the script types instead.
@@ -1025,6 +1025,8 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
             keys.down("\r", unshifted: "\r", keyCode: WorkbenchInput.returnKeyCode, shift: false)
             try? await Task.sleep(nanoseconds: 40_000_000)
             keys.up("\r", unshifted: "\r", keyCode: WorkbenchInput.returnKeyCode, shift: false)
+            // Heard before this typing is over, so it can't land in the next one's count.
+            await keys.landed()
         }
         var result: [String: WorkbenchJSON] = ["typed": ended["typed"] ?? .string(found.what ?? "the field")]
         if submit { result["submitted"] = .bool(true) }
@@ -1081,18 +1083,28 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
         var message: String? { if case let .failure(message) = self { message } else { nil } }
     }
 
-    /// `WorkbenchScript`, in conch's own content world, in the page's main frame.
-    private func script(_ view: WKWebView, op: String, target: (how: String, what: String)?, text: String?, submit: Bool) async -> ScriptOutcome {
+    /// `WorkbenchScript`, in conch's own content world, in the page's main frame; given up on after `seconds`, when
+    /// given (a page that hangs its own main thread never answers).
+    private func script(_ view: WKWebView, op: String, target: (how: String, what: String)?, text: String?, submit: Bool,
+                        within seconds: TimeInterval? = nil) async -> ScriptOutcome {
         let arguments: [String: Any] = ["op": op, "how": target?.how ?? "", "what": target?.what ?? "", "text": text ?? "", "submit": submit]
+        let value: Any?
         do {
-            let value = try await view.callAsyncJavaScript(WorkbenchScript.page, arguments: arguments, in: nil, contentWorld: Self.world)
-            guard let object = value as? [String: Any] else { return .failure("the page didn't answer conch's browser") }
-            if let error = object["error"] as? String { return .failure(error) }
-            return .success(object.mapValues { WorkbenchJSON($0) })
+            if let seconds {
+                guard let answer = await WorkbenchScript.run(in: view, world: Self.world, arguments: arguments, within: seconds) else {
+                    return .failure("the page didn't answer conch's browser in time (it may be busy); try again")
+                }
+                value = try answer.get()
+            } else {
+                value = try await view.callAsyncJavaScript(WorkbenchScript.page, arguments: arguments, in: nil, contentWorld: Self.world)
+            }
         } catch {
             // Never the page's own words: an exception's message is the page's, and could say anything.
             return .failure("the page couldn't run conch's browser just then (it may be navigating); try again")
         }
+        guard let object = value as? [String: Any] else { return .failure("the page didn't answer conch's browser") }
+        if let error = object["error"] as? String { return .failure(error) }
+        return .success(object.mapValues { WorkbenchJSON($0) })
     }
 
     /// What the page in front shows, as a PNG in conch's capture folder, its owner's alone.

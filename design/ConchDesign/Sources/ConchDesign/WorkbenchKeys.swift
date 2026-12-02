@@ -11,16 +11,26 @@ import WebKit
 /// "Joé " (2026-12-02, first seen as a test that failed under load). Each key event given to the view is counted here
 /// and the page counts each it hears (`WorkbenchScript`'s "keys"), and text, and the end of typing, wait until the page
 /// has heard every key before them. A key costs what it did; text after keys costs a round trip to the page.
+///
+/// A page that keeps its keys from conch's world (its own listener first, stopping them; the caret gone into a frame)
+/// never says it heard them all, and each wait would run its whole length again. So the first wait that comes back
+/// short is the last of that typing: at most one, and its order is the page's to keep from there.
 @MainActor
 public final class WorkbenchKeys {
+    /// The longest the app waits for the page's answer, a little past the script's own `KEYS_WAIT_MS`: a page whose
+    /// main thread hangs never answers at all.
+    public static let pageWait: TimeInterval = 2.5
+
     private let view: WKWebView
     private let window: NSWindow
     private let world: WKContentWorld
     private var shifted = false
     /// Key events given to the view since `focus-field`, each a `keydown` or a `keyup` to the page.
     private var sent = 0
-    /// How many of them the page has heard, or was waited on for as long as the script waits.
-    private var landedCount = 0
+    /// How many of them the page has said it heard.
+    private var heard = 0
+    /// Whether to wait for the page at all: not after a wait that came back short.
+    private var waits = true
 
     /// Keys for the field `focus-field` readied in `view`'s page, whose script runs in conch's world, `world`.
     public init(view: WKWebView, window: NSWindow, world: WKContentWorld) {
@@ -75,13 +85,18 @@ public final class WorkbenchKeys {
     }
 
     /// Until the page has heard every key event given to the view so far: at once when it has, a round trip to the page
-    /// when nothing is queued, and never longer than the script waits (a page that hides keys from conch's world, one
-    /// that navigated). Not asked again for keys already waited on.
+    /// when nothing is queued, and never longer than `pageWait`. A wait that comes back short (the script's wait ran out,
+    /// the page didn't answer, or it navigated and counts nothing) is the last of this typing.
     public func landed() async {
-        guard landedCount < sent else { return }
-        let arguments: [String: Any] = ["op": "keys", "how": "", "what": String(sent), "text": "", "submit": false]
-        _ = try? await view.callAsyncJavaScript(WorkbenchScript.page, arguments: arguments, in: nil, contentWorld: world)
-        landedCount = sent
+        guard waits, heard < sent else { return }
+        let wanted = sent
+        let arguments: [String: Any] = ["op": "keys", "how": "", "what": String(wanted), "text": "", "submit": false]
+        let answer = await WorkbenchScript.run(in: view, world: world, arguments: arguments, within: Self.pageWait)
+        if let said = (try? answer?.get() as? [String: Any])?["keys"] as? Int, said >= wanted {
+            heard = wanted
+        } else {
+            waits = false
+        }
     }
 
     private func shift(_ down: Bool) {
@@ -94,6 +109,33 @@ public final class WorkbenchKeys {
 
     private func pause(_ seconds: TimeInterval) async {
         try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+    }
+}
+
+public extension WorkbenchScript {
+    /// The script run in `view`'s main frame, in conch's world: its answer, or its failure, or nil when it hasn't
+    /// answered within `seconds` (a page that hangs its own main thread), which leaves it to answer no one.
+    @MainActor
+    static func run(in view: WKWebView, world: WKContentWorld, arguments: [String: Any],
+                    within seconds: TimeInterval) async -> Result<Any, Error>? {
+        await withCheckedContinuation { continuation in
+            let once = Once()
+            view.callAsyncJavaScript(page, arguments: arguments, in: nil, in: world) { result in
+                if once.first() { continuation.resume(returning: result) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+                if once.first() { continuation.resume(returning: nil) }
+            }
+        }
+    }
+}
+
+/// True the first time it is asked, on the main thread: one answer to a continuation from whichever comes first.
+private final class Once: @unchecked Sendable {
+    private var asked = false
+    func first() -> Bool {
+        defer { asked = true }
+        return !asked
     }
 }
 #endif

@@ -169,6 +169,26 @@ final class WorkbenchInputWebKitTests: XCTestCase {
         XCTAssertEqual(value, "Jo é")
     }
 
+    /// A page that keeps its keys from conch's world (its own listener first, stopping them) never says it heard them,
+    /// so the first wait for them runs out; the typing waits no more after that, all of it typed. Waiting the whole
+    /// time again before each é took 2 s apiece, and a type has 12 s (src/browser-workbench.ts `BROWSER_OP_MS`).
+    func testAPageThatHidesItsKeysCostsOneWaitAtMost() async throws {
+        let hiding = Self.page.replacingOccurrences(of: "<script>", with: """
+        <script>
+        for (const type of ["keydown", "keyup"]) window.addEventListener(type, (event) => event.stopImmediatePropagation(), true);
+        """)
+        let (view, window, _) = try await view(page: hiding)
+        _ = try await script(view, "focus-field", "#name")
+        try await Task.sleep(nanoseconds: 80_000_000)
+        let started = Date()
+        try await type(WorkbenchInput.strokes(for: "aé bü cö", singleLine: true), into: view, window: window)
+        let took = Date().timeIntervalSince(started)
+        _ = try await script(view, "end-field", "#name")
+        let value = try await view.callAsyncJavaScript("return document.getElementById('name').value", arguments: [:], in: nil, contentWorld: .page) as? String
+        XCTAssertEqual(value, "aé bü cö")
+        XCTAssertLessThan(took, 4, "one wait of 2 s, not one before each of three é-like letters and one at the end")
+    }
+
     func testReturnSubmitsAsAPersonsWouldAndAKeyBeforeTheSelectionTypesNothing() async throws {
         let (view, window, _) = try await view()
         let located = try await script(view, "locate", "Go")
