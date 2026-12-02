@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  acceptStarter, checkAgentClose, closeTakesRowAway, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose, startedUnder, writeStartedSessions,
+  acceptStarter, checkAgentClose, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose, rowAfterClose, startedUnder, writeStartedSessions,
   type LiveSession, type StartedSessions,
 } from "../src/agent-close.ts";
 import { isMacAppOnlyRequest } from "../src/phone-bridge.ts";
@@ -200,13 +200,17 @@ describe("an agent closes the sessions it started", () => {
     expect(resumedSinceClose(closed.watch, [])).toEqual({ watch: new Map(), resumed: [] });
   });
 
-  test("the person's Close of a Codex thread takes its row away until it runs again; a restart, or a close that only dismissed it, doesn't", () => {
+  test("the person's Close of a Codex thread: its row leaves now, once its last reply is heard, or stays", () => {
     // 2026-12-02: a Codex session Closed in the Mac app stayed in the sidebar for hours as "closed", listed by recency.
-    expect(closeTakesRowAway("codex", { restart: false, onlyDismissed: false })).toBe(true);
-    expect(closeTakesRowAway("codex", { restart: true, onlyDismissed: false })).toBe(false);
-    expect(closeTakesRowAway("codex", { restart: false, onlyDismissed: true })).toBe(false);
-    // A Claude session's row goes with its process.
-    expect(closeTakesRowAway("claude", { restart: false, onlyDismissed: false })).toBe(false);
+    const codex = { backend: "codex" as const, restart: false };
+    expect(rowAfterClose({ ...codex, confirmed: true, unheard: false })).toBe("now");
+    // Dismissed now, its last reply would never be read.
+    expect(rowAfterClose({ ...codex, confirmed: true, unheard: true })).toBe("once-heard");
+    // Codex's server was asked and never confirmed: the thread may still be open, and would never show as ended to come back.
+    expect(rowAfterClose({ ...codex, confirmed: false, unheard: false })).toBe("stays");
+    expect(rowAfterClose({ ...codex, restart: true, confirmed: true, unheard: false })).toBe("stays");
+    // A Claude session's row goes with its process, as before.
+    expect(rowAfterClose({ backend: "claude", restart: false, confirmed: true, unheard: false })).toBe("stays");
   });
 
   test("a phone can neither list nor close, nor say who started a session", () => {

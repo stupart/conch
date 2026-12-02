@@ -320,8 +320,8 @@ import { ChiefWake, closedOwnerEvents } from "./chief-notify.ts";
 import { buildRoster, ChiefRouter, provenCaller, routeJournal, type RouteSession } from "./chief-route.ts";
 import { peerDeliveryReason } from "./peer-message-send.ts";
 import {
-  acceptStarter, checkAgentClose, closeTakesRowAway, dropStarted, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose,
-  startedUnder, writeStartedSessions,
+  acceptStarter, checkAgentClose, dropStarted, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose,
+  rowAfterClose, startedUnder, writeStartedSessions,
   type AgentClose, type AgentSessionsRequest, type LiveSession, type StartedSessions,
 } from "./agent-close.ts";
 import { defaultCodexDir, readCodexAccounts, addCodexAccount, removeCodexAccount, requireCodexAccount, cachedCodexAccount, invalidateCodexAccount, codexAccountForLaunch } from "./codex-accounts.ts";
@@ -1068,7 +1068,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    * seen ended since: one that runs again shows again (`resumedSinceClose`).
    */
   let closedByAgents = loadClosedByAgents(dismissedFile, ledger.dismissedSessionIds);
-  /** Sessions an agent closed whose rows stay until the user hears a reply they hadn't, by whether each has been seen ended (`heardSinceClose`). */
+  /**
+   * Sessions closed (by an agent, or the person's Close of a Codex thread) whose rows stay until the user hears a reply
+   * they hadn't, by whether each has been seen ended (`heardSinceClose`).
+   */
   let waitingToBeHeard = new Map<string, boolean>();
   const writeDismissed = dismissedWriter(dismissedFile, ledger.dismissedSessionIds, closedByAgents);
   const saveDismissed = (ids: ReadonlySet<string>): void => writeDismissed(ids, closedByAgents);
@@ -3832,6 +3835,17 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   const closeLiveSession = async (sessionId: string, restart = false, keepTasks = false, byAgent = false): Promise<void | { notCarriedOver: string[]; note?: string; dismissed?: true }> => {
     const session = await refreshSessionForClose(sessionId, panelSessions.get(sessionId), async () =>
       (await registrySnapshot(cfg.claudeDir))?.infos ?? null);
+    /**
+     * The person's Close, once it has closed the session: its row leaves now, once its last reply is heard
+     * (`heardSinceClose`), or stays (agent-close.ts `rowAfterClose`). An agent's close takes its row away itself
+     * (`agentSessions`).
+     */
+    const rowAfterPersonClose = (confirmed: boolean): void => {
+      if (byAgent) return;
+      const row = rowAfterClose({ backend: session.backend, restart, confirmed, unheard: unheardReply(sessionId) });
+      if (row === "now") dismissClosed({ sessionId, label: labelForSessionId(sessionId) }, false);
+      else if (row === "once-heard" && !dismissedSessionIds.has(sessionId)) waitingToBeHeard.set(sessionId, false);
+    };
     // A thread a Codex app-server hosts has no process of its own to end: the server is asked to unload it, and where
     // conch can't ask, the row is dismissed and the answer says Codex still holds it (codex-thread-close.ts).
     if (!session.pid && !session.jobId && session.backend === "codex" && appServerHost(session.noTerminal)) {
@@ -3850,11 +3864,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         throw new Error(`${error.message}. Close it again to stop the turn and close it`);
       });
       hostedCloseAsked.delete(sessionId);
-      // Unloaded, Codex lists it again as closed, by recency: the person's Close takes the row away until it runs again.
-      if (!byAgent && closeTakesRowAway(session.backend, { restart: false, onlyDismissed: closed.via === "dismissed" })) {
-        dismissClosed({ sessionId, label: labelForSessionId(sessionId) }, false);
-      }
-      // The apps show a close's note nowhere (a closed row is gone), so the person's close says it as a notice.
+      // Confirmed only when the server unloaded it with nothing to say: an archive it never confirmed may have left the
+      // thread open, and one only dismissed is still Codex's.
+      rowAfterPersonClose(closed.via === "server" && !closed.note);
+      // The apps show a close's note nowhere, so the person's close says it as a notice.
       if (closed.note && !byAgent) {
         void notifier.notify({ title: `"${labelForSessionId(sessionId)}" ${closed.via === "dismissed" ? "is still open in Codex" : "may be archived in Codex"}`, body: closed.note, source: "conch" })
           .catch((error: unknown) => log(`hosted close notice: ${error}`));
@@ -3917,11 +3930,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     }
     // A background job is stopped by id (claude stop), window or not. `restart` only words what a second press would do.
     await closeSession(session, { restart, keepTasks });
-    // Ended, Codex lists it again as closed, by recency: the person's Close takes the row away until it runs again. An
-    // agent's close takes its row away itself (`agentSessions`).
-    if (!byAgent && closeTakesRowAway(session.backend, { restart, onlyDismissed: false })) {
-      dismissClosed({ sessionId, label: labelForSessionId(sessionId) }, false);
-    }
+    // Its process has ended (`closeSession` waits for it), so the close is confirmed.
+    rowAfterPersonClose(true);
     // Its out-of-date tools were its old process's: the app's Restart must not come back offering itself before the next
     // look (`refreshToolsStale`, once a minute) judges the new one.
     if (toolsStale.delete(sessionId)) publishedStateWriter.request();
@@ -3983,7 +3993,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   }
   /**
    * A closed session's row off the sidebar and the phone, as the Mac's Dismiss does, until it runs again
-   * (`resumedSinceClose`): an agent's close, or the person's Close of a Codex thread (`closeTakesRowAway`). One the
+   * (`resumedSinceClose`): an agent's close, or the person's Close of a Codex thread (`rowAfterClose`). One the
    * person had dismissed already stays theirs. `ended`: its process is known to have ended already.
    */
   function dismissClosed(session: { sessionId: string; label: string }, ended: boolean): void {

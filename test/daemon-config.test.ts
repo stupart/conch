@@ -329,7 +329,7 @@ describe("daemon config controller", () => {
     expect(dismissed).toEqual(new Set(["hidden"]));
   });
 
-  test("an id the registries still name is not forgotten when two windows of it are listed under their own keys", () => {
+  test("the ids kept live are every row's and every registry id together: two windows' keys and the id they share", () => {
     // `claude --resume abc` in a second terminal: the rows are keyed by window, the registry names the shared id.
     const rows = [{ sessionId: "abc#101" }, { sessionId: "abc#202" }, { sessionId: "solo" }];
     expect(stillLiveSessionIds(rows, new Set(["abc", "solo", "unlisted"])))
