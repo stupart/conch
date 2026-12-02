@@ -243,39 +243,64 @@ export function chiefProfileInput(
   };
 }
 
-/** Flags that widen what a session may do or what it is told: none may be on the chief's command line. */
-const WIDENING_FLAGS = [
-  "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--allowedTools", "--allowed-tools", "--add-dir",
-  "--plugin-dir", "--plugin-url", "--agents", "--append-system-prompt", "--system-prompt", "--system-prompt-file", "--bare",
-  "--safe-mode", "--chrome", "--remote-control",
-];
+/**
+ * What else conch's own launches of the chief put on its command line (session-lifecycle.ts `terminalSessionCommand`):
+ * its model and effort, the conversation a restart, resume or hand-off opens, and a fork's switch. Each takes one word
+ * (`true`) or none; conch gives the chief no first message.
+ */
+const CHIEF_LAUNCH_EXTRAS: Readonly<Record<string, boolean>> = {
+  "--model": true, "--effort": true, "--resume": true, "--session-id": true, "--fork-session": false, "--continue": false,
+};
 
 /**
- * Whether a command line carries exactly the profile conch launches the chief with (`expected`: chief-session.ts
- * `chiefLaunchArgs` for the current launch files): each of its flags once, in either spelling (`--flag value`,
- * `--flag=value`), with its value, and no widening flag. Read as `ps` shows it: words joined by single spaces, an empty
- * argument gone, so a value is matched as the words that follow its flag.
+ * Whether a command line is exactly the profile conch launches the chief with (`expected`: chief-session.ts
+ * `chiefLaunchArgs` for the current launch files): an allow-list. Its flags each once, in either spelling (`--flag
+ * value`, `--flag=value`), with their values; besides them only `CHIEF_LAUNCH_EXTRAS`, each at most once; and nothing
+ * else at all, so a flag conch doesn't know (`-p`, `--ide`, `--agent`, a permission prompt tool) or a stray word fails.
+ * Read as `ps` shows it: the program's words first, then words joined by single spaces, an empty argument gone, so a
+ * value is matched as the words that follow its flag.
  */
 export function chiefCommandLineProblems(commandLine: string, expected: readonly string[]): string[] {
   const words = commandLine.trim().split(/\s+/);
-  const flagOf = (word: string) => word.startsWith("--") ? word.split("=", 1)[0]! : undefined;
-  const problems: string[] = [];
+  const profile = new Map<string, string[] | null>();
   for (let index = 0; index < expected.length; index += 1) {
     const flag = expected[index]!;
     const next = expected[index + 1];
     const value = next !== undefined && !next.startsWith("--") ? next : undefined;
     if (value !== undefined) index += 1;
-    const at = words.flatMap((word, position) => flagOf(word) === flag ? [position] : []);
-    if (at.length !== 1) { problems.push(`${flag} ${at.length ? "more than once" : "missing"}`); continue; }
-    if (value === undefined) { if (words[at[0]!]!.includes("=")) problems.push(`${flag} with a value`); continue; }
-    const want = value.trim() ? value.trim().split(/\s+/) : [];
-    const word = words[at[0]!]!;
-    const got = word.includes("=") ? [word.slice(flag.length + 1), ...words.slice(at[0]! + 1, at[0]! + want.length)]
-      : words.slice(at[0]! + 1, at[0]! + 1 + want.length);
-    const after = words[at[0]! + 1 + (word.includes("=") ? want.length - 1 : want.length)];
-    if (got.join(" ") !== want.join(" ") || (after !== undefined && !after.startsWith("-"))) problems.push(`${flag} not ${value || "empty"}`);
+    profile.set(flag, value === undefined ? null : value.trim() ? value.trim().split(/\s+/) : []);
   }
-  for (const flag of WIDENING_FLAGS) if (words.some((word) => flagOf(word) === flag)) problems.push(`${flag} present`);
+  const problems: string[] = [];
+  const seen = new Map<string, number>();
+  // The program: every word before its first flag (`claude`, or `node …/cli.js`).
+  let at = words.findIndex((word) => word.startsWith("-"));
+  if (at < 0) at = words.length;
+  while (at < words.length) {
+    const word = words[at]!;
+    if (!word.startsWith("--")) { problems.push(`${word} isn't conch's`); at += 1; continue; }
+    const equals = word.indexOf("=");
+    const flag = equals > 0 ? word.slice(0, equals) : word;
+    seen.set(flag, (seen.get(flag) ?? 0) + 1);
+    if (profile.has(flag)) {
+      const want = profile.get(flag);
+      if (want === null) { if (equals > 0) problems.push(`${flag} with a value`); at += 1; continue; }
+      const got = equals > 0 ? [word.slice(equals + 1), ...words.slice(at + 1, at + want!.length)] : words.slice(at + 1, at + 1 + want!.length);
+      if (got.join(" ") !== want!.join(" ")) problems.push(`${flag} not as conch set it`);
+      at += 1 + (equals > 0 ? Math.max(0, want!.length - 1) : want!.length);
+      continue;
+    }
+    if (Object.hasOwn(CHIEF_LAUNCH_EXTRAS, flag)) {
+      if (!CHIEF_LAUNCH_EXTRAS[flag]) { if (equals > 0) problems.push(`${flag} with a value`); at += 1; continue; }
+      const value = equals > 0 ? word.slice(equals + 1) : words[at + 1];
+      if (value === undefined || value === "" || value.startsWith("-")) problems.push(`${flag} without its value`);
+      at += equals > 0 ? 1 : 2;
+      continue;
+    }
+    problems.push(`${flag} isn't conch's`);
+    at += 1;
+  }
+  for (const flag of profile.keys()) if (seen.get(flag) !== 1) problems.push(`${flag} ${seen.get(flag) ? "more than once" : "missing"}`);
+  for (const flag of Object.keys(CHIEF_LAUNCH_EXTRAS)) if ((seen.get(flag) ?? 0) > 1) problems.push(`${flag} more than once`);
   return problems;
 }
 

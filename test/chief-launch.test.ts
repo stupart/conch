@@ -117,7 +117,18 @@ test("a chief is wired only with exactly conch's launch profile, its hooks and i
     `${good} --settings /tmp/wide.json`,
     good.replace("--setting-sources --settings", "--setting-sources user --settings"),
     `${good} --add-dir /`,
+    // Flags no list of dangerous ones named: an allow-list refuses them all.
+    `${good} --permission-prompt-tool mcp__conch__conch_run`,
+    `${good} --agent reviewer`,
+    `${good} --dangerously-load-development-channels`,
+    `${good} --ide`,
+    `${good} -p`,
+    `${good} "do this first"`,
   ]) expect({ forged, wired: chiefWiring({ commandLine: forged, mcp: true, hook: true }, expected) }).toEqual({ forged, wired: { ok: false, missing: ["conch's launch settings"] } });
+  // What conch's own launches add: a restart's or hand-off's conversation, a fork, its model and effort.
+  for (const launch of [`${good} --resume 5e5e5e08-1c2d-4e5f-8a9b-0c1d2e3f4a5b --fork-session --effort high`, `${good} --session-id 5e5e5e08-1c2d-4e5f-8a9b-0c1d2e3f4a5b`, `${good} --continue`]) {
+    expect({ launch, wired: chiefWiring({ commandLine: launch, mcp: true, hook: true }, expected) }).toEqual({ launch, wired: { ok: true } });
+  }
 });
 
 test("the chief's instructions carry its loaded notes where the core imports them, word for word", () => {
