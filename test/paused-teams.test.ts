@@ -65,3 +65,14 @@ test("a team entry that can't be read is skipped and reported, and every other t
   store.put({ group: "group:c", members: [] });
   expect(new PausedTeams(path).get("group:c")).toEqual({ group: "group:c", members: [] });
 });
+
+test("a team entry this build can't read is written back untouched when another team is saved", () => {
+  const path = file();
+  const newer = { group: "group:newer", people: [{ id: "s1" }], format: 2 };
+  writeFileSync(path, JSON.stringify({ v: 1, teams: [newer, { group: "group:a", members: [] }] }));
+  const store = new PausedTeams(path);
+  store.put({ group: "group:b", members: [] });
+  store.delete("group:a");
+  expect(JSON.parse(readFileSync(path, "utf8")).teams).toEqual([{ group: "group:b", members: [] }, newer]);
+  expect(new PausedTeams(path).get("group:b")).toEqual({ group: "group:b", members: [] });
+});

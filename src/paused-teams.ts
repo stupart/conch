@@ -77,16 +77,19 @@ export function decodePausedMember(value: unknown): PausedMember | undefined {
  * The store is independent of the sidebar, and each team in it of the others: a team entry that can't be read (no such
  * group id, a second entry for one group, more members or teams than are kept) is skipped and said in `skipped`, never
  * any other team, as an invalid member never invalidates its team. Only a file that isn't this store at all is an error.
+ * `unreadable`: those entries as they were, which a save writes back untouched: a newer build's team isn't lost to an
+ * older one's rewrite, and this one never acts on them.
  */
-export function decodePausedTeams(value: unknown): { teams: PausedTeam[]; skipped: string[]; skippedGroups: string[] } | { error: string } {
+export function decodePausedTeams(value: unknown): { teams: PausedTeam[]; skipped: string[]; skippedGroups: string[]; unreadable: unknown[] } | { error: string } {
   if (!object(value) || value.v !== 1 || !Array.isArray(value.teams)) return { error: "the paused teams file has an invalid format" };
   const teams: PausedTeam[] = [];
   const skipped: string[] = [];
   const skippedGroups: string[] = [];
+  const unreadable: unknown[] = [];
   const groups = new Set<string>();
   for (const raw of value.teams) {
     const group = object(raw) && groupId(raw.group) ? raw.group : undefined;
-    const skip = (why: string) => { skipped.push(why); if (group && !groups.has(group)) skippedGroups.push(group); };
+    const skip = (why: string) => { skipped.push(why); unreadable.push(raw); if (group && !groups.has(group)) skippedGroups.push(group); };
     if (!object(raw) || !group || !Array.isArray(raw.members)) { skip("a paused team entry that can't be read"); continue; }
     if (groups.has(group)) { skip(`a second entry for ${group}`); continue; }
     if (raw.members.length > PAUSED_TEAM_LIMITS.members) { skip(`${group} has more than ${PAUSED_TEAM_LIMITS.members} members`); continue; }
@@ -104,12 +107,14 @@ export function decodePausedTeams(value: unknown): { teams: PausedTeam[]; skippe
     groups.add(group);
     teams.push({ group, members, ...(invalid ? { invalidMembers: invalid } : {}) });
   }
-  return { teams, skipped, skippedGroups: skippedGroups.filter((group) => !groups.has(group)) };
+  return { teams, skipped, skippedGroups: skippedGroups.filter((group) => !groups.has(group)), unreadable };
 }
 
 /** Load once, refuse mutations if the file itself cannot be read, and atomically save each explicit pause or resume. */
 export class PausedTeams {
   private teams: PausedTeam[] = [];
+  /** The file's team entries this build couldn't read, kept as they were for every save (`decodePausedTeams`). */
+  private unreadable: unknown[] = [];
   readonly error?: string;
   /** Why each team entry the file held was skipped, for the log; nothing of its contents. */
   readonly skipped: string[] = [];
@@ -122,6 +127,7 @@ export class PausedTeams {
       if ("error" in decoded) this.error = decoded.error;
       else {
         this.teams = decoded.teams;
+        this.unreadable = decoded.unreadable;
         this.skipped = decoded.skipped;
         this.skippedGroups = new Set(decoded.skippedGroups);
       }
@@ -162,7 +168,7 @@ export class PausedTeams {
     mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
     const temp = `${this.path}.${process.pid}.${crypto.randomUUID()}.tmp`;
     try {
-      writeFileSync(temp, JSON.stringify({ v: 1, teams }, null, 2) + "\n", { mode: 0o600 });
+      writeFileSync(temp, JSON.stringify({ v: 1, teams: [...teams, ...this.unreadable] }, null, 2) + "\n", { mode: 0o600 });
       renameSync(temp, this.path);
     } finally { try { unlinkSync(temp); } catch { /* renamed */ } }
     this.teams = teams;
