@@ -1,8 +1,9 @@
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { startedByFromEnv } from "./daemon-identity.ts";
 import { INSTALLED_APP_PATH } from "./installed-app.ts";
+import { probeCommand } from "./probe.ts";
 import { readProcessIdentity, type ProcessIdentity, type ProcessIdentityProbe } from "./process-identity.ts";
 
 /**
@@ -92,17 +93,33 @@ export function codesignProbe(requirement: string, timeoutMs = SIGNATURE_TIMEOUT
   };
 }
 
-/** Read the source with macOS's plist parser, and the executable as before (using the parser for binary plists). */
-function plistString(bundle: string, key: "ConchDaemonSource" | "CFBundleExecutable"): string | undefined {
+/** A bundle's Info.plist, read by macOS's own parser off the loop, once for each version of the file. */
+export type PlistReader = (file: string) => Promise<Readonly<Record<string, unknown>> | undefined>;
+
+const plists = new Map<string, { stamp: string; read: Promise<Readonly<Record<string, unknown>> | undefined> }>();
+
+/** Read again only when the file is another one or was written since (its inode, change time and size). */
+export const cachedPlist: PlistReader = async (file) => {
+  let stamp: string;
   try {
-    const file = join(bundle, "Contents", "Info.plist");
-    if (key === "ConchDaemonSource" || readFileSync(file).subarray(0, 8).toString() === "bplist00") {
-      const result = Bun.spawnSync({ cmd: ["/usr/bin/plutil", "-extract", key, "raw", "-o", "-", file], stdout: "pipe", stderr: "ignore" });
-      return result.exitCode === 0 ? result.stdout.toString().trim() : undefined;
-    }
-    return new RegExp(`<key>${key}</key>\\s*<string>([^<]+)</string>`).exec(readFileSync(file, "utf8"))?.[1]?.trim();
+    const stat = statSync(file);
+    if (!stat.isFile()) return undefined;
+    stamp = `${stat.ino}:${stat.ctimeMs}:${stat.mtimeMs}:${stat.size}`;
   } catch { return undefined; }
-}
+  const held = plists.get(file);
+  if (held?.stamp === stamp) return held.read;
+  const read = probeCommand(["/usr/bin/plutil", "-convert", "json", "-o", "-", file], [0], 3_000).then((text) => {
+    try {
+      const value: unknown = text === null ? undefined : JSON.parse(text);
+      return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+    } catch { return undefined; }
+  });
+  plists.set(file, { stamp, read });
+  const value = await read;
+  // A read that failed (or timed out) is tried again next time, not kept.
+  if (value === undefined && plists.get(file)?.read === read) plists.delete(file);
+  return value;
+};
 
 /** Paths are injectable for tests; production takes no path from a request or a user-writable conch file. */
 export interface AppPaths { installedAppPath: string; checkoutRoot: string; sourceRoot: string }
@@ -113,6 +130,7 @@ export async function conchAppOf(
   execPath = process.execPath,
   parent = process.ppid,
   paths?: AppPaths,
+  readPlist: PlistReader = cachedPlist,
 ): Promise<ConchApp | undefined> {
   let bundle = env.CONCH_APP_BUNDLE?.trim() || /^(\/.*\.app)\/Contents\/Helpers\/[^/]+$/.exec(execPath)?.[1];
   let installed = false;
@@ -121,16 +139,17 @@ export async function conchAppOf(
     try {
       const checkout = paths?.checkoutRoot ?? join(userInfo().homedir, "conch");
       const source = paths?.sourceRoot ?? join(import.meta.dir, "..");
-      if (plistString(app, "ConchDaemonSource")?.toLowerCase() !== "checkout"
-        || realpathSync(checkout) !== realpathSync(source) || !statSync(join(source, "src", "cli.ts")).isFile()) return undefined;
+      if (realpathSync(checkout) !== realpathSync(source) || !statSync(join(source, "src", "cli.ts")).isFile()) return undefined;
+      const declared = (await readPlist(join(app, "Contents", "Info.plist")))?.ConchDaemonSource;
+      if (typeof declared !== "string" || declared.toLowerCase() !== "checkout") return undefined;
       bundle = app;
       installed = true;
     } catch { return undefined; }
   }
   // Its main binary, as its Info.plist names it; conch-mac when it names none. Only which process to ask about: what
   // makes that process the app is its signature (`AppPeers.isApp`).
-  const named = plistString(bundle, "CFBundleExecutable");
-  const name = named && !named.includes("/") ? named : "conch-mac";
+  const named = (await readPlist(join(bundle, "Contents", "Info.plist")))?.CFBundleExecutable;
+  const name = typeof named === "string" && named && !named.includes("/") ? named : "conch-mac";
   let executable: string;
   try { executable = realpathSync(join(bundle, "Contents", "MacOS", name)); } catch { return undefined; }
   return { executable, ...(!installed && startedByFromEnv(env) === "app" && parent > 1 ? { parent } : {}) };
