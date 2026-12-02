@@ -1417,6 +1417,14 @@ test("a bare wake after the last session to speak closed and was forgotten says 
   expect(h.said).toEqual(["xray: done.", "That session is closed."]);
 });
 
+test("a turn from a session one read says has closed is skipped, and what it holds is kept", async () => {
+  // One registry read may fall in a host's restart (Codex's shared app-server, 2026-12-01): forgetting is forgetGone's.
+  const h = harness({ sessionGone: () => true });
+  h.ledger.sessionStates.set("s1", { label: "alpha", status: "waiting", at: 0, review: { summary: "ready", at: 1, id: "r1" } });
+  await h.voice.handle(accepted(h, turnEnd()));
+  expect({ said: h.said, review: h.ledger.sessionStates.get("s1")?.review?.id }).toEqual({ said: [], review: "r1" });
+});
+
 describe("inject and interrupt", () => {
   // Sending IS the interruption: you have moved on, and no answer to the
   // previous turn is worth hearing over your own next question.
