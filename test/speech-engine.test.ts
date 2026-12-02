@@ -159,9 +159,13 @@ function pinFor(bytes: Uint8Array, url: string): PinnedModel {
   return { file: "model.bin", url, sha256: new Bun.CryptoHasher("sha256").update(bytes).digest("hex"), bytes: bytes.byteLength, label: "test" };
 }
 
+/**
+ * On 127.0.0.1, not Bun's default `::`: a wildcard bind can be handed a port another process already holds on
+ * 127.0.0.1 (a Codex server, a phone bridge in another test worker), and a request to 127.0.0.1 then reaches that one.
+ */
 function serve(handler: (req: Request) => Response | Promise<Response>) {
-  const server = Bun.serve({ port: 0, fetch: handler });
-  return { url: `http://127.0.0.1:${server.port}/model.bin`, stop: () => server.stop(true) };
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handler });
+  return { url: new URL("/model.bin", server.url).href, stop: () => server.stop(true) };
 }
 
 const BODY = new Uint8Array(300_000).map((_, i) => (i * 7) % 251);
