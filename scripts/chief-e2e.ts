@@ -67,7 +67,7 @@ const env: Record<string, string> = {
   CONCH_APP_BUNDLE: join(root, "no-app"), CONCH_SEASHELL_ROOT: join(root, "no-seashell"), CONCH_WHISPER_CLI: join(root, "no-whisper"),
   CONCH_WHISPER_SERVER: join(root, "no-whisper-server"), CONCH_WHISPER_MODEL: join(root, "no-model"),
   CONCH_VAD_MODEL: join(root, "no-vad"), CONCH_SOX: join(root, "no-sox"), CONCH_TTS: "say", CONCH_SPEAK: "0", CONCH_BELL: "0",
-  CONCH_MIC_CUES: "0", CONCH_PHONE: "0", CONCH_RECORDS_ENABLED: "0", CONCH_CHIEF_ROUTE_DELAY: "3", CONCH_AUTO_SUBMIT: "1",
+  CONCH_MIC_CUES: "0", CONCH_PHONE: "0", CONCH_RECORDS_ENABLED: "0", CONCH_CHIEF_ROUTE_DELAY: "3", CONCH_CHIEF_LEADS: "1", CONCH_AUTO_SUBMIT: "1",
   // A delivery that finds no tmux pane never asks Terminal for a window (inject.ts), and no agent update is checked.
   CONCH_KEYSTROKE_FALLBACK: "0", CONCH_AGENT_AUTO_UPDATE: "0",
   CHIEF_E2E_ROOT: root, CHIEF_E2E_MARK: mark, CHIEF_E2E_BUN: process.execPath, CHIEF_E2E_CLI: join(repo, "src", "cli.ts"),
@@ -443,12 +443,18 @@ async function main(): Promise<void> {
   const close = match?.groups?.tag ? `\n</${match.groups.tag}>\n\n` : "";
   const endAt = close ? delivery.indexOf(close, match![0].length) : -1;
   check(endAt >= 0 && delivery.slice(match![0].length, endAt) === routedText, "the delivered frame contains the filed text byte for byte", delivery);
-  await until("the item recorded as routed", async () => (await agent(target, "inbox", "show", first.id)).item?.routedToYou === true, 20_000);
+  await until("the item recorded as routed", async () => {
+    // The frame can reach the stand-in just before the daemon has saved its delivery; until then the target cannot see it.
+    const result = await command(target, ["agent", "inbox", "show", first.id, "--json"]);
+    if (result.code === REFUSED) return false;
+    if (result.code !== 0) throw new Error(`inbox show failed: ${result.stderr || result.stdout}`);
+    return JSON.parse(result.stdout).item?.routedToYou === true;
+  }, 20_000);
   const shown = await agent(target, "inbox", "show", first.id);
   check(shown.item?.routedToYou === true && shown.item?.yoursToActOn === true, "the target sees the item routed to it", shown);
   const updateFields = ["status", "links", "notes", "owner"] as const;
   const beforeUpdate = stored(first.id, updateFields);
-  const deniedUpdate = await command(outsider, ["agent", "inbox", "update", first.id, "done", "--link", "pr", "1"]);
+  const deniedUpdate = await command(outsider, ["agent", "inbox", "update", first.id, "done", "--link", "pr", "https://example.invalid/pr/1"]);
   const afterDenied = await agent(chief, "inbox", "show", first.id);
   check(deniedUpdate.code === REFUSED && stored(first.id, updateFields) === beforeUpdate && afterDenied.item?.status !== "done"
     && !afterDenied.item?.links?.some((link: any) => link.kind === "pr"),
@@ -473,9 +479,9 @@ async function main(): Promise<void> {
 
   await agent(chief, "route", first.id, target, "--why", "synthetic retry");
   await until("the item routed again", async () => (await agent(target, "inbox", "show", first.id)).item?.routedToYou === true, 22_000);
-  const done = await agent(target, "inbox", "update", first.id, "done", "--link", "pr", "1");
+  const done = await agent(target, "inbox", "update", first.id, "done", "--link", "pr", "https://example.invalid/pr/1");
   const finished = await agent(chief, "inbox", "show", first.id);
-  check(finished.item?.status === "done" && finished.item?.links?.some((link: any) => link.kind === "pr" && link.ref === "1"),
+  check(finished.item?.status === "done" && finished.item?.links?.some((link: any) => link.kind === "pr" && link.ref === "https://example.invalid/pr/1"),
     "the owner's done update and PR link land", { done, finished });
   check(received(target).filter((text) => /^<from-user-[0-9a-f]{8} /.test(text)).length === 2,
     "each of the two deliberate routes delivers one frame", received(target));
@@ -490,6 +496,23 @@ async function main(): Promise<void> {
   await until("the child process removed its registry entry", () => Number.isSafeInteger(childPid) && !existsSync(join(claude, "sessions", `${childPid}.json`)));
   check(closed.closed?.some((session: any) => session.id === child) && !closed.sessions?.some((session: any) => session.id === child),
     "close ends the child the chief started", closed);
+
+  await agent(chief, "teams", "new", "Sandbox team");
+  await agent(chief, "teams", "add", "Sandbox team", target);
+  const deniedPause = await command(outsider, ["agent", "teams", "pause", "Sandbox team"]);
+  check(deniedPause.code === REFUSED && !existsSync(join(config, "paused-teams.json")) && rows().some((row) => row.id === target),
+    "another session cannot pause the chief's project team", deniedPause);
+  await until("the team member is idle", () => rows().some((row) => row.id === target && row.status === "waiting"));
+  const paused = await agent(chief, "teams", "pause", "Sandbox team");
+  const snapshot = readJson(join(config, "paused-teams.json"));
+  check(snapshot?.teams?.length === 1 && snapshot.teams[0].members.some((member: any) => member.sessionId === target)
+    && !snapshot.teams[0].members.some((member: any) => member.sessionId === chief) && paused.closed?.includes(target),
+    "the chief's pause snapshots and closes the idle team member, excluding the chief", { paused, snapshot });
+  const resumed = await agent(chief, "teams", "resume", "Sandbox team", "--for", cancelItem.id, "--host", "background");
+  await until("the paused member runs again", () => rows().some((row) => row.id === target));
+  check(resumed.started?.some((one: any) => one.from === target && one.session === target)
+    && !readJson(join(config, "paused-teams.json"))?.teams?.length,
+    "the chief resumes the original conversation and clears the snapshot", resumed);
 
   const unprovenTotal = (entries: any[] | undefined) => (entries ?? []).reduce((sum: number, entry: any) => sum + (entry.count ?? 0), 0);
   await until("the forged claim judged", () => unprovenTotal(inbox()?.unproven) > 0, 18_000);
