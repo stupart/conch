@@ -76,6 +76,19 @@ func renderChiefSidebar() throws {
         }
     }
 
+    try render("chief-sidebar-none", width: 400) {
+        Heading(title: "No chief yet", note: "Start, while starting, and a refused start's reason")
+        SidebarColumn(title: "Never started") {
+            ChiefStoppedRow(nil, onStart: {}).frame(width: 264)
+        }
+        SidebarColumn(title: "Starting") {
+            ChiefStoppedRow(nil, starting: true, onStart: {}).frame(width: 264)
+        }
+        SidebarColumn(title: "Refused") {
+            ChiefStoppedRow(nil, failure: "conch's chief of staff is already starting.", onStart: {}).frame(width: 264)
+        }
+    }
+
     try render("chief-sidebar-family", width: 400) {
         Heading(title: "The chief's family", note: "Only the chief is pinned; what it started is the list's first section")
         SidebarColumn(title: "The chief and its started session") {
