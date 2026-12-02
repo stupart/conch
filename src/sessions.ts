@@ -1076,7 +1076,7 @@ export async function registrySnapshot(
   if (infos.filter((info) => info.pid).length >= 2) {
     const pids = infos.flatMap((info) => [info.pid, info.agentPid]).filter((pid): pid is number => !!pid && pid > 0);
     const parents = await (options.processParents ?? (() => processParentTableWith(pids, options.isPidAlive)))();
-    if (parents) infos = withStartedBy(infos, parents);
+    if (parents) infos = withStartedBy(infos, parents, (pid, procStart) => alive({ pid, procStart }));
   }
 
   // What each agent said about where it works, by the window's id first, then the id
@@ -1163,14 +1163,17 @@ function movedToLiveSession(
 export function withStartedBy(
   infos: readonly SessionInfo[],
   parents: ReadonlyMap<number, number>,
+  ownProcess: (pid: number, procStart: string | undefined) => boolean = () => true,
 ): SessionInfo[] {
   const byPid = new Map<number, SessionInfo>();
-  for (const info of infos) if (info.pid && info.pid > 0) byPid.set(info.pid, info);
+  // Only a row's own process: one whose process has ended can name a pid that is someone else's since (after a restart,
+  // a Terminal tab's `login`), and what runs under that is not the row's.
+  for (const info of infos) if (info.pid && info.pid > 0 && ownProcess(info.pid, info.procStart)) byPid.set(info.pid, info);
   // A background job's own process is where its Bash tool starts things, and
   // its ancestry runs through Claude Code's shared daemon up to whichever
   // window started that daemon — so it must be met before the walk reaches
   // that window, or a session one job started is filed under another's row.
-  for (const info of infos) if (info.agentPid && info.agentPid > 0) byPid.set(info.agentPid, info);
+  for (const info of infos) if (info.agentPid && info.agentPid > 0 && ownProcess(info.agentPid, undefined)) byPid.set(info.agentPid, info);
   return infos.map((info) => {
     if (!info.pid || !byPid.has(info.pid)) return info;
     let pid = parents.get(info.pid);
@@ -1338,7 +1341,8 @@ export async function codexRegistrySnapshot(codexHome: string, options: Registry
   if (infos.filter(info => info.pid).length >= 2) {
     const pids = infos.flatMap(info => [info.pid, info.agentPid]).filter((pid): pid is number => !!pid && pid > 0);
     const parents = await (options.processParents ?? (() => processParentTableWith(pids, options.isPidAlive)))();
-    if (parents) infos = withStartedBy(infos, parents);
+    const identity = options.processIdentity ?? (options.isPidAlive ? () => null : readProcessIdentity);
+    if (parents) infos = withStartedBy(infos, parents, (pid, procStart) => registryProcessAlive(pid, procStart, { alive: options.isPidAlive ?? defaultIsPidAlive, identity }));
   }
   const declared = workingFolderOverrides();
   infos = infos.map(info => declared[info.sessionId] ? { ...info, workDirs: declared[info.sessionId] } : info);

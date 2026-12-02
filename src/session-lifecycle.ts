@@ -87,6 +87,12 @@ export interface StartSessionRequest {
    */
   trustFolder?: boolean;
   /**
+   * With `trustFolder`: the top-level of the linked git worktree the launch's folder (then its canonical path) is in,
+   * whose repository's main checkout the agent already trusts, trusted for this launch too when it isn't that folder
+   * itself (control-server.ts `startFolderTrust`). Daemon-owned, never accepted from a wire request.
+   */
+  trustedWorktree?: string;
+  /**
    * conch's own hooks, trusted for this launch only, so a background session doesn't stop on the agent's hook review
    * with nobody there to answer it: Codex's `hooks.state={…}` (`codexHookReview`), on its command line by the row's
    * `hookTrustArgs`. Daemon-owned, never accepted from a wire request: built from what the agent itself reports, just
@@ -392,7 +398,8 @@ export function terminalSessionCommand(request: StartSessionRequest): string {
   const bypass = (request.options?.[BYPASS_OPTION] ?? request.bypassPermissions)
     ? ` ${adapter.bypassPermissionsFlag}`
     : "";
-  const trust = request.trustFolder ? adapter.trustFolderArgs(cwd) : "";
+  const trust = !request.trustFolder ? ""
+    : adapter.trustFolderArgs(cwd) + (request.trustedWorktree && request.trustedWorktree !== cwd ? adapter.trustFolderArgs(request.trustedWorktree) : "");
   const hookTrust = request.hookTrust && adapter.hookTrustArgs ? adapter.hookTrustArgs(request.hookTrust) : "";
   const hostFlags = request.host === "background" ? adapter.backgroundFlags
     : request.sharedServer ? "" : adapter.terminalFlags;

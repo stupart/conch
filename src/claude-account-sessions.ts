@@ -92,7 +92,7 @@ export async function accountRegistrySnapshot(
   }
   if (combined.infos.filter(info => info.pid).length >= 2) {
     const parents = await processParentTableWith(combined.infos.flatMap(info => [info.pid, info.agentPid]).filter((pid): pid is number => !!pid && pid > 0));
-    if (parents) combined.infos = withStartedBy(combined.infos, parents);
+    if (parents) combined.infos = withStartedBy(combined.infos, parents, (pid, procStart) => registryProcessAlive(pid, procStart));
   }
   return available ? combined : null;
 }
