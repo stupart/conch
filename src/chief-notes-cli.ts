@@ -3,7 +3,10 @@ import { normalizeNotes, printableNotes, validateChiefNotes } from "./chief-note
 import { chiefNotesPath, chiefNotesVersions, diffChiefNotes, readChiefNotesVersion, revertChiefNotes } from "./chief-notes-store.ts";
 import { runsInsideAgent } from "./team-cli.ts";
 
-export const CHIEF_NOTES_USAGE = `usage: conch chief notes | conch chief notes history | conch chief notes diff [<version>] | conch chief notes revert <version>`;
+export const CHIEF_NOTES_USAGE = `usage: conch chief notes | conch chief notes history | conch chief notes diff [<version>] | conch chief notes revert <version>
+History, diff and revert are yours, not an agent's. conch won't run them in a shell that looks like an agent's, which it
+tells by four environment variables that \`env -u\` removes: that keeps an agent from using them by mistake, and is not a
+lock. The history is readable by any program running as you.`;
 
 export interface ChiefNotesCliDeps {
   env: NodeJS.ProcessEnv;
@@ -23,8 +26,12 @@ export interface ChiefNotesCliDeps {
  * never through a link.
  */
 export async function runChiefNotesCommand(argv: readonly string[], deps: ChiefNotesCliDeps): Promise<number> {
+  if (argv.length === 1 && (argv[0] === "--help" || argv[0] === "help")) {
+    deps.out(`${CHIEF_NOTES_USAGE}\n`);
+    return 0;
+  }
   if (argv.length && runsInsideAgent(deps.env)) {
-    deps.err("Only the user can inspect notes history or revert notes.\n");
+    deps.err("conch chief notes history, diff and revert are the user's: this shell looks like an agent's (by its environment, which is no lock), so they don't run here.\n");
     return 3;
   }
   try {
