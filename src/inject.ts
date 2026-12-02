@@ -206,10 +206,10 @@ async function injectKeysInTransaction(
     return { via: "none" };
   }
   const tty = await ttyForPid(sessionPid);
-  const focused = tty ? await focusSessionWindow(tty, osa) : null;
-  if (!focused || !osaSucceeded(focused) || focused.text.trim() !== "ok") {
+  const refused = tty ? raiseFailure(await focusSessionWindow(tty, osa)) : "window-not-focusable";
+  if (refused) {
     if (!(await mayInject())) return interrupted();
-    return failed(focused ? osaFailure(focused) : "window-not-focusable");
+    return failed(refused);
   }
   const ready = await waitForSessionFront(tty, osa, sleep, mayInject, options);
   if (ready === "interrupted") return interrupted();
@@ -485,9 +485,8 @@ async function injectTextInTransaction(
   const tty = await ttyForPid(sessionPid);
   const focus = tty ? await focusSessionWindow(tty, osa) : null;
   step(`focusSessionWindow -> ${focus?.text.trim() ?? "none"}`);
-  if (!focus || !osaSucceeded(focus) || focus.text.trim() !== "ok") {
-    return clipboard(focus && !osaSucceeded(focus) ? osaFailure(focus) : "window-not-focusable");
-  }
+  const refused = focus ? raiseFailure(focus) : "window-not-focusable";
+  if (refused) return clipboard(refused);
   const ready = await waitForSessionFront(tty, osa, sleep, mayInject, options);
   if (ready === "interrupted") return interrupted();
   if (ready !== "ready") return clipboard(ready);
@@ -637,10 +636,10 @@ async function injectKeyInTransaction(
     return { via: "none" };
   }
   const tty = await ttyForPid(sessionPid);
-  const focused = tty ? await focusSessionWindow(tty, osa) : null;
-  if (!focused || !osaSucceeded(focused) || focused.text.trim() !== "ok") {
+  const refused = tty ? raiseFailure(await focusSessionWindow(tty, osa)) : "window-not-focusable";
+  if (refused) {
     if (!(await mayInject())) return interrupted();
-    return failed(focused ? osaFailure(focused) : "window-not-focusable");
+    return failed(refused);
   }
   const ready = await waitForSessionFront(tty, osa, options.sleep ?? Bun.sleep, mayInject, options);
   if (ready === "interrupted") return interrupted();
@@ -720,24 +719,41 @@ async function waitForSessionFront(
   const now = options.now ?? Date.now;
   const deadline = now() + 1_500;
   let last: OsaResult | undefined;
+  let raised = false;
   // The attempt bound also makes an injected, instantaneous sleep deterministic in tests.
   for (let attempt = 0; attempt < 15; attempt++) {
     await sleep(100);
     if (!(await mayInject())) return "interrupted";
     last = await osa([FRONT_TTY_SCRIPT]);
     if (!(await mayInject())) return "interrupted";
-    if (!osaSucceeded(last)) { logWrongFront(last, options); return osaFailure(last); }
-    if (last.text.trim() === `/dev/${tty}`) return "ready";
-    if (attempt === 0) {
-      const raised = await focusSessionWindow(tty, osa);
-      if (!osaSucceeded(raised) || raised.text.trim() !== "ok") { logWrongFront(last, options); return osaFailure(raised); }
-      // Check once after the re-raise even if the first probe used the whole budget.
-      continue;
+    if (osaSucceeded(last)) {
+      if (last.text.trim() === `/dev/${tty}`) return "ready";
+      if (!raised) {
+        raised = true;
+        const refused = raiseFailure(await focusSessionWindow(tty, osa));
+        if (refused) { logWrongFront(last, options); return refused; }
+        // Check once after the re-raise even if the first probe used the whole budget.
+        continue;
+      }
+    } else if (PERMISSION_REFUSED.has(osaFailure(last))) {
+      // A probe that failed is looked at again, like a wrong window, unless it is a permission conch lacks.
+      break;
     }
     if (now() >= deadline) break;
   }
   logWrongFront(last, options);
-  return "front-window-changed";
+  return last && !osaSucceeded(last) ? osaFailure(last) : "front-window-changed";
+}
+
+const PERMISSION_REFUSED: ReadonlySet<string> = new Set(["accessibility-permission-denied", "automation-permission-denied"]);
+
+/**
+ * Why raising the session's tab didn't bring it forward, or undefined when it did. A tab the raise can't find
+ * ("notfound": the session's tab closed, or it left Terminal) is the window's doing, not the Mac's permissions.
+ */
+function raiseFailure(result: OsaResult): NonNullable<InjectTextResult["reason"]> | undefined {
+  if (!osaSucceeded(result)) return osaFailure(result);
+  return result.text.trim() === "ok" ? undefined : "window-not-focusable";
 }
 
 function logWrongFront(last: OsaResult | undefined, options: InjectTextOptions): void {

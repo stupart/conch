@@ -131,6 +131,34 @@ describe("UI injection transactions", () => {
     })).toEqual({ via: "osascript-focused" });
     expect(slow.actions.filter((action) => action === "focus:1")).toHaveLength(2);
   });
+  test("a re-raise that finds the session's tab gone says the window can't be focused, and a failed look is looked at again", async () => {
+    for (const send of [
+      (options: ReturnType<ReturnType<typeof fakeUI>["options"]>) => injectText({ ...cfg, autoSubmit: false }, 1, "words", undefined, options),
+      (options: ReturnType<ReturnType<typeof fakeUI>["options"]>) => injectKey(cfg, 1, "Enter", undefined, options),
+      (options: ReturnType<ReturnType<typeof fakeUI>["options"]>) => injectKeys(cfg, 1, ["Enter"], undefined, options),
+    ]) {
+      const gone = fakeUI();
+      gone.onFocus(async () => gone.front("front:Finder"));
+      const options = gone.options(1);
+      let raises = 0;
+      expect(await send({
+        ...options,
+        osa: async (lines, argv) => lines.join("\n").includes("activate") && ++raises === 2
+          ? { text: "notfound", timedOut: false, exitCode: 0 }
+          : options.osa(lines, argv),
+      })).toEqual({ via: "none", failed: true, reason: "window-not-focusable" });
+
+      const flaky = fakeUI();
+      const flakyOptions = flaky.options(1);
+      let looks = 0;
+      expect(await send({
+        ...flakyOptions,
+        osa: async (lines, argv) => lines.join("\n") === FRONT_TTY_SCRIPT && ++looks === 1
+          ? { text: "", timedOut: false, exitCode: 1, stderr: "Terminal got an error" }
+          : flakyOptions.osa(lines, argv),
+      })).toEqual({ via: "osascript-focused" });
+    }
+  });
   test("another session cannot focus until the first complete text/Return transaction finishes", async () => {
     const ui = fakeUI();
     const entered = deferred();
