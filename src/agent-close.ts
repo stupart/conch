@@ -3,6 +3,7 @@ import { connect } from "node:net";
 import { dirname, join } from "node:path";
 import { ControlFrameReader, encodeControlFrame } from "./control-framing.ts";
 import { conchHome } from "./home.ts";
+import type { SessionBackend } from "./agent-adapter.ts";
 
 /**
  * An agent closes the sessions it started: `conch agent started` and `conch agent close`.
@@ -254,11 +255,27 @@ export function checkAgentClose(
   return refused.length ? { ok: false, error: `refused, and nothing was closed: ${refused.join("; ")}` } : { ok: true, close };
 }
 
+/** What the person's Close does to a session's row: it leaves now, once its last reply has been heard, or stays. */
+export type RowAfterClose = "now" | "once-heard" | "stays";
+
 /**
- * The sessions an agent's close took off conch's list that have run again since (resumed, from conch or a terminal),
- * which go back on it. Each is watched from its close: once its row is seen ended, a row seen running is a resume (one
- * still running in a listing made before its close is not). One no longer listed at all is forgotten, its dismissal
- * with it (`pruneSessionCommandSets`). `watch` maps a session to whether it has been seen ended.
+ * The person's Close of a session, and its row after it. Only a Codex thread's row is taken away: Codex lists a thread
+ * no process has open as closed, by recency, for hours after, where a Claude session's row goes with its process. It
+ * goes only once the close is confirmed (the process ended, or Codex's server unloaded it with nothing to say), never on
+ * a restart, and comes back if the thread runs again (`resumedSinceClose`). A reply the user hasn't heard yet would be
+ * cut off by the dismissal, so the row waits for it (`heardSinceClose`), as it does for an agent's close.
+ */
+export function rowAfterClose(close: { backend?: SessionBackend; restart: boolean; confirmed: boolean; unheard: boolean }): RowAfterClose {
+  if (close.backend !== "codex" || close.restart || !close.confirmed) return "stays";
+  return close.unheard ? "once-heard" : "now";
+}
+
+/**
+ * The sessions a close took off conch's list (an agent's, or the person's Close of a Codex thread) that have run again
+ * since (resumed, from conch or a terminal), which go back on it. Each is watched from its close: once its row is seen
+ * ended, a row seen running is a resume (one still running in a listing made before its close is not). One no longer
+ * listed at all is forgotten, its dismissal with it (`pruneSessionCommandSets`). `watch` maps a session to whether it
+ * has been seen ended.
  */
 export function resumedSinceClose(
   watch: ReadonlyMap<string, boolean>,
@@ -277,8 +294,8 @@ export function resumedSinceClose(
 }
 
 /**
- * The sessions an agent closed whose rows wait for the user to hear a reply they hadn't when it closed them: the rows to
- * take away now, heard since, and those still waiting. One run again since (resumed) or no longer listed waits no more,
+ * The closed sessions (an agent's close, or the person's Close of a Codex thread) whose rows wait for the user to hear a
+ * reply they hadn't at the close: the rows to take away now, heard since, and those still waiting. One run again since (resumed) or no longer listed waits no more,
  * and its row stays. `waiting` maps a session to whether it has been seen ended (`resumedSinceClose`); so does each one
  * to take away.
  */

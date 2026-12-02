@@ -176,6 +176,10 @@ export function codexFolderTrusted(
 
 /** Most-recent Codex threads to list, so a heavy day cannot flood the ledger. */
 const CODEX_ROW_LIMIT = 6;
+/** The newest thread rows read on each pass; an open thread older than these is read by id. */
+const CODEX_THREAD_READ_LIMIT = 200;
+/** Ids per `IN (…)`, well under SQLite's bound-parameter limit (999 in older builds). */
+const CODEX_THREAD_ID_CHUNK = 500;
 
 /** Where Codex keeps thread metadata and per-turn status, respectively. */
 export function codexThreadDbPaths(codexHome: string): { state: string; history: string } {
@@ -1245,28 +1249,50 @@ async function codexThreadsPass(
     // window only has to catch threads Codex has since closed. Asked before the
     // query, which reads the database in one synchronous step (`readCodexDatabase`).
     const holders = await readCodexOpenThreadIds(codexHome, options.lockProbe);
-    const threads = readCodexDatabase(state, (db) => db
-      .query(
-        // `source` separates a session from a script. On this machine: 354
-        // `exec` rows against 9 `cli` and 45 `vscode` — because every
-        // non-interactive `codex exec` leaves a permanent row, including the
-        // probes used to build this. Those are one-shot runs that already
-        // exited; nobody is sitting in one waiting to be announced at. Only
-        // interactive front-ends belong in a ledger of sessions you talk to.
-        // `SELECT *` deliberately. Naming the columns meant that a Codex whose
-        // schema lacked any one of them failed the whole query and emptied the
-        // ledger — and this reader deals with someone else's database, which
-        // has already gained and lost columns across versions. Every field is
-        // read defensively from the row below, so an absent one is simply
-        // undefined rather than fatal.
-        `SELECT *
-           FROM threads
-          WHERE archived = 0
-            AND source IN ('cli', 'vscode')
-          ORDER BY updated_at_ms DESC
-          LIMIT 200`,
-      )
-      .all() as Array<Record<string, any>>);
+    const threads = readCodexDatabase(state, (db) => {
+      const newest = db
+        .query(
+          // `source` separates a session from a script. On this machine: 354
+          // `exec` rows against 9 `cli` and 45 `vscode` — because every
+          // non-interactive `codex exec` leaves a permanent row, including the
+          // probes used to build this. Those are one-shot runs that already
+          // exited; nobody is sitting in one waiting to be announced at. Only
+          // interactive front-ends belong in a ledger of sessions you talk to.
+          // `SELECT *` deliberately. Naming the columns meant that a Codex whose
+          // schema lacked any one of them failed the whole query and emptied the
+          // ledger — and this reader deals with someone else's database, which
+          // has already gained and lost columns across versions. Every field is
+          // read defensively from the row below, so an absent one is simply
+          // undefined rather than fatal.
+          `SELECT *
+             FROM threads
+            WHERE archived = 0
+              AND source IN ('cli', 'vscode')
+            ORDER BY updated_at_ms DESC
+            LIMIT ${CODEX_THREAD_READ_LIMIT}`,
+        )
+        .all() as Array<Record<string, any>>;
+      // A full page may have left out an open thread older than every row on it, which the lock says is listed
+      // however idle; read those by id. A short page already holds every row there is.
+      if (newest.length < CODEX_THREAD_READ_LIMIT) return newest;
+      const read = new Set(newest.map((row) => String(row.id)));
+      const missing = [...holders.keys()].filter((id) => !read.has(id));
+      const older: Array<Record<string, any>> = [];
+      for (let start = 0; start < missing.length; start += CODEX_THREAD_ID_CHUNK) {
+        const chunk = missing.slice(start, start + CODEX_THREAD_ID_CHUNK);
+        older.push(...db
+          .query(
+            `SELECT *
+               FROM threads
+              WHERE id IN (${chunk.map(() => "?").join(",")})
+                AND archived = 0
+                AND source IN ('cli', 'vscode')`,
+          )
+          .all(...chunk) as Array<Record<string, any>>);
+      }
+      older.sort((a, b) => Number(b.updated_at_ms ?? 0) - Number(a.updated_at_ms ?? 0));
+      return [...newest, ...older];
+    });
 
     const listed = threads
       .filter((row) => {

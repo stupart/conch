@@ -109,6 +109,23 @@ export function parkedJobFromState(folder: string, value: unknown, fallbackSince
 }
 
 /**
+ * Whether a live job has background tasks running (agents, shells, monitors), from its record's `inFlight.tasks`: the
+ * count of its task registry, which the job keeps there while its own turn isn't running (2.1.333). `claude stop` ends
+ * the job's process and every task under it without asking, then clears `inFlight`, so this is the only warning an
+ * agent's close can have. False when the record can't be read or doesn't say.
+ */
+export function jobHasBackgroundTasks(claudeDir: string, jobId: string): boolean {
+  if (!JOB_ID.test(jobId)) return false;
+  try {
+    const state = JSON.parse(readFileSync(join(claudeDir, "jobs", jobId, "state.json"), "utf8")) as { inFlight?: { tasks?: unknown } } | null;
+    const tasks = state?.inFlight?.tasks;
+    return typeof tasks === "number" && tasks > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Every job record in a Claude config folder that is waiting on you, read on the dashboard's own refresh and only as
  * far as something changed: the folder is listed again only when its mtime moves (a job came or went), and a record
  * is parsed again only when its own mtime or size does. A record caught mid-write keeps its last good reading.

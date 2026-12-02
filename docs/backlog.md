@@ -409,8 +409,10 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
 - **won't** (2026-11-11, #613: `FogDock` went with the overlays) — Top-corner docking lands 33 pt
   short of the true top edge; AppKit constrains a restored frame below the menu bar while `FogDock`
   computes against `screen.frame`.
-- **open** — `scripts/build-app.sh` only relaunches an app it found running, so killing conch for a
-  test and then installing leaves it down. Left conch not running twice in one session.
+- **done** (2026-12-02, `fix/common-sense`) — `scripts/build-app.sh` only relaunches an app it found running, so
+  killing conch for a test and then installing leaves it down. Left conch not running twice in one session. It now
+  launches one that wasn't running too (`CONCH_NO_LAUNCH=1` leaves it closed), waits up to a minute for the daemon to
+  answer its socket, and its last line says whether conch.app is running.
 - **won't** (2026-11-11, #613: the panel's full screen went with the overlays) —
   `conch.conversationFullScreen` default so the capture manifest can drive full screen.
   Deliberately not added yet: the existing comment records a decision that a launch never restores

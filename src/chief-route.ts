@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { ChiefEvent } from "./chief-notify.ts";
+import type { PublishedChiefPending } from "./chief-inbox-summary.ts";
 import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
 import { unverified, type CallerBinding } from "./caller-session.ts";
 import {
@@ -332,7 +333,7 @@ export class ChiefRouter {
   #hold(id: string, pending: Pending, why: string, tries?: number): void {
     pending.cancel();
     this.#pending.delete(id);
-    this.#save(id, (one) => ({ ...one, held: { to: bare(pending.to.id), why: why.slice(0, INBOX_LIMITS.why), at: this.#now(), ...(tries ? { tries } : {}) } }));
+    this.#save(id, (one) => ({ ...one, held: { to: bare(pending.to.id), why: why.slice(0, INBOX_LIMITS.why), at: this.#now(), routeWhy: pending.why, ...(tries ? { tries } : {}) } }));
     this.#deps.event?.({ id, kind: "route-gave-up", ...this.#noticeLabel(pending) });
     this.#deps.log(`inbox: ${id}'s route from before the restart is held: ${why}`);
   }
@@ -354,7 +355,7 @@ export class ChiefRouter {
       this.#interrupted.delete(id);
       const item = exists(id);
       if (!item || !open(item)) { this.#save(id, (one) => one); continue; }
-      this.#save(id, (one) => ({ ...one, held: { to: bare(route.to), why: "the daemon stopped while typing it; it may have gone in", at: now, uncertain: true } }));
+      this.#save(id, (one) => ({ ...one, held: { to: bare(route.to), why: "the daemon stopped while typing it; it may have gone in", at: now, uncertain: true, routeWhy: route.why } }));
       const label = this.#row(route.to)?.label;
       this.#deps.event?.({ id, kind: "route-gave-up", uncertain: true, ...(label ? { label } : {}) });
       this.#deps.log(`inbox: ${id}'s route was being typed when the daemon stopped, so it is held: it may have gone in`);
@@ -434,6 +435,22 @@ export class ChiefRouter {
     return {
       to: bare(pending.to.id), toLabel: this.#toLabel(pending), inSeconds: seconds(pending.stored || pending.announcing ? this.#now() + this.#resumeMs(pending) : pending.due),
       ...(pending.waiting ? { waiting: { why: pending.waiting.why, tries: pending.waiting.tries, untilSeconds: seconds(pending.waiting.since + ROUTE_RETRY.forMs) } } : {}),
+    };
+  }
+
+  /**
+   * The route's public metadata, without the words being delivered. A restart has no running deadline yet. Only what
+   * changes when the route does: its deadline, never the seconds left (`pendingFor`, the chief's own list, has those).
+   */
+  pendingForApps(id: string): PublishedChiefPending | undefined {
+    const pending = this.#pending.get(id);
+    if (!pending) return undefined;
+    const paused = pending.stored || pending.announcing;
+    const state = pending.sending ? "routing" : pending.waiting || paused ? "waiting" : "pending";
+    return {
+      to: bare(pending.to.id), why: pending.why, state,
+      ...(!paused && !pending.sending ? { dueAt: pending.due } : {}),
+      ...(paused ? { waitingWhy: "Waiting for the chief to be told the route resumed" } : pending.waiting ? { waitingWhy: pending.waiting.why } : {}),
     };
   }
 
@@ -541,7 +558,7 @@ export class ChiefRouter {
       this.#pending.delete(id);
       const at = this.#now();
       const why = `${pending.waiting.why}; conch tried for 10 minutes`.slice(0, INBOX_LIMITS.why);
-      this.#save(id, (item) => ({ ...item, held: { to: bare(pending.to.id), why, at, tries: pending.waiting!.tries } }));
+      this.#save(id, (item) => ({ ...item, held: { to: bare(pending.to.id), why, at, tries: pending.waiting!.tries, routeWhy: pending.why } }));
       this.#deps.event?.({ id, kind: "route-gave-up", ...this.#noticeLabel(pending) });
       return;
     }
@@ -549,7 +566,7 @@ export class ChiefRouter {
     // Typed only once the file says it is being typed: a restart then holds it rather than typing it again.
     if (!this.#save(id, (item) => item)) {
       this.#pending.delete(id);
-      this.#save(id, (item) => ({ ...item, held: { to: bare(pending.to.id), why: "conch couldn't save the route before sending", at: this.#now() } }));
+      this.#save(id, (item) => ({ ...item, held: { to: bare(pending.to.id), why: "conch couldn't save the route before sending", at: this.#now(), routeWhy: pending.why } }));
       this.#deps.event?.({ id, kind: "route-gave-up", ...this.#noticeLabel(pending) });
       return;
     }
@@ -605,7 +622,7 @@ export class ChiefRouter {
       pending.waiting = { why, since, tries };
       pending.due = at + ROUTE_RETRY.everyMs;
       pending.cancel = this.#schedule(ROUTE_RETRY.everyMs, () => void this.#send(id));
-      this.#save(id, (item) => ({ ...item, held: { to, why, at, tries } }));
+      this.#save(id, (item) => ({ ...item, held: { to, why, at, tries, routeWhy: pending.why } }));
       if (first) this.#deps.event?.({ id, kind: "route-held" });
       return this.#deps.log(`inbox: ${id} wasn't typed into "${pending.to.label}" (${outcome.reason}); trying again in ${ROUTE_RETRY.everyMs / 1_000} s`);
     }
@@ -613,7 +630,7 @@ export class ChiefRouter {
     const gaveUp = passes ? `${why}; conch tried for ${Math.round(ROUTE_RETRY.forMs / 60_000)} minutes` : why;
     this.#save(id, (item) => {
       const { owner: _owner, ...rest } = item;
-      return { ...rest, ...(open(item) ? { status: "new" as const, ...(item.status !== "new" ? { statusAt: at } : {}) } : {}), held: { to, why: gaveUp.slice(0, INBOX_LIMITS.why), at, ...(tries > 1 ? { tries } : {}), ...(outcome.uncertain ? { uncertain: true as const } : {}) } };
+      return { ...rest, ...(open(item) ? { status: "new" as const, ...(item.status !== "new" ? { statusAt: at } : {}) } : {}), held: { to, why: gaveUp.slice(0, INBOX_LIMITS.why), at, routeWhy: pending.why, ...(tries > 1 ? { tries } : {}), ...(outcome.uncertain ? { uncertain: true as const } : {}) } };
     });
     this.#deps.event?.({ id, kind: "route-gave-up", ...this.#noticeLabel(pending), ...(outcome.uncertain ? { uncertain: true as const } : {}) });
     this.#deps.log(`inbox: ${id} wasn't typed into "${pending.to.label}"${outcome.uncertain ? " (it may have gone in)" : ""}: ${gaveUp}`);

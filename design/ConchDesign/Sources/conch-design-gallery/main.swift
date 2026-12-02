@@ -1162,6 +1162,7 @@ try renderStillRunning()
 try MainActor.assumeIsolated { try renderTeams() }
 try renderSidebarOrganise()
 try renderChiefSidebar()
+try renderChiefInbox()
 // A video deliverable's card, its poster and its symbol row (VideoPosterGallery.swift).
 try renderVideoPosters()
 
