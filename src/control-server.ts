@@ -462,6 +462,8 @@ export interface WorktreeProbe {
   realpath(path: string): string | null;
   /** A small file's text, or null when it can't be read. */
   readFile(path: string): string | null;
+  /** Whether a path is a regular file itself: not a symlink, not a folder. */
+  isFile(path: string): boolean;
   /** The lines `git -C <dir> rev-parse <args…>` prints, or null when git couldn't say. */
   revParse(dir: string, args: readonly string[]): Promise<string[] | null>;
 }
@@ -473,6 +475,9 @@ export const gitWorktreeProbe: WorktreeProbe = {
   },
   readFile: (path) => {
     try { return readFileSync(path, "utf8"); } catch { return null; }
+  },
+  isFile: (path) => {
+    try { return lstatSync(path).isFile(); } catch { return false; }
   },
   revParse: async (dir, args) => {
     try {
@@ -496,8 +501,8 @@ const UNSAFE_TRUST_PATH = /["\\\u0000-\u001f\u007f]/;
  * The linked git worktree `folder` is in, when the agent already trusts that repository's main checkout (`trusted`, its
  * own answer for that checkout's top-level folder): the worktree's top-level folder, and `folder`'s own canonical path,
  * which is where to launch. Decided on the canonical path, so a symlink or `..` is judged by where it leads. The
- * repository must name the worktree too (its `.git/worktrees/<name>/gitdir`), not just the folder's own `.git` file
- * name the repository. A main checkout, a separate clone or a submodule (even one inside a trusted checkout), a bare
+ * repository must name the worktree too (its `.git/worktrees/<name>/gitdir`, naming this folder's own `.git` file), not
+ * just the folder's `.git` name the repository. A main checkout, a separate clone or a submodule (even one inside a trusted checkout), a bare
  * repository's worktree, a folder git can't read, and a path the override can't carry safely are none.
  */
 export async function trustedWorktreeTop(
@@ -513,9 +518,11 @@ export async function trustedWorktreeTop(
   // A linked worktree's git dir is its repository's `.git/worktrees/<name>`; a checkout's own is its common dir.
   if (!top || !gitDir || !commonDir || gitDir === commonDir || dirname(gitDir) !== join(commonDir, "worktrees")) return undefined;
   if (basename(commonDir) !== ".git" || UNSAFE_TRUST_PATH.test(top)) return undefined;
-  // The repository's word, not the folder's: what `git worktree list` reads.
+  // The repository's word, not the folder's (what `git worktree list` reads): it names this folder's own `.git`, a
+  // file there as a linked worktree's is, not a symlink to another worktree's.
   const named = probe.readFile(join(gitDir, "gitdir"))?.trim();
-  if (!named || probe.realpath(resolve(gitDir, named)) !== probe.realpath(join(top, ".git"))) return undefined;
+  if (!named || !probe.isFile(join(top, ".git")) || probe.realpath(dirname(resolve(gitDir, named))) !== top
+    || probe.realpath(resolve(gitDir, named)) !== probe.realpath(join(top, ".git"))) return undefined;
   const main = dirname(commonDir);
   const mainSays = await probe.revParse(main, ["--path-format=absolute", "--show-toplevel", "--git-dir"]);
   if (!mainSays || mainSays.length !== 2 || probe.realpath(mainSays[0]!) !== main || probe.realpath(mainSays[1]!) !== commonDir) return undefined;

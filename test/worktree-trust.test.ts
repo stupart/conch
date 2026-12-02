@@ -108,6 +108,15 @@ describe("a git worktree of a checkout Codex trusts is trusted for that launch",
     expect((await startIn(spoof)).reply).toEqual({ kind: "session-needs-trust", backend: "codex", cwd: spoof });
   });
 
+  // Second review, 2026-12-01: a folder whose `.git` is a symlink to a real worktree's `.git` file resolved, on both
+  // sides of the back-pointer, to that worktree's.
+  test("a folder whose .git is a symlink to a trusted worktree's .git is refused", async () => {
+    const evil = join(root, "evil");
+    mkdirSync(evil);
+    symlinkSync(join(worktree, ".git"), join(evil, ".git"));
+    expect((await startIn(evil)).reply).toEqual({ kind: "session-needs-trust", backend: "codex", cwd: evil });
+  });
+
   test("a folder named through a symlink launches in, and trusts, its canonical path", async () => {
     const link = join(root, "link-to-fix");
     symlinkSync(worktree, link);
