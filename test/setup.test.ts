@@ -272,7 +272,9 @@ describe("setup says what it does", () => {
 
   test("a download says size and destination before the first byte, then the bytes, and refuses an error page", async () => {
     const body = new Uint8Array(2_000_000);
+    // On 127.0.0.1, as in speech-engine.test.ts: a default (`::`) bind can share its port with another 127.0.0.1 server.
     const server = Bun.serve({
+      hostname: "127.0.0.1",
       port: 0,
       fetch(req) {
         const path = new URL(req.url).pathname;
