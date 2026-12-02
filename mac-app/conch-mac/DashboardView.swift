@@ -1325,7 +1325,6 @@ private struct SessionLedger: View {
         }
         // The published layout caught up with this list's own copy, or moved on without it.
         .onChange(of: state?.sidebarGroups) { _, _ in pendingLayout = nil }
-        .onChange(of: state?.chief?.sessionId) { _, _ in chiefStartFailure = nil }
     }
 
     /// A section header's menu, and its VoiceOver actions: a project team's Priority, Rename and Delete, and New Project

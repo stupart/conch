@@ -1449,6 +1449,7 @@ final class StateStore: ObservableObject {
     private func accept(_ snapshot: PublishedState) {
         let previousTimestamp = sourceState?.ts
         let timestampAdvanced = previousTimestamp == nil || snapshot.ts > (previousTimestamp ?? 0)
+        if sourceState?.chief?.sessionId != snapshot.chief?.sessionId { chiefStartFailure = nil }
         sourceState = snapshot
         // A daemon that has seen nothing on screen is a new one (a restart): what the last one was told is news again.
         if snapshot.showing == nil { screenGate.forget() }
