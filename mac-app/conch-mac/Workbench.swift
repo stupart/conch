@@ -1008,7 +1008,9 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
         // The selection reaches WebKit's editor on the page's next frame; a key before it would type nothing.
         try? await Task.sleep(nanoseconds: 60_000_000)
         let strokes = WorkbenchInput.budgeted(WorkbenchInput.strokes(for: text, singleLine: found.singleLine))
-        await strike(strokes, in: view, window: window)
+        // In order, and every key in before the field is ended (`WorkbenchKeys`); stopped when Tyler pauses agents.
+        let keys = WorkbenchKeys(view: view, window: window, world: Self.world)
+        await keys.strike(strokes, gap: WorkbenchInput.keyGap(count: strokes.count), stop: { agentsPaused || isClosed || Task.isCancelled })
         // The page gone from under the keys (it navigated as they landed): said, never typed again on whatever came.
         guard case let .success(ended) = await script(view, op: "end-field", target: target, text: nil, submit: false) else {
             return .failure(WorkbenchFailure(words: "the page changed while typing into \(found.what ?? "the field"); read it to see where it stands"))
@@ -1020,48 +1022,13 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
         }
         if submit, !agentsPaused, !isClosed {
             try? await Task.sleep(nanoseconds: Self.nanos(WorkbenchInput.jittered(WorkbenchInput.slowestGap, unit: .random(in: 0...1))))
-            down(key: "\r", unshifted: "\r", code: WorkbenchInput.returnKeyCode, shift: false, in: view, window: window)
+            keys.down("\r", unshifted: "\r", keyCode: WorkbenchInput.returnKeyCode, shift: false)
             try? await Task.sleep(nanoseconds: 40_000_000)
-            up(key: "\r", unshifted: "\r", code: WorkbenchInput.returnKeyCode, shift: false, in: view, window: window)
+            keys.up("\r", unshifted: "\r", keyCode: WorkbenchInput.returnKeyCode, shift: false)
         }
         var result: [String: WorkbenchJSON] = ["typed": ended["typed"] ?? .string(found.what ?? "the field")]
         if submit { result["submitted"] = .bool(true) }
         return .success(result)
-    }
-
-    /// The strokes, at `WorkbenchInput.keyGap`'s pace, a little uneven. Stops when Tyler pauses agents or the tab goes.
-    private func strike(_ strokes: [WorkbenchInput.Stroke], in view: WKWebView, window: NSWindow) async {
-        let gap = WorkbenchInput.keyGap(count: strokes.count)
-        var shifted = false
-        func shift(_ down: Bool) {
-            guard shifted != down else { return }
-            shifted = down
-            if let event = WorkbenchInput.shiftEvent(down: down, window: window) { view.flagsChanged(with: event) }
-        }
-        for stroke in strokes {
-            if agentsPaused || isClosed || Task.isCancelled { break }
-            switch stroke {
-            case let .key(character, unshifted, code, needsShift):
-                shift(needsShift)
-                down(key: character, unshifted: unshifted, code: code, shift: needsShift, in: view, window: window)
-                try? await Task.sleep(nanoseconds: Self.nanos(WorkbenchInput.jittered(gap / 3, unit: .random(in: 0...1))))
-                up(key: character, unshifted: unshifted, code: code, shift: needsShift, in: view, window: window)
-            case let .text(text):
-                shift(false)
-                // As an input method commits: no key, the text itself (`beforeinput` and `input`, trusted).
-                view.insertText(text)
-            }
-            try? await Task.sleep(nanoseconds: Self.nanos(WorkbenchInput.jittered(gap, unit: .random(in: 0...1))))
-        }
-        shift(false)
-    }
-
-    private func down(key character: String, unshifted: String, code: UInt16, shift: Bool, in view: WKWebView, window: NSWindow) {
-        if let event = WorkbenchInput.keyEvent(.keyDown, character: character, unshifted: unshifted, keyCode: code, shift: shift, window: window) { view.keyDown(with: event) }
-    }
-
-    private func up(key character: String, unshifted: String, code: UInt16, shift: Bool, in view: WKWebView, window: NSWindow) {
-        if let event = WorkbenchInput.keyEvent(.keyUp, character: character, unshifted: unshifted, keyCode: code, shift: shift, window: window) { view.keyUp(with: event) }
     }
 
     private static func nanos(_ seconds: TimeInterval) -> UInt64 {

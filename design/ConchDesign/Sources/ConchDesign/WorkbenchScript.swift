@@ -13,7 +13,7 @@ import Foundation
 ///   round it): `type` answers `passwordRefusal`, and the field is left as it was. Signing in is the person's, in the
 ///   tab, where they can see what they type into.
 ///
-/// Called by `callAsyncJavaScript` with `op` ("read", "click", "type", "locate", "locate-field", "focus-field" or
+/// Called by `callAsyncJavaScript` with `op` ("read", "click", "type", "locate", "locate-field", "focus-field", "keys" or
 /// "end-field"), `how` ("ref", "selector", "text" or "auto"), `what`, `text` and `submit`. It answers an object; `{error}`
 /// when it can't do what was asked, saying why. A `read` with `how` "selector" reads only the part of the page `what`
 /// selects, and says so (`scope`).
@@ -55,6 +55,7 @@ public enum WorkbenchScript {
     const PASSWORD_REFUSAL = "agents don't type passwords; sign in yourself in the tab";
     const LIMITS = { text: 12000, links: 150, buttons: 100, fields: 100, hidden: 20, headings: 60, bytes: 45000 };
     const FILL = { steps: 12, ms: 28 };
+    const KEYS_WAIT_MS = 2000;
     const state = W.__conchWorkbench || (W.__conchWorkbench = { refs: new Map() });
     const fail = (message) => { throw { conchWorkbench: message }; };
     const fold = (value) => String(value == null ? "" : value).replace(/\s+/g, " ").trim();
@@ -343,12 +344,19 @@ public enum WorkbenchScript {
 
     // While an agent's real keys go to a field: a key the page would send anywhere else is stopped before the page has
     // it, in the capture phase at the window, the first place it goes. Installed once a page, in conch's world alone.
+    // Each key down and up is counted on its way (`keys`).
     const guard = () => {
         if (state.guarded) return;
         state.guarded = true;
         const stray = (event) => {
             const field = state.typing;
             if (!field || !event.isTrusted) return;
+            if (event.type === "keydown" || event.type === "keyup") {
+                state.keys = (state.keys || 0) + 1;
+                const waiting = state.waiting || [];
+                state.waiting = waiting.filter((wait) => wait.wanted > state.keys);
+                waiting.filter((wait) => wait.wanted <= state.keys).forEach((wait) => wait.answer());
+            }
             const path = event.composedPath ? event.composedPath() : [event.target];
             if (path.indexOf(field) >= 0) return;
             state.strayed = true;
@@ -376,8 +384,22 @@ public enum WorkbenchScript {
         state.typing = el;
         state.strayed = false;
         state.before = valueOf(el);
+        (state.waiting || []).forEach((wait) => wait.answer());
+        state.keys = 0;
+        state.waiting = [];
         return { ready: true };
     };
+
+    // Once the page has heard `what` key downs and ups since `focus-field`, or after KEYS_WAIT_MS however many: how many.
+    // WebKit hands a page one key at a time, the next when it is done with the last, but text an input method commits
+    // goes in at once, so the app asks here before it puts text in after keys, and before `end-field`.
+    const keys = () => new Promise((resolve) => {
+        const answer = () => resolve({ keys: state.keys || 0 });
+        if (!state.typing || (state.keys || 0) >= Number(what)) return answer();
+        const wait = { wanted: Number(what), answer };
+        state.waiting.push(wait);
+        W.setTimeout(() => { state.waiting = state.waiting.filter((other) => other !== wait); answer(); }, KEYS_WAIT_MS);
+    });
 
     // The keys are done: the guard off, and whether anything landed in the field (never what), and whether the page
     // tried to send a key elsewhere.
@@ -441,6 +463,7 @@ public enum WorkbenchScript {
         if (op === "locate-field") return locate(true);
         if (op === "focus-field") return focusField();
         if (op === "end-field") return endField();
+        if (op === "keys") return await keys();
         return { error: "conch's browser has no " + String(op) };
     } catch (thrown) {
         if (thrown && typeof thrown.conchWorkbench === "string") return { error: thrown.conchWorkbench };
