@@ -4037,8 +4037,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   const agentSessions = async (request: AgentSessionsRequest): Promise<Record<string, unknown>> => {
     const gone = new Set<string>();
     const listed = () => startedUnder(request.caller, liveForAgents(), startedSessions).filter((one) => !gone.has(one.sessionId))
-      .map(({ sessionId, label, status, by, backgroundWork, ended }) => ({
-        id: sessionId, label, ...(status ? { status } : {}), ...(backgroundWork ? { backgroundWork: true } : {}), ...(ended ? { ended: true } : {}), startedBy: by,
+      .map(({ sessionId, label, status, by, backgroundWork, ended, kept }) => ({
+        id: sessionId, label, ...(status ? { status } : {}), ...(backgroundWork ? { backgroundWork: true } : {}), ...(ended ? { ended: true } : {}), ...(kept ? { kept: true } : {}), startedBy: by,
       }));
     if (request.action === "list") return { kind: "agent-sessions", sessions: listed() };
     // Whose each session is, and whether it is busy, is read here and now: the request names sessions, and proves nothing.

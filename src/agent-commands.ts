@@ -1,4 +1,6 @@
 import { isAbsolute, resolve } from "node:path";
+import { shellQuote } from "./agent-adapter.ts";
+import { AGENT_CLOSE_MAX } from "./agent-close.ts";
 import { AGENT_COMMANDS, AGENT_INSTRUCTIONS, renderAgentCommandHelp, renderAgentHelp, type AgentCommandText } from "./agent-instructions.ts";
 import { moreHint } from "./browser-read.ts";
 import { isFocusPriority } from "./sidebar-groups.ts";
@@ -832,7 +834,7 @@ function renderFocusGroups(value: Record<string, unknown>): string[] {
 }
 
 /** `started` and `close`: what closed, what didn't with why, then the sessions still under the caller, a line each. */
-function renderStarted(value: Record<string, unknown>): string[] {
+function renderStarted(value: Record<string, unknown>, suggestClose: boolean): string[] {
   const records = (key: string) => (Array.isArray(value[key]) ? (value[key] as unknown[]).filter(isRecord) : []);
   const lines: string[] = [];
   for (const [key, word] of [["closed", "closed"], ["restarted", "restarted"]] as const) {
@@ -842,6 +844,21 @@ function renderStarted(value: Record<string, unknown>): string[] {
   const sessions = records("sessions");
   for (const one of sessions) lines.push(`${String(one.id)}  ${one.ended ? "ended, still shown until you close it" : String(one.status ?? "unknown")}${one.backgroundWork ? " (background work)" : ""}  "${String(one.label ?? "")}"  started by ${String(one.startedBy)}`);
   if (!sessions.length) lines.push(lines.length ? "nothing you started is still shown" : "no session shown was started by you");
+  if (suggestClose) {
+    const parents = new Map(sessions.filter((one) => typeof one.id === "string" && typeof one.startedBy === "string").map((one) => [one.id as string, one.startedBy as string]));
+    const depth = (id: string): number => {
+      const seen = new Set<string>();
+      while (!seen.has(id) && parents.has(id)) { seen.add(id); id = parents.get(id)!; }
+      return seen.size;
+    };
+    const ready = sessions.filter((one) => typeof one.id === "string" && !one.kept && (one.ended === true || (one.status === "waiting" && !one.backgroundWork)))
+      .map((one) => one.id as string).sort((a, b) => depth(b) - depth(a));
+    if (ready.length) {
+      const commands: string[] = [];
+      for (let i = 0; i < ready.length; i += AGENT_CLOSE_MAX) commands.push(`conch agent close -- ${ready.slice(i, i + AGENT_CLOSE_MAX).map(shellQuote).join(" ")}`);
+      lines.push(`${ready.length} could be closed now: ${commands.join(" && ")}`);
+    }
+  }
   return lines;
 }
 
@@ -970,7 +987,7 @@ export function renderAgentAnswer(command: AgentCommandText, value: unknown, jso
   if (isRecord(worded) && command.name === "sessions" && Array.isArray(worded.sessions)) return renderSessions(worded, now).join("\n");
   if (isRecord(worded) && command.name === "browser read") return renderPage(worded).join("\n");
   if (isRecord(worded) && command.name === "groups" && Array.isArray(worded.groups)) return renderFocusGroups(worded).join("\n");
-  if (isRecord(worded) && (command.name === "started" || command.name === "close") && Array.isArray(worded.sessions)) return renderStarted(worded).join("\n");
+  if (isRecord(worded) && (command.name === "started" || command.name === "close") && Array.isArray(worded.sessions)) return renderStarted(worded, command.name === "started").join("\n");
   if (isRecord(worded) && command.name === "inbox" && (Array.isArray(worded.items) || isRecord(worded.item))) return renderInbox(worded, now).join("\n");
   if (isRecord(worded) && command.name === "inbox" && isRecord(worded.digest)) return renderInboxDigest(worded.digest).join("\n");
   if (isRecord(worded) && command.name === "roster" && Array.isArray(worded.groups)) return renderRoster(worded).join("\n");
