@@ -302,6 +302,20 @@ describe("answers, short", () => {
     expect(renderAgentAnswer(started, { sessions: [] }, false)).not.toContain("conch agent close");
   });
 
+  // Review, 2026-12-02: a waiting sub-lead was offered for closing while the worker it started was still busy.
+  test("started offers no session with a session under it that isn't ready to close", () => {
+    const started = AGENT_COMMANDS.find((command) => command.name === "started")!;
+    const sessions = [
+      { id: "sub-lead", label: "Sub-lead", status: "waiting", startedBy: "lead" },
+      { id: "its-worker", label: "Its worker", status: "waiting", startedBy: "sub-lead" },
+      { id: "its-busy-one", label: "Its busy one", status: "working", startedBy: "its-worker" },
+      { id: "done", label: "Done", status: "waiting", startedBy: "lead" },
+    ];
+    const last = renderAgentAnswer(started, { sessions }, false).split("\n").at(-1)!;
+    const commands = last.slice(last.indexOf("conch agent close")).split(" && ").map((line) => shellWords(line));
+    expect(commands.flatMap((one) => run(one.words.slice(2)).args.sessions)).toEqual(["done"]);
+  });
+
   // 2026-11-29: an agent's note can't pass for more of the user's words: his come first, each note after, with its author.
   test("inbox show: the user's words first, then each agent's note on a line of its own after who wrote it", () => {
     const inbox = AGENT_COMMANDS.find((command) => command.name === "inbox")!;

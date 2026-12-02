@@ -874,7 +874,13 @@ function renderStarted(value: Record<string, unknown>, suggestClose: boolean): s
       while (!seen.has(id) && parents.has(id)) { seen.add(id); id = parents.get(id)!; }
       return seen.size;
     };
-    const ready = sessions.filter((one) => typeof one.id === "string" && !one.kept && (one.ended === true || (one.status === "waiting" && !one.backgroundWork)))
+    const idle = (one: Record<string, unknown>) => typeof one.id === "string" && !one.kept && (one.ended === true || (one.status === "waiting" && !one.backgroundWork));
+    const under = new Map<string, Record<string, unknown>[]>();
+    for (const one of sessions) if (typeof one.startedBy === "string") under.set(one.startedBy, [...(under.get(one.startedBy) ?? []), one]);
+    // Not one with a session under it still busy: that one is waited for, as its starter would be.
+    const settled = (one: Record<string, unknown>, seen: Set<unknown>): boolean => idle(one)
+      && (under.get(one.id as string) ?? []).every((child) => seen.has(child.id) || settled(child, seen.add(child.id)));
+    const ready = sessions.filter((one) => settled(one, new Set([one.id])))
       .map((one) => one.id as string).sort((a, b) => depth(b) - depth(a));
     if (ready.length) {
       const commands: string[] = [];

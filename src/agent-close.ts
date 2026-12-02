@@ -86,6 +86,28 @@ export function dropStarted(store: StartedSessions, sessionId: string): StartedS
 }
 
 /**
+ * The record once a session under the caller has closed: its own record goes (`dropStarted`), and what it started
+ * passes up to the session that started it (its record's starter, else `by`), so a session still running under the one
+ * that closed stays under the chain that started it, and its starter can still list and close it. `live` is read
+ * before the close: while the closed session ran, its process tree said what it started, which a record may not yet.
+ */
+export function closeStarted(store: StartedSessions, closed: { sessionId: string; by: string }, live: readonly LiveSession[], now: number): StartedSessions {
+  const { sessionId } = closed;
+  const by = store.started.find((one) => one.sessionId === sessionId)?.by ?? closed.by;
+  let next: StartedSessions = {
+    v: 1,
+    started: store.started.flatMap((one) => one.sessionId === sessionId || (one.by === sessionId && one.sessionId === by) ? []
+      : one.by === sessionId ? [{ ...one, by }] : [one]),
+  };
+  for (const one of live) {
+    if (one.ended || one.startedBy !== sessionId || one.sessionId === by) continue;
+    if (next.started.some((record) => record.sessionId === one.sessionId && record.by === by)) continue;
+    next = recordStarted(next, { sessionId: one.sessionId, by, at: now });
+  }
+  return next;
+}
+
+/**
  * How long a session may read ended, or be missing from a listing, and still be the run it was when seen running again:
  * a restart's new process registering, a Codex thread's lock passing to the new window, one listing that missed it.
  */

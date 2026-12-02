@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  acceptStarter, checkAgentClose, discardClosedAgentTurns, finishAgentCloseRow, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose, rowAfterClose, startedUnder, writeStartedSessions,
+  acceptStarter, checkAgentClose, closeStarted, discardClosedAgentTurns, finishAgentCloseRow, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose, rowAfterClose, startedUnder, writeStartedSessions,
   type LiveSession, type StartedSessions,
 } from "../src/agent-close.ts";
 import { AGENT_COMMANDS } from "../src/agent-instructions.ts";
@@ -87,6 +87,23 @@ describe("an agent closes the sessions it started", () => {
     const resumed = live.map((one) => (one.sessionId === "worker-done" ? { ...one, startedAt: 50 } : one));
     expect(startedUnder("lead", resumed, store).map((one) => one.sessionId)).toEqual(["worker-busy", "helper", "asking"]);
     expect(checkAgentClose("lead", ["worker-done"], resumed, store, true).ok).toBe(false);
+  });
+
+  // Review, 2026-12-02: a close dropped the sub-lead's own record, so the worker it started, still busy, was no longer
+  // under the lead: gone from `started`, and its close refused as not the lead's.
+  test("closing a session passes what it started, by record or from its shell, up to whoever started it", () => {
+    const running: LiveSession[] = [...live, { sessionId: "sub-worker", label: "Sub worker", status: "working" }];
+    const recorded = recordStarted(store, { sessionId: "sub-worker", by: "worker-done", at: 7 });
+    const afterDone = running.filter((one) => one.sessionId !== "worker-done");
+    const closedDone = closeStarted(recorded, { sessionId: "worker-done", by: "lead" }, running, 100);
+    expect(startedUnder("lead", afterDone, closedDone).map((one) => [one.sessionId, one.by])).toEqual([
+      ["worker-busy", "lead"], ["helper", "worker-busy"], ["asking", "lead"], ["sub-worker", "lead"],
+    ]);
+    expect(checkAgentClose("lead", ["sub-worker"], afterDone, closedDone, true).ok).toBe(true);
+    // The helper was started from worker-busy's shell, and no record says so.
+    const afterBusy = live.filter((one) => one.sessionId !== "worker-busy");
+    expect(startedUnder("lead", afterBusy, closeStarted(store, { sessionId: "worker-busy", by: "lead" }, live, 100))
+      .map((one) => [one.sessionId, one.by])).toEqual([["worker-done", "lead"], ["helper", "lead"], ["asking", "lead"]]);
   });
 
   // 2026-12-01, Tyler: "don't forget for u and your agents to close old sessions in conch when done pls". A closed Codex

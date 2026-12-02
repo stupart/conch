@@ -324,7 +324,7 @@ import { ChiefWake, closedOwnerEvents } from "./chief-notify.ts";
 import { buildRoster, ChiefRouter, liveRouteSessions, provenCaller, routeJournal, type RouteSession } from "./chief-route.ts";
 import { peerDeliveryReason } from "./peer-message-send.ts";
 import {
-  acceptStarter, checkAgentClose, discardClosedAgentTurns, dropStarted, finishAgentCloseRow, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose,
+  acceptStarter, checkAgentClose, closeStarted, discardClosedAgentTurns, dropStarted, finishAgentCloseRow, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose,
   rowAfterClose, startedUnder, writeStartedSessions,
   type AgentClose, type AgentSessionsRequest, type LiveSession, type StartedSessions,
 } from "./agent-close.ts";
@@ -4103,7 +4103,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       }));
     if (request.action === "list") return { kind: "agent-sessions", sessions: listed() };
     // Whose each session is, and whether it is busy, is read here and now: the request names sessions, and proves nothing.
-    const checked = checkAgentClose(request.caller, request.sessions, liveForAgents(), startedSessions, request.force === true, request.restart === true);
+    const live = liveForAgents();
+    const checked = checkAgentClose(request.caller, request.sessions, live, startedSessions, request.force === true, request.restart === true);
     if (!checked.ok) return { kind: "agent-sessions-error", error: checked.error };
     const closed: Array<{ id: string; label: string; forced?: string; notCarriedOver?: string[]; note?: string; dismissed?: true; ended?: true; rowGone?: true }> = [];
     const notClosed: Array<{ id: string; label: string; error: string }> = [];
@@ -4117,7 +4118,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         // Its process had already ended: only its row is left to take away.
         const row = takeRowAway(session, true);
         gone.add(session.sessionId);
-        saveStartedSessions(dropStarted(startedSessions, session.sessionId), "the close");
+        // What it started, still running, stays under the chain that started it.
+        saveStartedSessions(closeStarted(startedSessions, session, live, Date.now()), "the close");
         closed.push({ id: session.sessionId, label: session.label, ended: true, ...row });
         log(`dismissed "${session.label}" (${session.sessionId}), which had already ended, for "${labelForSessionId(request.caller)}" (${request.caller}), which started it`);
         continue;
@@ -4141,7 +4143,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         log(`${request.restart ? "restarted" : "closed"} "${session.label}" (${session.sessionId}) for "${labelForSessionId(request.caller)}" (${request.caller}), which started it${busy ? `: FORCED while ${busy}` : ""}`);
         if (!request.restart) {
           gone.add(session.sessionId);
-          if (!(done && done.dismissed)) saveStartedSessions(dropStarted(startedSessions, session.sessionId), "the close");
+          if (!(done && done.dismissed)) saveStartedSessions(closeStarted(startedSessions, session, live, Date.now()), "the close");
         }
       } catch (error) {
         // A forced close asked a second time (the highlight was off Exit): in an agent's words, not the Close button's.
