@@ -56,6 +56,9 @@ struct WorkspaceNotices: View {
             .frame(height: 1)
     }
 
+    // An unreviewed build of this app (scripts/build-app.sh's provenance stamp): for as long as it is installed.
+    BuildProvenanceNoticeLine()
+
     // The daemon runs inside this app, so when it is down the app
     // is the only place that can say so. Silence here is what
     // "couldn't reach your Mac" looked like from the outside.
@@ -214,6 +217,45 @@ struct WorkspaceNotices: View {
             .frame(height: 1)
     }
         }
+    }
+}
+
+/// An unreviewed conch.app (ConchDesign `BuildProvenance`): one quiet line, with nothing to press or dismiss, until a
+/// reviewed build replaces this one. Read once, at launch, from this app's own Info.plist, which its signature covers.
+private struct BuildProvenanceNoticeLine: View {
+    static let build = BuildProvenance.unreviewed(info: Bundle.main.infoDictionary ?? [:])
+
+    var body: some View {
+        if let build = Self.build {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.shield")
+                    .font(.system(size: 10.5, weight: .medium))
+                Text(build.text)
+                    .font(ConchTypography.font(size: 11.5))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                    .help(Self.why(build))
+                Spacer(minLength: 8)
+            }
+            .foregroundStyle(ConchPalette.textDim)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(ConchPalette.raised)
+
+            Rectangle()
+                .fill(ConchPalette.divider)
+                .frame(height: 1)
+        }
+    }
+
+    static func why(_ build: UnreviewedBuild) -> String {
+        let made = build.stamped
+            ? "This conch.app wasn't built from a clean checkout at origin/main: it was installed with --unreviewed."
+            : "This conch.app carries no build stamp, so it can't be taken for reviewed code."
+        let session = build.startedBy.map { " It was built under conch session \($0)." } ?? ""
+        return made + session + " A reviewed build (scripts/build-app.sh at origin/main) replaces this line."
     }
 }
 
