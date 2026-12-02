@@ -572,6 +572,8 @@ describe("the wire", () => {
       ownerDeviceId: "this-mac",
       log: () => {},
       sessions: { resolve: (value) => value, current: () => ({ published: false }) },
+      // Applies and rollbacks are the Mac app's (control-server.test.ts holds who else is refused): this process is it here.
+      configAuthority: { refusal: async () => undefined },
       application: {
         configuration: () => ({ kind: "config-error", error: "stub" }),
         session: () => ({ kind: "session-error", error: "stub" }),

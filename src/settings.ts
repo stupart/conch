@@ -72,6 +72,47 @@ export function macOnlySettingRefusal(key: string, options: { why?: string; sett
     + `Where the app can't, edit ${options.settingsPath ?? "conch's settings.json"} and restart conch.`;
 }
 
+/**
+ * The requests whose writes are the Mac app's alone, by the same proof as `MAC_ONLY_SETTINGS`: putting a backed-up file
+ * back (`config-rollback` takes any path with a conch backup beside it: an older settings.json would turn an authority
+ * setting back on), and switching what sessions load (a plugin or MCP server for the next session, an account's
+ * plugins and MCP servers in Settings › Tools, a skill added or switched in Settings › Skills). Their reads stay open:
+ * a toggle's preview, the Tools list, a skill's preview. Published with the settings, for the phone to show its
+ * switches as the Mac's.
+ */
+export const MAC_ONLY_REQUESTS = ["config-rollback", "config-toggle", "account-tools", "skills-library"] as const;
+
+/**
+ * What a request would do and where the user does it instead, when it is one only the Mac app may send
+ * (`MAC_ONLY_REQUESTS`); nothing when anyone may. The app has no control that puts a backup back: switching back what
+ * was switched is the undo, and a backup is a file anyone at the Mac can copy.
+ */
+export function macOnlyRequest(value: unknown): { what: string; where: string } | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const request = value as Record<string, unknown>;
+  switch (request.kind) {
+    case "config-rollback":
+      return { what: "put back a file conch backed up", where: "Switch back what was switched in the Mac app, or copy the backup over the file yourself" };
+    // Only a preview the request says is one is a read: anything else might write.
+    case "config-toggle":
+      return request.preview === true ? undefined
+        : { what: "switch a plugin or MCP server for the next session", where: "Do it in the Mac app, from the session's capabilities" };
+    case "account-tools":
+      return request.action === "list" ? undefined
+        : { what: "change an account's plugins or MCP servers", where: "Do it in the Mac app, Settings › Tools" };
+    case "skills-library":
+      return request.action === "add" || request.action === "toggle"
+        ? { what: "add or switch a skill", where: "Do it in the Mac app, Settings › Skills" } : undefined;
+  }
+  return undefined;
+}
+
+/** Why such a request was refused, and where it is done instead. */
+export function macOnlyRequestRefusal(request: { what: string; where: string }, why?: string): string {
+  return `Only conch's Mac app can ${request.what}${why ? `, and this request isn't proved to come from it: ${why}` : ""}. `
+    + `${request.where}.`;
+}
+
 export const SETTING_KEYS = [
   "end-silence",
   "mic-gain",
@@ -1400,7 +1441,7 @@ export type ConfigAck = {
 
 export type ConfigControlResponse =
   | ConfigAck
-  | { kind: "config-snapshot"; snapshot: ConfigSnapshot; macOnlySettings?: readonly string[]; diagnostic?: undefined }
+  | { kind: "config-snapshot"; snapshot: ConfigSnapshot; macOnlySettings?: readonly string[]; macOnlyRequests?: readonly string[]; diagnostic?: undefined }
   | { kind: "config-error"; error: string; code?: "mac-only-setting"; diagnostic?: undefined };
 
 export type SessionAck = {
@@ -2514,6 +2555,9 @@ export function validateControlResponse(value: unknown): ParseResult<ControlResp
   if (value.macOnlySettings !== undefined && (!Array.isArray(value.macOnlySettings) || !value.macOnlySettings.every((key) => typeof key === "string"))) {
     return { ok: false, err: "invalid Mac-only settings list" };
   }
+  if (value.macOnlyRequests !== undefined && (!Array.isArray(value.macOnlyRequests) || !value.macOnlyRequests.every((kind) => typeof kind === "string"))) {
+    return { ok: false, err: "invalid Mac-only requests list" };
+  }
   const snapshot = Object.create(null) as ConfigSnapshot;
   for (const descriptor of SETTING_DESCRIPTORS) {
     if (!Object.hasOwn(value.snapshot, descriptor.key)) {
@@ -2574,7 +2618,9 @@ export function validateControlResponse(value: unknown): ParseResult<ControlResp
       help,
     };
   }
-  return { ok: true, value: { kind: "config-snapshot", snapshot, ...(value.macOnlySettings === undefined ? {} : { macOnlySettings: value.macOnlySettings as string[] }) } };
+  return { ok: true, value: { kind: "config-snapshot", snapshot,
+    ...(value.macOnlySettings === undefined ? {} : { macOnlySettings: value.macOnlySettings as string[] }),
+    ...(value.macOnlyRequests === undefined ? {} : { macOnlyRequests: value.macOnlyRequests as string[] }) } };
 }
 
 export type ConfigControlResult =

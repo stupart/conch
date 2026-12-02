@@ -416,6 +416,7 @@ import {
   readOtherOutputRunning,
 } from "./mic-claim.ts";
 import {
+  MAC_ONLY_REQUESTS,
   MAC_ONLY_SETTINGS,
   SETTING_DESCRIPTORS,
   SETTING_REGISTRY,
@@ -543,7 +544,7 @@ export function createConfigController(cfg: Config, options: ConfigControllerOpt
             : live.get(descriptor.key)!;
           snapshot[descriptor.key] = configSnapshotEntry(descriptor, resolution);
         }
-        return { kind: "config-snapshot", snapshot, macOnlySettings: [...MAC_ONLY_SETTINGS] };
+        return { kind: "config-snapshot", snapshot, macOnlySettings: [...MAC_ONLY_SETTINGS], macOnlyRequests: [...MAC_ONLY_REQUESTS] };
       }
 
       const descriptor = SETTING_REGISTRY.get(message.key);

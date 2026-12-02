@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { connect, type Socket } from "node:net";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { createConfigController, injectTimeoutFor, runDaemon } from "../src/daemon.ts";
 import { loadConfig } from "../src/config.ts";
@@ -8,6 +8,7 @@ import {
   INJECT_DELIVERY_WAIT_MS,
   createControlServer,
   applyConfigControlMessage,
+  applyRuntimeControlMessage,
   phoneStamped,
   acquireControlOwnership,
   type ControlApplication,
@@ -143,6 +144,53 @@ const inject = {
   cwd: "/untrusted", pid: 999, transcriptPath: "/untrusted/file", eventAt: 1,
 };
 
+/**
+ * conch's Mac app, for a test: another process on this Mac, running this same binary, whose signature the check takes
+ * for the app's when the test started it as the app (`fromProcess(..., apps)`). Any other process is not the app: this
+ * one included, which stands in for the daemon, whose own forwarder carries the phone's requests to its socket.
+ */
+function signedApp() {
+  const apps = new Set<number>();
+  const peers = new AppPeers({ app: async () => ({ executable: realpathSync(process.execPath) }),
+    signature: async (pid) => apps.has(pid) ? { ok: true } : { ok: false, why: "not the app", settled: true } });
+  return { apps, peers };
+}
+
+/** One request from a process of its own: the app when `apps` is given, else a session's shell. */
+async function fromProcess(socketPath: string, body: unknown, apps?: Set<number>) {
+  const child = Bun.spawn([process.execPath, "-e",
+    `import { connect } from "node:net"; let reply = ""; const socket = connect(process.argv[1]);`
+      + ` socket.on("connect", () => socket.write(process.argv[2] + "\\n")); socket.on("data", (b) => { reply += b; });`
+      + ` socket.on("end", () => process.stdout.write(reply));`,
+    socketPath, JSON.stringify(body)], { stdout: "pipe", stderr: "pipe" });
+  apps?.add(child.pid);
+  const [answer, exit] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  expect(exit).toBe(0);
+  return JSON.parse(answer);
+}
+
+/** The paired phone, through the bridge and the daemon's own forwarder to `socketPath`. */
+function phoneTo(socketPath: string) {
+  const phone = createPhoneBridgeApplication({
+    getState: () => null, replyFor: async () => "", acceptUpload: async () => ({ error: "unavailable" }), log: () => {},
+    forwardControl: (line) => forwardToDaemonSocket(socketPath, phoneStamped(line, "phone-proof")),
+  }, { token: "test-token" });
+  return async (body: unknown) => {
+    const reply = await phone.handle(new Request("https://conch.invalid/control", {
+      method: "POST", headers: { authorization: "Bearer test-token", "content-type": "application/json" }, body: JSON.stringify(body),
+    }))!;
+    expect(reply.status).toBe(200);
+    return reply.json();
+  };
+}
+
+/** conch's CLI in a shell, against `socketPath`: its exit code. */
+async function cli(socketPath: string, args: string[]): Promise<number> {
+  const run = Bun.spawn([process.execPath, join(import.meta.dir, "..", "src", "cli.ts"), ...args],
+    { env: { ...process.env, CONCH_SOCKET: socketPath }, stdout: "pipe", stderr: "pipe" });
+  return run.exited;
+}
+
 describe("control server over a real Unix socket", () => {
   test("only a proved Mac app can change authority settings; a phone can change an ordinary setting", async () => {
     const values = [
@@ -155,38 +203,12 @@ describe("control server over a real Unix socket", () => {
       const cfg = loadConfig({ env: {}, settingsPath });
       const controller = createConfigController(cfg, { env: {}, settingsPath });
       const application = { configuration: (message: Parameters<typeof controller.handle>[0]) => applyConfigControlMessage(message, controller, { settingsPath, set: writeSetting, unset: unsetSetting }) };
-      // The app is another process on this Mac: here a process this test starts, running this same binary, whose
-      // signature the check takes for the app's. Any other process is not the app: this one included, which stands in
-      // for the daemon, whose own forwarder carries the phone's requests to its socket.
-      const appPids = new Set<number>();
-      const appPeers = new AppPeers({ app: async () => ({ executable: realpathSync(process.execPath) }),
-        signature: async (pid) => appPids.has(pid) ? { ok: true } : { ok: false, why: "not the app", settled: true } });
-      const f = await fixture({ configAuthority: appPeers, application });
-      const fromProcess = async (body: unknown, options: { app?: true } = {}) => {
-        const child = Bun.spawn([process.execPath, "-e",
-          `import { connect } from "node:net"; let reply = ""; const socket = connect(process.argv[1]);`
-            + ` socket.on("connect", () => socket.write(process.argv[2] + "\\n")); socket.on("data", (b) => { reply += b; });`
-            + ` socket.on("end", () => process.stdout.write(reply));`,
-          f.socketPath, JSON.stringify(body)], { stdout: "pipe", stderr: "pipe" });
-        if (options.app) appPids.add(child.pid);
-        const [answer, exit] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-        expect(exit).toBe(0);
-        return JSON.parse(answer);
-      };
-      const phone = createPhoneBridgeApplication({
-        getState: () => null, replyFor: async () => "", acceptUpload: async () => ({ error: "unavailable" }), log: () => {},
-        forwardControl: (line) => forwardToDaemonSocket(f.socketPath, phoneStamped(line, "phone-proof")),
-      }, { token: "test-token" });
-      const fromPhone = async (body: unknown) => {
-        const reply = await phone.handle(new Request("https://conch.invalid/control", {
-          method: "POST", headers: { authorization: "Bearer test-token", "content-type": "application/json" }, body: JSON.stringify(body),
-        }))!;
-        expect(reply.status).toBe(200);
-        return reply.json();
-      };
+      const { apps, peers } = signedApp();
+      const f = await fixture({ configAuthority: peers, application });
+      const fromPhone = phoneTo(f.socketPath);
       const refused = { kind: "config-error", code: "mac-only-setting" };
       for (const [key, value] of values) {
-        expect(await fromProcess({ kind: "set-config", key, value }, { app: true })).toMatchObject({ kind: "config-ack", key });
+        expect(await fromProcess(f.socketPath, { kind: "set-config", key, value }, apps)).toMatchObject({ kind: "config-ack", key });
         const before = readFileSync(settingsPath, "utf8");
         for (const body of [{ kind: "set-config", key, value }, { kind: "unset-config", key }]) {
           // A bare socket write by a process that isn't the app, and the phone, through the daemon's own forwarder.
@@ -194,10 +216,10 @@ describe("control server over a real Unix socket", () => {
           expect(await fromPhone({ kind: "control-envelope", body })).toMatchObject(refused);
         }
         expect(readFileSync(settingsPath, "utf8")).toBe(before);
-        expect(await fromProcess({ kind: "unset-config", key }, { app: true })).toMatchObject({ kind: "config-ack", key });
+        expect(await fromProcess(f.socketPath, { kind: "unset-config", key }, apps)).toMatchObject({ kind: "config-ack", key });
       }
       // A session's shell: another process, as the app is, but not signed as it.
-      expect(await fromProcess({ kind: "set-config", key: "chief-leads", value: true })).toMatchObject(refused);
+      expect(await fromProcess(f.socketPath, { kind: "set-config", key: "chief-leads", value: true })).toMatchObject(refused);
       expect(cfg.chiefLeads).toBe(false);
       expect(JSON.parse(await f.request({ kind: "set-config", key: "chief-route-delay-phone", value: 15 }))).toMatchObject(refused);
       expect(await fromPhone({ kind: "set-config", key: "read-full", value: false })).toMatchObject({ kind: "config-ack" });
@@ -208,6 +230,60 @@ describe("control server over a real Unix socket", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+  test("only a proved Mac app puts back a backed-up file or switches a plugin or MCP server; previews and lists stay open", async () => {
+    const root = mkdtempSync("/tmp/conch-mac-only-");
+    try {
+      // conch's settings, with a backup beside it that turns the chief's fresh leads on.
+      const settingsPath = join(root, "settings.json");
+      writeFileSync(settingsPath, JSON.stringify({ "chief-leads": false }));
+      writeFileSync(`${settingsPath}.conch-backup-1`, JSON.stringify({ "chief-leads": true }));
+      const homes = { claudeHome: join(root, "claude"), claudeStatePath: join(root, "claude.json"), codexHome: join(root, "codex") };
+      mkdirSync(join(homes.claudeHome, "plugins"), { recursive: true });
+      writeFileSync(join(homes.claudeHome, "plugins", "installed_plugins.json"), JSON.stringify({ plugins: { "tool@market": [{ scope: "user" }] } }));
+      const claudeSettings = join(homes.claudeHome, "settings.json");
+      writeFileSync(claudeSettings, JSON.stringify({ enabledPlugins: { "tool@market": false } }, null, 2) + "\n");
+      const toolsAsked: unknown[] = [];
+      const runtime: ControlApplication["runtime"] = (message) => applyRuntimeControlMessage(message, {
+        listResumable: () => ({ sessions: [], complete: true }), start: () => {}, close: () => {}, report: () => {},
+        configWrite: { homes },
+        accountTools: async (request) => {
+          toolsAsked.push(request.action);
+          return { kind: "account-tools", backend: request.backend, accountId: request.accountId, accounts: [], items: [], library: [] };
+        },
+      });
+      const { apps, peers } = signedApp();
+      const f = await fixture({ configAuthority: peers, application: { runtime } });
+      const fromPhone = phoneTo(f.socketPath);
+      const rollback = { kind: "config-rollback", file: settingsPath };
+      const toggle = { kind: "config-toggle", agent: "claude", scope: "user", capability: "plugin", id: "tool@market", enabled: true };
+      const tools = { kind: "account-tools", backend: "claude", accountId: "default", requestId: "r1", action: "toggle-mcp", id: "server", enabled: true };
+      const refused = { kind: "session-error", code: "mac-only" };
+      const before = [readFileSync(settingsPath, "utf8"), readFileSync(claudeSettings, "utf8")];
+      const skill = { kind: "skills-library", action: "toggle", path: join(root, "skill", "SKILL.md"), agent: "claude", enabled: true, planHash: "0".repeat(64) };
+      for (const body of [rollback, toggle, tools, skill]) {
+        expect(await fromPhone(body)).toMatchObject(refused);
+        expect(JSON.parse(await f.request(body))).toMatchObject(refused);
+        // A session's shell, writing to the socket itself.
+        expect(await fromProcess(f.socketPath, body)).toMatchObject(refused);
+      }
+      expect(await cli(f.socketPath, ["config-rollback", settingsPath])).not.toBe(0);
+      expect(await cli(f.socketPath, ["config-toggle", "claude", "plugin", "tool@market", "on"])).not.toBe(0);
+      expect([readFileSync(settingsPath, "utf8"), readFileSync(claudeSettings, "utf8"), toolsAsked]).toEqual([...before, []]);
+      // Reading stays open: a toggle's preview and the Tools list, from the phone.
+      expect(await fromPhone({ ...toggle, preview: true })).toMatchObject({ kind: "config-toggle", applied: false });
+      expect(await fromPhone({ kind: "account-tools", backend: "claude", accountId: "default", action: "list" })).toMatchObject({ kind: "account-tools" });
+      // The app does each.
+      expect(await fromProcess(f.socketPath, rollback, apps)).toMatchObject({ kind: "config-rollback", restoredFrom: `${settingsPath}.conch-backup-1` });
+      expect(JSON.parse(readFileSync(settingsPath, "utf8"))).toEqual({ "chief-leads": true });
+      expect(await fromProcess(f.socketPath, toggle, apps)).toMatchObject({ kind: "config-toggle", applied: true });
+      expect(JSON.parse(readFileSync(claudeSettings, "utf8")).enabledPlugins).toEqual({ "tool@market": true });
+      expect(await fromProcess(f.socketPath, tools, apps)).toMatchObject({ kind: "account-tools" });
+      expect(toolsAsked).toEqual(["list", "toggle-mcp"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("the daemon's layout save refuses a connection that isn't conch's signed Mac app, and saves the app's", async () => {
     const held: SidebarGroups = { v: 1, groups: [{ id: "group:one", name: "One" }], placements: {}, rows: {}, sections: [] };
     let layout = held;
