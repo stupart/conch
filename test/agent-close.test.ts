@@ -196,8 +196,15 @@ describe("an agent closes the sessions it started", () => {
     expect(closed.resumed).toEqual([]);
     const resumed = resumedSinceClose(closed.watch, [{ sessionId: "worker-done", ended: false }]);
     expect(resumed).toEqual({ watch: new Map(), resumed: ["worker-done"] });
-    // One no longer listed has nothing to come back as.
-    expect(resumedSinceClose(closed.watch, [])).toEqual({ watch: new Map(), resumed: [] });
+  });
+
+  test("a closed session that left the list and is resumed within the grace shows again", () => {
+    // Its dismissal outlives one read without it by the grace now; dropping the watch at that read left it dismissed for
+    // as long as it ran again.
+    const unlisted = resumedSinceClose(new Map([["worker", false]]), []);
+    expect(unlisted).toEqual({ watch: new Map([["worker", true]]), resumed: [] });
+    expect(resumedSinceClose(unlisted.watch, [{ sessionId: "worker", ended: false }]))
+      .toEqual({ watch: new Map(), resumed: ["worker"] });
   });
 
   test("the person's Close of a Codex thread: its row leaves now, once its last reply is heard, or stays", () => {

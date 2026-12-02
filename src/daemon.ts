@@ -3173,6 +3173,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       const forgotten = ledger.forgetGone(stillLiveSessionIds(registryLive, snap.liveIds));
       const one = forgotten.length === 1;
       if (forgotten.length) log(`forgot ${forgotten.length} closed session${one ? "" : "s"}; ${one ? "its" : "their"} deliverables are kept for ${FORGOTTEN_KEEP_MS / 86_400_000} days, and come back if ${one ? "it" : "one"} runs again: ${forgotten.map((gone) => `"${labelForSessionId(gone.sessionId)}" (${gone.sessionId}, ${gone.deliverables})`).join(", ")}`);
+      // A closed session is watched for a resume while it is dismissed (agent-close.ts `resumedSinceClose`); once forgetting
+      // has let its dismissal go, there is nothing to put back.
+      for (const sessionId of [...closedByAgents.keys()]) if (!dismissedSessionIds.has(sessionId)) closedByAgents.delete(sessionId);
     }
     saveDismissed(dismissedSessionIds);
     if (snap?.complete) {
