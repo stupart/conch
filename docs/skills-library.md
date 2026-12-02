@@ -100,8 +100,9 @@ has no web view of a page, so it opens from the Markdown copy `atlas_show` keeps
 ## Checking it
 
 - `bun scripts/skills-library-e2e.ts [--start]`: this checkout's daemon in a sandbox with made-up accounts, against the
-  real indexes: the inventory, Discover, Add (and a stale plan refused), Try (with `--start`, a background session of a
-  fake `claude`, its first message checked).
+  real indexes: the inventory, Discover, Add (refused over the socket, since only conch's Mac app adds a skill, then
+  through the daemon's own handler in the script, a stale plan refused), Try (with `--start`, a background session of a
+  fake `claude`, its first message checked). The gate's `skills` stage runs it without `--start`; it needs the network.
 - `bun scripts/shoot-skills-library.ts [out] --cache <index cache>`: the Mac app's own views, compiled from its sources,
   against a sandboxed daemon reading copies of this Mac's skills, drawn to PNGs light and dark, at the panel's width, and
   the Add and Try sheets.
