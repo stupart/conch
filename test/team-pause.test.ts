@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionBackend } from "../src/agent-adapter.ts";
 import { PausedTeams, type PausedMember } from "../src/paused-teams.ts";
-import { checkMemberStart } from "../src/team-member-start.ts";
+import { checkMemberStart, type MemberStartRecords } from "../src/team-member-start.ts";
 import { authorizeTeamPause, chiefClosable, placeStarted, recordedMember, starterRecords, TeamPause, type TeamPauseDeps, type TeamPauseMember } from "../src/team-pause.ts";
 import type { SessionInfo } from "../src/sessions.ts";
 import type { SidebarGroups } from "../src/sidebar-groups.ts";
@@ -41,6 +41,7 @@ function world() {
   };
   record("lead", "claude", work);
   record("worker", "codex", work);
+  const records: MemberStartRecords = { account: async (one) => ({ configDir: one.backend === "codex" ? codexDir : claudeDir }), catalog: () => undefined };
   const store = new PausedTeams(join(folder, "paused-teams.json"));
   let layout: SidebarGroups = { v: 1, groups: [{ id: "group:a", name: "A", lead: "lead" }],
     placements: { worker: "group:a", lead: "group:a" }, rows: {}, sections: [] };
@@ -70,9 +71,10 @@ function world() {
     }) }; },
     start: async (member, fork) => {
       starts.push(member.sessionId);
-      const checked = await checkMemberStart(member, { account: async (one) => ({ configDir: one.backend === "codex" ? codexDir : claudeDir }), catalog: () => undefined }, fork);
+      const checked = await checkMemberStart(member, records, fork);
       return checked.ok ? { sessionId: `new-${member.sessionId}` } : { error: checked.error };
     },
+    check: async (member) => { const checked = await checkMemberStart(member, records); return checked.ok ? undefined : checked.error; },
     place: (group, original, id, lead) => {
       layout = placeStarted(layout, group, original, id, lead);
       members.set(id, { saved: { ...original, sessionId: id }, status: "waiting" });
@@ -286,4 +288,31 @@ test("a resume starts only what the pause closed, not a session it left running 
   expect(await w.desk.handle({ action: "resume", group: "A" }, chief)).toMatchObject({ kind: "focus-groups", planned: 2, reported: [{ id: "own" }] });
   expect(w.starts).toEqual(["lead", "worker"]);
   expect(w.members.has("own")).toBe(false);
+});
+
+test("a layout an older conch saved over refuses the chief's resume and keeps the snapshot; the app takes the members back", async () => {
+  const w = world();
+  w.members.get("worker")!.status = "waiting";
+  expect(await w.desk.handle({ action: "pause", group: "A" }, app)).toMatchObject({ closed: ["worker", "lead"] });
+  // An older daemon's save keeps neither the pause nor its record of the members.
+  w.layout().groups[0] = { id: "group:a", name: "A", lead: "lead" };
+  expect(await w.desk.handle({ action: "resume", group: "A" }, { by: "chief", session: "chief" })).toMatchObject({ kind: "focus-groups-error" });
+  expect(w.starts).toEqual([]);
+  expect(w.store.get("group:a")?.members).toHaveLength(2);
+  expect(await w.desk.handle({ action: "resume", group: "A" }, app)).toMatchObject({ kind: "focus-groups", planned: 2,
+    started: [{ from: "lead", session: "new-lead" }, { from: "worker", session: "new-worker" }], reported: [] });
+  expect(w.store.get("group:a")).toBeUndefined();
+});
+
+test("a resume that starts nothing because its members fail their checks keeps the team paused and its snapshot", async () => {
+  const w = world();
+  w.members.get("worker")!.status = "waiting";
+  await w.desk.handle({ action: "pause", group: "A" }, app);
+  const gone = join(w.folder, "deleted");
+  w.record("lead", "claude", gone);
+  w.record("worker", "codex", gone);
+  expect(await w.desk.handle({ action: "resume", group: "A" }, app)).toMatchObject({ kind: "focus-groups", started: [],
+    reported: [{ id: "lead" }, { id: "worker" }] });
+  expect(w.store.get("group:a")?.members).toHaveLength(2);
+  expect(w.layout().groups[0]?.paused).toBe(true);
 });

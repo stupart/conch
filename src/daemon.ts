@@ -179,7 +179,7 @@ import { TeamDesk, teamDeskPaths, teamFolderExists } from "./team-desk.ts";
 import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACED_STARTER } from "./project-teams.ts";
 import { PausedTeams, type PausedMember } from "./paused-teams.ts";
 import { authorizeTeamPause, chiefClosable, placeStarted, recordedMember, starterRecords, TeamLiveness, TeamPause, type TeamPauseMember } from "./team-pause.ts";
-import { checkMemberStart } from "./team-member-start.ts";
+import { checkMemberStart, type MemberStartRecords } from "./team-member-start.ts";
 import { forkTeamWorktree, hasGitFile, memberWorktree, removeTeamWorktree, teamWorktree, type ForkedWorktree } from "./team-worktree.ts";
 import { teamAgentChoices } from "./teams.ts";
 import { APP_UNAVAILABLE, AppPeers, appSigningTeams } from "./app-peer.ts";
@@ -5321,6 +5321,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     } else if ((await readClaudeAccountStatus(account, true)).status !== "signed-in") return { error: "the recorded account is not signed in" };
     return { configDir: account.configDir };
   };
+  const memberRecords: MemberStartRecords = { account: pausedMemberAccount, catalog: (backend, accountId) =>
+    modelCatalogForSession(backend, sessionSettingsCatalog, backend === "claude" ? { claudeAccountId: accountId } : { codexAccountId: accountId })?.[backend] };
   // A normal resume drops the old starter as it launches. Keep the verified record long enough to map the family.
   const resumingStarters = new Map<string, string>();
   const teamPause = new TeamPause({
@@ -5387,8 +5389,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         const priorStarter = startedSessions.started.find((one) => one.sessionId === member.sessionId)?.by;
         if (priorStarter && priorStarter === member.startedBy) resumingStarters.set(member.sessionId, priorStarter);
         // The conversation, folder and model come from conch's own records for the session id (team-member-start.ts).
-        const checkedMember = await checkMemberStart(member, { account: pausedMemberAccount, catalog: (backend, accountId) =>
-          modelCatalogForSession(backend, sessionSettingsCatalog, backend === "claude" ? { claudeAccountId: accountId } : { codexAccountId: accountId })?.[backend] }, fork);
+        const checkedMember = await checkMemberStart(member, memberRecords, fork);
         if (!checkedMember.ok) return { error: checkedMember.error };
         const { launch: start } = checkedMember;
         let folder = start.cwd;
@@ -5422,6 +5423,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         }
         return { sessionId: reply.sessionId };
       } catch (error) { return await failed(error instanceof Error ? error.message : String(error)); }
+    },
+    check: async (member) => {
+      try { const checked = await checkMemberStart(member, memberRecords); return checked.ok ? undefined : checked.error; }
+      catch (error) { return error instanceof Error ? error.message : String(error); }
     },
     place: (group, original, id, lead, fork) => {
       const saved = saveLayout(placeStarted(sidebarLayout, group, original, id, lead), "a resumed team member's place");

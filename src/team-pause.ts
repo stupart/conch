@@ -107,6 +107,8 @@ export interface TeamPauseDeps {
    */
   mark(group: string, state: { paused?: true; members?: string[]; closed?: string[] }): void;
   start(member: PausedMember, fork: boolean, newWorktrees: boolean, host?: "terminal" | "background"): Promise<{ sessionId: string } | { error: string }>;
+  /** Why a member couldn't start now, by the same check a start makes (team-member-start.ts), without starting it. */
+  check(member: PausedMember): Promise<string | undefined>;
   place(group: string, original: PausedMember, started: string, lead: boolean, fork: boolean): void;
   /** Record who started whom among the started sessions (`starterRecords`). */
   restoreStarters(group: string, started: ReadonlyMap<string, string>, members: readonly PausedMember[], fork: boolean): void;
@@ -148,6 +150,20 @@ export function placeStarted(layout: SidebarGroups, group: string, original: Pau
   if (!placed) throw new Error("the team or its lead changed while starting");
   return placed;
 }
+
+/** Whether the layout still records who a paused team's members are: an older conch's save drops it. */
+function recordsMembers(layout: SidebarGroups, group: string): boolean {
+  return Boolean(layout.groups.find((one) => one.id === group)?.pausedMembers?.length);
+}
+
+/** Not placed in another team since: one moved out is no longer this team's to start. */
+function notElsewhere(layout: SidebarGroups, group: string, session: string): boolean {
+  const placed = layout.placements[session];
+  return placed === undefined || placed === group;
+}
+
+const LOST_MEMBERS = "conch's layout has lost its record of this paused team's members (an older conch may have saved over it), "
+  + "so nothing was started and the snapshot is kept; resume it from conch's Mac app, which can take the members back from the snapshot";
 
 /** The members a team's pause closed, or saw stop while it waited, as the layout records them: what a resume may start. */
 function closedByPause(layout: SidebarGroups, group: string): Set<string> {
@@ -237,10 +253,12 @@ export class TeamPause {
     if (request.action === "resume" && request.preview) {
       const snapshot = this.deps.store.get(group.id);
       if (!snapshot) return this.stuck(group.id) ? { kind: "focus-groups", planned: 0 } : this.no("that team is not paused");
+      const lost = !recordsMembers(this.deps.layout(), group.id);
+      if (lost && caller.by !== "app") return this.no(LOST_MEMBERS);
       let planned = 0;
-      const closedSet = closedByPause(this.deps.layout(), group.id);
+      const closedSet = lost ? new Set(snapshot.members.filter((member) => member.closed).map((member) => member.sessionId)) : closedByPause(this.deps.layout(), group.id);
       for (const member of snapshot.members) {
-        if (!this.deps.eligible(group.id, member)) continue;
+        if (lost ? !notElsewhere(this.deps.layout(), group.id, member.sessionId) : !this.deps.eligible(group.id, member)) continue;
         const current = await this.deps.member(group.id, member.sessionId);
         if (current?.status === "unknown") return this.no("a member may still be running, but conch can't check it yet; try again");
         if (!current && closedSet.has(member.sessionId)) planned += 1;
@@ -261,7 +279,7 @@ export class TeamPause {
     if (request.action === "pause" && request.preview) return this.pausePreview(group.id, caller.by === "chief" ? caller.session : undefined);
     if (this.running.has(group.id)) return this.no("another operation is already running for this team");
     const task = request.action === "pause" ? this.pause(group.id, request.whenIdle === true, caller.by === "chief" ? caller.session : undefined)
-      : request.action === "resume" ? this.resume(group.id, request.host)
+      : request.action === "resume" ? this.resume(group.id, request.host, caller.by === "app")
       : this.fork(group.id, request.name, request.newWorktrees === true, request.host);
     this.running.set(group.id, task);
     try { return await task; }
@@ -418,7 +436,22 @@ export class TeamPause {
     return Boolean(held?.paused || held?.pausedMembers?.length);
   }
 
-  private async resume(group: string, host?: "terminal" | "background"): Promise<Record<string, unknown>> {
+  /**
+   * The app takes a paused team's members back from its snapshot when the layout has lost its record of them (an older
+   * conch saved over it): each member not placed in another team since, and passing the same check a start makes,
+   * becomes the team's record again, with the snapshot's word for which of them the pause closed. The user's alone.
+   */
+  private async adopt(group: string, snapshot: PausedTeam): Promise<void> {
+    const members: string[] = [];
+    for (const member of snapshot.members) {
+      if (notElsewhere(this.deps.layout(), group, member.sessionId) && !(await this.deps.check(member))) members.push(member.sessionId);
+    }
+    const closed = snapshot.members.filter((member) => member.closed && members.includes(member.sessionId)).map((member) => member.sessionId);
+    const paused = this.deps.layout().groups.find((one) => one.id === group)?.paused;
+    this.deps.mark(group, { ...(paused ? { paused } : {}), members, closed });
+  }
+
+  private async resume(group: string, host: "terminal" | "background" | undefined, app: boolean): Promise<Record<string, unknown>> {
     const snapshot = this.deps.store.get(group);
     if (!snapshot && this.stuck(group)) {
       // Nothing to start; left as it was, the team could neither be paused again nor resumed.
@@ -429,9 +462,9 @@ export class TeamPause {
         : "the team had no saved members, so nothing was started; it is no longer paused", planned: 0, started: [], reported: [] };
     }
     if (!snapshot) return this.no("that team is not paused");
+    const lost = !recordsMembers(this.deps.layout(), group);
+    if (lost && !app) return this.no(LOST_MEMBERS);
     const order = [...snapshot.members].sort((a, b) => Number(b.lead === true) - Number(a.lead === true));
-    // Only what the pause closed is started: a member it left running stays as its user left it.
-    const closedSet = closedByPause(this.deps.layout(), group);
     const existing = new Map<string, TeamPauseMember>();
     for (const member of order) {
       const current = await this.deps.member(group, member.sessionId);
@@ -440,12 +473,17 @@ export class TeamPause {
     if ([...existing.values()].some((member) => member.status === "unknown")) {
       return this.no("a member may still be running, but conch can't check it yet; try again");
     }
+    if (lost) await this.adopt(group, snapshot);
+    // Only what the pause closed is started: a member it left running stays as its user left it.
+    const closedSet = closedByPause(this.deps.layout(), group);
     const started = new Map<string, string>();
     const reported: Array<{ id: string; label: string; error: string }> = [];
+    let launched = 0;
+    let refused = 0;
     const toStart = order.filter((member) => !existing.has(member.sessionId) && closedSet.has(member.sessionId) && this.deps.eligible(group, member)).length;
     for (const member of order) {
       if (!this.deps.eligible(group, member) || existing.get(member.sessionId)?.belongs === false) {
-        reported.push({ id: member.sessionId, label: member.label, error: "no longer a member of this team" }); continue;
+        reported.push({ id: member.sessionId, label: member.label, error: "no longer a member of this team" }); refused += 1; continue;
       }
       const already = existing.get(member.sessionId);
       if (already) { started.set(member.sessionId, already.saved.sessionId); continue; }
@@ -453,7 +491,8 @@ export class TeamPause {
         reported.push({ id: member.sessionId, label: member.label, error: "the pause left it running and didn't close it, so a resume doesn't start it" }); continue;
       }
       const result = await this.deps.start(member, false, false, host);
-      if ("error" in result) { reported.push({ id: member.sessionId, label: member.label, error: result.error }); continue; }
+      if ("error" in result) { reported.push({ id: member.sessionId, label: member.label, error: result.error }); refused += 1; continue; }
+      launched += 1;
       try {
         // Its lead again only while the layout still names it: one cleared or replaced while paused is an ordinary member.
         const lead = member.lead === true && this.deps.layout().groups.find((one) => one.id === group)?.lead === parseWindowKey(member.sessionId).sessionId;
@@ -464,6 +503,13 @@ export class TeamPause {
       }
     }
     this.deps.restoreStarters(group, started, order, false);
+    if (!launched && refused) {
+      // Nothing started, and something was refused: the snapshot is all that is left of those members, so it stays.
+      this.deps.changed();
+      return { kind: "focus-groups", done: "nothing was started, so the team stays paused and its snapshot is kept", planned: toStart,
+        started: [...started.entries()].map(([from, session]) => ({ from, session })), reported,
+        ...(snapshot.invalidMembers ? { invalidMembers: snapshot.invalidMembers } : {}) };
+    }
     this.deps.mark(group, {});
     this.deps.store.delete(group);
     this.deps.changed();
