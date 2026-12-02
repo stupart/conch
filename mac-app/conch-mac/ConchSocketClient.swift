@@ -330,6 +330,13 @@ struct ConchConfigToggleRequest: Encodable, Sendable {
     let expectBeforeHash: String?
 }
 
+/// Put back the newest backup of a file a switch wrote (`config-rollback`): the Mac app's alone (src/settings.ts
+/// `MAC_ONLY_REQUESTS`), offered where the inspector shows the switch it just wrote.
+struct ConchConfigRollbackRequest: Encodable, Sendable {
+    let kind = "config-rollback"
+    let file: String
+}
+
 struct ConchConfigToggleReply: Decodable, Equatable, Sendable {
     let file: String
     /// Unified diff; empty when the file already says so.

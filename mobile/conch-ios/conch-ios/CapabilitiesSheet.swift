@@ -21,6 +21,8 @@ struct CapabilitiesSheet: View {
     /// Bumped after a switch is written, so the inventory is read again rather than assumed.
     @State private var reloads = 0
     @State private var pending: PendingToggle?
+    /// What the daemon says only the Mac changes (src/settings.ts `MAC_ONLY_REQUESTS`): the switches, here.
+    @State private var access = PhoneSettingsAccess()
 
     struct PendingToggle: Identifiable {
         let entity: AgentCapabilities.Entity
@@ -61,6 +63,7 @@ struct CapabilitiesSheet: View {
             let read = await bridge.capabilities(backend: row.backend ?? "claude", cwd: "", sessionId: row.id)
             inventory = read?.inventory
             install = read?.install
+            if case let .loaded(_, published) = await bridge.fetchSettings() { access = published }
             loading = false
         }
         .sheet(item: $pending) { pending in
@@ -68,7 +71,8 @@ struct CapabilitiesSheet: View {
                 ConfigToggleSheet(
                     bridge: bridge, entity: pending.entity, enabled: pending.enabled,
                     agent: context.backend, projectDir: context.cwd,
-                    onApplied: { reloads += 1 }
+                    onApplied: { reloads += 1 },
+                    onMacOnly: { access.recordRefusal(kind: "config-toggle", code: "mac-only") }
                 )
             }
         }
@@ -99,8 +103,9 @@ struct CapabilitiesSheet: View {
                             EntityRow(
                                 entity: entity,
                                 tools: inventory.entities.filter { $0.kind == "mcp-tool" && $0.parentId == entity.id },
-                                onToggle: entity.isToggleable && bridge.isConnected
-                                    ? { pending = PendingToggle(entity: entity, enabled: $0) } : nil
+                                onToggle: entity.isToggleable && bridge.isConnected && access.canSend("config-toggle")
+                                    ? { pending = PendingToggle(entity: entity, enabled: $0) } : nil,
+                                macOnly: entity.isToggleable && !access.canSend("config-toggle")
                             )
                             .listRowBackground(Palette.bg)
                         }
@@ -168,6 +173,8 @@ private struct EntityRow: View {
     let entity: AgentCapabilities.Entity
     let tools: [AgentCapabilities.Entity]
     let onToggle: ((Bool) -> Void)?
+    /// Its switch is the Mac app's: said where the switch would be.
+    var macOnly = false
     @State private var expanded = false
 
     var body: some View {
@@ -190,6 +197,9 @@ private struct EntityRow: View {
                     Toggle("Next session", isOn: Binding(get: { entity.enabledForNextSession }, set: { onToggle($0) }))
                         .labelsHidden()
                         .accessibilityLabel("\(entity.displayName) in the next session")
+                } else if macOnly {
+                    Text("Change this on your Mac")
+                        .font(Type.caption).foregroundStyle(Palette.textFaint)
                 }
             }
             .contentShape(Rectangle())
@@ -273,6 +283,8 @@ private struct ConfigToggleSheet: View {
     let agent: String
     let projectDir: String
     let onApplied: () -> Void
+    /// The daemon refused the switch as the Mac app's alone.
+    let onMacOnly: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var scope: String
     @State private var plan: BridgeClient.ConfigTogglePlan?
@@ -280,13 +292,14 @@ private struct ConfigToggleSheet: View {
     @State private var busy = false
     @State private var applied = false
 
-    init(bridge: BridgeClient, entity: AgentCapabilities.Entity, enabled: Bool, agent: String, projectDir: String, onApplied: @escaping () -> Void) {
+    init(bridge: BridgeClient, entity: AgentCapabilities.Entity, enabled: Bool, agent: String, projectDir: String, onApplied: @escaping () -> Void, onMacOnly: @escaping () -> Void) {
         self.bridge = bridge
         self.entity = entity
         self.enabled = enabled
         self.agent = agent
         self.projectDir = projectDir
         self.onApplied = onApplied
+        self.onMacOnly = onMacOnly
         let perProject = agent == "claude" && entity.kind == "mcp-server"
         _scope = State(initialValue: !perProject && entity.scope == "user" ? "user" : "project")
     }
@@ -354,6 +367,9 @@ private struct ConfigToggleSheet: View {
         switch await send(preview: true) {
         case let .plan(next): plan = next
         case let .refused(reason): message = reason
+        case .macOnly:
+            message = "Do this on your Mac"
+            onMacOnly()
         }
     }
 
@@ -370,6 +386,10 @@ private struct ConfigToggleSheet: View {
         case let .refused(reason):
             // The daemon's own words: a file that moved since the preview is refused, not overwritten.
             message = reason
+        case .macOnly:
+            // Only the Mac app writes the switch (src/settings.ts `MAC_ONLY_REQUESTS`).
+            message = "Do this on your Mac"
+            onMacOnly()
         }
     }
 }

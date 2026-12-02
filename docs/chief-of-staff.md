@@ -25,13 +25,15 @@ the paired phone may do, a session with a shell may do too. The phone cannot cha
 `chief-leads`, `chief-route-delay`, `chief-route-delay-phone` (reserved), `lead-model`, `chief-model`,
 `bypass-permissions`, `failure-autofix`, or `app-signing-team`; only the Mac app, known by its code signature, changes
 them over the socket (src/settings.ts `MAC_ONLY_SETTINGS`), and `conch set`, `conch agent config` and any other socket
-client are refused too. It also cannot save the Mac's sidebar layout, start the
+client are refused too. Nor can the phone, a shell's `conch` or any other socket client put back a file conch backed
+up (`config-rollback`: an older `settings.json` would turn those settings back on), or switch what sessions load: a
+plugin or MCP server for the next session, an account's plugins and MCP servers (Settings › Tools), a skill added or
+switched (Settings › Skills). Those are the Mac app's too, by the same proof (src/settings.ts `MAC_ONLY_REQUESTS`); reading
+them (a switch's preview, the lists) is anyone's. It also cannot save the Mac's sidebar layout, start the
 chief, edit team templates, use the Workbench, manage single-session sign-ins, run setup or updates, or handle failure tickets and
 notices. These restrictions do not prevent a shell from editing files and restarting the daemon: `conch set` refusing
 is a courtesy, since a shell can write `settings.json` itself, or set a setting's environment variable, and either
 takes effect when conch next starts (the daemon never reloads the file while it runs).
-The phone's ordinary session-start request still accepts a per-session `bypass-permissions` option: restricting the
-global default does not prevent a phone or another socket caller from starting a non-chief session with prompts bypassed.
 The user's own route cancel and take-back (src/chief-route-control.ts) are the phone's too, so a shell that reads those
 files can stop or pull back a route as he can. Over the socket alone it can't: they need the Mac app's signature, or
 the phone forwarder's stamp on a connection the daemon itself opened. So is the phone's composer: a shell with those
@@ -45,6 +47,11 @@ its Mac app. What a shell still has, short of the phone's files, is the inbox fi
 (below), the checkout the daemon runs from, and the keyboard. While no connection can be proved for a whole run (a
 macOS conch can't read processes on, or a daemon the app didn't start), nothing typed in the Mac's composer is filed;
 the keyboard in the chief's own window, the mic and the phone still are.
+
+The phone can still start a session with `bypass-permissions` on for that session alone (its New session sheet's
+switch, seeded from the global setting): that is how the user works from his phone. It cannot change the global
+setting. Any other socket caller can do the same, so a session's shell can start a bypassed session, as it can run the
+agent with that flag itself.
 
 Measured in the sandbox, an inbox file (`chief-inbox.json`) edited while the daemon is down can do this across a restart:
 

@@ -277,6 +277,13 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   conch's own TextKit 1 text view with checking set once (ComposerEditor.swift:138).
 
 ### Engineering
+- **open** — a plugin or MCP switch's preview reads any folder's agent config for anyone (2026-12-02). The apply and a
+  rollback are the Mac app's alone (src/settings.ts `MAC_ONLY_REQUESTS`), but a `config-toggle` preview is anyone's, the
+  phone's included, and it names its own `projectDir`: its diff shows the lines around the switch in that folder's
+  `.claude/settings.json`, `.codex/config.toml` or `~/.claude.json`'s entry for it, which can hold an `env` value. Closing
+  it means the preview naming the session it is for, so the daemon checks the folder is that session's own: a field on
+  the request, the daemon's check, and the phone's and the Mac's inspectors sending it. Not done yet because it is that
+  much, for a read a shell can already do.
 - **open, deferred until the user chooses a bundled-helper daemon** — an app-held key for the chief's inbox file
   (2026-12-02). What an edited inbox file can do today, and why shell access is the boundary that holds, is in
   [docs/chief-of-staff.md](chief-of-staff.md#threat-model). What the Keychain offers:

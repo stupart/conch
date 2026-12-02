@@ -12,6 +12,8 @@ import { CONCH_VERSION } from "./version.ts";
 import { openDashboard } from "./dashboard-attach.ts";
 import {
   isMacOnlySetting,
+  macOnlyCliRefusal,
+  macOnlyRequest,
   macOnlySettingRefusal,
   SETTING_DESCRIPTORS,
   configSnapshotEntry,
@@ -51,7 +53,7 @@ Voice and settings:
 
 Optional / manual setup:
   conch service [install|off] | uninstall [--models]  manage or remove the install
-  conch install-plugin | uninstall-plugin | config-toggle <agent> <plugin|mcp-server> <id> <on|off> [--scope user|project] [--project <dir>] [--preview] | config-rollback <file>  the conch plugin · a next-session switch in the agent's own file · undo it
+  conch install-plugin | uninstall-plugin | config-toggle <agent> <plugin|mcp-server> <id> <on|off> [--scope user|project] [--project <dir>] [--preview] | config-rollback <file>  the conch plugin · preview a next-session switch in the agent's own file (the Mac app writes it) · how to put a backup back
   conch install [--codex] | pair | browser | logins [--refresh] [--json] | skills [discover [words]] [--json]   wire hooks · connect the iPhone app · conch's in-app browser (its profiles, a page as a tab) · which CLIs, agents, MCP servers and plugins are signed in, as whom · every skill in every account, or a search of the public indexes
   conch doctor | help-session | chief | chief notes | version | parity <session> | mcp-usage [--since 7d] | evals [--only tokens] [--compare] | failures [--all] [--json] [--from-logs]   live checks | a Claude session that knows conch | start conch's chief of staff, or say it is already running | review its notes (chief notes history|diff|revert) | version | debug: conch beside the session's terminal in one picture, PASS/FAIL on the last message sent (parity --help) | how agents use conch's MCP tools: calls, errors, p50/p90 ms (mcp-usage --help) | what conch costs: agent context, CPU and memory, latency, against the baseline (evals --help) | failure tickets: each kind of failure, how often, its status and fix PR (Settings › Failures)
 
@@ -508,6 +510,12 @@ switch (command) {
       );
       process.exit(1);
     }
+    // A preview reads; writing the switch is the Mac app's (settings.ts `MAC_ONLY_REQUESTS`), which the daemon enforces.
+    const refused = macOnlyRequest({ kind: "config-toggle", preview: flags.has("--preview") });
+    if (refused) {
+      console.error(`[conch] ${macOnlyCliRefusal(refused)} --preview still shows the change here.`);
+      process.exit(1);
+    }
     const result = await sendControlMessage(cfg.socketPath, {
       kind: "config-toggle",
       agent,
@@ -540,18 +548,18 @@ switch (command) {
       console.error("usage: conch config-rollback <file>");
       process.exit(1);
     }
-    const result = await sendControlMessage(cfg.socketPath, { kind: "config-rollback", file }, 5_000);
-    if (!result.ok) {
-      const diagnostic = result.diagnostic ? `: ${result.diagnostic}` : "";
-      console.error(`[conch] ${result.reason}${diagnostic}`);
-      process.exit(1);
-    }
-    if (result.response.kind !== "config-rollback") {
-      console.error(`[conch] ${result.response.kind === "session-error" ? result.response.error : "ack-unknown"}`);
-      process.exit(1);
-    }
-    console.log(`[conch] ${result.response.file} restored from ${result.response.restoredFrom} — applies to the next session`);
-    break;
+    // Putting a backup back is the Mac app's (settings.ts `MAC_ONLY_REQUESTS`): an older file can turn an authority
+    // setting back on, and the daemon refuses anyone else. What can be done is said first: the exact copy, by hand.
+    const { backupsFor } = await import("./config-write.ts");
+    const { resolve } = await import("node:path");
+    const target = resolve(file);
+    const newest = backupsFor(target).at(-1);
+    const quoted = (path: string) => `'${path.replaceAll("'", "'\\''")}'`;
+    const app = "Through conch, only its Mac app puts one back: Put back the previous version, shown after it switches a plugin or MCP server.";
+    console.error(newest
+      ? `[conch] To put back ${target}'s previous version, copy its newest conch backup over it: cp ${quoted(newest)} ${quoted(target)}. ${app}`
+      : `[conch] There is no conch backup beside ${target}. ${app}`);
+    process.exit(1);
   }
   case "pause":
   case "resume": {

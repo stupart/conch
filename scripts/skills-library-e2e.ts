@@ -9,8 +9,10 @@
  *   discover    The indexes read for real into this sandbox's cache, then searched. Expected: every index listed, none
  *               failing, a search that finds something.
  *   add         A skill from Anthropic's repository previewed, added to the second Claude account, and previewed again.
- *               Expected: the files the preview named are what landed, a stale plan is refused, and the second preview
- *               says it is already there.
+ *               Expected: the daemon refuses the add from this script, which isn't conch's Mac app (only the app adds a
+ *               skill: src/settings.ts `MAC_ONLY_REQUESTS`), naming the by-hand way since this sandbox has no app it
+ *               could prove; then, through the handler the daemon runs once the app is proved, the files the preview
+ *               named are what landed, a stale plan is refused, and the second preview says it is already there.
  *   try         A skill from an index tried in Claude: a trial folder holding it as a project skill, and the first
  *               message that calls it. With --start, then this daemon's `session-start` with that message, as a
  *               background session of a fake `claude` that records how it was started. Expected: it was started in
@@ -167,6 +169,20 @@ const env: Record<string, string> = {
 };
 if ("TMUX" in env || !env.TMUX_TMPDIR!.startsWith(root)) throw new Error("refusing: tmux would not be this test's own");
 
+/**
+ * The skills library as the daemon runs it for the Mac app (daemon.ts `createSkillsLibrary`), in this process, on this
+ * sandbox's files: its config is read as its modules load, so they load once this process has the sandbox's environment.
+ * A thrown refusal answers as the daemon's runtime dispatch would (control-server.ts `applyRuntimeControlMessage`).
+ */
+async function appsHandler(): Promise<(message: Record<string, unknown>) => Promise<Reply>> {
+  for (const key of ["HOME", "CONCH_HOME", "CONCH_CONFIG_DIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME"]) process.env[key] = env[key];
+  const { createSkillsLibrary, libraryHomes } = await import("../src/skills-library.ts");
+  const { createSkillIndexes } = await import("../src/skill-indexes.ts");
+  const library = createSkillsLibrary({ homes: () => libraryHomes(claudeDir), discover: createSkillIndexes() });
+  return (message) => library.handle({ kind: "skills-library", ...message } as never)
+    .catch((error: unknown) => ({ kind: "session-error", error: error instanceof Error ? error.message : String(error) }));
+}
+
 const daemon = Bun.spawn([process.execPath, join(repo, "src", "cli.ts"), "daemon"], {
   env, cwd: work, stdout: "ignore", stderr: "ignore",
 });
@@ -211,9 +227,18 @@ try {
   expect(preview.action === "add-preview" && !preview.preview.refusal, `preview: ${JSON.stringify(preview).slice(0, 300)}`);
   // Accounts are kept by their real path (claude-accounts.ts), and /tmp is /private/tmp.
   expect(preview.preview.destination === join(realpathSync(workDir), "skills", candidate.name), `it lands in the Work account's own skills: ${preview.preview.destination}`);
-  const stale = await ask({ action: "add", entryId: candidate.id, agent: "claude", accountId: workId, planHash: "0".repeat(64) });
+  // Only conch's Mac app adds a skill. This script isn't it, and this daemon has no app to prove (CONCH_APP_BUNDLE names
+  // none), so nobody can add one through it: refused, with the by-hand way, and nothing lands.
+  const refused = await ask({ action: "add", entryId: candidate.id, agent: "claude", accountId: workId, planHash: preview.preview.planHash });
+  expect(refused.kind === "session-error" && refused.code === "mac-only" && JSON.stringify(refused.fallbacks) === '["copy-skill"]'
+    && !existsSync(preview.preview.destination), `an add from outside the Mac app is refused: ${JSON.stringify(refused)}`);
+  say("  ✓ an add from outside the Mac app is refused, and nothing lands");
+  // The add itself, through the handler the daemon runs once the app is proved (daemon.ts `createSkillsLibrary`), in
+  // this process on the same sandbox files: nothing here can be the app, by design (app-peer.ts has no development mode).
+  const asApp = await appsHandler();
+  const stale = await asApp({ action: "add", entryId: candidate.id, agent: "claude", accountId: workId, planHash: "0".repeat(64) });
   expect(stale.kind === "session-error" && /changed since the preview/.test(stale.error), `a stale plan is refused: ${JSON.stringify(stale)}`);
-  const added = await ask({ action: "add", entryId: candidate.id, agent: "claude", accountId: workId, planHash: preview.preview.planHash });
+  const added = await asApp({ action: "add", entryId: candidate.id, agent: "claude", accountId: workId, planHash: preview.preview.planHash });
   expect(added.action === "add" && added.added === preview.preview.destination, `added: ${JSON.stringify(added)}`);
   for (const file of preview.preview.files) {
     expect(existsSync(join(preview.preview.destination, ...file.path.split("/"))), `${file.path} landed`);

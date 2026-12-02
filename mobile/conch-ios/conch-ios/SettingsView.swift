@@ -51,7 +51,9 @@ struct SettingsView: View {
                             } label: { Label("Providers", systemImage: "person.2.badge.key") }
                             .listRowBackground(Palette.bg)
                             NavigationLink {
-                                AccountToolsView { request in try await bridge.accountTools(request) }
+                                // Read-only where the daemon says only the Mac app changes them (src/settings.ts
+                                // `MAC_ONLY_REQUESTS`): the lists show, the changes are the Mac's.
+                                AccountToolsView(changesOnMac: !access.canSend("account-tools")) { request in try await bridge.accountTools(request) }
                                     .navigationTitle("Plugins & MCP")
                             } label: { Label("Plugins & MCP", systemImage: "puzzlepiece.extension") }
                             .listRowBackground(Palette.bg)
@@ -145,8 +147,8 @@ struct SettingsView: View {
         loading = true
         loadError = nil
         switch await bridge.fetchSettings() {
-        case let .loaded(settings, macOnly):
-            access = PhoneSettingsAccess(macOnlySettings: macOnly)
+        case let .loaded(settings, published):
+            access = published
             // Alphabetical by the name shown, not by registry order — a list
             // ordered by something invisible cannot be scanned.
             // Read replies aloud first, as on the Mac: the switch people come here for.

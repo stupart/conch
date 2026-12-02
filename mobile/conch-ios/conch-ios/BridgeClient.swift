@@ -1147,6 +1147,8 @@ final class BridgeClient: ObservableObject {
     enum ConfigToggleOutcome: Equatable {
         case plan(ConfigTogglePlan)
         case refused(String)
+        /// Only the Mac app writes the switch (the daemon's `mac-only` refusal).
+        case macOnly
     }
 
     func toggleCapability(
@@ -1160,6 +1162,7 @@ final class BridgeClient: ObservableObject {
         if let projectDir { message["projectDir"] = projectDir }
         if let expectBeforeHash { message["expectBeforeHash"] = expectBeforeHash }
         guard let reply = await postControlRaw(message) else { return .refused("Couldn't reach your Mac.") }
+        if reply["code"] as? String == "mac-only" { return .macOnly }
         if let error = reply["error"] as? String { return .refused(error) }
         guard reply["kind"] as? String == "config-toggle",
               let file = reply["file"] as? String, let diff = reply["diff"] as? String,
@@ -1245,7 +1248,8 @@ final class BridgeClient: ObservableObject {
     }
 
     enum SettingsResult {
-        case loaded([ConchSetting], macOnly: [String])
+        /// The settings, and what the daemon says only the Mac changes (settings and requests alike).
+        case loaded([ConchSetting], access: PhoneSettingsAccess)
         case failed(String)
     }
 
@@ -1264,7 +1268,10 @@ final class BridgeClient: ObservableObject {
         guard let snapshot = reply["snapshot"] as? [String: Any] else {
             return .failed((reply["error"] as? String) ?? "The Mac sent something unexpected.")
         }
-        return .loaded(snapshot.compactMap(ConchSetting.init(key:raw:)), macOnly: reply["macOnlySettings"] as? [String] ?? [])
+        return .loaded(snapshot.compactMap(ConchSetting.init(key:raw:)), access: PhoneSettingsAccess(
+            macOnlySettings: reply["macOnlySettings"] as? [String] ?? [],
+            macOnlyRequests: reply["macOnlyRequests"] as? [String] ?? []
+        ))
     }
 
     func setSetting(key: String, value: ConchSettingValue) async -> SettingMutationResult {
