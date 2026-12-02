@@ -9,7 +9,7 @@ import {
 } from "./chief-inbox.ts";
 import { CHIEF_ROUTE_DELAY } from "./chief-session.ts";
 import { CONTROL_FRAME_MAX_BYTES } from "./control-framing.ts";
-import { PEER_PROOF_UNAVAILABLE, peerProofUnavailable } from "./socket-ownership.ts";
+import { peerProofText, peerProofUnavailable } from "./socket-ownership.ts";
 import { promptDigest } from "./delivery-evidence.ts";
 import { escapeAttribute } from "./peer-messages.ts";
 import { listFocusGroups, type FocusPriority, type SidebarGroups } from "./sidebar-groups.ts";
@@ -140,7 +140,7 @@ export async function provenCaller(
 ): Promise<{ caller: string } | { error: string }> {
   const couldnt = (why: string) => ({ error: `conch couldn't tell which session is asking (${why}), so it changes none of the user's items for it: run this in your own session's shell` });
   // This Mac's kernel didn't answer the daemon's start-up check (socket-ownership.ts `verifyPeerProof`): nobody is proven.
-  if (peerProofUnavailable() !== undefined) return { error: `${PEER_PROOF_UNAVAILABLE}: it changes none of the user's items for it` };
+  if (peerProofUnavailable() !== undefined) return { error: peerProofText() };
   if (peerPid === null) return couldnt("the connection didn't say which process opened it");
   const ms = deps.timeoutMs ?? PROVE_CALLER_MS;
   let stop = (): void => {};

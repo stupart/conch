@@ -125,6 +125,34 @@ export const PEER_CHANGED = "the program on this connection changed since it con
  */
 export const PEER_PROOF_UNAVAILABLE = "this Mac's conch can't verify which program is asking (process information unavailable on this macOS)";
 
+/**
+ * The one message the user gets when a macOS update breaks this: what stopped working, what still works, and what to do.
+ * Kept as its parts, so each is said wherever the message is (`peerProofText`): in the notice and in every refusal.
+ */
+export interface PeerProofNotice {
+  stopped: readonly string[];
+  works: readonly string[];
+  action: string;
+}
+
+export function peerProofNotice(): PeerProofNotice {
+  return {
+    stopped: [
+      "saving the sidebar layout",
+      "starting or naming project team leads and editing team templates from the app",
+      "the chief of staff's routing",
+    ],
+    works: ["sessions", "voice", "sending", "deliverables"],
+    action: "conch needs updating for this macOS",
+  };
+}
+
+/** The notice as said: once, plainly. */
+export function peerProofText(notice: PeerProofNotice = peerProofNotice()): string {
+  return `${PEER_PROOF_UNAVAILABLE}, so these have stopped working: ${notice.stopped.join("; ")}. Everything else still works `
+    + `(${notice.works.join(", ")}, and the rest); ${notice.action}.`;
+}
+
 let proofUnavailable: string | undefined;
 
 /** What the start-up check found failing, or nothing. While it is set no connection proves anyone (`askingPeer`). */
@@ -228,9 +256,8 @@ export async function verifyPeerProof(deps: {
   const why = await (deps.check ?? (() => checkPeerProof()))();
   setPeerProofUnavailable(why);
   if (why === undefined) return true;
-  deps.log(`PEER PROOF UNAVAILABLE on ${macOSVersion()}: ${why}. conch can't verify which program is asking on its socket, so it refuses `
-    + "everything that needs to know: the chief of staff's routes and item changes, team leads and templates, project team edits, layout saves");
-  deps.notify?.(`${PEER_PROOF_UNAVAILABLE}. Until conch is updated for this macOS, the chief of staff's routes, team leads and sidebar layout saves are refused.`);
+  deps.log(`PEER PROOF UNAVAILABLE on ${macOSVersion()}: ${why}. ${peerProofText()}`);
+  deps.notify?.(peerProofText());
   return false;
 }
 

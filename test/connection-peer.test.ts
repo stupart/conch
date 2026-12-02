@@ -8,7 +8,7 @@ import { AppPeers } from "../src/app-peer.ts";
 import { provenCaller } from "../src/chief-route.ts";
 import type { SessionInfo } from "../src/sessions.ts";
 import {
-  askingPeer, checkPeerProof, connectionPeer, PEER_CHANGED, PEER_PROOF_UNAVAILABLE, peerProofUnavailable, processImage,
+  askingPeer, checkPeerProof, connectionPeer, PEER_CHANGED, peerProofNotice, peerProofUnavailable, processImage,
   setPeerProofUnavailable, verifyPeerProof, type ConnectionPeer,
 } from "../src/socket-ownership.ts";
 
@@ -72,20 +72,32 @@ test("on this Mac the daemon's start-up check finds the daemon itself on its own
   expect(await checkPeerProof()).toBeUndefined();
 });
 
+/** Each fact the user is told when proof is unavailable: what stopped, what still works, what to do. */
+function namesEveryFact(text: string | undefined): void {
+  const notice = peerProofNotice();
+  for (const fact of [...notice.stopped, ...notice.works, notice.action]) expect(text).toContain(fact);
+}
+
 test("when the kernel can't say what a process runs, the daemon says so, and no app, chief or asker is proven", async () => {
   const logs: string[] = [];
   const told: string[] = [];
   expect(await verifyPeerProof({ log: (line) => logs.push(line), notify: (body) => told.push(body), check: () => checkPeerProof({ image: () => null }) })).toBe(false);
   expect(peerProofUnavailable()).toEqual(expect.any(String));
-  expect([logs.length, told.length]).toEqual([1, 1]);
+  expect(told.length).toBe(1);
+  // The one message names what stopped, what still works and what to do: in the notice and in each refusal.
+  const notice = peerProofNotice();
+  expect([notice.stopped.length, notice.works.length > 0, notice.action.length > 0]).toEqual([3, true, true]);
+  namesEveryFact(told[0]);
   // This process, at the app's path, signed, still running what it would have connected with: not the app.
   const self: ConnectionPeer = { pid: process.pid, ...processImage(process.pid)! };
   const peers = new AppPeers({ app: async () => ({ executable: realpathSync(process.execPath) }), signature: async () => ({ ok: true }) });
   expect(await peers.isApp(self)).toBe(false);
-  expect(await peers.refusal(self)).toStartWith(PEER_PROOF_UNAVAILABLE);
+  namesEveryFact(await peers.refusal(self));
   // The chief, walked up to its own session: not proven either.
   const chief = { status: "verified", session: { sessionId: "chief" } as SessionInfo } as const;
-  expect(await provenCaller("chief", process.pid, { walk: async () => chief, isChief: () => true, chiefOnly: true })).toEqual({ error: expect.stringContaining(PEER_PROOF_UNAVAILABLE) });
+  const proven = await provenCaller("chief", process.pid, { walk: async () => chief, isChief: () => true, chiefOnly: true });
+  expect("caller" in proven).toBe(false);
+  namesEveryFact("error" in proven ? proven.error : undefined);
   // A real connection's asker: nobody.
   const { path, accepted } = await listen();
   perl(path, "sleep 5");

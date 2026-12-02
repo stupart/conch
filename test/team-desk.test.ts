@@ -22,7 +22,7 @@ import { validateRuntimeControlMessage, type RuntimeControlMessage } from "../sr
 import { STARTER_TEAM_TYPES, type TeamType } from "../src/teams.ts";
 import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACED_STARTER } from "../src/project-teams.ts";
 import { EMPTY_SIDEBAR_GROUPS, type SidebarGroups } from "../src/sidebar-groups.ts";
-import { PEER_PROOF_UNAVAILABLE, setPeerProofUnavailable } from "../src/socket-ownership.ts";
+import { peerProofNotice, setPeerProofUnavailable } from "../src/socket-ownership.ts";
 
 // 2026-11-12, Tyler: "… and then i can spin up or pass tasks to team types." The daemon's desk, with the daemon's own
 // start, delivery and caller lookup faked: nothing here starts a session or touches a running conch.
@@ -121,9 +121,11 @@ test("while this Mac's kernel can't say who is asking, the Mac app's start is re
   const w = world();
   setPeerProofUnavailable("proc_pidinfo didn't answer");
   try {
-    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Build", cwd: "/work/app" }, MAC_APP)).toMatchObject({
-      kind: "team-error", code: "refused", error: expect.stringContaining(PEER_PROOF_UNAVAILABLE),
-    });
+    const reply = await w.desk.handle({ kind: "team-start", type: "build-review", task: "Build", cwd: "/work/app" }, MAC_APP);
+    expect(reply).toMatchObject({ kind: "team-error", code: "refused" });
+    // It names what stopped, what still works and what to do (socket-ownership.ts `peerProofNotice`).
+    const notice = peerProofNotice();
+    for (const fact of [...notice.stopped, ...notice.works, notice.action]) expect(reply.kind === "team-error" ? reply.error : "").toContain(fact);
     expect(w.starts).toEqual([]);
   } finally { setPeerProofUnavailable(undefined); }
 });
