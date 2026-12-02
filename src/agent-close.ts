@@ -4,6 +4,9 @@ import { dirname, join } from "node:path";
 import { ControlFrameReader, encodeControlFrame } from "./control-framing.ts";
 import { conchHome } from "./home.ts";
 import type { SessionBackend } from "./agent-adapter.ts";
+import type { TurnEvent } from "./hook.ts";
+import type { EventQueue } from "./event-queue.ts";
+import type { PauseController } from "./pause-controller.ts";
 
 /**
  * An agent closes the sessions it started: `conch agent started` and `conch agent close`.
@@ -223,8 +226,7 @@ export interface AgentClose extends StartedSession { end: boolean; dismiss: bool
 /**
  * Whether `caller` may close every session it named, now: all of them, or none with why. A session that isn't under the
  * caller is refused whatever its state; one that is busy is refused unless forced. One that has already ended is busy
- * with nothing. One with a reply the user hasn't heard (`unheard`) closes, and keeps its row until they have
- * (`heardSinceClose`).
+ * with nothing. An agent's close removes the row even if its reply has not been heard.
  */
 export function checkAgentClose(
   caller: string,
@@ -263,11 +265,53 @@ export type RowAfterClose = "now" | "once-heard" | "stays";
  * no process has open as closed, by recency, for hours after, where a Claude session's row goes with its process. It
  * goes only once the close is confirmed (the process ended, or Codex's server unloaded it with nothing to say), never on
  * a restart, and comes back if the thread runs again (`resumedSinceClose`). A reply the user hasn't heard yet would be
- * cut off by the dismissal, so the row waits for it (`heardSinceClose`), as it does for an agent's close.
+ * cut off by the dismissal, so the row waits for it (`heardSinceClose`). An agent's close removes its worker now.
  */
-export function rowAfterClose(close: { backend?: SessionBackend; restart: boolean; confirmed: boolean; unheard: boolean }): RowAfterClose {
+export function rowAfterClose(close: { backend?: SessionBackend; restart: boolean; confirmed: boolean; unheard: boolean; byAgent?: boolean }): RowAfterClose {
+  if (close.byAgent) return close.restart ? "stays" : "now";
   if (close.backend !== "codex" || close.restart || !close.confirmed) return "stays";
   return close.unheard ? "once-heard" : "now";
+}
+
+/** One decision controls both the published row and the answer to an agent's close. */
+export function finishAgentCloseRow(restart: boolean, remove: () => void): { rowGone?: true } {
+  const row = rowAfterClose({ byAgent: true, restart, confirmed: true, unheard: false });
+  if (row !== "now") return {};
+  remove();
+  return { rowGone: true };
+}
+
+/** Drop a closed worker's unfinished announcements, wherever a quiet mode or resume put them. */
+export function discardClosedAgentTurns(session: { sessionId: string; label: string }, deps: {
+  pause: Pick<PauseController, "interrupt" | "discardSession">;
+  queue: Pick<EventQueue, "active" | "cancel" | "removePending">;
+  sessionHeld: Map<string, TurnEvent>;
+  dismissedHeld: Map<string, TurnEvent>;
+  current: readonly (TurnEvent | null)[];
+  log(line: string): void;
+}): void {
+  const { sessionId, label } = session;
+  const dropped = new Set<TurnEvent>();
+  for (const event of deps.current) if (event?.sessionId === sessionId) dropped.add(event);
+  const active = deps.queue.active;
+  if (active?.sessionId === sessionId && (active.type === "speak" || active.type === "turn-end")) {
+    dropped.add(active);
+    deps.queue.cancel(active);
+  }
+  // Stop any active exchange without parking it for replay.
+  deps.pause.interrupt({ sessionId });
+  for (const event of deps.pause.discardSession(sessionId)) dropped.add(event);
+  for (const held of [deps.sessionHeld, deps.dismissedHeld]) {
+    const event = held.get(sessionId);
+    if (event) dropped.add(event);
+    held.delete(sessionId);
+  }
+  deps.queue.removePending((event) => {
+    if (event.sessionId !== sessionId || (event.type !== "speak" && event.type !== "turn-end")) return false;
+    dropped.add(event);
+    return true;
+  });
+  for (const _event of dropped) deps.log(`dropped a closed worker's turn for "${label}" (${sessionId})`);
 }
 
 /**
@@ -294,7 +338,7 @@ export function resumedSinceClose(
 }
 
 /**
- * The closed sessions (an agent's close, or the person's Close of a Codex thread) whose rows wait for the user to hear a
+ * The person's closed Codex threads whose rows wait for the user to hear a
  * reply they hadn't at the close: the rows to take away now, heard since, and those still waiting. One run again since (resumed) or no longer listed waits no more,
  * and its row stays. `waiting` maps a session to whether it has been seen ended (`resumedSinceClose`); so does each one
  * to take away.
