@@ -299,6 +299,10 @@ struct DashboardView: View {
         }
         let atlas = "atlas:\(link.ref)"
         let target = link.kind == "atlas" && AtlasLink.page(of: atlas) != nil ? atlas : link.ref
+        if ChiefInboxPresentation.needsWorkingFolder(target), owner?.cwd?.isEmpty ?? true {
+            chiefInboxLinkFailure = "This relative link needs its owner's working folder, which isn't available."
+            return
+        }
         store.openLink(target, cwd: owner?.cwd, rowId: owner?.id) { chiefInboxLinkFailure = $0 }
     }
 

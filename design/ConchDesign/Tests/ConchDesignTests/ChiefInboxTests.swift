@@ -51,4 +51,12 @@ final class ChiefInboxTests: XCTestCase {
         XCTAssertEqual(ChiefInboxPresentation.uniqueSession("lead#20", among: ["lead#10", "lead#20"]), "lead#20")
         XCTAssertNil(ChiefInboxPresentation.uniqueSession("gone", among: ["lead#10"]))
     }
+
+    func testRelativeFilesNeedTheOwnersFolderButURLsAndAbsoluteFilesDoNot() {
+        XCTAssertTrue(ChiefInboxPresentation.needsWorkingFolder("reviews/a%20b.md"))
+        XCTAssertTrue(ChiefInboxPresentation.needsWorkingFolder("./result.png"))
+        for link in ["/tmp/result.png", "~/result.png", "file:///tmp/result.png", "https://example.com/result", "atlas:projects/harbor", "#heading"] {
+            XCTAssertFalse(ChiefInboxPresentation.needsWorkingFolder(link), link)
+        }
+    }
 }

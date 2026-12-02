@@ -155,6 +155,14 @@ public enum ChiefInboxPresentation {
         return item.unconfirmed == true ? "\(label) · unconfirmed" : label
     }
 
+    /// A relative file reference needs the owner's working folder before it can be opened safely.
+    public static func needsWorkingFolder(_ link: String) -> Bool {
+        let value = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.hasPrefix("#") || URL(string: value)?.scheme != nil { return false }
+        let path = NSString(string: value.removingPercentEncoding ?? value).expandingTildeInPath
+        return !path.hasPrefix("/")
+    }
+
     /// A bare session may identify multiple windows; never pick one arbitrarily.
     public static func uniqueSession(_ id: String, among ids: [String]) -> String? {
         func bare(_ value: String) -> String {
