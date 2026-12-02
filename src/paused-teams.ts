@@ -27,6 +27,13 @@ export interface PausedTeam {
 }
 
 export const PAUSED_TEAM_LIMITS = { teams: 20, members: 50 } as const;
+
+/** A save refused past `PAUSED_TEAM_LIMITS`: which limit, and its size, for a caller to say or act on. */
+export class PausedTeamsLimit extends Error {
+  constructor(readonly code: "too-many-teams" | "too-many-members", readonly limit: number) {
+    super(code === "too-many-teams" ? `at most ${limit} paused teams can be kept` : `a paused team can have at most ${limit} members`);
+  }
+}
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const text = (value: unknown, max = 200): value is string =>
@@ -128,9 +135,9 @@ export class PausedTeams {
 
   put(team: PausedTeam): void {
     if (this.error) throw new Error(this.error);
-    if (team.members.length > PAUSED_TEAM_LIMITS.members) throw new Error(`a team can have at most ${PAUSED_TEAM_LIMITS.members} members`);
+    if (team.members.length > PAUSED_TEAM_LIMITS.members) throw new PausedTeamsLimit("too-many-members", PAUSED_TEAM_LIMITS.members);
     const next = [...this.teams.filter((one) => one.group !== team.group), team];
-    if (next.length > PAUSED_TEAM_LIMITS.teams) throw new Error(`at most ${PAUSED_TEAM_LIMITS.teams} paused teams can be kept`);
+    if (next.length > PAUSED_TEAM_LIMITS.teams) throw new PausedTeamsLimit("too-many-teams", PAUSED_TEAM_LIMITS.teams);
     const decoded = decodePausedTeams({ v: 1, teams: next });
     if ("error" in decoded) throw new Error(decoded.error);
     if (decoded.skipped.length) throw new Error("a paused team couldn't be saved");

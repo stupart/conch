@@ -1,30 +1,58 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { SessionBackend } from "../src/agent-adapter.ts";
 import { PausedTeams, type PausedMember } from "../src/paused-teams.ts";
+import { checkMemberStart } from "../src/team-member-start.ts";
 import { authorizeTeamPause, chiefClosable, placeStarted, recordedMember, starterRecords, TeamPause, type TeamPauseDeps, type TeamPauseMember } from "../src/team-pause.ts";
 import type { SessionInfo } from "../src/sessions.ts";
 import type { SidebarGroups } from "../src/sidebar-groups.ts";
 
 const folders: string[] = [];
+const databases: Database[] = [];
 const app = { by: "app" } as const;
-afterEach(() => { for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true }); });
+afterEach(() => {
+  for (const db of databases.splice(0)) db.close();
+  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+});
 
+/**
+ * A team of two: a Claude lead the chief started and a Codex worker the lead started. Each one's conversation is recorded
+ * where conch's Resume reads it (a Claude transcript, a Codex thread row), so a resume or fork runs the daemon's own
+ * start check (team-member-start.ts), recorded membership, placement, chief and starter rules; the running sessions,
+ * a running team's membership (by placement alone) and the closes are stand-ins.
+ */
 function world() {
-  const folder = mkdtempSync(join(tmpdir(), "conch-team-pause-"));
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "conch-team-pause-")));
   folders.push(folder);
+  const work = join(folder, "work");
+  const claudeDir = join(folder, "claude");
+  const codexDir = join(folder, "codex");
+  for (const dir of [work, join(claudeDir, "projects", "work"), codexDir]) mkdirSync(dir, { recursive: true });
+  const threads = new Database(join(codexDir, "state_5.sqlite"), { create: true });
+  databases.push(threads);
+  threads.run("CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, title TEXT, updated_at_ms INTEGER, archived INTEGER, source TEXT)");
+  /** Where a conversation's own record says it runs. */
+  const record = (conversation: string, backend: SessionBackend, cwd: string) => {
+    if (backend === "codex") threads.run("INSERT OR REPLACE INTO threads VALUES (?, ?, ?, 1, 0, 'cli')", [conversation, cwd, conversation]);
+    else writeFileSync(join(claudeDir, "projects", "work", `${conversation}.jsonl`), JSON.stringify({ type: "user", cwd, entrypoint: "cli", message: { role: "user", content: "start" } }) + "\n");
+  };
+  record("lead", "claude", work);
+  record("worker", "codex", work);
   const store = new PausedTeams(join(folder, "paused-teams.json"));
   let layout: SidebarGroups = { v: 1, groups: [{ id: "group:a", name: "A", lead: "lead" }],
     placements: { worker: "group:a", lead: "group:a" }, rows: {}, sections: [] };
   const members = new Map<string, TeamPauseMember>([
-    ["worker", { saved: { sessionId: "worker", conversationId: "worker", backend: "codex", cwd: folder, label: "Worker", startedBy: "lead" }, status: "working" }],
-    ["lead", { saved: { sessionId: "lead", conversationId: "lead", backend: "claude", cwd: folder, label: "Lead", lead: true }, status: "waiting" }],
+    ["worker", { saved: { sessionId: "worker", conversationId: "worker", backend: "codex", cwd: work, label: "Worker", startedBy: "lead" }, status: "working" }],
+    ["lead", { saved: { sessionId: "lead", conversationId: "lead", backend: "claude", cwd: work, label: "Lead", startedBy: "chief", lead: true }, status: "waiting" }],
   ]);
   const starts: string[] = [];
   // conch's record of who started whom (agent-close.ts): the chief started the lead, the lead its worker.
   const started = { v: 1 as const, started: [{ sessionId: "lead", by: "chief", at: 0 }, { sessionId: "worker", by: "lead", at: 0 }] };
-  let restored: Array<[string, string]> = [];
+  const running = (id: string) => id === "chief" || members.has(id);
+  let restored: Array<{ sessionId: string; by: string }> = [];
   let scheduled: (() => void) | undefined;
   const deps: TeamPauseDeps = {
     store, layout: () => layout,
@@ -37,22 +65,25 @@ function world() {
     mark: (group, state) => { layout = { ...layout, groups: layout.groups.map((one) => {
       if (one.id !== group) return one;
       const { paused: _paused, pausedMembers: _members, ...rest } = one;
-      return { ...rest, ...(state.paused ? { paused: true as const } : {}), ...(state.members ? { pausedMembers: state.members } : {}) };
+      return { ...rest, ...(state.paused ? { paused: true as const } : {}), ...(state.members?.length ? { pausedMembers: state.members } : {}) };
     }) }; },
-    start: async (member) => {
+    start: async (member, fork) => {
       starts.push(member.sessionId);
-      return member.cwd === "/missing" ? { error: "folder is missing" } : { sessionId: `new-${member.sessionId}` };
+      const checked = await checkMemberStart(member, { account: async (one) => ({ configDir: one.backend === "codex" ? codexDir : claudeDir }), catalog: () => undefined }, fork);
+      return checked.ok ? { sessionId: `new-${member.sessionId}` } : { error: checked.error };
     },
     place: (group, original, id, lead) => {
       layout = placeStarted(layout, group, original, id, lead);
       members.set(id, { saved: { ...original, sessionId: id }, status: "waiting" });
     },
-    restoreStarters: (_group, started) => { restored = [...started]; },
+    restoreStarters: (_group, mapping, saved, fork) => {
+      restored = starterRecords(saved, mapping, fork, (id) => started.started.find((one) => one.sessionId === id)?.by, running);
+    },
     newTeam: (name) => { layout.groups.push({ id: "group:fork", name }); return { id: "group:fork" }; },
     changed: () => {}, now: () => 1,
     schedule: (_ms, run) => { scheduled = run; return () => { scheduled = undefined; }; },
   };
-  return { folder, store, deps, members, starts, restored: () => restored, layout: () => layout, schedule: () => scheduled, desk: new TeamPause(deps) };
+  return { folder, work, record, store, deps, members, starts, restored: () => restored, layout: () => layout, schedule: () => scheduled, desk: new TeamPause(deps) };
 }
 
 test("pause records all live members before closing an idle one and leaves a working member", async () => {
@@ -138,9 +169,11 @@ test("resume keeps the snapshot while a member may still be running but cannot b
   expect(w.starts).toEqual([]);
 });
 
-test("resume starts the lead first, reports a missing folder and clears the snapshot", async () => {
+test("resume starts the lead first, reports a member whose conversation's folder is gone, and clears the snapshot", async () => {
   const w = world();
-  const worker: PausedMember = { ...w.members.get("worker")!.saved, cwd: "/missing" };
+  const gone = join(w.folder, "deleted");
+  w.record("worker", "codex", gone);
+  const worker: PausedMember = { ...w.members.get("worker")!.saved, cwd: gone };
   const lead = w.members.get("lead")!.saved;
   w.store.put({ group: "group:a", members: [worker, lead] });
   w.deps.mark("group:a", { paused: true, members: ["worker", "lead"] });
@@ -148,7 +181,8 @@ test("resume starts the lead first, reports a missing folder and clears the snap
   expect(await w.desk.handle({ action: "resume", group: "A" }, app)).toMatchObject({ kind: "focus-groups", planned: 2,
     started: [{ from: "lead", session: "new-lead" }], reported: [{ id: "worker" }] });
   expect(w.starts).toEqual(["lead", "worker"]);
-  expect(w.restored()).toEqual([["lead", "new-lead"]]);
+  expect(w.layout().groups[0]?.lead).toBe("new-lead");
+  expect(w.restored()).toEqual([{ sessionId: "new-lead", by: "chief" }]);
   expect(w.store.get("group:a")).toBeUndefined();
   expect(await w.desk.handle({ action: "resume", group: "A" }, app)).toMatchObject({ kind: "focus-groups-error" });
 });
@@ -228,5 +262,13 @@ test("a pause's preview says which members it would close and which mid-turn one
   expect(await w.desk.handle({ action: "pause", group: "A", preview: true }, app)).toMatchObject({ kind: "focus-groups",
     close: [{ id: "lead", label: "Lead" }], leave: [{ id: "worker", label: "Worker" }] });
   expect(w.store.get("group:a")).toBeUndefined();
+  expect([...w.members.keys()]).toEqual(["worker", "lead"]);
+});
+
+test("a pause the snapshot store refuses at its limit says which limit, and leaves the team as it was", async () => {
+  const w = world();
+  for (let i = 0; i < 20; i++) w.store.put({ group: `group:g${i}`, members: [] });
+  expect(await w.desk.handle({ action: "pause", group: "A" }, app)).toMatchObject({ kind: "focus-groups-error", code: "too-many-teams" });
+  expect(w.layout().groups[0]).toEqual({ id: "group:a", name: "A", lead: "lead" });
   expect([...w.members.keys()]).toEqual(["worker", "lead"]);
 });

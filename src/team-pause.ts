@@ -3,7 +3,7 @@ import { provenCaller } from "./chief-route.ts";
 import { startedUnder, type LiveSession, type StartedSessions } from "./agent-close.ts";
 import type { CallerBinding } from "./caller-session.ts";
 import type { ChiefInbox } from "./chief-inbox.ts";
-import { PAUSED_TEAM_LIMITS, type PausedMember, type PausedTeam, type PausedTeams } from "./paused-teams.ts";
+import { PAUSED_TEAM_LIMITS, PausedTeamsLimit, type PausedMember, type PausedTeam, type PausedTeams } from "./paused-teams.ts";
 import { MissingClock } from "./session-ledger.ts";
 import type { SessionInfo } from "./sessions.ts";
 import type { SidebarGroups } from "./sidebar-groups.ts";
@@ -252,11 +252,17 @@ export class TeamPause {
       : this.fork(group.id, request.name, request.newWorktrees === true, request.host);
     this.running.set(group.id, task);
     try { return await task; }
-    catch (error) { return this.no(error instanceof Error ? error.message : String(error)); }
+    catch (error) {
+      if (error instanceof PausedTeamsLimit) return this.limit(error);
+      return this.no(error instanceof Error ? error.message : String(error));
+    }
     finally { if (this.running.get(group.id) === task) this.running.delete(group.id); }
   }
 
   private no(error: string): Record<string, unknown> { return { kind: "focus-groups-error", error }; }
+
+  /** A refusal past a limit says which, and how large it is. */
+  private limit(error: PausedTeamsLimit): Record<string, unknown> { return { ...this.no(error.message), code: error.code, limit: error.limit }; }
 
   private async pause(group: string, whenIdle: boolean, chief?: string): Promise<Record<string, unknown>> {
     const current = this.deps.layout().groups.find((one) => one.id === group)!;
@@ -270,12 +276,12 @@ export class TeamPause {
     if (!snapshot) {
       const live = (await this.deps.members(group)).filter((member) => !member.protected);
       for (const member of live) if (member.note) reported.push({ id: member.saved.sessionId, label: member.saved.label, error: member.note });
-      if (live.length > PAUSED_TEAM_LIMITS.members) return this.no(`a team can have at most ${PAUSED_TEAM_LIMITS.members} members`);
+      if (live.length > PAUSED_TEAM_LIMITS.members) return this.limit(new PausedTeamsLimit("too-many-members", PAUSED_TEAM_LIMITS.members));
       snapshot = { group, members: live.map((member) => member.saved) };
       this.deps.rememberStarters?.(snapshot.members);
       // Who may be started again is conch's own record in the layout, not the snapshot file. No close if either fails.
       this.deps.mark(group, { members: snapshot.members.map((member) => member.sessionId) });
-      this.deps.store.put(snapshot);
+      try { this.deps.store.put(snapshot); } catch (error) { this.deps.mark(group, {}); throw error; }
     }
     const waiter: Waiter = { cancelled: false, expires: this.deps.now() + WAIT_MS, closed: new Set(), ...(chief ? { chief } : {}) };
     const outcome = await this.closeIdle(group, snapshot, waiter);
@@ -433,7 +439,7 @@ export class TeamPause {
   private async fork(group: string, name: string, newWorktrees: boolean, host?: "terminal" | "background"): Promise<Record<string, unknown>> {
     const snapshot = this.deps.store.get(group);
     const members = snapshot?.members ?? (await this.deps.members(group)).filter((member) => !member.protected).map((member) => member.saved);
-    if (members.length > PAUSED_TEAM_LIMITS.members) return this.no(`a team can have at most ${PAUSED_TEAM_LIMITS.members} members`);
+    if (members.length > PAUSED_TEAM_LIMITS.members) return this.limit(new PausedTeamsLimit("too-many-members", PAUSED_TEAM_LIMITS.members));
     // Refuse before creating a team or starting anything: the original worktree may still have a live session in it.
     if (!newWorktrees && members.some((member) => member.worktree)) return this.no("a member uses a git worktree; pass --new-worktrees to fork it");
     const created = this.deps.newTeam(name);

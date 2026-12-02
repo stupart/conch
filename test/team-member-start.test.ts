@@ -50,13 +50,6 @@ test("an edited snapshot can't move a member to another folder or conversation, 
   expect(started).toEqual({ ok: true, launch: { backend: "claude", conversationId: "conv-1", cwd: folder, accountId: "default", label: "Worker" } });
 });
 
-test("a member whose recorded folder is gone is reported, not started", async () => {
-  const gone = join(work(), "deleted");
-  const dir = account("conv-1", gone);
-  const member: PausedMember = { sessionId: "conv-1", conversationId: "conv-1", backend: "claude", cwd: gone, label: "Worker" };
-  expect(await checkMemberStart(member, records(dir))).toMatchObject({ ok: false });
-});
-
 test("a fork's copy is labelled apart from the member it copies", async () => {
   const folder = work();
   const member: PausedMember = { sessionId: "conv-1", conversationId: "conv-1", backend: "claude", cwd: folder, label: "Worker" };

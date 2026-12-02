@@ -33,12 +33,14 @@ test("one damaged member is reported without losing the others or another team",
   expect(statSync(path).mode & 0o777).toBe(0o600);
 });
 
-test("the snapshot store refuses limits without discarding saved teams", () => {
+test("the snapshot store refuses past its limits, saying which, without discarding saved teams", () => {
   const path = file();
   const store = new PausedTeams(path);
+  const refusal = (put: () => void): unknown => { try { put(); return undefined; } catch (error) { return error; } };
   for (let i = 0; i < 20; i++) store.put({ group: `group:g${i}`, members: [] });
-  expect(() => store.put({ group: "group:extra", members: [] })).toThrow("20");
-  expect(() => store.put({ group: "group:g0", members: Array.from({ length: 51 }, (_, i) => ({ sessionId: `s${i}`, backend: "claude", label: "Worker" })) })).toThrow("50");
+  expect(refusal(() => store.put({ group: "group:extra", members: [] }))).toMatchObject({ code: "too-many-teams", limit: 20 });
+  expect(refusal(() => store.put({ group: "group:g0", members: Array.from({ length: 51 }, (_, i) => ({ sessionId: `s${i}`, backend: "claude" as const, label: "Worker" })) })))
+    .toMatchObject({ code: "too-many-members", limit: 50 });
   expect(new PausedTeams(path).get("group:g0")).toEqual({ group: "group:g0", members: [] });
   expect(new PausedTeams(path).get("group:g19")).toEqual({ group: "group:g19", members: [] });
 });
