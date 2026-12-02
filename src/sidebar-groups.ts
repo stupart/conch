@@ -30,9 +30,10 @@ export interface SidebarGroups {
   v: 1;
   /**
    * His project teams, by id (`group:…`), the name he gave each, its priority (absent is working, the default), and its
-   * lead's session id. A lead that isn't running is kept, and shown as none.
+   * lead's session id. A lead that isn't running is kept, and shown as none. `startedBy`: the agent session whose
+   * template start made the team (project-teams.ts); such a team has no goal of the user's.
    */
-  groups: Array<{ id: string; name: string; priority?: FocusPriority; lead?: string; previousLead?: string; folder?: string; goal?: string; template?: string }>;
+  groups: Array<{ id: string; name: string; priority?: FocusPriority; lead?: string; previousLead?: string; folder?: string; goal?: string; template?: string; startedBy?: string }>;
   /** Which group each session was put in, by session id. A session in none is under its folder. */
   placements: Record<string, string>;
   /** Each section's sessions in the order he dragged them, by section: a group's id or a folder's path. */
@@ -105,11 +106,13 @@ export function validateSidebarGroups(value: unknown, options: { templateExists?
       }
     }
     if (group.goal !== undefined && !oneLine(group.goal, 200)) return { ok: false, error: "a project team's goal is one line of at most 200 characters" };
+    if (group.startedBy !== undefined && !sessionKey(group.startedBy)) return { ok: false, error: "a project team's starting agent is a session id" };
     if (group.template !== undefined && (typeof group.template !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(group.template)
       || (options.templateExists && !options.templateExists(group.template)))) return { ok: false, error: "a project team's template must name an existing team template" };
     kept.push({ id: group.id, name, ...(priority ? { priority } : {}), ...(group.lead !== undefined ? { lead: group.lead as string } : {}),
       ...(typeof group.previousLead === "string" ? { previousLead: group.previousLead } : {}),
-      ...(folder ? { folder } : {}), ...(typeof group.goal === "string" ? { goal: group.goal } : {}), ...(typeof group.template === "string" ? { template: group.template } : {}) });
+      ...(folder ? { folder } : {}), ...(typeof group.goal === "string" ? { goal: group.goal } : {}), ...(typeof group.template === "string" ? { template: group.template } : {}),
+      ...(typeof group.startedBy === "string" ? { startedBy: group.startedBy } : {}) });
   }
   if (!object(placements) || Object.keys(placements).length > SIDEBAR_LIMITS.placements) return { ok: false, error: `at most ${SIDEBAR_LIMITS.placements} placements` };
   const placed: Record<string, string> = {};
@@ -163,10 +166,10 @@ export function writeSidebarGroups(layout: SidebarGroups, path = sidebarGroupsPa
  * one a save names, from whatever wrote it, is not taken.
  */
 export function keepLeads(saved: SidebarGroups, held: SidebarGroups): SidebarGroups {
-  const groups = saved.groups.map(({ lead: _named, previousLead: _previous, folder: _folder, goal: _goal, template: _template, ...group }) => {
+  const groups = saved.groups.map(({ lead: _named, previousLead: _previous, folder: _folder, goal: _goal, template: _template, startedBy: _by, ...group }) => {
     const existing = held.groups.find((one) => one.id === group.id);
     return { ...group, ...(existing?.lead ? { lead: existing.lead } : {}), ...(existing?.previousLead ? { previousLead: existing.previousLead } : {}), ...(existing?.folder ? { folder: existing.folder } : {}),
-      ...(existing?.goal ? { goal: existing.goal } : {}), ...(existing?.template ? { template: existing.template } : {}) };
+      ...(existing?.goal ? { goal: existing.goal } : {}), ...(existing?.template ? { template: existing.template } : {}), ...(existing?.startedBy ? { startedBy: existing.startedBy } : {}) };
   });
   return { ...saved, groups };
 }

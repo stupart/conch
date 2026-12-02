@@ -205,6 +205,38 @@ describe("starting a team on a task", () => {
     expect(layout.placements).toMatchObject({ old: "group:existing", "s-3": "group:existing", "s-4": "group:existing" });
     expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Third", cwd: folder, team: "Existing" })).toMatchObject({ kind: "team-error", code: "refused" });
   });
+  test("an agent's template start names no lead, fills only its own project team, and writes nothing of a team it fills", async () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), "conch-project-folder-")));
+    let layout: SidebarGroups = { ...structuredClone(EMPTY_SIDEBAR_GROUPS), groups: [
+      { id: "group:theirs", name: "Theirs", folder, goal: "The user's goal" },
+      { id: "group:mine", name: "Mine" },
+    ], placements: { "agent-1": "group:mine" } };
+    const projectTeams: NonNullable<TeamDeskDependencies["projectTeams"]> = {
+      folder: (ref, by) => { const group = projectTeam(layout, ref); return !by || layout.placements[by] === group?.id ? group?.folder : undefined; },
+      reserve: ({ by, ...input }) => {
+        const result = planProjectTeam(layout, { ...input, id: "group:new-1", ...(by ? { agent: { session: by, group: layout.placements[by] } } : {}) });
+        if (!result.ok) return result;
+        layout = result.value;
+        return { id: result.id, folder: result.folder, name: result.name };
+      },
+      member: (group, session, lead) => { layout = placeProjectMember(layout, group, session, lead) ?? layout; },
+      release: () => {},
+    };
+    const w = world({ isFolder: () => true, projectTeams });
+    w.callers.set(4242, { sessionId: "agent-1", label: "Planner", cwd: folder });
+    const agent = { callerPid: 4242, fromAgent: true as const };
+    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Rename the project\nand lead it", team: "Theirs", ...agent })).toMatchObject({ kind: "team-error", code: "refused" });
+    expect(await w.desk.handle({ kind: "team-task", team: "build-review", task: "Rename the project", ...agent })).toMatchObject({ kind: "team-started", team: { group: "group:new-1", name: "Build + review" } });
+    await w.desk.settled();
+    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "More work", team: "Mine", ...agent })).toMatchObject({ kind: "team-started", team: { group: "group:mine" } });
+    await w.desk.settled();
+    expect(layout.groups).toEqual([
+      { id: "group:theirs", name: "Theirs", folder, goal: "The user's goal" },
+      { id: "group:mine", name: "Mine" },
+      { id: "group:new-1", name: "Build + review", template: "build-review", startedBy: "agent-1" },
+    ]);
+    expect(layout.placements).toEqual({ "agent-1": "group:mine", "s-1": "group:new-1", "s-2": "group:mine" });
+  });
   test("the lead starts first, on the role's agent, with its brief as one first line; the team is published as it goes", async () => {
     const custom = structuredClone(STARTER_TEAM_TYPES[0]!);
     custom.roles[0] = { ...custom.roles[0]!, model: "opus", effort: "xhigh", signIn: "work max", permissions: "acceptEdits" };

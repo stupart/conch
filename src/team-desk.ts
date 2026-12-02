@@ -240,10 +240,13 @@ export interface TeamDeskDependencies {
   /** Whether an agent already trusts a folder; null when unknown (as `session-start` asks it). */
   folderTrusted?(backend: SessionBackend, cwd: string): boolean | null | Promise<boolean | null>;
   isFolder(path: string): boolean;
-  /** The sidebar owns project teams. A start reserves one until its lead has started or failed. */
+  /**
+   * The sidebar owns project teams. A start reserves one until its lead has started or failed. `by`: the agent asking,
+   * which may fill only its own project team (project-teams.ts `planProjectTeam`) and whose run never names its lead.
+   */
   projectTeams?: {
-    folder(team: string): string | undefined;
-    reserve(input: { team?: string; task: string; cwd: string; template: string }): { id: string; folder: string; name?: string } | { error: string };
+    folder(team: string, by?: string): string | undefined;
+    reserve(input: { team?: string; task: string; cwd: string; template: string; templateName: string; by?: string }): { id: string; folder: string; name?: string } | { error: string };
     member(group: string, session: string, lead: boolean): void;
     release(group: string): void;
   };
@@ -439,7 +442,7 @@ export class TeamDesk {
       if ("error" in origin) return origin;
       switch (request.kind) {
         // An agent's start works where it works, unless it names another folder.
-        case "team-start": return await this.start(request.type, request.task, (request.team ? this.deps.projectTeams?.folder(request.team) : undefined) ?? request.cwd ?? callerCwd(origin), origin, request.trustFolder, request.team);
+        case "team-start": return await this.start(request.type, request.task, (request.team ? this.deps.projectTeams?.folder(request.team, origin.kind === "session" ? origin.caller.sessionId : undefined) : undefined) ?? request.cwd ?? callerCwd(origin), origin, request.trustFolder, request.team);
         case "team-task": return await this.passTask(request.team, request.task, request.cwd ?? callerCwd(origin), origin);
         case "team-add": return await this.add(request.team, request.role, request.task, origin);
         case "team-end": return await this.end(request.team, origin);
@@ -602,7 +605,8 @@ export class TeamDesk {
     }
     const signIn = this.signInsFor(type);
     if ("error" in signIn) return refused(signIn.error, signIn.field);
-    const reserved = this.deps.projectTeams?.reserve({ ...(projectTeam ? { team: projectTeam } : {}), task, cwd, template: type.id });
+    const asker = origin.kind === "session" ? origin.caller.sessionId : undefined;
+    const reserved = this.deps.projectTeams?.reserve({ ...(projectTeam ? { team: projectTeam } : {}), task, cwd, template: type.id, templateName: type.name, ...(asker ? { by: asker } : {}) });
     if (reserved && "error" in reserved) return refused(reserved.error, "team");
     if (reserved) cwd = reserved.folder;
     const number = (this.counters[type.id] ?? 0) + 1;
@@ -634,7 +638,8 @@ export class TeamDesk {
     // One at a time, the lead first: a member's brief names whom it reports to by session once that one runs.
     const run = (async () => {
       try {
-        for (const member of team.members) await this.startMember(team, member, origin.kind === "session" ? origin.caller.sessionId : undefined);
+        // Only the user's own start makes its lead the project team's: the chief would route the user's words to it.
+        for (const member of team.members) await this.startMember(team, member, asker, asker === undefined);
       } finally {
         if (team.group) this.deps.projectTeams?.release(team.group);
       }
@@ -682,8 +687,8 @@ export class TeamDesk {
     void run.finally(() => this.starting.delete(run));
   }
 
-  /** Write a member's brief and start its session; the member says how that went. */
-  private async startMember(team: TeamInstance, member: TeamMember, asker?: string): Promise<void> {
+  /** Write a member's brief and start its session; the member says how that went. `projectLead`: a lead it starts leads the project team. */
+  private async startMember(team: TeamInstance, member: TeamMember, asker?: string, projectLead = false): Promise<void> {
     const role = team.type.roles.find((one) => one.id === member.roleId)!;
     const briefPath = teamBriefPath(this.deps.configDir, team.id, member.key);
     const context = { team, member, messaging: this.messaging(), briefPath };
@@ -713,7 +718,7 @@ export class TeamDesk {
         member.state = "running";
         member.sessionId = outcome.sessionId;
         if (team.group) {
-          try { this.deps.projectTeams?.member(team.group, outcome.sessionId, role.id === leadRole(team.type).id); }
+          try { this.deps.projectTeams?.member(team.group, outcome.sessionId, projectLead && role.id === leadRole(team.type).id); }
           catch (error) { this.deps.log(`team ${team.id}: couldn't place ${member.key} in its project team: ${error instanceof Error ? error.message : String(error)}`); }
         }
         if (outcome.label) member.label = outcome.label;

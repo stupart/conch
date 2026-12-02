@@ -1109,6 +1109,12 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   // A lead is still its starter's to close, but its own project team is the root of the sidebar and hand-off family.
   const projectAbove = (sessionId: string): string | undefined =>
     sidebarLayout.groups.some((group) => group.lead === parseWindowKey(sessionId).sessionId) ? undefined : sessionAbove(sessionId);
+  /** The project team a session is in: the one its family's head leads, else the one that head is placed in. */
+  const projectOf = (sessionId: string): string | undefined => {
+    const head = familyHead(sessionId, projectAbove);
+    const group = sidebarLayout.groups.find((one) => one.lead === parseWindowKey(head).sessionId)?.id ?? sidebarLayout.placements[head];
+    return sidebarLayout.groups.some((one) => one.id === group) ? group : undefined;
+  };
   const eventQueue = new EventQueue({
     handle,
     handoffOrder: () => cfg.handoffOrder,
@@ -4996,19 +5002,26 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     folderTrusted: async (backend, cwd) => (await startFolderTrust(runtimeControlDispatchOptions, backend, cwd)).trusted,
     isFolder: teamFolderExists,
     projectTeams: {
-      folder: (ref) => projectTeam(sidebarLayout, ref)?.folder,
-      reserve: (input) => {
+      // An agent is told the folder of its own project team only: another's is none of its business.
+      folder: (ref, by) => {
+        const group = projectTeam(sidebarLayout, ref);
+        return by === undefined || (group && projectOf(by) === group.id) ? group?.folder : undefined;
+      },
+      reserve: ({ by, ...input }) => {
         const existing = input.team ? projectTeam(sidebarLayout, input.team) : undefined;
         if (existing && projectStarts.has(existing.id)) return { error: "a lead is already starting for that project team" };
-        if (existing && inboxFile.inbox.leadPending?.some((one) => one.group === existing.id)) return { error: "a previous lead start may have succeeded; check sessions, then clear or set the lead first" };
-        if (existing && (teamDeskReady?.hasLiveLead(existing.id) || (existing.previousLead && [...panelSessions.keys()].some((id) => parseWindowKey(id).sessionId === existing.previousLead)))) return { error: "the previous lead is still running; close it first" };
-        const planned = planProjectTeam(sidebarLayout, { ...input, id: `group:${crypto.randomUUID()}` });
+        // Only the user's start names a lead (project-teams.ts), so only it waits on one that may still be running.
+        if (!by && existing && inboxFile.inbox.leadPending?.some((one) => one.group === existing.id)) return { error: "a previous lead start may have succeeded; check sessions, then clear or set the lead first" };
+        if (!by && existing && (teamDeskReady?.hasLiveLead(existing.id) || (existing.previousLead && [...panelSessions.keys()].some((id) => parseWindowKey(id).sessionId === existing.previousLead)))) return { error: "the previous lead is still running; close it first" };
+        const planned = planProjectTeam(sidebarLayout, { ...input, id: `group:${crypto.randomUUID()}`, ...(by ? { agent: { session: by, group: projectOf(by) } } : {}) });
         if (!planned.ok) return { error: planned.error };
-        writeSidebarGroups(planned.value);
-        sidebarLayout = planned.value;
+        if (planned.value !== sidebarLayout) {
+          writeSidebarGroups(planned.value);
+          sidebarLayout = planned.value;
+          void renderSessionPanel();
+        }
         projectStarts.add(planned.id);
-        void renderSessionPanel();
-        return { id: planned.id, folder: planned.folder, name: planned.value.groups.find((group) => group.id === planned.id)!.name };
+        return { id: planned.id, folder: planned.folder, name: planned.name };
       },
       member: (group, session, lead) => {
         const next = placeProjectMember(sidebarLayout, group, session, lead);
@@ -5145,11 +5158,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     metChief: (sessionId) => chief.met(sessionId),
     sessions: routeSessions,
     isHelp: isHelpSession,
-    groupOf: (sessionId) => {
-      const head = familyHead(sessionId, projectAbove);
-      const group = sidebarLayout.groups.find((one) => one.lead === parseWindowKey(head).sessionId)?.id ?? sidebarLayout.placements[head];
-      return sidebarLayout.groups.some((one) => one.id === group) ? group : undefined;
-    },
+    groupOf: projectOf,
     delaySeconds: () => cfg.chiefRouteDelaySecs,
     // A route read back after a restart is sent only once the chief has been told it resumed (chief-notify.ts).
     notifying: () => cfg.chiefNotify,
