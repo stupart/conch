@@ -97,7 +97,7 @@ describe("a link is checked against every folder the session is and has been in"
     expect(checked.scope?.roots).toEqual([elsewhere, monorepo]);
   }));
 
-  test("a home folder kept in git is never a root, nor is / or the home folder for being where a session is", () => onDisk(async (disk) => {
+  test("a home folder kept in git is never a root, nor is / or the home folder for being where a session is or declared", () => onDisk(async (disk) => {
     const home = join(disk, "home");
     mkdirSync(join(home, ".git"), { recursive: true });
     mkdirSync(join(home, "project"), { recursive: true });
@@ -106,6 +106,7 @@ describe("a link is checked against every folder the session is and has been in"
     expect((await reviewLinkScope({ now: "/", started: start }, "/", home)).roots).toEqual([start]);
     expect((await reviewLinkScope({ now: home, started: start }, "/", home)).roots).toEqual([start]);
     expect((await reviewLinkScope({ now: disk, started: start }, "/", join(disk, "home"))).roots).toEqual([start]);
+    expect((await reviewLinkScope({ started: start, workDirs: ["/", home, disk] }, "/", home)).roots).toEqual([start]);
     // So a session that cd'd to / publishes nothing from there.
     const scope = await reviewLinkScope({ now: "/", started: start }, "/", home);
     expect((await checkReviewLink(join(outside, "secret.md"), scope.cwd, scope.roots)).ok).toBe(false);

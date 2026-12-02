@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import type { AudioControl } from "./audio-holder.ts";
 import { audioTimeoutMs } from "./audio-watchdog.ts";
@@ -102,7 +103,7 @@ import {
   LINKLESS_DELIVERABLE_KINDS,
   readDeliverableKind,
 } from "./deliverables.ts";
-import { reviewLinkScope, transcriptFolder, type LinkScope } from "./review-roots.ts";
+import { reviewLinkScope, tooBroad, transcriptFolder, type LinkScope } from "./review-roots.ts";
 import { fileURLToPath } from "node:url";
 import {
   CAPTURE_MARK_KINDS,
@@ -633,6 +634,10 @@ export function buildMcpToolDefinitions(text: AgentInstructions = AGENT_INSTRUCT
             minItems: 1,
             maxItems: WORKING_FOLDERS_MAX,
             description: "The folder(s) you are actually working in, absolute or relative to your cwd. Each must exist. The first is where conch's file tree opens.",
+          },
+          add: {
+            type: "boolean",
+            description: "Add these to the folders you declared before instead of replacing them.",
           },
         },
         required: ["folders"],
@@ -2505,7 +2510,7 @@ export function createMcpToolHandlers(
 
     async conch_working_folders(argumentsValue, meta) {
       const argumentsObject = toolArguments(argumentsValue);
-      allowOnly(argumentsObject, ["folders"]);
+      allowOnly(argumentsObject, ["folders", "add"]);
       const raw = argumentsObject.folders;
       if (
         !Array.isArray(raw) || !raw.length || raw.length > WORKING_FOLDERS_MAX
@@ -2513,6 +2518,8 @@ export function createMcpToolHandlers(
       ) {
         throw new ToolInputError(`refused: folders must be 1 to ${WORKING_FOLDERS_MAX} non-empty strings`);
       }
+      const add = argumentsObject.add;
+      if (add !== undefined && typeof add !== "boolean") throw new ToolInputError("refused: add must be true or false");
       // Its own session only, verified: where a session works is not something another
       // session gets to say.
       const binding = await callerBinding(config, dependencies, meta);
@@ -2523,12 +2530,27 @@ export function createMcpToolHandlers(
       }
       // Absolute by the time it leaves here, like a review link: resolved against this
       // process's cwd, which is the session's.
-      const folders: string[] = [];
+      // A declared folder is one a deliverable may sit under (review-roots.ts), so the rule that keeps a session's
+      // own folder from widening past home holds here too, judged by name and by where a symlink leads.
+      const home = homedir();
+      const realHome = await realpath(home).catch(() => home);
+      // --add keeps what it declared before, first, so its file tree and sidebar group stay where they were.
+      const folders: string[] = add ? [...(binding.session.workDirs ?? [])] : [];
       for (const folder of raw as string[]) {
         const path = resolve(process.cwd(), folder.trim());
         const found = await stat(path).catch(() => null);
         if (!found?.isDirectory()) throw new ToolInputError(`refused: ${folder} is not a folder that exists`);
+        const real = await realpath(path).catch(() => path);
+        if (tooBroad(path, home) || tooBroad(real, realHome)) {
+          const what = path === "/" || real === "/" ? "the whole disk" : path === home || real === realHome ? "your home folder" : "a folder that holds your home folder";
+          throw new ToolInputError(
+            `refused: ${folder} is ${what}, too broad to declare: every file under it could be published. Name the project folder you work in`,
+          );
+        }
         if (!folders.includes(path)) folders.push(path);
+      }
+      if (folders.length > WORKING_FOLDERS_MAX) {
+        throw new ToolInputError(`refused: that makes ${folders.length} folders, over ${WORKING_FOLDERS_MAX}; declare the list again without --add`);
       }
       dependencies.setWorkingFolders(binding.session.sessionId, folders);
       // ponytail: the daemon reads the file at its next render (any hook event, or its 20s
@@ -2633,24 +2655,23 @@ export function createMcpToolHandlers(
         throw new ToolInputError("sentences must be an integer at least 1");
       }
       const since = optionalString(argumentsObject, "since")?.trim();
-      const waitValue = argumentsObject.wait ?? 0;
-      if (typeof waitValue !== "number" || !Number.isFinite(waitValue) || waitValue < 0 || waitValue > TAIL_WAIT_MAX_S) {
-        throw new ToolInputError(`wait must be 0 to ${TAIL_WAIT_MAX_S} seconds`);
+      const requestedWait = argumentsObject.wait ?? 0;
+      if (typeof requestedWait !== "number" || !Number.isFinite(requestedWait) || requestedWait < 0) {
+        throw new ToolInputError("wait must be a non-negative number of seconds");
       }
+      const waitValue = Math.min(requestedWait, TAIL_WAIT_MAX_S);
       const session = await resolveSession(query, config, dependencies);
-      const transcriptPath = dependencies.findTranscript(
-        config.claudeDir,
-        session.sessionId,
-      );
       const label = dependencies.sessionLabel(session, session.cwd);
-      if (!transcriptPath) {
-        throw new Error(
-          `transcript not found for "${label}"`,
-        );
-      }
-      const read = async (): Promise<AssistantTail> => dependencies.assistantTail
-        ? dependencies.assistantTail(transcriptPath, session)
-        : { text: await dependencies.lastAssistantText(transcriptPath, session), midTurn: false };
+      // The session is looked up once a call, above. A starting session's transcript, not written yet, is looked for
+      // by its id at each read until it is there, never by asking the registry again on every poll.
+      let path = session.transcriptPath;
+      const read = async (): Promise<AssistantTail> => {
+        path ??= dependencies.findTranscript(config.claudeDir, session.sessionId);
+        if (!path) return { text: "", midTurn: false };
+        return dependencies.assistantTail
+          ? dependencies.assistantTail(path, session)
+          : { text: await dependencies.lastAssistantText(path, session), midTurn: false };
+      };
       const { tail, cursor, waitedMs, unchanged } = await waitForTail(read, {
         ...(since ? { since } : {}),
         waitMs: waitValue * 1000,
@@ -2666,6 +2687,7 @@ export function createMcpToolHandlers(
         status: reconcileStatus(current, undefined, dependencies.now()),
         cursor,
         ...(waitValue > 0 ? { waitedSeconds: Math.round(waitedMs / 100) / 10 } : {}),
+        ...(requestedWait > waitValue ? { waitCappedAt: TAIL_WAIT_MAX_S } : {}),
       };
       if (unchanged) {
         const how = since !== undefined ? "since your cursor" : "since this call came";
@@ -2858,8 +2880,7 @@ export function createMcpToolHandlers(
         ? relabelHints.take(session.sessionId, label, dependencies.labelSource(session), [summary, ...held.map((one) => one.summary).reverse()])
         : undefined;
       // 2026-11-11: what the agent acts on, and nothing it passed in. 278 replies in 7 days averaged 0.86 KB pretty-printed:
-      // the summary it had sent was the largest part (19%), then the filing's id (17%, a 130-character record key no
-      // call in 23 days used: the 5 removals went by artifact, and `conch agent deliverables` lists ids), the link
+      // the summary it had sent was the largest part (19%), then the filing's id (17%, a 130-character record key), the link
       // (13%), the session's id, and the scene, focus and approval it passed. What stays: where it landed (surfaces),
       // which artifact and version it is, its session's label, what conch changed (the link it copied or made absolute,
       // the kind it read off the link, a summary it cut, a kind alias it read), and what to act on (warning, with the
@@ -2878,6 +2899,7 @@ export function createMcpToolHandlers(
         return {
           outcome: "filed",
           label,
+          id: filing.id,
           // The artifact it is a version of, and which version, as the daemon filed them: what `conch agent
           // deliverables` lists and `unpublish --artifact` takes.
           artifact: filing.artifact,

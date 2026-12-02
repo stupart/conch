@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Config } from "../src/config.ts";
-import { FRONT_TTY_SCRIPT, injectKey, injectText, pasteIntoTmuxPane, revealSessionWindow, TMUX_PASTE_OVER_CHARS, TMUX_SUBMIT_GAP_MS, tmuxPastes, withUITransaction } from "../src/inject.ts";
+import { FRONT_TTY_SCRIPT, injectKey, injectKeys, injectText, pasteIntoTmuxPane, revealSessionWindow, TMUX_PASTE_OVER_CHARS, TMUX_SUBMIT_GAP_MS, tmuxPastes, withUITransaction } from "../src/inject.ts";
 import { conchTmux } from "../src/tmux-binary.ts";
 import { runUICommand } from "../src/pasteboard.ts";
 
@@ -96,6 +96,93 @@ function fakeUI(initial: Items = textItems("original")) {
 }
 
 describe("UI injection transactions", () => {
+  test("waits for the right window before typing or answering, and never types if it stays away", async () => {
+    for (const send of [
+      (ui: ReturnType<typeof fakeUI>) => injectText({ ...cfg, autoSubmit: false }, 1, "words", undefined, ui.options(1)),
+      (ui: ReturnType<typeof fakeUI>) => injectKey(cfg, 1, "Enter", undefined, ui.options(1)),
+      (ui: ReturnType<typeof fakeUI>) => injectKeys(cfg, 1, ["Enter"], undefined, ui.options(1)),
+    ]) {
+      const late = fakeUI();
+      let looks = 0;
+      late.onFocus(async () => late.front("front:Finder"));
+      late.afterLook(() => late.front(++looks < 3 ? "front:Finder" : "/dev/tty1"));
+      expect(await send(late)).toEqual({ via: "osascript-focused" });
+      expect(looks).toBe(3);
+      expect(late.actions.filter((action) => /^(type|key):/.test(action))).toHaveLength(1);
+
+      const away = fakeUI();
+      away.onFocus(async () => away.front("front:Finder"));
+      expect(await send(away)).toEqual({ via: "none", failed: true, reason: "front-window-changed" });
+      expect(away.actions).toEqual(["focus:1", "focus:1"]);
+    }
+    // Even a slow first look gets the one re-raise and a fresh check before giving up.
+    const slow = fakeUI();
+    let clock = 0;
+    let looks = 0;
+    slow.onFocus(async () => slow.front("front:Finder"));
+    slow.afterLook(() => slow.front(++looks === 1 ? "front:Finder" : "/dev/tty1"));
+    const options = slow.options(1);
+    expect(await injectText({ ...cfg, autoSubmit: false }, 1, "words", undefined, {
+      ...options, now: () => clock, sleep: async (ms) => { clock += ms; },
+      osa: async (lines, argv) => {
+        if (lines.join("\n") === FRONT_TTY_SCRIPT && looks === 0) clock += 2_000;
+        return options.osa(lines, argv);
+      },
+    })).toEqual({ via: "osascript-focused" });
+    expect(slow.actions.filter((action) => action === "focus:1")).toHaveLength(2);
+  });
+  test("however slow each look and raise, the focus step gives up within one osascript timeout, 15 s", async () => {
+    const ui = fakeUI();
+    ui.onFocus(async () => ui.front("front:Finder"));
+    const options = ui.options(1);
+    let clock = 0;
+    let raises = 0;
+    // Every call takes 6 s, cut off at the bound it is given, as osascript is.
+    const slow = async (lines: string[], argv?: string[], timeoutMs?: number) => {
+      const raise = lines.join("\n").includes("activate");
+      if (raise && ++raises === 1) return options.osa(lines, argv);
+      if (timeoutMs !== undefined && timeoutMs < 6_000) {
+        clock += timeoutMs;
+        return { text: "", timedOut: true, exitCode: -1 };
+      }
+      clock += 6_000;
+      return options.osa(lines, argv);
+    };
+    const result = await injectText({ ...cfg, autoSubmit: false }, 1, "words", undefined, {
+      ...options, now: () => clock, sleep: async (ms) => { clock += ms; }, osa: slow,
+    });
+    expect(result).toMatchObject({ via: "none", failed: true });
+    expect(clock).toBeLessThanOrEqual(15_000);
+    expect(ui.actions.filter((action) => /^(type|key|paste):/.test(action))).toEqual([]);
+  });
+  test("a re-raise that finds the session's tab gone says the window can't be focused, and a failed look is looked at again", async () => {
+    for (const send of [
+      (options: ReturnType<ReturnType<typeof fakeUI>["options"]>) => injectText({ ...cfg, autoSubmit: false }, 1, "words", undefined, options),
+      (options: ReturnType<ReturnType<typeof fakeUI>["options"]>) => injectKey(cfg, 1, "Enter", undefined, options),
+      (options: ReturnType<ReturnType<typeof fakeUI>["options"]>) => injectKeys(cfg, 1, ["Enter"], undefined, options),
+    ]) {
+      const gone = fakeUI();
+      gone.onFocus(async () => gone.front("front:Finder"));
+      const options = gone.options(1);
+      let raises = 0;
+      expect(await send({
+        ...options,
+        osa: async (lines, argv) => lines.join("\n").includes("activate") && ++raises === 2
+          ? { text: "notfound", timedOut: false, exitCode: 0 }
+          : options.osa(lines, argv),
+      })).toEqual({ via: "none", failed: true, reason: "window-not-focusable" });
+
+      const flaky = fakeUI();
+      const flakyOptions = flaky.options(1);
+      let looks = 0;
+      expect(await send({
+        ...flakyOptions,
+        osa: async (lines, argv) => lines.join("\n") === FRONT_TTY_SCRIPT && ++looks === 1
+          ? { text: "", timedOut: false, exitCode: 1, stderr: "Terminal got an error" }
+          : flakyOptions.osa(lines, argv),
+      })).toEqual({ via: "osascript-focused" });
+    }
+  });
   test("another session cannot focus until the first complete text/Return transaction finishes", async () => {
     const ui = fakeUI();
     const entered = deferred();

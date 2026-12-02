@@ -30,6 +30,7 @@ import { approvedInjectEvent, HeldApprovalMessages, reviewApprovalActions } from
 import { reviewIdentity } from "../src/records-receipts.ts";
 import { deliverableFacts } from "../src/deliverables.ts";
 import { deliverableStoreDir } from "../src/deliverable-store.ts";
+import { injectDeliveryReceipt } from "../src/control-server.ts";
 
 /** A filed deliverable as the daemon stamps it: the same identity and facts, from the same recipe. */
 const filedAs = <R extends { summary: string; link?: string; at: number }>(sessionId: string, review: R, version = 1) =>
@@ -3698,6 +3699,30 @@ describe("answering the question a session is waiting on", () => {
     }
   });
 
+  test("a dialog refusal keeps the draft and sends a session-specific sentence to both app receipts", async () => {
+    const waiting = () => ({ sessionId: "s1", status: "waiting" }) as SessionInfo;
+    const cases = [
+      { path: transcript(user({ type: "text", text: "go" })), code: "session-awaiting-answer" },
+      { path: pendingBash(), code: "session-awaiting-permission" },
+    ];
+    const messages: string[] = [];
+    for (const one of cases) {
+      const h = harness({ window: waiting });
+      const result = await h.voice.handle(inject("kept words", { transcriptPath: one.path }));
+      expect(result).toEqual({ delivered: false, reason: one.code });
+      expect(getLiveState().dictated).toMatchObject({ sessionId: "s1", text: "kept words" });
+      expect(h.texts).toEqual([]);
+      expect(h.keys).toEqual([]);
+      const receipt = injectDeliveryReceipt(result, "alpha");
+      expect(receipt).toMatchObject({ kind: "inject-done", delivered: false });
+      expect(receipt.reason).toContain("alpha");
+      expect(receipt.reason).toContain(" "); // Both apps parse a reason with spaces as a written sentence.
+      expect(h.said.at(-1)).toContain("alpha");
+      messages.push(receipt.reason!);
+    }
+    expect(messages[0]).not.toBe(messages[1]);
+  });
+
   test("with no question waiting, words are an ordinary message", async () => {
     const h = harness();
     // Typed as a message (whether it then confirms is the message path's business).
@@ -4635,9 +4660,12 @@ describe("a slash command is typed once and confirmed by the screen", () => {
     ]]);
   });
 
-  test("nothing is typed into an open dialog, and the line goes back to the draft", async () => {
-    const h = harness({ window: () => ({ sessionId: "s1", status: "waiting" }) as SessionInfo });
+  test("nothing is typed into an open dialog, and the line goes back to the draft, answered before the reason is said", async () => {
+    // The spoken reason never finishes: the refusal is answered all the same.
+    const h = harness({ window: () => ({ sessionId: "s1", status: "waiting" }) as SessionInfo, holdSpeech: true });
     expect(await h.voice.handle(inject("/compact"))).toEqual({ delivered: false, reason: "session-awaiting-answer" });
+    await Bun.sleep(0);
+    expect(h.said).toHaveLength(1);
     expect(h.commands).toEqual([]);
     expect(h.keys).toEqual([]);
     expect(h.clipboard).toEqual([]);
