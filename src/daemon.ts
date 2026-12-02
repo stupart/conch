@@ -3097,7 +3097,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     // A forgotten session seen again gets back what it held (session-ledger.ts `restoreForgotten`): any read that names
     // it says it runs. First, so nothing below finds it holding nothing.
     if (snap) {
-      for (const back of ledger.restoreForgotten(stillLiveSessionIds(registryLive, snap.liveIds))) {
+      const named = stillLiveSessionIds(registryLive, snap.liveIds);
+      // Whatever a read names isn't missing, complete or not (session-ledger.ts `MissingClock`).
+      ledger.seen(named);
+      for (const back of ledger.restoreForgotten(named)) {
         log(`brought back ${back.deliverables} deliverable${back.deliverables === 1 ? "" : "s"} of "${labelForSessionId(back.sessionId)}" (${back.sessionId}), forgotten ${new Date(back.forgottenAt).toLocaleString()}: it runs again`);
       }
     }

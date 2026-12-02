@@ -41,7 +41,7 @@ function copyGraceMs(env: NodeJS.ProcessEnv = process.env): number {
 }
 
 /**
- * How long a session complete reads have named may then be missing from them and still not be gone (`forgetGone`).
+ * How long a session must be missing from complete reads before it is gone (`MissingClock`).
  *
  * 2026-12-01 21:56:10, Codex's updater restarted its shared app-server (0.172.0 to 0.173.0): the old server let go of
  * every thread it hosted and the new one took them back within a second. A complete read in that second lacked a
@@ -49,6 +49,49 @@ function copyGraceMs(env: NodeJS.ProcessEnv = process.env): number {
  * The same ninety seconds a started session's record allows (agent-close.ts `STARTED_ENDED_GRACE_MS`).
  */
 export const MISSING_GRACE_MS = 90_000;
+
+/**
+ * When each session complete reads stopped naming was first found missing, as `reconcileStarters` dates `endedAt`: gone
+ * only once complete reads have found it missing for `MISSING_GRACE_MS`. The clock is read between complete reads, never
+ * across a gap in them: a complete read more than the grace after the one before (the daemon's first, the first after the
+ * Mac wakes, the first after a spell of incomplete ones) starts every clock again, since nothing was watched in between.
+ * Any read that names a session, complete or not, stops its clock.
+ */
+export class MissingClock {
+  readonly #since = new Map<string, number>();
+  #lastComplete: number | undefined;
+
+  /** A read, complete or not, named these: none of them is missing. */
+  named(ids: Iterable<string>): void {
+    for (const id of ids) this.#since.delete(id);
+  }
+
+  /** After a complete read at `now` naming `live`: which of `tracked` are gone. */
+  gone(live: Pick<ReadonlySet<string>, "has">, tracked: Iterable<string>, now: number): Set<string> {
+    const fresh = this.#lastComplete === undefined || now - this.#lastComplete > MISSING_GRACE_MS;
+    this.#lastComplete = now;
+    const gone = new Set<string>();
+    const missing = new Set<string>();
+    for (const id of tracked) {
+      if (live.has(id)) continue;
+      const since = this.#since.get(id);
+      if (since === undefined || fresh) {
+        this.#since.set(id, now);
+        missing.add(id);
+      } else if (now - since >= MISSING_GRACE_MS) gone.add(id);
+      else missing.add(id);
+    }
+    // Only a clock still running stays: one named again, gone now, or no longer tracked stops.
+    for (const id of [...this.#since.keys()]) if (!missing.has(id)) this.#since.delete(id);
+    return gone;
+  }
+
+  /** `previous` and `live` together, less what is gone: what a complete read says runs, the grace counted in. */
+  view(previous: ReadonlySet<string>, live: ReadonlySet<string>, now: number): Set<string> {
+    const gone = this.gone(live, previous, now);
+    return new Set([...live, ...[...previous].filter((id) => !gone.has(id))]);
+  }
+}
 /** How long a forgotten session's deliverables are kept for it to come back to (`restoreForgotten`). */
 export const FORGOTTEN_KEEP_MS = 30 * 24 * 60 * 60_000;
 /** The most forgotten sessions kept, newest first, and the most their file holds, written as reviews.json is. */
@@ -238,8 +281,8 @@ export class SessionLedger {
   // A12: the "Codex row has no pid" warning latch — one record per unresolved
   // interval. Lived in the daemon closure before, where nothing pruned it.
   readonly reportedMissingCodexPid = new Set<string>();
-  /** When each session was last named by a complete read (`forgetGone`), kept for `MISSING_GRACE_MS`. */
-  readonly #lastLive = new Map<string, number>();
+  /** When complete reads first found each tracked session missing (`forgetGone`). */
+  readonly #missing = new MissingClock();
   /**
    * Sessions forgotten while they held deliverables, by id: kept `FORGOTTEN_KEEP_MS` in their own file beside the saved
    * deliverables (`forgottenPath`), with every file they name, and put back if the session is seen again
@@ -853,15 +896,17 @@ export class SessionLedger {
     return sweepStore(held, this.deliverablesFolder);
   }
 
+  /** Any read, complete or not, named these sessions: whatever was missing of them isn't (`MissingClock`). */
+  seen(ids: Iterable<string>): void {
+    this.#missing.named(ids);
+  }
+
   /**
-   * Forgets every tracked session that isn't running, by a complete read's `liveIds`; returns the ones forgotten that
-   * held deliverables, for the log. One an earlier read named is not gone until it has been missing for
-   * `MISSING_GRACE_MS`: a host restarting lets go of its sessions for a moment, and a read can fall in it.
+   * After a complete read at `now` naming `liveIds`: forgets every tracked session complete reads have found missing for
+   * `MISSING_GRACE_MS` (`MissingClock`); returns the ones forgotten that held deliverables, for the log. A host restarting
+   * lets go of its sessions for a moment, and a read can fall in it.
    */
   forgetGone(liveIds: ReadonlySet<string>, now: number = Date.now()): Array<{ sessionId: string; deliverables: number }> {
-    for (const id of liveIds) this.#lastLive.set(id, now);
-    for (const [id, at] of this.#lastLive) if (now - at >= MISSING_GRACE_MS) this.#lastLive.delete(id);
-    const live = { has: (id: string) => liveIds.has(id) || this.#lastLive.has(id) };
     const withDeliverables: Array<{ sessionId: string; deliverables: number }> = [];
     const trackedIds = new Set([
       ...this.sessionStates.keys(),
@@ -878,14 +923,15 @@ export class SessionLedger {
       // A12: `closeLiveSession` adds on a failed close, so an id can live ONLY here.
       ...this.reportedMissingCodexPid,
     ]);
-    for (const id of trackedIds) {
-      if (live.has(id)) continue;
+    const gone = this.#missing.gone(liveIds, trackedIds, now);
+    for (const id of gone) {
       const saved = this.sessionStates.get(id);
       const deliverables = saved?.reviews?.length || (saved?.review ? 1 : 0);
       if (deliverables) withDeliverables.push({ sessionId: id, deliverables });
       this.forget(id, now);
     }
-    this.eventOrder.prune(live);
+    // An id event order alone knows has no clock: it goes with the first complete read that lacks it, as before.
+    this.eventOrder.prune({ has: (id) => liveIds.has(id) || (trackedIds.has(id) && !gone.has(id)) });
     return withDeliverables;
   }
 }

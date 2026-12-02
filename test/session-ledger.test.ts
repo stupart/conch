@@ -109,7 +109,9 @@ describe("SessionLedger", () => {
     expect(ledger.eventOrder.accept(live)).toBe(true);
     expect(ledger.eventOrder.accept(orderOnly)).toBe(true);
 
-    ledger.forgetGone(new Set([live.sessionId]));
+    // Missing from complete reads for the grace: the first read lacking it starts the clock, a later one ends it.
+    ledger.forgetGone(new Set([live.sessionId]), 0);
+    ledger.forgetGone(new Set([live.sessionId]), MISSING_GRACE_MS);
 
     for (const [name, collection] of collectionEntries(ledger)) {
       expect(collection.has(live.sessionId)).toBe(true);
@@ -128,22 +130,45 @@ describe("SessionLedger", () => {
     expect(ledger.eventOrder.isCurrent(orderOnly)).toBe(false);
   });
 
-  test("a session one complete read missed keeps what it holds; it is gone once it stays missing (2026-12-01)", () => {
-    // Codex's updater restarted its shared app-server, which let go of every thread it hosted and took them back a
-    // second later. A complete read in that second lacked a thread open for weeks, and its deliverables were forgotten.
+  // 2026-12-01: Codex's updater restarted its shared app-server, which let go of every thread it hosted and took them
+  // back a second later. A complete read in that second lacked a thread open for weeks, and its deliverables went.
+  const thread = (): SessionLedger => {
     const ledger = new SessionLedger();
-    const start = 1_000_000;
     ledger.sessionStates.set("thread", { label: "thread", status: "waiting", at: 1, review: { summary: "ready", at: 1, id: "r1" } });
     ledger.pausedSessionIds.add("thread");
-    ledger.forgetGone(new Set(["thread"]), start);
-    ledger.forgetGone(new Set(), start + 1_000);
-    ledger.forgetGone(new Set(["thread"]), start + 2_000);
-    expect({ review: ledger.sessionStates.get("thread")?.review?.id, paused: ledger.pausedSessionIds.has("thread") })
-      .toEqual({ review: "r1", paused: true });
+    return ledger;
+  };
+  const kept = (ledger: SessionLedger) => ({ review: ledger.sessionStates.get("thread")?.review?.id, paused: ledger.pausedSessionIds.has("thread") });
+  const start = 1_000_000;
 
-    ledger.forgetGone(new Set(), start + 3_000);
-    ledger.forgetGone(new Set(), start + 2_000 + MISSING_GRACE_MS);
+  test("missing from complete reads 90 seconds apart, a session is forgotten; missing from one, and back, it is not", () => {
+    const ledger = thread();
+    ledger.forgetGone(new Set(["thread"]), start);
+    ledger.forgetGone(new Set(), start + 10_000);
+    ledger.forgetGone(new Set(["thread"]), start + 20_000);
+    ledger.forgetGone(new Set(), start + 30_000);
+    ledger.forgetGone(new Set(), start + 30_000 + MISSING_GRACE_MS - 1);
+    expect(kept(ledger)).toEqual({ review: "r1", paused: true });
+    ledger.forgetGone(new Set(), start + 30_000 + MISSING_GRACE_MS);
     expect(ledger.isKnown("thread")).toBe(false);
+  });
+
+  test("after a restart, the first complete read that lacks a session starts its clock rather than forgetting it", () => {
+    // Named long before this ledger existed: nothing it remembers counts against it.
+    const ledger = thread();
+    ledger.forgetGone(new Set(), start + 10 * 60_000);
+    expect(kept(ledger)).toEqual({ review: "r1", paused: true });
+  });
+
+  test("after the Mac wakes, or a spell of incomplete reads, the first complete read starts the clock, not ends it", () => {
+    const ledger = thread();
+    ledger.forgetGone(new Set(["thread"]), start);
+    // Missing at the first complete read for two minutes: named then, missing now, with nothing watched between.
+    ledger.forgetGone(new Set(), start + 120_000);
+    expect(kept(ledger)).toEqual({ review: "r1", paused: true });
+    // Missing before a two-hour sleep and after it: still the first read since, so the clock starts again.
+    ledger.forgetGone(new Set(), start + 120_000 + 2 * 3_600_000);
+    expect(kept(ledger)).toEqual({ review: "r1", paused: true });
   });
 });
 
@@ -172,7 +197,8 @@ describe("saved deliverables", () => {
     ledger.saveReviews();
     expect([...restored(path).sessionStates.keys()].sort()).toEqual(["gone", "live"]);
 
-    ledger.forgetGone(new Set(["live"]));
+    ledger.forgetGone(new Set(["live"]), 0);
+    ledger.forgetGone(new Set(["live"]), MISSING_GRACE_MS);
     const after = restored(path);
     expect([...after.sessionStates.keys()]).toEqual(["live"]);
     // Plus the kind, artifact and version a restore derives (deliverables.test.ts pins those).
@@ -372,6 +398,7 @@ describe("a forgotten session's deliverables are kept for it", () => {
     const before = ledger();
     holding(before, copy);
     const forgotAt = Date.now();
+    before.forgetGone(new Set(), forgotAt - MISSING_GRACE_MS);
     expect(before.forgetGone(new Set(), forgotAt)).toEqual([{ sessionId: "thread", deliverables: 1 }]);
     before.discardDroppedCopies(forgotAt + before.copyGraceMs);
     expect(existsSync(copy)).toBe(true);
@@ -394,6 +421,7 @@ describe("a forgotten session's deliverables are kept for it", () => {
     const before = ledger();
     holding(before, copy);
     const forgotAt = Date.now();
+    before.forgetGone(new Set(), forgotAt - MISSING_GRACE_MS);
     before.forgetGone(new Set(), forgotAt);
     expect(before.restoreForgotten(new Set(["thread"]), forgotAt + 31 * DAY)).toEqual([]);
     expect(before.sessionStates.has("thread")).toBe(false);

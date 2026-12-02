@@ -10,7 +10,7 @@ import type { TurnEvent } from "../src/hook.ts";
 import { captureVerdict, noteSend, type ChiefInbox } from "../src/chief-inbox.ts";
 import { AudioHolder } from "../src/audio-holder.ts";
 import { AudioSinkLease } from "../src/daemon.ts";
-import { SessionLedger } from "../src/session-ledger.ts";
+import { MISSING_GRACE_MS, SessionLedger } from "../src/session-ledger.ts";
 import { PauseController } from "../src/pause-controller.ts";
 import { SpeechManager, type SpeechBackend } from "../src/speech-manager.ts";
 import type { WatchdogProcess } from "../src/audio-watchdog.ts";
@@ -1409,7 +1409,9 @@ test("a bare wake after the last session to speak closed and was forgotten says 
   const h = harness({ sessionGone: () => ++checks > 1 }); // live for its turn, gone from then on
   await h.voice.handle(accepted(h, turnEnd({ sessionId: "x1", label: "xray", announce: "xray: done." })));
   expect(h.ledger.lastTurn?.sessionId).toBe("x1");
-  h.ledger.forgetGone(new Set()); // the registry no longer lists it
+  // The registry no longer lists it, read after read.
+  h.ledger.forgetGone(new Set(), 0);
+  h.ledger.forgetGone(new Set(), MISSING_GRACE_MS);
   expect(h.ledger.isKnown("x1")).toBe(false);
   await h.voice.handle(wake({ sessionId: "", label: "" }));
   expect(h.said).toEqual(["xray: done.", "That session is closed."]);
