@@ -116,7 +116,30 @@ public enum Workbench {
     /// Said, word for word, to an agent whose command reaches a tab the user paused agents in: the daemon's own words
     /// (src/browser-workbench.ts `pausedRefusal`), for a command already on its way when the pause went on.
     public static func pausedRefusal(tab: String) -> String {
-        "the user has taken over this tab (\(tab)): Pause agents is on there, so conch won't run your commands in it. Ask them to hand it back, or open a tab of your own with browser_open"
+        "the user has taken over this tab (\(tab)): Pause agents is on there, so conch won't run your commands in it. Ask them to hand it back, or open a tab of your own with conch agent browser open <url>"
+    }
+
+    /// Pick the least recently used candidate the daemon offered, checking the app's more recent view of use and UI.
+    /// The daemon supplies the idle cutoff and page-move times; the app supplies its own touches and live state.
+    public struct ReclaimCandidate: Equatable, Sendable {
+        public let id: String
+        public let touched: Double
+        public init(id: String, touched: Double) { self.id = id; self.touched = touched }
+    }
+
+    public static func reclaimCandidate(
+        _ candidates: [ReclaimCandidate], tabs: [Tab], shown: String?, lastUse: [String: Date],
+        busy: Set<String>, loading: Set<String>, before: Double
+    ) -> String? {
+        var oldest: (id: String, touched: Double)?
+        for candidate in candidates {
+            guard let tab = tabs.first(where: { $0.id == candidate.id }), !tab.openedByUser, !tab.paused,
+                  tab.ask == nil, tab.id != shown, !busy.contains(tab.id), !loading.contains(tab.id) else { continue }
+            let touched = max(candidate.touched, tab.usedAt, (lastUse[tab.id]?.timeIntervalSince1970 ?? 0) * 1000)
+            guard touched <= before else { continue }
+            if oldest == nil || touched < oldest!.touched { oldest = (tab.id, touched) }
+        }
+        return oldest?.id
     }
 
     /// How long the Workdesk must have gone untouched before an agent's work in another tab of the session in view brings

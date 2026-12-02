@@ -237,7 +237,7 @@ final class WorkbenchStore: ObservableObject {
         let open = all.filter { !closed.contains($0.id) }
         if open != tabs { tabs = open }
         // Before any page is made, so a tab idle since before the app opened is never made only to sleep.
-        rest(busy: Set(snapshot.browserRequests.map(\.tab)))
+        rest(busy: Set(snapshot.browserRequests.filter { $0.op != "reclaim" }.map(\.tab)))
         var made = false
         for tab in open where pages[tab.id] == nil && !asleep.contains(tab.id) { made = makePage(for: tab) != nil || made }
         // A page made for a tab already listed (the launch's wait over, `pagesWait`) changes nothing published, yet the pane
@@ -421,6 +421,10 @@ final class WorkbenchStore: ObservableObject {
         handled.formIntersection(requests.map(\.id))
         for request in requests where !handled.contains(request.id) {
             handled.insert(request.id)
+            if request.op == "reclaim" {
+                Task { @MainActor in await self.reclaim(request) }
+                continue
+            }
             // In hand until answered: its tab stays awake under it. One asleep was woken for it already (`rest`).
             inHand[request.tab, default: 0] += 1
             let socket = socket
@@ -449,6 +453,41 @@ final class WorkbenchStore: ObservableObject {
                 _ = await socket.request(answer, timeout: 5)
             }
         }
+    }
+
+    /// A reclaim is decided and the page closed on the main actor, together with the live view and load state. The
+    /// daemon refuses commands in this session while it waits, so an agent can't start work in a candidate meanwhile.
+    private func reclaim(_ request: PublishedState.BrowserRequest) async {
+        guard case let .reply(data) = await socket.request(WorkbenchAnswer(request: request.id, ack: true), timeout: 5),
+              let ack = try? JSONDecoder().decode(WorkbenchAck.self, from: data), ack.kind == "browser-ack" else { return }
+        guard Date().timeIntervalSince1970 * 1000 < request.deadline,
+              let before = request.reclaimBefore, let candidates = request.candidates,
+              let session = tabs.first(where: { $0.id == request.tab })?.sessionId else {
+            _ = await socket.request(WorkbenchAnswer(request: request.id, result: [:]), timeout: 5)
+            return
+        }
+        let own = tabs.filter { $0.sessionId == session }
+        let loading = Set(own.compactMap { tab -> String? in
+            if let page = pages[tab.id] { return page.loadingForReclaim || page.isShown ? tab.id : nil }
+            return asleep.contains(tab.id) ? nil : tab.id
+        })
+        let offered = candidates.map { Workbench.ReclaimCandidate(id: $0.id, touched: $0.touched) }
+        guard let id = Workbench.reclaimCandidate(offered, tabs: own, shown: shown, lastUse: lastUse,
+                                                   busy: Set(inHand.keys), loading: loading, before: before) else {
+            _ = await socket.request(WorkbenchAnswer(request: request.id, result: [:]), timeout: 5)
+            return
+        }
+        closed.insert(id)
+        asleep.remove(id)
+        pages[id]?.close()
+        pages[id] = nil
+        tabs.removeAll { $0.id == id }
+        let answer = await socket.request(WorkbenchAnswer(request: request.id, result: ["reclaimed": .string(id)]), timeout: 5)
+        // If the daemon didn't acknowledge it, let its next snapshot restore the page rather than hiding it forever.
+        if case let .reply(data) = answer, let ack = try? JSONDecoder().decode(WorkbenchAck.self, from: data), ack.kind == "browser-ack" {
+            return
+        }
+        closed.remove(id)
     }
 }
 
@@ -508,6 +547,8 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
     /// The page in front: what a command runs against and the bar describes.
     var front: WKWebView { popups.last ?? webView }
+    /// Check WebKit itself, including a background window, rather than a debounced published loading flag.
+    var loadingForReclaim: Bool { ([webView] + popups).contains { $0.isLoading } }
 
     init(tab: Workbench.Tab, store: WKWebsiteDataStore, report: @escaping (WorkbenchTabEvent) -> Void) {
         id = tab.id

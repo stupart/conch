@@ -164,7 +164,7 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     group: "Browse for the user, in conch's browser, where they can watch",
     usage: "browser open <url> [--profile P] [--tab T]",
     summary: "a live tab in the user's Workdesk",
-    help: "Use conch's browser whenever you browse on the user's behalf, so they can see what you do and take over; other browser tools (Claude in Chrome, Playwright, computer use) are for when they ask for them or the task needs them. Tabs are signed in per account profile (--profile, by name or id; Default shares conch's review pane's sign-ins). Without --tab it opens a new tab; with it, goes to url in that tab. The answer: the tab's id, URL and title, and signedIn, whether that profile is signed in to the site (false with signedInOn naming the profiles that are). Not signed in: ask the user with browser ask before going on. Needs conch's Mac app open.",
+    help: "Use conch's browser whenever you browse on the user's behalf, so they can see what you do and take over; other browser tools are for when they ask or the task needs them. Tabs are signed in per account profile (--profile, by name or id; Default shares conch's review pane's sign-ins). Reuse a tab with --tab; without it, open makes a new one. The answer: the tab's id, URL and title, and signedIn, whether that profile is signed in to the site (false with signedInOn naming the profiles that are). Not signed in: ask the user with browser ask before going on. Needs conch's Mac app open.",
   },
   {
     name: "browser read",
