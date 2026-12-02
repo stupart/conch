@@ -80,8 +80,11 @@ export const APP_UPDATED = "conch's Mac app was updated on disk: reopen it";
 export type SignatureVerdict = { ok: true } | { ok: false; why: string; settled: boolean; updated?: true };
 export type SignatureProbe = (pid: number) => Promise<SignatureVerdict>;
 
-/** How long `codesign` may take before the process is taken for not the app, this time. */
-const SIGNATURE_TIMEOUT_MS = 5_000;
+/**
+ * How long `codesign` may take before the process is taken for not the app, this time (it answers in about 50 ms): well
+ * inside the 3 s the Mac app waits for a layout save (sidebar-groups.ts `APP_CHECK_MS`).
+ */
+const SIGNATURE_TIMEOUT_MS = 2_000;
 
 /** `codesign -v -R=<requirement> <pid>`, off the loop and on a leash: exit 0 is the app; anything else, or slow, is not. */
 export function codesignProbe(requirement: string, timeoutMs = SIGNATURE_TIMEOUT_MS, codesign = "/usr/bin/codesign"): SignatureProbe {
@@ -120,7 +123,7 @@ export const cachedPlist: PlistReader = async (file) => {
   } catch { return undefined; }
   const held = plists.get(file);
   if (held?.stamp === stamp) return held.read;
-  const read = probeCommand(["/usr/bin/plutil", "-convert", "json", "-o", "-", file], [0], 3_000).then((text) => {
+  const read = probeCommand(["/usr/bin/plutil", "-convert", "json", "-o", "-", file], [0], 1_000).then((text) => {
     try {
       const value: unknown = text === null ? undefined : JSON.parse(text);
       return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;

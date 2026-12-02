@@ -220,6 +220,14 @@ export function keepLeads(saved: SidebarGroups, held: SidebarGroups): SidebarGro
 }
 
 /**
+ * How long a layout save may spend making sure it came from the app (its Info.plist, `codesign`) before it is refused:
+ * under the 3 s the Mac app waits (StateStore.swift `saveSidebarGroups`), so what the app shows is what happened, never
+ * "Daemon did not reply" for a move the daemon then saves. The check carries on, and a retry finds its answer.
+ */
+const APP_CHECK_MS = 2_000;
+const APP_CHECK_LATE = "conch took too long to make sure this came from conch's Mac app: try again";
+
+/**
  * The daemon's answer to a save of the whole layout (control-server.ts `sidebarGroups.save`): only conch's Mac app's is
  * saved (app-peer.ts `AppPeers.refusal`), with the leads the daemon holds (`keepLeads`, read once the app is known);
  * agents make one change at a time with `conch agent teams`.
@@ -228,9 +236,13 @@ export function appLayoutSave(deps: {
   peers: Pick<AppPeers, "refusal">;
   held(): SidebarGroups;
   save(layout: SidebarGroups): { ok: true; value: SidebarGroups } | { ok: false; error: string };
+  checkMs?: number;
 }): (saved: SidebarGroups, peer: ConnectionPeer | null) => Promise<Record<string, unknown>> {
   return async (saved, peer) => {
-    const refused = await deps.peers.refusal(peer);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), deps.checkMs ?? APP_CHECK_MS); });
+    const refused = await Promise.race([deps.peers.refusal(peer), late]).finally(() => clearTimeout(timer));
+    if (refused === "late") return { kind: "sidebar-groups-error", error: APP_CHECK_LATE };
     // Said to the Mac app as much as to an agent; an app updated under itself only needs reopening.
     if (refused) return { kind: "sidebar-groups-error", error: refused === APP_UPDATED ? refused : `${refused}. Agents change one project team at a time with conch agent teams.` };
     const result = deps.save(keepLeads(saved, deps.held()));

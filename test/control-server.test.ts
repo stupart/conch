@@ -156,6 +156,20 @@ describe("control server over a real Unix socket", () => {
     expect(JSON.parse(await saving.request({ kind: "sidebar-groups", layout: renamed }))).toEqual({ kind: "sidebar-groups", layout: renamed });
     expect(layout).toEqual(renamed);
   });
+
+  test("a layout save whose check takes too long is refused within the Mac app's wait, not saved after it gave up", async () => {
+    const held: SidebarGroups = { v: 1, groups: [{ id: "group:one", name: "One" }], placements: {}, rows: {}, sections: [] };
+    let layout = held;
+    const peers = new AppPeers({ app: async () => ({ executable: realpathSync(process.execPath) }), signature: () => new Promise(() => {}) });
+    const f = await fixture({ sidebarGroups: {
+      save: appLayoutSave({ peers, held: () => layout, save: (next) => { layout = next; return { ok: true, value: next }; }, checkMs: 100 }),
+    } });
+    const started = Date.now();
+    expect(JSON.parse(await f.request({ kind: "sidebar-groups", layout: { ...held, groups: [{ id: "group:one", name: "Renamed" }] } })))
+      .toMatchObject({ kind: "sidebar-groups-error", error: expect.any(String) });
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(layout).toEqual(held);
+  });
   test("ping is answered pong with this pid, from the loop itself: no resolver, no application entry", async () => {
     // The Mac app's liveness probe (DaemonHealth). The resolver below never settles: a ping that waited on anything
     // the daemon does would never be answered, and would read as a frozen daemon.
