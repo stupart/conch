@@ -305,7 +305,7 @@ import {
   type ConchState,
 } from "./status.ts";
 import { assertCodexAccountIdle, assertClaudeAccountIdle, accountRegistrySnapshot, accountResumableSessions, findAccountTranscript as findTranscript, sessionTranscript } from "./claude-account-sessions.ts";
-import { ParkedJobAttacher } from "./parked-jobs.ts";
+import { jobHasBackgroundTasks, ParkedJobAttacher } from "./parked-jobs.ts";
 import { claudeSwapRuns } from "./claude-swap-runs.ts";
 import { canonicalDir, elsewhereAccountLabel, elsewhereResumeRequest, ElsewhereWatch, registeredAccount, type ElsewhereRequest } from "./elsewhere.ts";
 import {
@@ -3965,7 +3965,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         ...(row?.status === "working" || row?.status === "waiting" || row?.status === "needs" ? { status: row.status } : {}),
         ...(session.startedBySessionId ? { startedBy: session.startedBySessionId } : {}),
         ...(session.startedAt ? { startedAt: session.startedAt } : {}),
-        ...(row?.waitingOnAgents ? { backgroundWork: true as const } : {}),
+        // A background job's own tasks are in its record: `claude stop` ends them without asking (`jobHasBackgroundTasks`).
+        ...(row?.waitingOnAgents || (session.jobId && jobHasBackgroundTasks(session.claudeConfigDir ?? cfg.claudeDir, session.jobId))
+          ? { backgroundWork: true as const } : {}),
         ...(session.cwd === helpSessionDir() || session.sessionId === chief.inbox.chief?.sessionId ? { kept: true as const } : {}),
         ...(ended ? { ended: true as const } : {}),
         ...(unheardReply(session.sessionId) ? { unheard: true as const } : {}),
