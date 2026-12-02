@@ -3,6 +3,13 @@
 #
 #   scripts/build-app.sh
 #   CONCH_NO_LAUNCH=1 scripts/build-app.sh   # install only: a conch.app that wasn't running is left closed
+#   scripts/build-app.sh --unreviewed        # anything but a clean checkout at origin/main: asks, at a terminal
+#   scripts/build-app.sh --check-only        # say whether this checkout may be installed, then stop
+#
+# Only reviewed code is installed. By default the checkout must be clean (`git status --porcelain` empty, untracked
+# files included) and its HEAD must be origin/main, fetched now; a fetch that fails refuses. Anything else needs
+# --unreviewed and the commit's short sha typed at a real terminal: with no terminal on stdin (an agent's shell, a
+# pipe, a heredoc) it refuses outright, and no flag or environment variable stands in for that terminal.
 #
 # A conch.app that is running is quit for the swap and relaunched on the new build, whatever CONCH_NO_LAUNCH says. One
 # that isn't is launched as well, unless CONCH_NO_LAUNCH=1: run after the app was quit, this used to install and exit 0
@@ -22,6 +29,69 @@ INSTALLED_APP_PATH="/Applications/conch.app"
 TEAM_ID="5DRS8F56M2"
 # The app's daemon is on the default socket: the app is opened with a clean environment, so no CONCH_SOCKET reaches it.
 DAEMON_SOCKET="/tmp/conch.sock"
+
+UNREVIEWED=""
+CHECK_ONLY=""
+for arg in "$@"; do
+  case "$arg" in
+    --unreviewed) UNREVIEWED=1 ;;
+    --check-only) CHECK_ONLY=1 ;;
+    *) echo "usage: scripts/build-app.sh [--unreviewed] [--check-only]" >&2; exit 2 ;;
+  esac
+done
+
+# Whether this checkout may be installed (2026-12-02, review of #660). The app is signed with the team's identity, and
+# the daemon takes whatever carries that signature for conch's Mac app (src/app-peer.ts): it alone saves the sidebar,
+# names project team leads and edits team templates. So a build of any checkout an agent can write to could grant
+# itself all of that. Clean and at origin/main is reviewed code; anything else is installed only when a person types
+# the commit's short sha at a terminal. Called in an `if`, where `set -e` doesn't reach, so each step checks itself.
+review_check() {
+  local fetched head main status branch short ahead changed untracked answer
+  if ! fetched="$(git -C "$REPO_ROOT" fetch --quiet origin main 2>&1)"; then
+    echo "error: couldn't fetch origin main, so this build can't be checked against reviewed code: ${fetched:-git fetch failed}" >&2
+    return 1
+  fi
+  if ! head="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null)"; then
+    echo "error: $REPO_ROOT has no commit to build" >&2
+    return 1
+  fi
+  if ! main="$(git -C "$REPO_ROOT" rev-parse --verify --quiet refs/remotes/origin/main)"; then
+    echo "error: origin has no main branch to check this build against" >&2
+    return 1
+  fi
+  if ! status="$(git -C "$REPO_ROOT" status --porcelain)"; then
+    echo "error: git status failed in $REPO_ROOT" >&2
+    return 1
+  fi
+  if [[ "$head" == "$main" && -z "$status" ]]; then
+    echo "Reviewed code: a clean checkout at origin/main (${head:0:9})"
+    return 0
+  fi
+  branch="$(git -C "$REPO_ROOT" rev-parse --abbrev-ref HEAD)" || branch="HEAD"
+  short="$(git -C "$REPO_ROOT" rev-parse --short HEAD)" || return 1
+  ahead="$(git -C "$REPO_ROOT" rev-list --count "$main..HEAD")" || return 1
+  changed="$(git -C "$REPO_ROOT" diff --name-only "$main" | wc -l)" || return 1
+  untracked="$(git -C "$REPO_ROOT" ls-files --others --exclude-standard | wc -l)" || return 1
+  changed=$((changed + untracked))
+  if [[ -z "$UNREVIEWED" ]]; then
+    echo "error: $branch@$short isn't reviewed code ($ahead commits not on origin/main, $changed files changed): conch.app is installed from a clean checkout at origin/main. To install this build anyway, run scripts/build-app.sh --unreviewed yourself, at a terminal." >&2
+    return 1
+  fi
+  if [[ ! -t 0 ]]; then
+    echo "error: --unreviewed is confirmed by typing at a terminal, and stdin isn't one; nothing was built or installed" >&2
+    return 1
+  fi
+  printf 'Install an unreviewed build from %s@%s (%s commits not on origin/main, %s files changed)? Type the short sha to confirm: ' \
+    "$branch" "$short" "$ahead" "$changed"
+  read -r answer || answer=""
+  if [[ "$answer" != "$short" ]]; then
+    echo "error: not confirmed; nothing was built or installed" >&2
+    return 1
+  fi
+}
+
+if ! review_check; then exit 1; fi
+if [[ -n "$CHECK_ONLY" ]]; then exit 0; fi
 
 if ! command -v xcodebuild >/dev/null 2>&1; then
   echo "error: xcodebuild was not found. Install Xcode before building the conch macOS app." >&2

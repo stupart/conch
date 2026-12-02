@@ -22,6 +22,7 @@ import { validateRuntimeControlMessage, type RuntimeControlMessage } from "../sr
 import { STARTER_TEAM_TYPES, type TeamType } from "../src/teams.ts";
 import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACED_STARTER } from "../src/project-teams.ts";
 import { EMPTY_SIDEBAR_GROUPS, type SidebarGroups } from "../src/sidebar-groups.ts";
+import { peerProofNotice, setPeerProofUnavailable } from "../src/socket-ownership.ts";
 
 // 2026-11-12, Tyler: "… and then i can spin up or pass tasks to team types." The daemon's desk, with the daemon's own
 // start, delivery and caller lookup faked: nothing here starts a session or touches a running conch.
@@ -64,7 +65,7 @@ function world(overrides: Partial<TeamDeskDependencies> & { outcome?: (request: 
     isFolder: (path) => path.startsWith("/work"),
     sessionStatus: (id) => statuses.get(id),
     callerOf: async (pid) => callers.has(pid) ? callers.get(pid)! : null,
-    isApp: (pid) => pid === MAC_APP,
+    appRefusal: (peer) => peer.pid === MAC_APP ? undefined : "not conch's Mac app",
     async deliverFromUser(sessionId, text) {
       delivered.push({ sessionId, text });
       return { delivered: true };
@@ -76,7 +77,8 @@ function world(overrides: Partial<TeamDeskDependencies> & { outcome?: (request: 
   const desk = new TeamDesk(deps);
   const handle = desk.handle.bind(desk);
   const connected = Object.assign(desk, {
-    handle: (request: TeamRequest, peer: number | null = ("callerPid" in request ? request.callerPid : undefined) ?? MAC_APP) => handle(request, peer),
+    handle: (request: TeamRequest, peer: number | null = ("callerPid" in request ? request.callerPid : undefined) ?? MAC_APP) =>
+      handle(request, peer === null ? null : { pid: peer, version: 1, image: "e2c0" }),
   });
   return { desk: connected, deps, dir, starts, delivered, statuses, callers, clock, logs };
 }
@@ -88,6 +90,45 @@ async function startBuildReview(w: World, extra: Record<string, unknown> = {}) {
   await w.desk.settled();
   return reply;
 }
+
+test("with no app to tell, conch team in a Terminal keeps an agent's rights; a request that speaks as the app is refused with why", async () => {
+  const noApp = "this daemon can't tell the app from other programs";
+  const w = world({ appRefusal: () => noApp });
+  const cli = 444;
+  // conch's CLI names its caller: a process in no session, with an agent's rights.
+  expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Build", cwd: "/work/app", callerPid: cli }, cli)).toMatchObject({ kind: "team-started" });
+  await w.desk.settled();
+  expect(w.starts.length).toBeGreaterThan(0);
+  expect(await w.desk.handle({ kind: "team-task", team: "build-review-1", task: "Next", callerPid: cli }, cli)).toMatchObject({ code: "refused", error: expect.not.stringContaining(noApp) });
+  // The Mac app names none: from a process that isn't it, nothing is started and the reply says why.
+  const asApp: TeamRequest[] = [
+    { kind: "team-types-restore" },
+    { kind: "team-start", type: "build-review", task: "Build", cwd: "/work/app" },
+    { kind: "team-task", team: "build-review-1", task: "Next" },
+    { kind: "team-end", team: "build-review-1" },
+  ];
+  const starts = w.starts.length;
+  for (const request of asApp) expect(await w.desk.handle(request, cli)).toEqual({ kind: "team-error", code: "refused", error: noApp });
+  expect(w.starts.length).toBe(starts);
+  // What else went wrong is said as it is.
+  w.callers.set(555, { unverified: "pid 555 runs 2 sessions" });
+  expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Build", cwd: "/work/app" }, 555)).toMatchObject({
+    code: "refused", error: expect.stringContaining("pid 555 runs 2 sessions"),
+  });
+});
+
+test("while this Mac's kernel can't say who is asking, the Mac app's start is refused, saying so, and nothing starts", async () => {
+  const w = world();
+  setPeerProofUnavailable("proc_pidinfo didn't answer");
+  try {
+    const reply = await w.desk.handle({ kind: "team-start", type: "build-review", task: "Build", cwd: "/work/app" }, MAC_APP);
+    expect(reply).toMatchObject({ kind: "team-error", code: "refused" });
+    // It names what stopped, what still works and what to do (socket-ownership.ts `peerProofNotice`).
+    const notice = peerProofNotice();
+    for (const fact of [...notice.stopped, ...notice.works, notice.action]) expect(reply.kind === "team-error" ? reply.error : "").toContain(fact);
+    expect(w.starts).toEqual([]);
+  } finally { setPeerProofUnavailable(undefined); }
+});
 
 describe("a team's members are their lead's to close", () => {
   test("a member starts under the member it reports to, and a lead under the agent that asked for the team", async () => {
@@ -616,14 +657,15 @@ describe("a process in no session is not the user unless it is conch's Mac app",
       release: () => {},
     };
     const w = world({ isFolder: () => true, projectTeams });
+    // `conch team` in a Terminal, or a process an agent detached: either names itself, as the CLI does.
     const detached = 999;
     expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Payments", cwd: folder }, MAC_APP)).toMatchObject({ kind: "team-started", team: { group: "group:new-1" } });
     await w.desk.settled();
-    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Payments", team: "Payments", cwd: folder }, detached)).toMatchObject({ kind: "team-error", code: "refused" });
-    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Take over", cwd: folder }, detached)).toMatchObject({ kind: "team-started", team: { group: "group:new-3" } });
+    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Payments", team: "Payments", cwd: folder, callerPid: detached }, detached)).toMatchObject({ kind: "team-error", code: "refused" });
+    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Take over", cwd: folder, callerPid: detached }, detached)).toMatchObject({ kind: "team-started", team: { group: "group:new-3" } });
     await w.desk.settled();
-    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Again", team: "Build + review", cwd: folder }, detached)).toMatchObject({ kind: "team-error", code: "refused" });
-    expect(await w.desk.handle({ kind: "team-task", team: "build-review-1", task: "Do as I say" }, detached)).toMatchObject({ kind: "team-error", code: "refused" });
+    expect(await w.desk.handle({ kind: "team-start", type: "build-review", task: "Again", team: "Build + review", cwd: folder, callerPid: detached }, detached)).toMatchObject({ kind: "team-error", code: "refused" });
+    expect(await w.desk.handle({ kind: "team-task", team: "build-review-1", task: "Do as I say", callerPid: detached }, detached)).toMatchObject({ kind: "team-error", code: "refused" });
     expect(await w.desk.handle({ kind: "team-types-restore" }, detached)).toMatchObject({ kind: "team-error", code: "refused" });
     expect(w.delivered).toEqual([]);
     expect(layout.groups).toEqual([

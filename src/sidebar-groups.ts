@@ -1,6 +1,8 @@
 import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
+import { APP_UPDATED, type AppPeers } from "./app-peer.ts";
+import type { ConnectionPeer } from "./socket-ownership.ts";
 import { ControlFrameReader, encodeControlFrame } from "./control-framing.ts";
 import { conchHome } from "./home.ts";
 import { oneLine } from "./one-line.ts";
@@ -222,6 +224,37 @@ export function keepLeads(saved: SidebarGroups, held: SidebarGroups): SidebarGro
       ...(existing?.goal ? { goal: existing.goal } : {}), ...(existing?.template ? { template: existing.template } : {}), ...(existing?.startedBy ? { startedBy: existing.startedBy } : {}) };
   });
   return { ...saved, groups };
+}
+
+/**
+ * How long a layout save may spend making sure it came from the app (its Info.plist, `codesign`) before it is refused:
+ * under the 3 s the Mac app waits (StateStore.swift `saveSidebarGroups`), so what the app shows is what happened, never
+ * "Daemon did not reply" for a move the daemon then saves. The check carries on, and a retry finds its answer.
+ */
+const APP_CHECK_MS = 2_000;
+const APP_CHECK_LATE = "conch took too long to make sure this came from conch's Mac app: try again";
+
+/**
+ * The daemon's answer to a save of the whole layout (control-server.ts `sidebarGroups.save`): only conch's Mac app's is
+ * saved (app-peer.ts `AppPeers.refusal`), with the leads the daemon holds (`keepLeads`, read once the app is known);
+ * agents make one change at a time with `conch agent teams`.
+ */
+export function appLayoutSave(deps: {
+  peers: Pick<AppPeers, "refusal">;
+  held(): SidebarGroups;
+  save(layout: SidebarGroups): { ok: true; value: SidebarGroups } | { ok: false; error: string };
+  checkMs?: number;
+}): (saved: SidebarGroups, peer: ConnectionPeer | null) => Promise<Record<string, unknown>> {
+  return async (saved, peer) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), deps.checkMs ?? APP_CHECK_MS); });
+    const refused = await Promise.race([deps.peers.refusal(peer), late]).finally(() => clearTimeout(timer));
+    if (refused === "late") return { kind: "sidebar-groups-error", error: APP_CHECK_LATE };
+    // Said to the Mac app as much as to an agent; an app updated under itself only needs reopening.
+    if (refused) return { kind: "sidebar-groups-error", error: refused === APP_UPDATED ? refused : `${refused}. Agents change one project team at a time with conch agent teams.` };
+    const result = deps.save(keepLeads(saved, deps.held()));
+    return result.ok ? { kind: "sidebar-groups", layout: result.value } : { kind: "sidebar-groups-error", error: result.error };
+  };
 }
 
 /** Whether a layout says anything: an empty one isn't published, and an app then groups by folder alone. */

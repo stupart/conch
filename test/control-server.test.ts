@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { connect, type Socket } from "node:net";
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync, renameSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { injectTimeoutFor, runDaemon } from "../src/daemon.ts";
 import {
@@ -17,6 +17,8 @@ import {
 import type { SessionControlResponse } from "../src/settings.ts";
 import { loadDeviceId } from "../src/device-identity.ts";
 import { forwardToDaemonSocket } from "../src/phone-bridge.ts";
+import { AppPeers } from "../src/app-peer.ts";
+import { appLayoutSave, type SidebarGroups } from "../src/sidebar-groups.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -54,6 +56,7 @@ async function fixture(overrides: {
   persistentIdentity?: boolean;
   deliveryWaitMs?: number;
   onDelivery?: ControlServerOptions["onDelivery"];
+  sidebarGroups?: ControlServerOptions["sidebarGroups"];
 } = {}) {
   // A short /tmp path also fits Darwin's sockaddr_un limit.
   const root = mkdtempSync("/tmp/conch-control-");
@@ -97,6 +100,7 @@ async function fixture(overrides: {
     log: (line) => logs.push(line), sessions, application,
     ...(overrides.deliveryWaitMs === undefined ? {} : { deliveryWaitMs: overrides.deliveryWaitMs }),
     ...(overrides.onDelivery === undefined ? {} : { onDelivery: overrides.onDelivery }),
+    ...(overrides.sidebarGroups === undefined ? {} : { sidebarGroups: overrides.sidebarGroups }),
   };
   if (overrides.stale) writeFileSync(socketPath, "leftover");
   const server = createControlServer(options);
@@ -135,6 +139,37 @@ const inject = {
 };
 
 describe("control server over a real Unix socket", () => {
+  test("the daemon's layout save refuses a connection that isn't conch's signed Mac app, and saves the app's", async () => {
+    const held: SidebarGroups = { v: 1, groups: [{ id: "group:one", name: "One" }], placements: {}, rows: {}, sections: [] };
+    let layout = held;
+    // This test's process stands in for the app: it runs the app's binary, so only its signature is in question.
+    const app = { executable: realpathSync(process.execPath) };
+    const server = (peers: AppPeers) => fixture({ sidebarGroups: {
+      save: appLayoutSave({ peers, held: () => layout, save: (next) => { layout = next; return { ok: true, value: next }; } }),
+    } });
+    const renamed: SidebarGroups = { ...held, groups: [{ id: "group:one", name: "Renamed" }] };
+    // The daemon's own check, codesign included, of this process (bun): not conch's Mac app.
+    const refusing = await server(new AppPeers({ app: async () => app }));
+    expect(JSON.parse(await refusing.request({ kind: "sidebar-groups", layout: renamed }))).toMatchObject({ kind: "sidebar-groups-error", error: expect.any(String) });
+    expect(layout).toEqual(held);
+    const saving = await server(new AppPeers({ app: async () => app, signature: async () => ({ ok: true }) }));
+    expect(JSON.parse(await saving.request({ kind: "sidebar-groups", layout: renamed }))).toEqual({ kind: "sidebar-groups", layout: renamed });
+    expect(layout).toEqual(renamed);
+  });
+
+  test("a layout save whose check takes too long is refused within the Mac app's wait, not saved after it gave up", async () => {
+    const held: SidebarGroups = { v: 1, groups: [{ id: "group:one", name: "One" }], placements: {}, rows: {}, sections: [] };
+    let layout = held;
+    const peers = new AppPeers({ app: async () => ({ executable: realpathSync(process.execPath) }), signature: () => new Promise(() => {}) });
+    const f = await fixture({ sidebarGroups: {
+      save: appLayoutSave({ peers, held: () => layout, save: (next) => { layout = next; return { ok: true, value: next }; }, checkMs: 100 }),
+    } });
+    const started = Date.now();
+    expect(JSON.parse(await f.request({ kind: "sidebar-groups", layout: { ...held, groups: [{ id: "group:one", name: "Renamed" }] } })))
+      .toMatchObject({ kind: "sidebar-groups-error", error: expect.any(String) });
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(layout).toEqual(held);
+  });
   test("ping is answered pong with this pid, from the loop itself: no resolver, no application entry", async () => {
     // The Mac app's liveness probe (DaemonHealth). The resolver below never settles: a ping that waited on anything
     // the daemon does would never be answered, and would read as a frozen daemon.

@@ -4,6 +4,7 @@ import { adapterFor, type SessionBackend } from "./agent-adapter.ts";
 import { PROJECT_TEAM_LEAD } from "./agent-instructions.ts";
 import { resolveSessionSignIn, type ClaudeSessionSignIn } from "./claude-session-sign-ins.ts";
 import { conchHome } from "./home.ts";
+import { peerProofText, peerProofUnavailable, type ConnectionPeer } from "./socket-ownership.ts";
 import { writeSettingsFileAtomic } from "./settings.ts";
 import { isSidebarGroupId } from "./sidebar-groups.ts";
 import { parseWindowKey } from "./window-key.ts";
@@ -257,8 +258,11 @@ export interface TeamDeskDependencies {
   sessionStatus(sessionId: string): "working" | "waiting" | "needs" | undefined;
   /** How long `callerOf` may take to say who is asking (`ORIGIN_PROOF_MS`). */
   originProofMs?: number;
-  /** Whether a process is conch's own Mac app (app-peer.ts `isConchApp`): the only one that speaks for the user. */
-  isApp(pid: number): boolean;
+  /**
+   * Why the process on a connection isn't conch's own Mac app, the only one that speaks for the user, or nothing when it
+   * is (app-peer.ts `AppPeers.refusal`).
+   */
+  appRefusal(peer: ConnectionPeer): Promise<string | undefined> | string | undefined;
   /**
    * The session a process belongs to (caller-session.ts): verified, null when it isn't any session's (the Mac app, a
    * Terminal, or a process detached from its session), or why conch can't tell.
@@ -450,10 +454,11 @@ export class TeamDesk {
   // MARK: requests
 
   /**
-   * One request, as it came on one connection: `peer` is the process that opened it (control-server.ts, from
-   * `socketPeerPid`), null when the kernel didn't say. Who is asking is decided from it (`origin`), never from the body.
+   * One request, as it came on one connection: `peer` is the process that opened it, still running what it connected
+   * with (control-server.ts, from socket-ownership.ts `askingPeer`), null when the kernel didn't say. Who is asking is
+   * decided from it (`origin`), never from the body.
    */
-  async handle(request: TeamRequest, peer: number | null): Promise<TeamReply> {
+  async handle(request: TeamRequest, peer: ConnectionPeer | null): Promise<TeamReply> {
     try {
       if (request.kind === "teams") return await this.list(peer);
       const origin = await this.origin("callerPid" in request || "fromAgent" in request ? request : {}, peer);
@@ -487,14 +492,21 @@ export class TeamDesk {
   /**
    * Who is asking, from the connection, never the body (2026-12-02 reviews). The process that opened it is walked up to
    * a session: under one, it is that session, whatever the body says. Under none, it is the user only when it is
-   * positively conch's Mac app (`isApp`): an agent can detach a process from its session in one line, so "no session
+   * positively conch's Mac app (`appRefusal`): an agent can detach a process from its session in one line, so "no session
    * above it" proves nothing, and such a process (`conch team` in a Terminal included) is unplaced, with an agent's
    * rights and no team. One conch can't look up, or not within `ORIGIN_PROOF_MS`, is refused. The body's `callerPid` is
    * only a cross-check, and `fromAgent` (Claude Code's and Codex's environment) with no session is refused.
+   *
+   * conch's CLI always names its caller (team-cli.ts); the Mac app never does. So a body with no `callerPid` speaks as
+   * the app, and from a process that isn't it, it is refused with why rather than taken for an agent's: a Mac app conch
+   * can't verify (unsigned, or a daemon with no app to check against) would otherwise start a team with no lead.
    */
-  private async origin(request: { callerPid?: number; fromAgent?: true }, peer: number | null): Promise<Origin | TeamErrorReply> {
+  private async origin(request: { callerPid?: number; fromAgent?: true }, connection: ConnectionPeer | null): Promise<Origin | TeamErrorReply> {
     const cant = (why?: string) => refused(`conch can't tell which session is asking${why ? ` (${why})` : ""}`);
-    if (peer === null) return cant("the connection didn't say which process opened it");
+    // This Mac's kernel didn't answer the daemon's start-up check (socket-ownership.ts `verifyPeerProof`): nobody is proven.
+    if (peerProofUnavailable() !== undefined) return refused(peerProofText());
+    if (connection === null) return cant("the connection didn't say which process opened it");
+    const peer = connection.pid;
     const found = await this.lookUp(peer);
     if (found === "late") return cant("looking took too long; try again");
     if (found && "unverified" in found) return cant(found.unverified);
@@ -506,7 +518,9 @@ export class TeamDesk {
     }
     if (found) return { kind: "session", caller: found };
     if (request.fromAgent) return cant();
-    return this.deps.isApp(peer) ? { kind: "app" } : { kind: "unplaced" };
+    const notApp = await this.deps.appRefusal(connection);
+    if (notApp === undefined) return { kind: "app" };
+    return request.callerPid === undefined ? refused(notApp) : { kind: "unplaced" };
   }
 
   /** The session a process is under (`callerOf`), or "late" past `ORIGIN_PROOF_MS`. */
@@ -517,11 +531,11 @@ export class TeamDesk {
     return Promise.race([found, late]).finally(stop);
   }
 
-  private async list(peer: number | null): Promise<TeamsReply> {
+  private async list(peer: ConnectionPeer | null): Promise<TeamsReply> {
     this.observe();
     let caller: TeamsReply["caller"];
     if (peer !== null) {
-      const found = await this.lookUp(peer);
+      const found = await this.lookUp(peer.pid);
       if (found && found !== "late" && "sessionId" in found) caller = this.teamForSession(found.sessionId);
     }
     return this.reply(undefined, caller);
