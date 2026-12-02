@@ -436,7 +436,8 @@ conch refused (the message says why and what to do instead).
     a profile they pick, usually to sign in. Those are your session's as well:
     `conch agent browser tabs` lists them with `openedBy: user`, and a command
     naming no tab runs in the one used or opened last (`current`). Act in one once they
-    say so.
+    say so; `open --tab` won't take one of theirs elsewhere, so for another page
+    open a tab of your own on its profile.
   - **Signing in is the user's.** When a page asks for a password, a one-time
     code or a passkey, stop and ask in the tab itself: `conch agent browser
     ask <reason> [--tab T]` with one short line, "Sign in to Acme" (name the
@@ -447,7 +448,8 @@ conch refused (the message says why and what to do instead).
     profile sign in to the site, you get a message ("Done: Sign in to Acme …"),
     and `conch agent browser tabs` shows the ask's `state`. Use it for anything only they
     should do in a tab: a captcha, a consent screen, picking an account. Your
-    own click, type or open in the tab withdraws the ask. Never type a password
+    own click or type in the tab withdraws the ask; `open --tab` won't take the
+    tab elsewhere while it waits. Never type a password
     (a password field refuses you), never ask them to tell you one, and never go
     looking for one. Once they have signed in on a profile, every tab on it is
     signed in, across restarts. Passkeys don't work in conch's browser yet: a

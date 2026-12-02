@@ -164,7 +164,7 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     group: "Browse for the user, in conch's browser, where they can watch",
     usage: "browser open <url> [--profile P] [--tab T]",
     summary: "a live tab in the user's Workdesk",
-    help: "Use conch's browser whenever you browse on the user's behalf, so they can see what you do and take over; other browser tools are for when they ask or the task needs them. Tabs are signed in per account profile (--profile, by name or id; Default shares conch's review pane's sign-ins). Reuse a tab with --tab; without it, open makes a new one. The answer: the tab's id, URL and title, and signedIn, whether that profile is signed in to the site (false with signedInOn naming the profiles that are). Not signed in: ask the user with browser ask before going on. Needs conch's Mac app open.",
+    help: "Use conch's browser whenever you browse on the user's behalf, so they can see what you do and take over; other browser tools are for when they ask or the task needs them. Tabs are signed in per account profile (--profile, by name or id; Default shares conch's review pane's sign-ins). Reuse a tab of yours with --tab (not one the user opened, nor one waiting on your browser ask); without it, open makes a new one, and at the tab limit conch may close one of your tabs left idle a while to make room. The answer: the tab's id, URL and title, and signedIn, whether that profile is signed in to the site (false with signedInOn naming the profiles that are). Not signed in: ask the user with browser ask before going on. Needs conch's Mac app open.",
   },
   {
     name: "browser read",
@@ -215,7 +215,7 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     group: "Browse for the user, in conch's browser, where they can watch",
     usage: "browser ask <reason> [--tab T]",
     summary: "ask the user to sign in (or pass a captcha, approve a consent) in a tab",
-    help: "The reason is one short line they read on the tab (\"Sign in to Mobbin\"). conch marks the tab Needs you, brings it forward in their Workdesk and shows the session as needing them, with Done under the address bar. Say in a line what you asked and stop: when they press Done, or conch sees the profile sign in, you get a message saying so. Your own click, type or open in the tab withdraws it.",
+    help: "The reason is one short line they read on the tab (\"Sign in to Mobbin\"). conch marks the tab Needs you, brings it forward in their Workdesk and shows the session as needing them, with Done under the address bar. Say in a line what you asked and stop: when they press Done, or conch sees the profile sign in, you get a message saying so. Your own click or type in the tab withdraws it; open --tab won't take it elsewhere while it waits.",
   },
   {
     name: "browser close",

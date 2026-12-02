@@ -687,6 +687,26 @@ export class BrowserWorkbench {
 
   reclaiming(sessionId: string): boolean { return this.#reclaiming.has(sessionId); }
 
+  /**
+   * Why `open --tab` won't take a tab elsewhere, or undefined when it may: one the user opened is theirs, and one waiting
+   * on its agent's `browser ask` is held for the user's answer. (A tab they paused agents in refuses everything.)
+   */
+  static notReusable(tab: BrowserTab): string | undefined {
+    if (tab.opener === "user") {
+      return `tab ${tab.id} is one the user opened, so conch won't take its page elsewhere; act in it as they asked, or open a tab of your own with conch agent browser open <url>`;
+    }
+    if (tab.ask && !tab.ask.done) {
+      return `tab ${tab.id} is waiting on the user for your browser ask ("${tab.ask.reason}"), so conch won't take it elsewhere; wait for their answer, or open another tab with conch agent browser open <url>`;
+    }
+    return undefined;
+  }
+
+  /** A session's tabs an agent's `open --tab` may take now: its own, not paused, not held for an ask, no command running. */
+  #reusable(sessionId: string): BrowserTab[] {
+    const busy = new Set([...this.#pending.values()].map((pending) => pending.request.tab));
+    return this.tabsOf(sessionId).filter((tab) => !tab.paused && !BrowserWorkbench.notReusable(tab) && !busy.has(tab.id));
+  }
+
   /** An agent may reclaim only its own idle tabs, after the app checks and closes one atomically with its UI. */
   async openAgent(sessionId: string, url: string, profile: string): Promise<
     { ok: true; tab: BrowserTab; reclaimed?: string } | { ok: false; error: string }
@@ -695,14 +715,17 @@ export class BrowserWorkbench {
     if (!url) return { ok: false, error: "an agent's tab opens at an address" };
     const own = this.tabsOf(sessionId);
     if (own.length < BROWSER_TABS_PER_SESSION && this.#tabs.length < BROWSER_TABS_MAX) return this.open(sessionId, url, profile);
-    const oldest = [...own].sort((a, b) => lastTouched(a) - lastTouched(b))[0];
-    const refusal = () => oldest
-      ? `no idle tab can be closed; the oldest is ${oldest.id}. Reuse one with conch agent browser open <url> --tab ${oldest.id}`
-      : `conch has ${BROWSER_TABS_MAX} browser tabs open; close one, then try again`;
-    const busy = new Set([...this.#pending.values()].map((pending) => pending.request.tab));
+    const full = own.length >= BROWSER_TABS_PER_SESSION ? `this session has ${BROWSER_TABS_PER_SESSION} browser tabs open` : `conch has ${BROWSER_TABS_MAX} browser tabs open`;
+    // The hint names only a tab `open --tab` would take: the agent's own, free now. Never the user's, nor one they hold.
+    const refusal = () => {
+      const oldest = this.#reusable(sessionId).sort((a, b) => lastTouched(a) - lastTouched(b))[0];
+      if (oldest) return `${full}, and none has been idle long enough for conch to close it; reuse your tab ${oldest.id} with conch agent browser open <url> --tab ${oldest.id}`;
+      return own.length
+        ? `${full}, and none of this session's can be reused now (the user's own, paused, waiting on your browser ask, or busy); close one of your own tabs (conch agent browser tabs lists them), or wait for one to be free`
+        : `${full}; close one, then try again`;
+    };
     const now = this.#options.now();
-    const candidates = own.filter((tab) => !tab.opener && !tab.paused && !(tab.ask && !tab.ask.done) && !busy.has(tab.id)
-      && now - lastTouched(tab) >= BROWSER_RECLAIM_IDLE_MS)
+    const candidates = this.#reusable(sessionId).filter((tab) => now - lastTouched(tab) >= BROWSER_RECLAIM_IDLE_MS)
       .map((tab) => ({ id: tab.id, touched: lastTouched(tab) }));
     if (!candidates.length) return { ok: false, error: refusal() };
     this.#reclaiming.add(sessionId);
@@ -1205,10 +1228,12 @@ export function createBrowserService(deps: BrowserServiceDependencies): BrowserS
       const named = message.profile === undefined ? undefined : profileFor(message.profile);
       if (typeof named === "string") return fail(named);
       if (own) {
+        // Going elsewhere takes the page away: never the user's own tab's, nor one held for the user's answer to an ask.
+        const held = BrowserWorkbench.notReusable(own);
+        if (held) return fail(held);
         if (named && named.id !== own.profile) {
           return fail(`tab ${own.id} is on another profile; a tab keeps its profile, so open a new tab for ${named.name}`);
         }
-        workbench.withdrawAsk(own.id);
         return run(own, { op: "open", url: message.url! });
       }
       if (deps.appRunning && !deps.appRunning()) return fail(BROWSER_APP_DOWN);

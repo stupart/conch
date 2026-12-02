@@ -1,5 +1,4 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { parseAgentCommand } from "../src/agent-commands.ts";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -50,6 +49,8 @@ const scratch = mkdtempSync(join(tmpdir(), "conch-workbench-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const fresh = (name: string) => mkdtempSync(join(scratch, `${name}-`));
 const WORK = "7d4e1c2a-9b3f-4a5e-8c6d-0f1e2d3c4b5a";
+/** The tab ids a refusal names, each once, in order. */
+const tabsNamed = (text: string) => [...new Set(text.match(/tab-[0-9a-f]{8}/g) ?? [])];
 
 /** A real PNG header (the daemon reads the size from it), then filler. */
 function pngBytes(width: number, height: number): Buffer {
@@ -711,6 +712,27 @@ describe("Tyler's own tabs: opened from the Workdesk, shared with the session's 
     }
   });
 
+  test("open --tab won't take his tab elsewhere, nor one waiting on the agent's ask; nothing reaches the app", async () => {
+    const h = await served({ live: ["session-1"] });
+    try {
+      const { tabId: his } = await h.exchange({ kind: "browser-tab-open", sessionId: "session-1", url: "https://bank.example/" });
+      const asked = h.workbench.open("session-1", "https://mobbin.com/login", "default");
+      if (!asked.ok) throw new Error("tab");
+      await h.command({ sessionId: "session-1", op: "ask", tab: asked.tab.id, reason: "Sign in to Mobbin" });
+      for (const tab of [his, asked.tab.id]) {
+        const sent = await h.command({ sessionId: "session-1", op: "open", tab, url: "https://elsewhere.example/" });
+        if (!sent.ok || sent.reply.kind !== "browser-error") throw new Error(JSON.stringify(sent));
+        expect(tabsNamed(sent.reply.error)).toEqual([tab]);
+      }
+      expect(h.sessionsFile().browserRequests).toBeUndefined();
+      expect(h.workbench.tab(his)?.url).toBe("https://bank.example/");
+      expect(h.workbench.tab(asked.tab.id)?.ask).toMatchObject({ reason: "Sign in to Mobbin" });
+      expect(h.workbench.tab(asked.tab.id)?.ask?.done).toBeUndefined();
+    } finally {
+      await h.close();
+    }
+  });
+
   test("his tabs survive a restart, blank or paused, on their profile at their last address", () => {
     const file = join(fresh("tabs"), "browser-tabs.json");
     let now = 1_000_000;
@@ -802,21 +824,42 @@ describe("the tabs themselves", () => {
       expect(h.workbench.tab(tabs[1]!.id)?.opener).toBe("user");
       expect(h.workbench.tabsOf("session-1")).toHaveLength(8);
 
+      // The app closes none: the agent is pointed at its own oldest tab, never the user's older one.
       const refused = h.service.handle({ kind: "browser-command", sessionId: "session-1", op: "open", url: "https://example.com/again" });
       const noRoom = h.workbench.published().browserRequests?.[0];
       expect(noRoom).toMatchObject({ op: "reclaim" });
       await h.workbench.answer({ kind: "browser-answer", request: noRoom!.id, result: {} });
       const reply = await refused;
       if (reply.kind !== "browser-error") throw new Error("expected refusal");
-      expect(typeof reply.error).toBe("string");
-      expect(reply.error).toContain(tabs[1]!.id);
-      const suggested = reply.error.match(/conch agent (browser open) <url> (--tab) (tab-[0-9a-f]{8})/);
-      expect(suggested?.[3]).toBe(tabs[1]!.id);
-      const parsed = parseAgentCommand([...suggested![1]!.split(" "), "https://example.com/again", suggested![2]!, suggested![3]!]);
-      expect(parsed).toMatchObject({ kind: "run", tool: "browser_open", args: { url: "https://example.com/again", tab: tabs[1]!.id } });
+      expect(tabsNamed(reply.error)).toEqual([tabs[2]!.id]);
     } finally {
       await h.close();
     }
+  });
+
+  test("at capacity the hint names only a tab of the agent's own that is free now, or none", async () => {
+    const workbench = new BrowserWorkbench(options());
+    const tabs: BrowserTab[] = [];
+    for (let i = 0; i < BROWSER_TABS_PER_SESSION; i++) {
+      const opened = workbench.open("s1", `https://a.dev/${i}`, "default", i === 0 ? "user" : undefined);
+      if (!opened.ok) throw new Error(opened.error);
+      tabs.push(opened.tab);
+    }
+    workbench.setPaused(tabs[1]!.id, true);
+    workbench.askUser(tabs[2]!.id, "Sign in to A");
+    // tabs[3] has a command running.
+    const running = workbench.ask(tabs[3]!, { op: "read" });
+    const named = async () => {
+      const opened = await workbench.openAgent("s1", "https://a.dev/new", "default");
+      if (opened.ok) throw new Error("expected refusal");
+      return tabsNamed(opened.error);
+    };
+    expect(await named()).toEqual([tabs[4]!.id]);
+    for (const tab of tabs.slice(4)) workbench.askUser(tab.id, "Pick an account");
+    expect(await named()).toEqual([]);
+    await workbench.answer({ kind: "browser-answer", request: workbench.published().browserRequests![0]!.id, error: "stopped" });
+    expect(await running).toEqual({ ok: false, error: "stopped" });
+    expect(await named()).toEqual([tabs[3]!.id]);
   });
 
 });
@@ -825,7 +868,7 @@ describe("the tabs themselves", () => {
  * An agent asking the user to act in a tab (`browser_ask`). Tyler, 2026-10-18, after an agent asked him in words to sign
  * in to Mobbin: "the tab didn't get any sort of emphasis and it was all the way on the left so i missed it". The ask is
  * the tab's own, on the sessions file while it waits (the Mac app's Needs you); Done, or a sign-in conch sees, answers it
- * and the agent is told; the agent's own click, type or open withdraws it; the tab closing takes it.
+ * and the agent is told; the agent's own click or type withdraws it; the tab closing takes it.
  */
 describe("browser_ask: the user asked to act in a tab, and the agent told when they have", () => {
   const mobbin = (signedIn: boolean) => new Map<string, BrowserProfileSignIns>([["default", { checkedAt: 5, sites: signedIn ? [{ domain: "mobbin.com" }] : [] }]]);
@@ -897,7 +940,7 @@ describe("browser_ask: the user asked to act in a tab, and the agent told when t
     }
   });
 
-  test("the agent's own click, type or open withdraws it, and nobody is told; a read doesn't; closing the tab takes it", async () => {
+  test("the agent's own click or type withdraws it, and nobody is told; a read doesn't; closing the tab takes it", async () => {
     const told: string[] = [];
     const h = await served({ tell: (_, text) => told.push(text) });
     try {
