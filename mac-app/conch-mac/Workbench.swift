@@ -131,7 +131,9 @@ final class WorkbenchStore: ObservableObject {
         if event.type == .keyDown { lastTyped = Date() }
         for page in pages.values where page.isShown && page.webView.window === window {
             if event.type == .keyDown {
-                guard let responder = window.firstResponder as? NSView, responder.isDescendant(of: page.webView) else { continue }
+                // The page, or a window it opened over itself (a sign-in's), whose fields are the page's to lose.
+                guard let responder = window.firstResponder as? NSView,
+                      responder.isDescendant(of: page.webView) || responder.isDescendant(of: page.front) else { continue }
             } else {
                 let point = page.webView.convert(event.locationInWindow, from: nil)
                 guard page.webView.bounds.contains(point) else { continue }
@@ -140,6 +142,7 @@ final class WorkbenchStore: ObservableObject {
             lastUse[page.id] = Date()
             // His hand in this page: an agent's real click or keys there wait for it to leave (`WorkbenchInput.handQuiet`).
             page.lastHand = Date()
+            if event.type != .scrollWheel { page.handledSinceLoad = true }
             return
         }
         // Anywhere else in the Workdesk: a deliverable he is reading or scrolling, the files, the shell he types in, the
@@ -482,8 +485,9 @@ final class WorkbenchStore: ObservableObject {
             return asleep.contains(tab.id) ? nil : tab.id
         })
         let offered = candidates.map { Workbench.ReclaimCandidate(id: $0.id, touched: $0.touched) }
+        let handled = Set(own.compactMap { pages[$0.id]?.handledSinceLoad == true ? $0.id : nil })
         guard let id = Workbench.reclaimCandidate(offered, tabs: own, shown: shown, lastUse: lastUse,
-                                                   busy: Set(inHand.keys), loading: loading, before: before) else {
+                                                   busy: Set(inHand.keys), loading: loading, handled: handled, before: before) else {
             _ = await socket.request(WorkbenchAnswer(request: request.id, result: [:]), timeout: 5)
             return
         }
@@ -525,6 +529,9 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
     /// When Tyler last clicked, typed or scrolled in this page (`WorkbenchStore.noteTouch`): an agent's real input waits
     /// until his hand has left it.
     var lastHand: Date?
+    /// Tyler typed or clicked in this page since it last loaded a document: a form there may hold what he hasn't sent, so
+    /// conch never closes the tab to make room (`WorkbenchStore.reclaim`). Cleared when the page loads another document.
+    var handledSinceLoad = false
     /// Where an agent's pointer last was in the page in front, in its view's points: its next click starts from there.
     private var pointer: CGPoint?
     /// Where an agent's command is landing now, marked over the page (`WorkbenchMarks`).
@@ -1163,6 +1170,11 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         if webView === front { failure = nil }
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        // Another document: whatever was typed into the last went with it.
+        if webView === self.webView { handledSinceLoad = false }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

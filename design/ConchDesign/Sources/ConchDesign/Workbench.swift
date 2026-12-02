@@ -127,14 +127,17 @@ public enum Workbench {
         public init(id: String, touched: Double) { self.id = id; self.touched = touched }
     }
 
+    /// `handled`: tabs the user typed or clicked in since their page last loaded, whose forms may hold what they haven't
+    /// sent, which are never closed (the daemon keeps out, on its own, tabs an agent typed in).
     public static func reclaimCandidate(
         _ candidates: [ReclaimCandidate], tabs: [Tab], shown: String?, lastUse: [String: Date],
-        busy: Set<String>, loading: Set<String>, before: Double
+        busy: Set<String>, loading: Set<String>, handled: Set<String> = [], before: Double
     ) -> String? {
         var oldest: (id: String, touched: Double)?
         for candidate in candidates {
             guard let tab = tabs.first(where: { $0.id == candidate.id }), !tab.openedByUser, !tab.paused,
-                  tab.ask == nil, tab.id != shown, !busy.contains(tab.id), !loading.contains(tab.id) else { continue }
+                  tab.ask == nil, tab.id != shown, !busy.contains(tab.id), !loading.contains(tab.id),
+                  !handled.contains(tab.id) else { continue }
             let touched = max(candidate.touched, tab.usedAt, (lastUse[tab.id]?.timeIntervalSince1970 ?? 0) * 1000)
             guard touched <= before else { continue }
             if oldest == nil || touched < oldest!.touched { oldest = (tab.id, touched) }
