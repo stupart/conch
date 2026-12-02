@@ -68,13 +68,17 @@ test("a reviewed build is stamped with its commit; an unreviewed one also with i
   const head = git(work, "rev-parse", "HEAD");
   expect(stamp(work, "--check-only")).toEqual({ ConchBuildReviewed: "true", ConchBuildCommit: head });
   // The unreviewed stamp is reached only past a terminal, so it is printed on its own: no fetch, no check, no build.
+  // The session it ran under is asked of the checkout's `conch agent whoami`, here stand-ins: one that never answers is
+  // given up on, and the stamp goes on without it.
   git(work, "checkout", "--quiet", "-b", "feat/try");
+  mkdirSync(join(work, "src"));
+  writeFileSync(join(work, "src", "cli.ts"), "setTimeout(() => {}, 60_000);\n");
   expect(stamp(work, "--print-stamp", "unreviewed")).toEqual({
     ConchBuildReviewed: "false", ConchBuildCommit: head, ConchBuildBranch: "feat/try", ConchBuildStartedBy: "",
   });
-  // Under a session conch knows, the checkout's `conch agent whoami` names it: here a stand-in answering as it does.
-  mkdirSync(join(work, "src"));
-  writeFileSync(join(work, "src", "cli.ts"),
-    `if (Bun.argv.slice(2).join(" ") === "agent whoami") console.log("caller: verified\\nsession: s-alpha\\nlabel: Alpha\\nbackend: claude");\n`);
+  // Under a session conch knows, it names it, as the real one answers.
+  writeFileSync(join(work, "src", "cli.ts"), `if (Bun.argv.slice(2).join(" ") === "agent whoami --json") {
+  console.log(JSON.stringify({ caller: "verified", session: "s-alpha", label: "Alpha", backend: "claude" }));
+}\n`);
   expect(stamp(work, "--print-stamp", "unreviewed").ConchBuildStartedBy).toBe("s-alpha");
-});
+}, 20_000);

@@ -58,9 +58,10 @@ done
 # lines. While an unreviewed build is installed, conch.app says so in its window (ConchDesign BuildProvenance), and the
 # daemon tells you once for each such commit (src/build-provenance.ts).
 #
-# What the stamp is worth: this script writes it, from a checkout an agent can edit. It makes the forged terminal below
-# visible, and an honest mistake; an agent that rewrites this script can stamp "reviewed" as easily. A changed tree is
-# unreviewed, but the code that stamps it runs from that tree.
+# What the stamp is worth: it catches honest mistakes, and an unreviewed build made by this script unmodified. It doesn't
+# catch deliberate forgery. This script writes it from a checkout an agent can edit, so a rewritten script can stamp
+# "reviewed"; an unreviewed branch can delete the window's line; and any process can write the daemon's memory of what
+# it told (state.json) to keep it quiet. A changed tree is unreviewed, but the code that stamps it runs from that tree.
 provenance_stamp() {
   local commit branch
   commit="$(git -C "$REPO_ROOT" rev-parse HEAD)" || return 1
@@ -76,14 +77,32 @@ provenance_stamp() {
 # Who started an unreviewed build, as far as this script can say: the conch session `conch agent whoami` finds by walking
 # up from its own process to a session's (src/caller-session.ts). That walk is the process table's word, not a variable
 # anyone can set, and its id is one the daemon can place among its sessions. Empty when no session is above the script
-# (a terminal of your own) or conch can't tell (no bun, a sandbox that hides the process table). It names the session
-# that forged a terminal, unless that session also edited this script.
+# (a terminal of your own), when conch can't tell (no bun, a sandbox that hides the process table), and when it takes
+# more than WHOAMI_SECONDS: the build goes on either way. Its usage line goes to a scratch file, not the user's
+# mcp-usage.jsonl (CONCH_MCP_USAGE_FILE): a build isn't an agent's call.
+WHOAMI_SECONDS=5
 started_by_session() {
-  local said
+  local said log
   [[ -f "$REPO_ROOT/src/cli.ts" ]] && command -v bun >/dev/null 2>&1 || return 0
-  said="$(bun "$REPO_ROOT/src/cli.ts" agent whoami 2>/dev/null)" || return 0
-  grep -qx 'caller: verified' <<<"$said" || return 0
-  sed -n 's/^session: //p' <<<"$said" | head -1 | tr -d '\r'
+  log="$(mktemp "${TMPDIR:-/tmp}/conch-build-whoami.XXXXXX")" || return 0
+  said="$(CONCH_MCP_USAGE_FILE="$log" within "$WHOAMI_SECONDS" bun "$REPO_ROOT/src/cli.ts" agent whoami --json 2>/dev/null)" || said=""
+  rm -f "$log"
+  [[ "$(plutil -extract caller raw -o - - <<<"$said" 2>/dev/null)" == verified ]] || return 0
+  plutil -extract session raw -o - - <<<"$said" 2>/dev/null | head -1 | tr -d '\r'
+}
+
+# Runs a command for at most <seconds>, then stops it (macOS has no `timeout`). The watchdog's output goes nowhere, so a
+# `$(...)` around this waits only for the command.
+within() { # <seconds> <command...>
+  local limit="$1" pid watchdog status
+  shift
+  "$@" &
+  pid=$!
+  ( sleep "$limit"; kill "$pid" 2>/dev/null ) >/dev/null 2>&1 &
+  watchdog=$!
+  wait "$pid" && status=0 || status=$?
+  kill "$watchdog" 2>/dev/null || true
+  return "$status"
 }
 
 if [[ -n "$PRINT_STAMP" ]]; then provenance_stamp "$PRINT_STAMP"; exit; fi
@@ -97,7 +116,8 @@ if [[ -n "$PRINT_STAMP" ]]; then provenance_stamp "$PRINT_STAMP"; exit; fi
 # What the terminal check is worth: it stops an agent that runs this script as it runs any command, and a person who
 # didn't mean to install unreviewed code. It doesn't stop a program that sets out to pass it: one that runs the script
 # on a pty of its own and types the sha passes for a person at a terminal. That is deliberate forgery, which nothing in
-# this script can tell from a person; the provenance stamp above is what makes it visible.
+# this script can tell from a person, and which the provenance stamp above doesn't catch either: a program that forges
+# a terminal can as well edit the script, the window's line or state.json.
 BUILD_KIND=""
 review_check() {
   local fetched head main status branch short ahead changed untracked answer
