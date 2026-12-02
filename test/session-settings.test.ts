@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AnswerKey } from "../src/agent-adapter.ts";
 import type { Config } from "../src/config.ts";
-import { injectKeys, type OsaRunner } from "../src/inject.ts";
+import { FRONT_TTY_SCRIPT, injectKeys, type OsaRunner } from "../src/inject.ts";
 import {
   AGENT_SESSION_SETTINGS,
   claudeDefaultsFromSettings,
@@ -670,6 +670,7 @@ describe("the picker's keys reach the session by their real names", () => {
   test("Terminal: macOS virtual key codes, in order, `s` typed", async () => {
     const scripts: Array<{ lines: string[]; argv: string[] }> = [];
     const osa: OsaRunner = async (lines, argv = []) => {
+      if (lines.join("\n") === FRONT_TTY_SCRIPT) return { text: "/dev/ttys007", timedOut: false, exitCode: 0 };
       scripts.push({ lines, argv });
       return { text: "ok", timedOut: false, exitCode: 0 };
     };

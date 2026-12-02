@@ -10,7 +10,7 @@ import {
   textQuestionAnswers,
   type AgentQuestion,
 } from "../src/conversation.ts";
-import { ANSWER_KEY_GAP_MS, injectKeys, PASTE_OVER_CHARS, type OsaRunner } from "../src/inject.ts";
+import { ANSWER_KEY_GAP_MS, FRONT_TTY_SCRIPT, injectKeys, PASTE_OVER_CHARS, type OsaRunner } from "../src/inject.ts";
 import type { Config } from "../src/config.ts";
 
 /**
@@ -233,6 +233,7 @@ describe("typing the keys", () => {
   test("Terminal: one script, the focus guard before every key after the first", async () => {
     const scripts: Array<{ lines: string[]; argv: string[] }> = [];
     const osa: OsaRunner = async (lines, argv = []) => {
+      if (lines.join("\n") === FRONT_TTY_SCRIPT) return { text: "/dev/ttys007", timedOut: false, exitCode: 0 };
       scripts.push({ lines, argv });
       return { text: "ok", timedOut: false, exitCode: 0 };
     };
@@ -255,7 +256,10 @@ describe("typing the keys", () => {
     const leases: string[] = [];
     let restored = 0;
     const result = await injectKeys(cfg, 4242, [{ press: "3" }, { type: long }, "Enter"], undefined, {
-      osa: async (lines) => { scripts.push(lines); return { text: "ok", timedOut: false, exitCode: 0 }; },
+      osa: async (lines) => {
+        if (lines.join("\n") === FRONT_TTY_SCRIPT) return { text: "/dev/ttys007", timedOut: false, exitCode: 0 };
+        scripts.push(lines); return { text: "ok", timedOut: false, exitCode: 0 };
+      },
       findTmuxPane: async () => null, ttyForPid: async () => "ttys007", sleep: async () => {},
       pasteboard: {
         prepare: async (text) => { leases.push(text); return { changeCount: 7, items: [] }; },
@@ -273,7 +277,9 @@ describe("typing the keys", () => {
   test("a window that comes to the front partway stops the rest", async () => {
     let calls = 0;
     const result = await injectKeys(cfg, 4242, keys, undefined, {
-      osa: async () => (++calls === 1 ? { text: "ok", timedOut: false, exitCode: 0 } : { text: "front-window-changed", timedOut: false, exitCode: 0 }),
+      osa: async (lines) => lines.join("\n") === FRONT_TTY_SCRIPT
+        ? { text: "/dev/ttys007", timedOut: false, exitCode: 0 }
+        : (++calls === 1 ? { text: "ok", timedOut: false, exitCode: 0 } : { text: "front-window-changed", timedOut: false, exitCode: 0 }),
       findTmuxPane: async () => null, ttyForPid: async () => "ttys007", sleep: async () => {},
     });
     expect(result).toMatchObject({ failed: true, reason: "front-window-changed" });

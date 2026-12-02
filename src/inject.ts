@@ -69,6 +69,8 @@ export interface InjectTextOptions {
   /** Test seam: resolve a tmux route without probing real processes or panes. */
   findTmuxPane?(pid: number): Promise<string | null>;
   sleep?(ms: number): Promise<void>;
+  /** Test seam for a front-window probe that takes longer than the settle budget. */
+  now?(): number;
   pasteboard?: Pasteboard;
   sendTmuxKeys?(pane: string, text: string, literal: boolean): Promise<{ exitCode: number }>;
   /** Test seam: put words into a tmux pane as one bracketed paste (`pasteIntoTmuxPane`). */
@@ -196,8 +198,9 @@ async function injectKeysInTransaction(
     if (!(await mayInject())) return interrupted();
     return failed(focused ? osaFailure(focused) : "window-not-focusable");
   }
-  await sleep(300);
-  if (!(await mayInject())) return interrupted();
+  const ready = await waitForSessionFront(tty, osa, sleep, mayInject, options);
+  if (ready === "interrupted") return interrupted();
+  if (ready !== "ready") return failed(ready);
   // Words longer than PASTE_OVER_CHARS are pasted, in a step of their own: typing them takes
   // long enough for a window to come to the front partway (see PASTE_OVER_CHARS). Tyler's own
   // answers run to ~400 characters.
@@ -472,17 +475,9 @@ async function injectTextInTransaction(
   if (!focus || !osaSucceeded(focus) || focus.text.trim() !== "ok") {
     return clipboard(focus && !osaSucceeded(focus) ? osaFailure(focus) : "window-not-focusable");
   }
-  await sleep(300); // let the window raise settle
-  if (!(await mayInject())) return interrupted();
-  // The raise returned seconds ago in wall-clock terms once a long dictation
-  // is queued behind it; a Cmd-Tab, a click or a notification in that gap
-  // would have put the rest of the sentence into some other app. Look before
-  // typing: the front window's selected tab must be this session's tty.
-  const front = await osa([FRONT_TTY_SCRIPT]);
-  if (!osaSucceeded(front) || front.text.trim() !== `/dev/${tty}`) {
-    step("front window is not the session's — not typing");
-    return clipboard(!osaSucceeded(front) ? osaFailure(front) : "front-window-changed");
-  }
+  const ready = await waitForSessionFront(tty, osa, sleep, mayInject, options);
+  if (ready === "interrupted") return interrupted();
+  if (ready !== "ready") return clipboard(ready);
   let typed: OsaResult;
   if (text.length > PASTE_OVER_CHARS || text.includes("\n")) {
     // A broken helper must not cost the message. Preserving the clipboard is a courtesy;
@@ -634,8 +629,9 @@ async function injectKeyInTransaction(
     if (!(await mayInject())) return interrupted();
     return failed(focused ? osaFailure(focused) : "window-not-focusable");
   }
-  await (options.sleep ?? Bun.sleep)(300);
-  if (!(await mayInject())) return interrupted();
+  const ready = await waitForSessionFront(tty, osa, options.sleep ?? Bun.sleep, mayInject, options);
+  if (ready === "interrupted") return interrupted();
+  if (ready !== "ready") return failed(ready);
   const keyCode = key === "Enter" ? 36 : key === "Down" ? 125 : 53;
   const pressed = await focusedAction(tty, osa, [`tell application "System Events" to key code ${keyCode}`]);
   return osaSucceeded(pressed)
@@ -703,6 +699,44 @@ export const FRONT_TTY_SCRIPT = `
 tell application "System Events" to set frontName to name of first application process whose frontmost is true
 if frontName is not "Terminal" then return "front:" & frontName
 tell application "Terminal" to return tty of selected tab of front window`;
+
+/** Let an activated window settle, but never press a key unless the session's tty is in front. */
+async function waitForSessionFront(
+  tty: string, osa: OsaRunner, sleep: (ms: number) => Promise<void>, mayInject: () => Promise<boolean>, options: InjectTextOptions,
+): Promise<"ready" | "interrupted" | NonNullable<InjectTextResult["reason"]>> {
+  const now = options.now ?? Date.now;
+  const deadline = now() + 1_500;
+  let last: OsaResult | undefined;
+  // The attempt bound also makes an injected, instantaneous sleep deterministic in tests.
+  for (let attempt = 0; attempt < 15; attempt++) {
+    await sleep(100);
+    if (!(await mayInject())) return "interrupted";
+    last = await osa([FRONT_TTY_SCRIPT]);
+    if (!(await mayInject())) return "interrupted";
+    if (!osaSucceeded(last)) { logWrongFront(last, options); return osaFailure(last); }
+    if (last.text.trim() === `/dev/${tty}`) return "ready";
+    if (attempt === 0) {
+      const raised = await focusSessionWindow(tty, osa);
+      if (!osaSucceeded(raised) || raised.text.trim() !== "ok") { logWrongFront(last, options); return osaFailure(raised); }
+      // Check once after the re-raise even if the first probe used the whole budget.
+      continue;
+    }
+    if (now() >= deadline) break;
+  }
+  logWrongFront(last, options);
+  return "front-window-changed";
+}
+
+function logWrongFront(last: OsaResult | undefined, options: InjectTextOptions): void {
+  // The probe returns an app process name, never a window title. A Terminal tty
+  // identifies another window but is not useful (or appropriate) in the log.
+  const front = last?.text.trim() ?? "";
+  const name = front.startsWith("front:") ? front.slice(6).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").slice(0, 120)
+    : front.startsWith("/dev/") ? "Terminal (another window)" : "unknown";
+  const line = `front window is not the session's (${name || "unknown"}) — not typing`;
+  options.steps?.push(line);
+  if (process.env.CONCH_DEBUG_INJECT !== "0") appendCapped(INJECT_DEBUG_LOG, `${line}\n`, INJECT_DEBUG_LOG_MAX_BYTES);
+}
 
 /**
  * The question `focusedAction` asks inside the script, right before a key: is
