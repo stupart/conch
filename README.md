@@ -215,7 +215,15 @@ what carries the microphone entitlement. Without it, the recorder opens the devi
 `origin/main`, which it fetches first, and it refuses if that fetch fails. The app it installs is the one conch's
 daemon trusts to speak for you, so a build of any other checkout needs `scripts/build-app.sh --unreviewed` and the
 commit's short sha typed at a real terminal; with no terminal on stdin (an agent's shell, a pipe) it refuses.
-`--check-only` says whether a checkout may be installed and stops.
+`--check-only` says whether a checkout may be installed, prints the stamp its build would carry, and stops.
+
+That stamp is in every build's Info.plist, sealed by its signature: whether it was reviewed, its commit, and for an
+unreviewed build its branch and the conch session it ran under, if any. An unreviewed conch.app says so in its window
+("Unreviewed build <sha> from <branch>") until a reviewed build replaces it, and the daemon tells you once for each
+such commit. That catches honest mistakes and an unreviewed build made by an unmodified script, not deliberate
+forgery. A program can pass the terminal check with a pty of its own, and one that sets out to hide what it installed
+can as well rewrite the script to stamp "reviewed" (it runs from the checkout being built), delete the window's line on
+its branch, or write the daemon's memory of what it told (`~/.config/conch/state.json`) to keep it quiet.
 
 `scripts/build-app.sh` signs with a **Developer ID Application** certificate for the project's team, `5DRS8F56M2`, and
 refuses to build without one (`security find-identity -v -p codesigning` lists yours). To sign as yourself, change the
