@@ -44,6 +44,8 @@ import {
   applySessionCommand,
   applyRuntimeControlMessage,
   applyConfigControlMessage,
+  gitWorktreeProbe,
+  startFolderTrust,
   scopePublishedInjectEvent,
   phoneStamped,
   socketSendOrigin,
@@ -4876,6 +4878,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       return { sessionId: prepared.manifest.destination.nativeId, ...launch };
     },
     folderTrusted: (backend, cwd, accountId) => accountId && accountId !== "default" ? null : adapterFor(backend).folderTrusted(cwd),
+    worktreeProbe: gitWorktreeProbe,
     log,
     close: closeLiveSession,
     fork: async (sessionId, options = {}) => {
@@ -4921,7 +4924,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       if (reply.kind !== "session-started") throw new Error("the start answered something other than a session");
       return reply.sessionId ? { sessionId: reply.sessionId, ...(reply.label ? { label: reply.label } : {}) } : { running: reply.running ?? "a new Terminal window" };
     },
-    folderTrusted: (backend, cwd) => runtimeControlDispatchOptions.folderTrusted?.(backend, cwd) ?? null,
+    // A team's folder is asked as its members' starts ask it, a worktree of a trusted checkout included.
+    folderTrusted: (backend, cwd) => startFolderTrust(runtimeControlDispatchOptions, backend, cwd).trusted,
     isFolder: teamFolderExists,
     // A member conch no longer has is gone (after `MEMBER_GONE_MS`); one with no status yet is waiting.
     sessionStatus: (sessionId) => panelSessions.has(sessionId)
