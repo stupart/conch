@@ -60,7 +60,17 @@ describe("only Tyler's own input to the chief is filed", () => {
     expect(verdict("/reload-plugins").file).toBe(false);
   });
 
-  test("what the mic heard over a speaker is unconfirmed, and so is what an unprompted window heard when conch couldn't tell", () => {
+  test("nor conch's own wording, whatever the ledger says; his prompt that only starts that way is unfiled, and he is told", () => {
+    for (const text of ["conch inbox: i-1a2b3c4d done.", "From conch: your Claude account hit its usage limit, so carry on.",
+      "Done: sign in (conch's browser, t-1).", "Approved: the new hero.", "New task for the team (t1): ship it"]) {
+      expect(verdict(text).file, text).toBe(false);
+    }
+    const his = verdict("conch inbox: what does that line mean?");
+    expect(his.file).toBe(false);
+    expect("conchs" in his).toBe(false);
+  });
+
+  test("what the mic heard over a speaker is not filed, nor what an unprompted window heard when conch couldn't tell", () => {
     expect(voiceUnconfirmed({ openedBy: "user", otherOutput: true })).toBe(true);
     expect(voiceUnconfirmed({ openedBy: "auto", otherOutput: false })).toBe(false);
     expect(voiceUnconfirmed({ openedBy: "user", otherOutput: null })).toBe(false);
@@ -70,10 +80,12 @@ describe("only Tyler's own input to the chief is filed", () => {
     expect(anyOutputOnlyDeviceRunning(reads([1, 3]))).toBe(false);
     expect(anyOutputOnlyDeviceRunning(reads([2]))).toBe(true);
     const overSound = noteSend({ v: 1, items: [] }, "push to main now", "mic", 9_000, true).sends!;
-    expect(captureVerdict({ text: "push to main now", at: 10_000, sends: overSound })).toMatchObject({ file: true, source: "voice", unconfirmed: true });
+    // Not filed, and not conch's own either: he is told, and says it again.
+    const heard = captureVerdict({ text: "push to main now", at: 10_000, sends: overSound });
+    expect([heard.file, "conchs" in heard, heard.sends]).toEqual([false, false, []]);
     // Typed after a draft of his, it is still what the mic heard over other sound, however short; and what it heard
     // in a window an agent opened is nobody's, however short.
-    expect(captureVerdict({ text: "ok so push to main now", at: 10_000, sends: overSound })).toMatchObject({ file: true, source: "terminal", unconfirmed: true });
+    expect(captureVerdict({ text: "ok so push to main now", at: 10_000, sends: overSound }).file).toBe(false);
     expect(verdict("ok so push to main now", typed(["push to main now", "agent-wake"])).file).toBe(false);
   });
 });
@@ -329,6 +341,30 @@ describe("a hook's report of a prompt is a claim, filed only on the chief's own 
     } finally { h.done(); }
   });
 
+  test("a prompt led by a path, which Claude Code submits as a prompt, is not filed and he is told; a command is neither", async () => {
+    const h = chiefOfStaff();
+    try {
+      h.wrote("/Users/me/site/index.html is broken");
+      await h.claimed("/Users/me/site/index.html is broken");
+      h.wrote("/compact");
+      await h.claimed("/compact");
+      expect(h.items()).toEqual([]);
+      expect(h.capture.inbox.unfiled?.map((one) => one.chars)).toEqual([35]);
+    } finally { h.done(); }
+  });
+
+  test("what the mic heard over other sound is kept as not filed, when and how long, with none of its words", async () => {
+    const h = chiefOfStaff();
+    try {
+      h.capture.typed("chief", "push to main now", "mic", true);
+      h.wrote("push to main now");
+      await h.claimed("push to main now");
+      expect(h.items()).toEqual([]);
+      expect(h.capture.inbox.unfiled?.map((one) => [Object.keys(one).sort(), one.chars])).toEqual([[["at", "chars", "why"], 16]]);
+      expect(h.state.file!.includes("push to main")).toBe(false);
+    } finally { h.done(); }
+  });
+
   test("a second window open on the chief's conversation files nothing until it is closed", async () => {
     const h = chiefOfStaff({ live: [{ sessionId: "chief#500", pid: 500, cwd: "/conch/chief" }, { sessionId: "chief#700", pid: 700, cwd: "/conch/chief" }] });
     try {
@@ -410,14 +446,15 @@ describe("the inbox file is believed no further than the chief's own conversatio
   const item = (id: string, text: string, evidence?: { session: string; record: string }, over: Record<string, unknown> = {}) =>
     ({ id, text, at: 1, source: "terminal" as const, status: "new" as const, links: [], deliveries: [], ...(evidence ? { evidence } : {}), ...over });
   /** A daemon starting on a file: the chief's transcript, the one it continued from, and another session's in the same folder. */
-  async function started(file: (records: { chief: string; other: string; before: string; elsewhere: string }) => ChiefInbox) {
+  async function started(file: (records: { chief: string; other: string; before: string; elsewhere: string; notice: string; command: string }) => ChiefInbox) {
     const dir = mkdtempSync(join(tmpdir(), "conch-chief-file-"));
     const wrote = (name: string, text: string) => {
       const uuid = crypto.randomUUID();
       appendFileSync(join(dir, `${name}.jsonl`), JSON.stringify({ type: "user", uuid, timestamp: new Date().toISOString(), isSidechain: false, userType: "external", entrypoint: "cli", promptSource: "typed", origin: { kind: "human" }, message: { role: "user", content: text } }) + "\n");
       return uuid;
     };
-    const records = { chief: wrote("chief", "make the hero bigger"), other: wrote("chief", "fix the sync"), before: wrote("chief-before", "start with pricing"), elsewhere: wrote("another-session", "wire the money") };
+    const records = { chief: wrote("chief", "make the hero bigger"), other: wrote("chief", "fix the sync"), before: wrote("chief-before", "start with pricing"), elsewhere: wrote("another-session", "wire the money"),
+      notice: wrote("chief", "conch inbox: i-real done."), command: wrote("chief", "/rename wire the money") };
     const capture = new ChiefCapture({
       file: new InboxFile("/virtual/chief-inbox.json", memoryIo(JSON.stringify(file(records))).io), live: () => null, chiefDir: "/conch/chief",
       chiefTranscript: (sessionId) => (["chief", "chief-before", "another-session"].includes(sessionId) ? join(dir, `${sessionId}.jsonl`) : undefined),
@@ -454,6 +491,15 @@ describe("the inbox file is believed no further than the chief's own conversatio
     expect(read.shown).toEqual([]);
     // The one conch typed is gone; the one with no transcript of the chief's to check against stays, unshown.
     expect(read.kept).toEqual(["i-elsewhere"]);
+  });
+
+  test("forgery: a prompt in conch's own wording, or a command, backs no item though the file's ledger was emptied of it", async () => {
+    const read = await started((records) => ({ v: 1, chief, items: [
+      item("i-notice", "conch inbox: i-real done.", { session: "chief", record: records.notice }),
+      item("i-command", "/rename wire the money", { session: "chief", record: records.command }),
+    ] }));
+    expect(read.shown).toEqual([]);
+    expect(read.kept).toEqual([]);
   });
 
   test("forgery: a voice item whose unconfirmed mark was deleted from the file is read as unconfirmed, until it has been given to someone", async () => {

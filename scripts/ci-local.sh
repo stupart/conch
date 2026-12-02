@@ -46,6 +46,18 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
+# Run from a git hook (pre-push), git has exported where ITS repository is: GIT_DIR, GIT_INDEX_FILE, GIT_WORK_TREE and
+# the rest. Anything below that runs git somewhere else, a test making a scratch repository above all, would then act on
+# THIS one: on 2026-12-02 a test's `git commit` in a temp folder landed on the branch being pushed, and its
+# `git push origin HEAD:main` was stopped only by having no credentials. Nothing in the gate needs them: it is run from
+# the checkout it checks.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+
+# And so that nothing the gate runs can move this repository unseen again: where HEAD and the index stood at the start.
+repo_state() { echo "$(git rev-parse HEAD 2>/dev/null) $(git symbolic-ref -q HEAD 2>/dev/null) $(git ls-files -s 2>/dev/null | git hash-object --stdin 2>/dev/null)"; }
+REPO_AT_START=$(repo_state)
+
 LOGS=build/ci-local
 PASSED=$LOGS/passed
 ESC=$(printf '\033')
@@ -334,6 +346,13 @@ for c in $SLOW; do
   case " $* " in *" $c "*) ;; *) printf '  · %-8s not run — slow; opt in with `scripts/ci-local.sh all` or `%s`\n' "$c" "$c" ;; esac
 done
 echo
+if [ "$(repo_state)" != "$REPO_AT_START" ]; then
+  echo "✗ this repository's HEAD or index moved while the gate ran: a commit, a checkout or a staging happened here."
+  echo "  before: $REPO_AT_START"
+  echo "  after:  $(repo_state)"
+  echo "  If you did not do that yourself, something the gate ran acted on this repository: look at git reflog before pushing."
+  FAILED="$FAILED repository-moved"
+fi
 if [ -n "$FAILED" ]; then echo "✗ gate failed:$FAILED (${SECONDS}s)"; exit 1; fi
 if [ -z "$RUN_INSTALL" ] && [ "${#WORK[@]}" -eq 0 ]; then
   echo "✓ gate passed (${SECONDS}s): this tree passed it before, so nothing ran"

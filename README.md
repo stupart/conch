@@ -265,6 +265,7 @@ install the new one, check it works, then `/plugin uninstall conch@blueprint-stu
 - [docs/voice.md](docs/voice.md): the voice loop, voice commands, permission prompts by voice, natural voices
 - [docs/configuration.md](docs/configuration.md): every setting and environment variable
 - [docs/architecture.md](docs/architecture.md): how the daemon, the apps and the agents fit together
+- [docs/chief-of-staff.md](docs/chief-of-staff.md): the chief of staff's threat model, what it protects and what it doesn't
 - [docs/install-journeys.md](docs/install-journeys.md): each install path, step by step, and where it can go quiet
 - [docs/screen-context.md](docs/screen-context.md): how conch knows whose work is on your screen
 - [relay/README.md](relay/README.md): the relay's threat model, and deploying your own

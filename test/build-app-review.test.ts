@@ -12,7 +12,9 @@ afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: 
 
 // Git here reads no user or system config: a hook, a credential helper or an fsmonitor of the Mac's would slow or change
 // what the script decides, and the gate runs this file beside everything else.
-const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+// Nor does it inherit where another repository is: under a git hook, GIT_DIR and GIT_INDEX_FILE name the repository
+// being pushed, and a `git commit` here would land there (it did, 2026-12-02).
+const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))), GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
 /** Each test spawns the script a few times, each a dozen processes: generous, for a loaded Mac. */
 const SLOW_MS = 30_000;
 
