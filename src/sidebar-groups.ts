@@ -34,14 +34,18 @@ export interface SidebarGroups {
   /**
    * His project teams, by id (`group:…`), the name he gave each, its priority (absent is working, the default), and its
    * lead's session id. A lead that isn't running is kept, and shown as none. `startedBy`: the agent session whose
-   * template start made the team (project-teams.ts); such a team has no goal of the user's.
+   * template start made the team (project-teams.ts); such a team has no goal of the user's. `paused`: its members were
+   * closed by a team pause; `pausedMembers`: the sessions that pause recorded (team-pause.ts), conch's own word for who
+   * may be started again, whatever its snapshot file says; `pausedClosed`: those of them the pause itself closed, or saw
+   * stop while it waited, the only ones a resume starts. `pausedCount`, `pausePending` (a pause underway or partial) and
+   * `pausedRunning` (how many of its members still run then) are published, never saved.
    */
   /**
    * `folderSetBy`: who set `folder`. The user's own start of a team (project-teams.ts `planProjectTeam`) is "user", the
    * chief's `teams folder` is "chief"; a folder without it (an older file) counts as the chief's. Only a user's folder is
    * one the chief reads without asking (chief-launch.ts `chiefReadFolders`).
    */
-  groups: Array<{ id: string; name: string; priority?: FocusPriority; lead?: string; previousLead?: string; folder?: string; folderSetBy?: "user" | "chief"; goal?: string; template?: string; startedBy?: string }>;
+  groups: Array<{ id: string; name: string; priority?: FocusPriority; lead?: string; previousLead?: string; folder?: string; folderSetBy?: "user" | "chief"; goal?: string; template?: string; startedBy?: string; paused?: true; pausedMembers?: string[]; pausedClosed?: string[]; pausedCount?: number; pausePending?: true; pausedRunning?: number }>;
   /** Which group each session was put in, by session id. A session in none is under its folder. */
   placements: Record<string, string>;
   /** Each section's sessions in the order he dragged them, by section: a group's id or a folder's path. */
@@ -69,6 +73,8 @@ export const isFocusPriority = (value: unknown): value is FocusPriority =>
  * The Mac drops the oldest placements first (SidebarLayout.capped); the daemon, only to make room, those of sessions
  * gone a month or more (`layoutForSave`).
  */
+/** The most sessions a paused team records (paused-teams.ts `PAUSED_TEAM_LIMITS`). */
+const PAUSED_MEMBERS_MAX = 50;
 export const SIDEBAR_LIMITS = { groups: 64, name: 60, placements: 2_000, sections: 500, rowsPerSection: 500, id: 200, path: 4_096 } as const;
 
 export function sidebarGroupsPath(env: NodeJS.ProcessEnv = process.env): string {
@@ -118,11 +124,16 @@ export function validateSidebarGroups(value: unknown, options: { templateExists?
     if (group.startedBy !== undefined && !sessionKey(group.startedBy)) return { ok: false, error: "a project team's starting agent is a session id" };
     if (group.template !== undefined && (typeof group.template !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(group.template)
       || (options.templateExists && !options.templateExists(group.template)))) return { ok: false, error: "a project team's template must name an existing team template" };
+    // Read leniently, as the snapshot's members are: an entry that isn't a session id is dropped, never the layout.
+    const sessionList = (value: unknown) => Array.isArray(value) ? [...new Set((value as unknown[]).filter(sessionKey))].slice(0, PAUSED_MEMBERS_MAX) : [];
+    const pausedMembers = sessionList(group.pausedMembers);
+    const pausedClosed = sessionList(group.pausedClosed).filter((id) => pausedMembers.includes(id));
     kept.push({ id: group.id, name, ...(priority ? { priority } : {}), ...(group.lead !== undefined ? { lead: group.lead as string } : {}),
       ...(typeof group.previousLead === "string" ? { previousLead: group.previousLead } : {}),
       ...(folder ? { folder } : {}), ...(folder && (group.folderSetBy === "user" || group.folderSetBy === "chief") ? { folderSetBy: group.folderSetBy } : {}),
       ...(typeof group.goal === "string" ? { goal: group.goal } : {}), ...(typeof group.template === "string" ? { template: group.template } : {}),
-      ...(typeof group.startedBy === "string" ? { startedBy: group.startedBy } : {}) });
+      ...(typeof group.startedBy === "string" ? { startedBy: group.startedBy } : {}), ...(group.paused === true ? { paused: true as const } : {}),
+      ...(pausedMembers.length ? { pausedMembers } : {}), ...(pausedClosed.length ? { pausedClosed } : {}) });
   }
   if (!object(placements) || Object.keys(placements).length > SIDEBAR_LIMITS.placements) return { ok: false, error: `at most ${SIDEBAR_LIMITS.placements} placements` };
   const placed: Record<string, string> = {};
@@ -217,11 +228,13 @@ export function writeSidebarGroups(layout: SidebarGroups, path = sidebarGroupsPa
  * one a save names, from whatever wrote it, is not taken.
  */
 export function keepLeads(saved: SidebarGroups, held: SidebarGroups): SidebarGroups {
-  const groups = saved.groups.map(({ lead: _named, previousLead: _previous, folder: _folder, folderSetBy: _setBy, goal: _goal, template: _template, startedBy: _by, ...group }) => {
+  const groups = saved.groups.map(({ lead: _named, previousLead: _previous, folder: _folder, folderSetBy: _setBy, goal: _goal, template: _template, startedBy: _by, paused: _paused, pausedMembers: _members, pausedClosed: _closed, pausedCount: _count, pausePending: _pending, pausedRunning: _running, ...group }) => {
     const existing = held.groups.find((one) => one.id === group.id);
     return { ...group, ...(existing?.lead ? { lead: existing.lead } : {}), ...(existing?.previousLead ? { previousLead: existing.previousLead } : {}), ...(existing?.folder ? { folder: existing.folder } : {}),
       ...(existing?.folderSetBy ? { folderSetBy: existing.folderSetBy } : {}),
-      ...(existing?.goal ? { goal: existing.goal } : {}), ...(existing?.template ? { template: existing.template } : {}), ...(existing?.startedBy ? { startedBy: existing.startedBy } : {}) };
+      ...(existing?.goal ? { goal: existing.goal } : {}), ...(existing?.template ? { template: existing.template } : {}), ...(existing?.startedBy ? { startedBy: existing.startedBy } : {}),
+      ...(existing?.paused ? { paused: true as const } : {}), ...(existing?.pausedMembers ? { pausedMembers: existing.pausedMembers } : {}),
+      ...(existing?.pausedClosed ? { pausedClosed: existing.pausedClosed } : {}) };
   });
   return { ...saved, groups };
 }
@@ -316,11 +329,14 @@ export type FocusGroupsRequest = { kind: "focus-groups" } & (
   /** `session` null: the group has no lead now. `caller`, the session the CLI verified: only the chief of staff's is taken. */
   | { action: "lead"; group: string; session: string | null; caller: string }
   | { action: "lead-new"; group: string; item: string; caller: string }
+  | { action: "pause"; group: string; caller?: string; whenIdle?: true; preview?: true }
+  | { action: "resume"; group: string; caller?: string; item?: string; preview?: true; host?: "terminal" | "background" }
+  | { action: "fork"; group: string; name: string; caller?: string; newWorktrees?: true; host?: "terminal" | "background"; preview?: true }
   /** Where a fresh lead starts (chief-leads.ts): an absolute folder that exists, set by the chief of staff alone, as `lead`. */
   | { action: "folder"; group: string; folder: string; caller: string }
 );
 
-const FOCUS_ACTIONS = new Set(["list", "new", "rename", "priority", "add", "remove", "lead", "lead-new", "folder"]);
+const FOCUS_ACTIONS = new Set(["list", "new", "rename", "priority", "add", "remove", "lead", "lead-new", "folder", "pause", "resume", "fork"]);
 
 /** An agent's project-team request, checked field by field. Null for any other body. */
 export function decodeFocusGroupsRequest(body: unknown): FocusGroupsRequest | { error: string } | null {
@@ -338,6 +354,30 @@ export function decodeFocusGroupsRequest(body: unknown): FocusGroupsRequest | { 
     return { kind: "focus-groups", action, name: body.name as string, ...(body.priority ? { priority: body.priority as FocusPriority } : {}) };
   }
   if (action === "rename") return { kind: "focus-groups", action, group: body.group as string, name: body.name as string, ...(sessionKey(body.caller) ? { caller: body.caller } : {}) };
+  if (action === "pause" || action === "resume" || action === "fork") {
+    if (body.caller !== undefined && !sessionKey(body.caller)) return { error: "caller is the calling session's id" };
+    const caller = sessionKey(body.caller) ? { caller: body.caller } : {};
+    const group = body.group as string;
+    if (action === "pause") {
+      if (body.whenIdle !== undefined && body.whenIdle !== true) return { error: "whenIdle must be true when present" };
+      if (body.preview !== undefined && body.preview !== true) return { error: "preview must be true when present" };
+      return { kind: "focus-groups", action, group, ...caller, ...(body.whenIdle === true ? { whenIdle: true as const } : {}),
+        ...(body.preview === true ? { preview: true as const } : {}) };
+    }
+    if (action === "resume") {
+      if (body.item !== undefined && !sessionKey(body.item)) return { error: "item is the inbox item's id" };
+      if (body.preview !== undefined && body.preview !== true) return { error: "preview must be true when present" };
+      if (body.host !== undefined && body.host !== "terminal" && body.host !== "background") return { error: "host is terminal or background" };
+      return { kind: "focus-groups", action, group, ...caller, ...(typeof body.item === "string" ? { item: body.item } : {}), ...(body.preview === true ? { preview: true as const } : {}),
+        ...(body.host ? { host: body.host as "terminal" | "background" } : {}) };
+    }
+    if (!text(body.name, SIDEBAR_LIMITS.name)) return { error: `a project team's name is 1–${SIDEBAR_LIMITS.name} printable characters` };
+    if (body.newWorktrees !== undefined && body.newWorktrees !== true) return { error: "newWorktrees must be true when present" };
+    if (body.preview !== undefined && body.preview !== true) return { error: "preview must be true when present" };
+    if (body.host !== undefined && body.host !== "terminal" && body.host !== "background") return { error: "host is terminal or background" };
+    return { kind: "focus-groups", action, group, name: body.name as string, ...caller, ...(body.newWorktrees === true ? { newWorktrees: true as const } : {}),
+      ...(body.host ? { host: body.host as "terminal" | "background" } : {}), ...(body.preview === true ? { preview: true as const } : {}) };
+  }
   if (action === "lead-new") {
     if (!sessionKey(body.item)) return { error: "item is the inbox item's id" };
     if (!sessionKey(body.caller)) return { error: "caller is the calling session's id" };
@@ -391,7 +431,7 @@ function noSuchGroup(layout: SidebarGroups, ref: string): { ok: false; error: st
  */
 export function editSidebarGroups(
   layout: SidebarGroups,
-  request: Exclude<FocusGroupsRequest, { action: "list" | "lead-new" }>,
+  request: Exclude<FocusGroupsRequest, { action: "list" | "lead-new" | "pause" | "resume" | "fork" }>,
   options: {
     newId(): string; headOf(sessionId: string): string; isChief?(sessionId: string): boolean;
     /** Why the chief may not point this team at this canonical folder (chief-session.ts `teamFolderRefusal`), or undefined. */

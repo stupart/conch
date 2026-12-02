@@ -67,7 +67,7 @@ const env: Record<string, string> = {
   CONCH_APP_BUNDLE: join(root, "no-app"), CONCH_SEASHELL_ROOT: join(root, "no-seashell"), CONCH_WHISPER_CLI: join(root, "no-whisper"),
   CONCH_WHISPER_SERVER: join(root, "no-whisper-server"), CONCH_WHISPER_MODEL: join(root, "no-model"),
   CONCH_VAD_MODEL: join(root, "no-vad"), CONCH_SOX: join(root, "no-sox"), CONCH_TTS: "say", CONCH_SPEAK: "0", CONCH_BELL: "0",
-  CONCH_MIC_CUES: "0", CONCH_PHONE: "0", CONCH_RECORDS_ENABLED: "0", CONCH_CHIEF_ROUTE_DELAY: "3", CONCH_AUTO_SUBMIT: "1",
+  CONCH_MIC_CUES: "0", CONCH_PHONE: "0", CONCH_RECORDS_ENABLED: "0", CONCH_CHIEF_ROUTE_DELAY: "3", CONCH_CHIEF_LEADS: "1", CONCH_AUTO_SUBMIT: "1",
   // A delivery that finds no tmux pane never asks Terminal for a window (inject.ts), and no agent update is checked.
   CONCH_KEYSTROKE_FALLBACK: "0", CONCH_AGENT_AUTO_UPDATE: "0",
   CHIEF_E2E_ROOT: root, CHIEF_E2E_MARK: mark, CHIEF_E2E_BUN: process.execPath, CHIEF_E2E_CLI: join(repo, "src", "cli.ts"),
@@ -353,6 +353,7 @@ async function main(): Promise<void> {
   // The first registry read must finish before a chief can be started.
   await until("initial registry read", () => existsSync(state), 35_000);
   const chief = await startSession({ chief: true, trustFolder: true });
+  const chiefStartedAt = Date.now();
   await until("the hook's chief hint", () => inbox()?.chief?.sessionId === chief && readJson(join(config, "chief-session.json"))?.sessionId === chief);
   const target = await startSession({ cwd: work, trustFolder: true });
   const outsider = await startSession({ cwd: childWork, trustFolder: true });
@@ -443,12 +444,18 @@ async function main(): Promise<void> {
   const close = match?.groups?.tag ? `\n</${match.groups.tag}>\n\n` : "";
   const endAt = close ? delivery.indexOf(close, match![0].length) : -1;
   check(endAt >= 0 && delivery.slice(match![0].length, endAt) === routedText, "the delivered frame contains the filed text byte for byte", delivery);
-  await until("the item recorded as routed", async () => (await agent(target, "inbox", "show", first.id)).item?.routedToYou === true, 20_000);
+  await until("the item recorded as routed", async () => {
+    // The frame can reach the stand-in just before the daemon has saved its delivery; until then the target cannot see it.
+    const result = await command(target, ["agent", "inbox", "show", first.id, "--json"]);
+    if (result.code === REFUSED) return false;
+    if (result.code !== 0) throw new Error(`inbox show failed: ${result.stderr || result.stdout}`);
+    return JSON.parse(result.stdout).item?.routedToYou === true;
+  }, 20_000);
   const shown = await agent(target, "inbox", "show", first.id);
   check(shown.item?.routedToYou === true && shown.item?.yoursToActOn === true, "the target sees the item routed to it", shown);
   const updateFields = ["status", "links", "notes", "owner"] as const;
   const beforeUpdate = stored(first.id, updateFields);
-  const deniedUpdate = await command(outsider, ["agent", "inbox", "update", first.id, "done", "--link", "pr", "1"]);
+  const deniedUpdate = await command(outsider, ["agent", "inbox", "update", first.id, "done", "--link", "pr", "https://example.invalid/pr/1"]);
   const afterDenied = await agent(chief, "inbox", "show", first.id);
   check(deniedUpdate.code === REFUSED && stored(first.id, updateFields) === beforeUpdate && afterDenied.item?.status !== "done"
     && !afterDenied.item?.links?.some((link: any) => link.kind === "pr"),
@@ -473,23 +480,66 @@ async function main(): Promise<void> {
 
   await agent(chief, "route", first.id, target, "--why", "synthetic retry");
   await until("the item routed again", async () => (await agent(target, "inbox", "show", first.id)).item?.routedToYou === true, 22_000);
-  const done = await agent(target, "inbox", "update", first.id, "done", "--link", "pr", "1");
+  const done = await agent(target, "inbox", "update", first.id, "done", "--link", "pr", "https://example.invalid/pr/1");
   const finished = await agent(chief, "inbox", "show", first.id);
-  check(finished.item?.status === "done" && finished.item?.links?.some((link: any) => link.kind === "pr" && link.ref === "1"),
+  check(finished.item?.status === "done" && finished.item?.links?.some((link: any) => link.kind === "pr" && link.ref === "https://example.invalid/pr/1"),
     "the owner's done update and PR link land", { done, finished });
   check(received(target).filter((text) => /^<from-user-[0-9a-f]{8} /.test(text)).length === 2,
     "each of the two deliberate routes delivers one frame", received(target));
 
-  const started = await agent(chief, "start", "--backend", "claude", "--folder", childWork, "--host", "background");
+  // The chief starts no session itself (#661): its one start is a fresh lead, which conch starts for it.
+  const rowsBeforeStart = rows().map((row) => row.id).join(" ");
+  const deniedStart = await command(chief, ["agent", "start", "--backend", "claude", "--folder", childWork, "--host", "background"]);
+  check(deniedStart.code !== 0 && rows().map((row) => row.id).join(" ") === rowsBeforeStart, "the chief's own agent start is refused, and nothing starts", deniedStart);
+
+  // A project team holding the target, the user's own session, and a lead: a session the chief names but didn't start.
+  // (A fresh lead, the one start the chief may ask for, always opens in Terminal, which the sandbox doesn't have.)
+  await agent(chief, "teams", "new", "Sandbox team");
+  await agent(chief, "teams", "add", "Sandbox team", target);
+  const lead = await startSession({ cwd: work, trustFolder: true });
+  await agent(chief, "teams", "lead", "Sandbox team", lead);
+
+  // What the lead starts is the lead's to list and close, not the chief's, which started neither it nor its lead.
+  const started = await agent(lead, "start", "--backend", "claude", "--folder", work, "--host", "background");
   const child = started.sessionId;
   if (typeof child !== "string") throw new Error(`agent start did not return a session: ${JSON.stringify(started)}`);
-  const listed = await agent(chief, "started");
-  check(listed.sessions?.some((session: any) => session.id === child && session.startedBy === chief), "started lists the chief's child", listed);
-  const closed = await agent(chief, "close", child);
+  const listed = await agent(lead, "started");
+  const chiefListed = await agent(chief, "started");
+  check(listed.sessions?.some((session: any) => session.id === child && session.startedBy === lead)
+    && !chiefListed.sessions?.some((session: any) => session.id === child),
+    "started lists the child for the lead that started it, and not for the chief", { listed, chiefListed });
+  const deniedClose = await command(chief, ["agent", "close", child]);
+  const closed = await agent(lead, "close", child);
   const childPid = standInPid(child);
   await until("the child process removed its registry entry", () => Number.isSafeInteger(childPid) && !existsSync(join(claude, "sessions", `${childPid}.json`)));
-  check(closed.closed?.some((session: any) => session.id === child) && !closed.sessions?.some((session: any) => session.id === child),
-    "close ends the child the chief started", closed);
+  check(deniedClose.code !== 0 && closed.closed?.some((session: any) => session.id === child) && !closed.sessions?.some((session: any) => session.id === child),
+    "the chief can't close the lead's child, and the lead's close ends it", { deniedClose, closed });
+
+  // The lead's worker, with a first task from the lead.
+  const startedWorker = await agent(lead, "start", "--backend", "claude", "--folder", work, "--host", "background");
+  const worker = startedWorker.sessionId;
+  if (typeof worker !== "string") throw new Error(`agent start did not return a session: ${JSON.stringify(startedWorker)}`);
+  await until(`session ${worker} ready`, () => readJson(join(root, "control", worker, "ready")));
+  check((await command(lead, ["message", worker, "A synthetic first task."])).code === 0, "the lead gives its worker a first task");
+  await until("the worker's first task", () => received(worker).some((text) => text.includes("A synthetic first task")), 20_000);
+  const deniedPause = await command(outsider, ["agent", "teams", "pause", "Sandbox team"]);
+  check(deniedPause.code === REFUSED && !existsSync(join(config, "paused-teams.json")) && rows().some((row) => row.id === target),
+    "another session cannot pause the chief's project team", deniedPause);
+  // The chief's pause closes only what it or a fresh lead it started started: here nothing, so it is refused whole.
+  await until("the team members are idle", () => [target, lead, worker].every((id) => rows().some((row) => row.id === id && row.status === "waiting")));
+  const chiefPause = await command(chief, ["agent", "teams", "pause", "Sandbox team", "--json"]);
+  check(chiefPause.code !== 0 && !existsSync(join(config, "paused-teams.json"))
+    && [target, lead, worker].every((id) => rows().some((row) => row.id === id && row.status === "waiting")),
+    "the chief's pause of a team it started nothing in is refused, and every member keeps running", chiefPause);
+
+  // As conch launched it, the chief started conch's MCP server and ran its SessionStart hook: once conch's one-minute
+  // check of that has run its course (daemon.ts `checkChiefWiring`), it is still the chief.
+  await Bun.sleep(Math.max(0, chiefStartedAt + 62_000 - Date.now()));
+  const chiefPid = standInPid(chief);
+  const serverReports = existsSync(join(config, "mcp-servers")) ? readdirSync(join(config, "mcp-servers")).filter((name) => name.endsWith(".json"))
+    .map((name) => readJson(join(config, "mcp-servers", name))) : [];
+  check(serverReports.some((report: any) => report?.sessionPid === chiefPid) && inbox()?.chief?.sessionId === chief,
+    "the stand-in chief runs the MCP server conch's launch names, and stays the chief", { chiefPid, serverReports, recorded: inbox()?.chief });
 
   const unprovenTotal = (entries: any[] | undefined) => (entries ?? []).reduce((sum: number, entry: any) => sum + (entry.count ?? 0), 0);
   await until("the forged claim judged", () => unprovenTotal(inbox()?.unproven) > 0, 18_000);

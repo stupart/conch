@@ -417,6 +417,40 @@ export class SessionLedger {
     return back;
   }
 
+  /** Move a proved resumed window's deliverables when its old window key becomes a different row of the same conversation. */
+  restoreResumedWindow(previous: string, current: string, now: number = Date.now()): void {
+    if (previous === current) return;
+    const old = this.sessionStates.get(previous);
+    const forgotten = this.#forgotten.get(previous);
+    const kept = forgotten && now - forgotten.forgottenAt < FORGOTTEN_KEEP_MS ? forgotten : undefined;
+    const oldReviews = old?.reviews ?? (old?.review ? [old.review] : []);
+    if (!kept && !oldReviews.length && !old?.versions) return;
+    const target = this.sessionStates.get(current);
+    const prior = joinedReviews(kept?.reviews ?? [], oldReviews);
+    const all = joinedReviews(prior, target?.reviews ?? (target?.review ? [target.review] : []));
+    const versions = filedVersions(mergedVersions(mergedVersions(kept?.versions, old?.versions), target?.versions), all);
+    const held = capReviews(all);
+    this.sessionStates.set(current, {
+      ...(target ?? { label: old?.label ?? kept?.label ?? current, status: "waiting" as const, at: 0 }),
+      ...(held.length ? { review: held.at(-1)!, reviews: held } : {}), ...(versions ? { versions } : {}),
+    });
+    if (old) {
+      const { review: _review, reviews: _reviews, versions: _versions, ...rest } = old;
+      this.sessionStates.set(previous, rest);
+    }
+    this.#forgotten.delete(previous);
+    this.saveReviews();
+  }
+
+  /** What a forgotten conversation held, for the ordinary fork's copy; reading it never consumes the original. */
+  forgottenForFork(sessionId: string, now: number = Date.now()): PanelSessionState | undefined {
+    const entry = this.#forgotten.get(sessionId);
+    if (!entry || now - entry.forgottenAt >= FORGOTTEN_KEEP_MS) return undefined;
+    const reviews = [...entry.reviews];
+    return { label: entry.label, status: "waiting", at: 0, reviews, review: reviews.at(-1),
+      ...(entry.versions ? { versions: { ...entry.versions } } : {}) };
+  }
+
   /**
    * Put back each session's deliverable from before a daemon restart with its
    * filing `at`, so both apps see the same deliverable rather than a new one.

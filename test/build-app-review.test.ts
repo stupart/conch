@@ -10,8 +10,14 @@ import { join } from "node:path";
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
+// Git here reads no user or system config: a hook, a credential helper or an fsmonitor of the Mac's would slow or change
+// what the script decides, and the gate runs this file beside everything else.
+const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+/** Each test spawns the script a few times, each a dozen processes: generous, for a loaded Mac. */
+const SLOW_MS = 30_000;
+
 const git = (cwd: string, ...args: string[]): string => {
-  const run = Bun.spawnSync(["git", "-c", "user.name=conch", "-c", "user.email=conch@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+  const run = Bun.spawnSync(["git", "-c", "user.name=conch", "-c", "user.email=conch@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd, env, stdout: "pipe", stderr: "pipe" });
   if (run.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr.toString()}`);
   return run.stdout.toString().trim();
 };
@@ -35,7 +41,7 @@ function checkout(): string {
 
 /** The script, with no terminal on stdin, as an agent's shell has none. */
 const script = (work: string, ...args: string[]) =>
-  Bun.spawnSync(["/bin/bash", join(work, "scripts", "build-app.sh"), ...args], { cwd: work, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  Bun.spawnSync(["/bin/bash", join(work, "scripts", "build-app.sh"), ...args], { cwd: work, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
 /** Its decision. */
 const decide = (work: string, ...args: string[]) => script(work, "--check-only", ...args).exitCode;
 /** The provenance stamp it printed, the `key=value` lines the build phase writes into Info.plist. */
@@ -43,7 +49,7 @@ const stamp = (work: string, ...args: string[]) => Object.fromEntries(script(wor
   .filter((line) => /^ConchBuild\w+=/.test(line))
   .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
 
-test("a clean checkout at origin/main may be installed; a changed tree, a commit not on origin/main, or no origin to ask may not", () => {
+test("a clean checkout at origin/main may be installed; one with a changed or an untracked file may not", () => {
   const work = checkout();
   expect(decide(work)).toBe(0);
   writeFileSync(join(work, "README.md"), "conch, changed\n");
@@ -53,6 +59,10 @@ test("a clean checkout at origin/main may be installed; a changed tree, a commit
   expect(decide(work)).toBe(1);
   rmSync(join(work, "new.ts"));
   expect(decide(work)).toBe(0);
+}, SLOW_MS);
+
+test("a commit not on origin/main may not be installed, nor --unreviewed with no terminal, nor with no origin to ask", () => {
+  const work = checkout();
   git(work, "commit", "--quiet", "--allow-empty", "-m", "ahead");
   expect(decide(work)).toBe(1);
   // --unreviewed is confirmed only at a terminal: with none on stdin, it is refused all the same.
@@ -61,7 +71,7 @@ test("a clean checkout at origin/main may be installed; a changed tree, a commit
   expect(decide(work)).toBe(0);
   git(work, "remote", "set-url", "origin", join(work, "..", "nowhere.git"));
   expect(decide(work)).toBe(1);
-});
+}, SLOW_MS);
 
 test("a reviewed build is stamped with its commit; an unreviewed one also with its branch and the session that started it", () => {
   const work = checkout();
@@ -81,4 +91,4 @@ test("a reviewed build is stamped with its commit; an unreviewed one also with i
   console.log(JSON.stringify({ caller: "verified", session: "s-alpha", label: "Alpha", backend: "claude" }));
 }\n`);
   expect(stamp(work, "--print-stamp", "unreviewed").ConchBuildStartedBy).toBe("s-alpha");
-}, 20_000);
+}, SLOW_MS);

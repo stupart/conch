@@ -1,5 +1,6 @@
 import type { SessionBackend } from "./agent-adapter.ts";
 import type { SessionInfo } from "./sessions.ts";
+import { parseWindowKey } from "./window-key.ts";
 
 /**
  * Starting a session for an agent, and answering once it runs (`conch_start`; daemon.ts `startLiveSession`).
@@ -18,6 +19,8 @@ export interface PendingStart {
   at: number;
   /** The sessions conch already had when it was asked for: none of them is the new one. */
   before: ReadonlySet<string>;
+  /** A resume may reuse an id that was in the old listing; the new tty or pane still proves which process it is. */
+  resuming?: string;
   /** The Terminal tab it opened (`ttys012`). */
   tty?: string;
   /** Or conch's background host's session for it (`conch-<uuid>`). */
@@ -50,7 +53,9 @@ export async function startedSessionFor(
   let lookedForPane = false;
   for (const session of sessions) {
     const pid = session.pid ?? session.agentPid;
-    if (!pid || pending.before.has(session.sessionId) || session.parentSessionId) continue;
+    if (!pid || session.parentSessionId) continue;
+    if (pending.before.has(session.sessionId)
+      && (!pending.resuming || (session.agentSessionId ?? parseWindowKey(session.sessionId).sessionId) !== pending.resuming)) continue;
     if ((session.backend ?? "claude") !== pending.backend) continue;
     if (session.startedAt !== undefined && session.startedAt < pending.at - CLOCK_SLACK_MS) continue;
     if (pending.tty) {

@@ -213,6 +213,12 @@ export async function runAgentCli(options: AgentCliOptions): Promise<number> {
     return AGENT_EXIT.failed;
   }
   try {
+    if (invocation.command.name === "teams" && invocation.args.action === "resume" && !invocation.json) {
+      const preview = await handler({ ...invocation.args, preview: true }, undefined);
+      if (preview && typeof preview === "object" && "planned" in preview && typeof preview.planned === "number") {
+        out(`conch will try to start ${preview.planned} session${preview.planned === 1 ? "" : "s"}.`);
+      }
+    }
     const value = await handler(invocation.args, undefined);
     const judged = resultOutcome(value);
     const printed = renderAgentAnswer(invocation.command, value, invocation.json, now());
