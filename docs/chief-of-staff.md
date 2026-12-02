@@ -32,6 +32,9 @@ is a courtesy, since a shell can write `settings.json` itself, or set a setting'
 takes effect when conch next starts (the daemon never reloads the file while it runs).
 The phone's ordinary session-start request still accepts a per-session `bypass-permissions` option: restricting the
 global default does not prevent a phone or another socket caller from starting a non-chief session with prompts bypassed.
+The user's own route cancel and take-back (src/chief-route-control.ts) are the phone's too, so a shell that reads those
+files can stop or pull back a route as he can. Over the socket alone it can't: they need the Mac app's signature, or
+the phone forwarder's stamp on a connection the daemon itself opened.
 
 Measured in the sandbox, an inbox file (`chief-inbox.json`) edited while the daemon is down can do this across a restart:
 
