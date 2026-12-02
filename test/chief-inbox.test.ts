@@ -341,6 +341,18 @@ describe("a hook's report of a prompt is a claim, filed only on the chief's own 
     } finally { h.done(); }
   });
 
+  test("a prompt led by a path, which Claude Code submits as a prompt, is not filed and he is told; a command is neither", async () => {
+    const h = chiefOfStaff();
+    try {
+      h.wrote("/Users/me/site/index.html is broken");
+      await h.claimed("/Users/me/site/index.html is broken");
+      h.wrote("/compact");
+      await h.claimed("/compact");
+      expect(h.items()).toEqual([]);
+      expect(h.capture.inbox.unfiled?.map((one) => one.chars)).toEqual([35]);
+    } finally { h.done(); }
+  });
+
   test("what the mic heard over other sound is kept as not filed, when and how long, with none of its words", async () => {
     const h = chiefOfStaff();
     try {

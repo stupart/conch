@@ -403,10 +403,17 @@ export const MACHINE_FRAMES = /<\/?(cross-session-message|teammate-message|task-
  */
 const CONCH_WORDING = /^(?:conch inbox: |From conch: |Approved: |New task for (?:the|your) team \([^()\s]+\): )|\(conch's browser, [^()\s]+\)\.$/;
 
-/** Why words are never his by their wording alone, or undefined: a command, a machine's frame, or conch's own wording. */
+/**
+ * A command, as Claude Code 2.1.334 tells one: a slash and a word of letters, digits, `_`, `:` and `-`. Input led by a
+ * slash whose first word isn't one (a path: `/Users/me/x is broken`) it submits as a prompt, and so it does one whose
+ * word names something at the root (`/tmp is full`), which conch, not looking, still takes for a command.
+ */
+const COMMAND = /^\/[A-Za-z0-9_][\w:-]*(?:\s|$)/;
+
+/** Why words are never his by their wording alone, or undefined: led by a slash, a machine's frame, or conch's own wording. */
 function notHisWording(text: string): string | undefined {
   const words = sentWords(text);
-  if (words.startsWith("/")) return "it is a command";
+  if (words.startsWith("/")) return COMMAND.test(words) ? "it is a command" : "it starts with a slash, as a command does";
   if (MACHINE_FRAMES.test(unwrapPastedContent(text))) return "it holds a message a machine framed";
   if (CONCH_WORDING.test(words)) return "it is worded as conch's own messages are, so it can't be told from one";
   return undefined;
@@ -478,7 +485,8 @@ export function captureVerdict(prompt: { text: string; at: number; sends: readon
     return { ...no(why), ...(others.some((send) => send.sha === whole && send.origin !== "mac-app") ? { conchs: true as const } : {}) };
   }
   if (prompt.text.length > INBOX_LIMITS.text) return no("it is longer than an item holds");
-  if (words.startsWith("/")) return { ...no("it is a command"), conchs: true as const };
+  // A command is the session's own, with nothing to tell him; a prompt that only starts with a slash is his to say again.
+  if (COMMAND.test(words)) return { ...no("it is a command"), conchs: true as const };
   const wording = notHisWording(prompt.text);
   if (wording) return no(wording);
   // What the mic heard over other sound may be a speaker's words, and nothing he can do confirms it: it is not filed,
@@ -943,7 +951,7 @@ export class ChiefCapture {
     // Everything a report can be turned away for is asked before any waiting.
     const text = event.prompt;
     if (text === undefined) return this.#unproven("a prompt's words didn't come with it: it was too long to send, or its hook didn't know it was the chief's");
-    if (sentWords(text).startsWith("/")) return;
+    if (COMMAND.test(sentWords(text))) return;
     const held = this.tend();
     if (!("row" in held)) return this.#unproven(held.why);
     if (event.pid && held.row.pid && event.pid !== held.row.pid) return this.#unproven("a prompt was reported from a process that isn't the chief of staff's");
