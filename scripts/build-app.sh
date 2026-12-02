@@ -1,4 +1,14 @@
 #!/bin/bash
+# Build conch.app (Release), install it in /Applications, and leave conch running.
+#
+#   scripts/build-app.sh
+#   CONCH_NO_LAUNCH=1 scripts/build-app.sh   # install only: a conch.app that wasn't running is left closed
+#
+# A conch.app that is running is quit for the swap and relaunched on the new build, whatever CONCH_NO_LAUNCH says. One
+# that isn't is launched as well, unless CONCH_NO_LAUNCH=1: run after the app was quit, this used to install and exit 0
+# with nothing running, and conch was down for four minutes before anyone noticed (2026-12). Whenever it launches the
+# app it waits, up to a minute, for the daemon to answer on its socket, and fails saying so if it doesn't. The last
+# line says whether conch.app is running.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -10,6 +20,8 @@ DERIVED_DATA_PATH="$REPO_ROOT/build/app.noindex"
 BUILT_APP_PATH="$DERIVED_DATA_PATH/Build/Products/Release/conch-mac.app"
 INSTALLED_APP_PATH="/Applications/conch.app"
 TEAM_ID="5DRS8F56M2"
+# The app's daemon is on the default socket: the app is opened with a clean environment, so no CONCH_SOCKET reaches it.
+DAEMON_SOCKET="/tmp/conch.sock"
 
 if ! command -v xcodebuild >/dev/null 2>&1; then
   echo "error: xcodebuild was not found. Install Xcode before building the conch macOS app." >&2
@@ -169,8 +181,27 @@ if [[ -n "$STALE_PIDS" ]]; then
   done
 fi
 
-if [[ -n "$WAS_RUNNING" ]]; then
-  echo "Relaunching conch.app"
+# Not running: launched all the same, unless asked not to, so a deploy never leaves conch down without saying so.
+LAUNCH="$WAS_RUNNING"
+if [[ -z "$WAS_RUNNING" ]]; then
+  if [[ "${CONCH_NO_LAUNCH:-}" == 1 ]]; then
+    echo "conch.app wasn't running; CONCH_NO_LAUNCH=1 leaves it closed"
+  else
+    LAUNCH=1
+    echo "conch.app wasn't running — launching it (CONCH_NO_LAUNCH=1 would leave it closed)"
+  fi
+fi
+
+# The Mac app's health check: a ping the daemon answers before anything else (`Pong`, src/control-server.ts). `from`
+# keeps this one from counting as the app. `nc -w 2` bounds a daemon that accepts and never answers.
+daemon_answers() {
+  local reply
+  reply="$(printf '{"kind":"ping","from":"build-app"}\n' | nc -U -w 2 "$DAEMON_SOCKET" 2>/dev/null || true)"
+  [[ "$reply" == *'"kind":"pong"'* ]]
+}
+
+if [[ -n "$LAUNCH" ]]; then
+  if [[ -n "$WAS_RUNNING" ]]; then echo "Relaunching conch.app"; else echo "Launching conch.app"; fi
   # -g: in the background, so a deploy never takes focus from whatever you're typing in.
   # A clean environment: run from inside an agent session, `open` hands the app that session's (its account
   # folder, its tmux), and the daemon the app starts would inherit them (2026-10-02). The app cleans its daemon's
@@ -190,7 +221,7 @@ if [[ -n "$WAS_RUNNING" ]]; then
     relaunch || true
     for _ in $(seq 1 50); do running && break; sleep 0.2; done
   fi
-  running || { echo "error: conch.app didn't relaunch; open it from /Applications" >&2; exit 1; }
+  running || { echo "error: conch.app didn't start; open it from /Applications" >&2; exit 1; }
   # Launched in the background, conch came back with no window, only its menu bar item, until it was reopened
   # (2026-10-12: a deploy left Tyler's window gone). Once it's up, a second `open -g` is the Dock click that brings
   # its window back, still without taking focus.
@@ -211,6 +242,15 @@ if [[ -n "$WAS_RUNNING" ]]; then
     for _ in $(seq 1 15); do has_window && break; sleep 1; done
     has_window || echo "warning: conch.app still has no window; open it from /Applications" >&2
   fi
+  # The app starts its daemon, or adopts one already answering: a running app with no daemon is conch down all the same.
+  DAEMON_DEADLINE=$((SECONDS + 60))
+  until daemon_answers; do
+    if (( SECONDS >= DAEMON_DEADLINE )); then
+      echo "error: conch.app is running, but its daemon didn't answer on $DAEMON_SOCKET within a minute; open conch.app to see why" >&2
+      exit 1
+    fi
+    sleep 1
+  done
 fi
 
 if [[ -d "$INSTALLED_APP_PATH/Contents/Resources/Lagoon" ]]; then
@@ -218,3 +258,12 @@ if [[ -d "$INSTALLED_APP_PATH/Contents/Resources/Lagoon" ]]; then
 fi
 
 echo "Installed $INSTALLED_APP_PATH"
+
+APP_PIDS="$(pgrep -f "$INSTALLED_APP_PATH/Contents/MacOS/" | tr '\n' ' ' || true)"
+if [[ -z "$APP_PIDS" ]]; then
+  echo "conch.app is NOT running: open it from /Applications to start conch"
+elif daemon_answers; then
+  echo "conch.app is running (pids: ${APP_PIDS% }), and its daemon answers on $DAEMON_SOCKET"
+else
+  echo "conch.app is running (pids: ${APP_PIDS% }), but its daemon doesn't answer on $DAEMON_SOCKET"
+fi
