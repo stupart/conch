@@ -275,7 +275,11 @@ export class AppPeers {
     if (!sameProgram(peer, this.image)) return { ok: false, keep: false };
     const verdict = await this.signature(peer.pid);
     if (!sameProgram(peer, this.image)) return { ok: false, keep: false };
-    if (verdict.ok) return { ok: true, keep: true };
+    if (verdict.ok) {
+      // Said once for each launch of the app: the way to see, in the log, that the app's proof works on this Mac.
+      this.log(`conch's Mac app is proved by its signature (pid ${peer.pid})`);
+      return { ok: true, keep: true };
+    }
     if (verdict.updated) {
       this.log(`conch's Mac app (pid ${peer.pid}, ${executable}) was replaced on disk while it runs, so it isn't taken for the app until it is reopened: ${verdict.why}`);
       return { ok: false, keep: false, updated: true };
