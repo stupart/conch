@@ -32,16 +32,21 @@ export async function teamWorktree(folder: string): Promise<TeamWorktree | undef
   return { top, repo, folder: real };
 }
 
-/** Create a distinct worktree at the original's HEAD, under the repository's ignored .worktrees folder. */
-export async function forkTeamWorktree(original: TeamWorktree): Promise<string> {
+/** A worktree a fork created: the member's folder in it, its top, its repository and its branch. */
+export interface ForkedWorktree { folder: string; top: string; repo: string; branch: string }
+
+async function git(repo: string, args: string[]): Promise<{ code: number; out: string; error: string }> {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-  const run = async (args: string[]): Promise<{ code: number; out: string; error: string }> => {
-    const proc = Bun.spawn(["git", "-c", "core.hooksPath=/dev/null", "-C", original.repo, ...args], {
-      env: { ...env, GIT_TERMINAL_PROMPT: "0" }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 30_000,
-    });
-    const [out, error, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-    return { code, out: out.trim(), error: error.trim() };
-  };
+  const proc = Bun.spawn(["git", "-c", "core.hooksPath=/dev/null", "-C", repo, ...args], {
+    env: { ...env, GIT_TERMINAL_PROMPT: "0" }, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 30_000,
+  });
+  const [out, error, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  return { code, out: out.trim(), error: error.trim() };
+}
+
+/** Create a distinct worktree at the original's HEAD, under the repository's ignored .worktrees folder. */
+export async function forkTeamWorktree(original: TeamWorktree): Promise<ForkedWorktree> {
+  const run = (args: string[]) => git(original.repo, args);
   // Recheck the repository's own worktree record, not just the snapshot's path.
   const checked = await teamWorktree(original.folder);
   if (!checked || checked.top !== original.top || checked.repo !== original.repo) throw new Error("the original worktree is no longer available");
@@ -55,9 +60,18 @@ export async function forkTeamWorktree(original: TeamWorktree): Promise<string> 
   if (realpathSync(parent) !== parent) throw new Error(".worktrees must be a real directory inside the repository");
   const suffix = crypto.randomUUID().replaceAll("-", "").slice(0, 12);
   const target = join(parent, `team-fork-${suffix}`);
-  const added = await run(["worktree", "add", "-b", `team/fork-${suffix}`, target, head.out]);
+  const branch = `team/fork-${suffix}`;
+  const added = await run(["worktree", "add", "-b", branch, target, head.out]);
   if (added.code !== 0) throw new Error(`couldn't create a fresh worktree: ${added.error || "git refused"}`);
-  return join(target, relative(original.top, original.folder));
+  return { folder: join(target, relative(original.top, original.folder)), top: target, repo: original.repo, branch };
+}
+
+/** Take away a worktree a fork created when nothing started in it, and its branch, which has no commit of its own. */
+export async function removeTeamWorktree(created: ForkedWorktree): Promise<void> {
+  const removed = await git(created.repo, ["worktree", "remove", "--force", created.top]);
+  if (removed.code !== 0) throw new Error(removed.error || "git refused to remove it");
+  const branch = await git(created.repo, ["branch", "-D", created.branch]);
+  if (branch.code !== 0) throw new Error(branch.error || "git refused to delete its branch");
 }
 
 /**

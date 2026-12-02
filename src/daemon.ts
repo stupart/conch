@@ -178,9 +178,9 @@ import { startedSessionFor } from "./session-start-wait.ts";
 import { TeamDesk, teamDeskPaths, teamFolderExists } from "./team-desk.ts";
 import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACED_STARTER } from "./project-teams.ts";
 import { PausedTeams, type PausedMember } from "./paused-teams.ts";
-import { authorizeTeamPause, chiefClosable, recordedMember, TeamLiveness, TeamPause, type TeamPauseMember } from "./team-pause.ts";
+import { authorizeTeamPause, chiefClosable, recordedMember, starterRecords, TeamLiveness, TeamPause, type TeamPauseMember } from "./team-pause.ts";
 import { checkMemberStart } from "./team-member-start.ts";
-import { forkTeamWorktree, hasGitFile, memberWorktree, teamWorktree } from "./team-worktree.ts";
+import { forkTeamWorktree, hasGitFile, memberWorktree, removeTeamWorktree, teamWorktree, type ForkedWorktree } from "./team-worktree.ts";
 import { teamAgentChoices } from "./teams.ts";
 import { APP_UNAVAILABLE, AppPeers, appSigningTeams } from "./app-peer.ts";
 import { tellOfUnreviewedBuild } from "./build-provenance.ts";
@@ -5376,12 +5376,20 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       if (!saved.ok) throw new Error(saved.error);
     },
     start: async (member, fork, newWorktrees, host) => {
+      // A worktree this fork created is taken away again whenever nothing started in it.
+      let created: ForkedWorktree | undefined;
+      let launched = false;
+      const failed = async (error: string): Promise<{ error: string }> => {
+        if (!created || launched) return { error: created ? `${error} (its new worktree is kept at ${created.top})` : error };
+        try { await removeTeamWorktree(created); return { error }; }
+        catch (cleanup) { return { error: `${error}; its new worktree at ${created.top} couldn't be removed: ${cleanup instanceof Error ? cleanup.message : String(cleanup)}` }; }
+      };
       try {
         const priorStarter = startedSessions.started.find((one) => one.sessionId === member.sessionId)?.by;
         if (priorStarter && priorStarter === member.startedBy) resumingStarters.set(member.sessionId, priorStarter);
         // The conversation, folder and model come from conch's own records for the session id (team-member-start.ts).
         const checkedMember = await checkMemberStart(member, { account: pausedMemberAccount, catalog: (backend, accountId) =>
-          modelCatalogForSession(backend, sessionSettingsCatalog, backend === "claude" ? { claudeAccountId: accountId } : { codexAccountId: accountId })?.[backend] });
+          modelCatalogForSession(backend, sessionSettingsCatalog, backend === "claude" ? { claudeAccountId: accountId } : { codexAccountId: accountId })?.[backend] }, fork);
         if (!checkedMember.ok) return { error: checkedMember.error };
         const { launch: start } = checkedMember;
         let folder = start.cwd;
@@ -5389,8 +5397,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         if (fork && !worktree && hasGitFile(folder)) return { error: "the member's git worktree could not be verified" };
         if (fork && worktree) {
           if (!newWorktrees) return { error: "the member uses a git worktree; pass --new-worktrees" };
-          folder = await forkTeamWorktree(worktree);
-          if (!existsSync(folder)) return { error: `the folder is missing in the new worktree (${folder})` };
+          created = await forkTeamWorktree(worktree);
+          folder = created.folder;
+          if (!existsSync(folder)) return await failed(`the folder is missing in the new worktree (${folder})`);
         }
         const choices = teamAgentChoices(start.backend);
         const options: Record<string, string | boolean> = {};
@@ -5400,17 +5409,20 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         const checked = validateRuntimeControlMessage({ kind: "session-start", backend: start.backend, cwd: folder, ...(host ? { host } : {}),
           resumeSessionId: start.conversationId, label: start.label, wait: true, options,
           ...(start.backend === "claude" ? { claudeAccountId: start.accountId, ...(start.signInId ? { claudeSignInId: start.signInId } : {}) } : { codexAccountId: start.accountId }) });
-        if (!checked.ok || checked.value.kind !== "session-start") return { error: checked.ok ? "invalid start" : checked.err };
-        const pending: PendingFork | undefined = fork ? { parentId: member.sessionId, conversationId: start.conversationId, label: start.label, at: Date.now(), forkLabel: start.label } : undefined;
+        if (!checked.ok || checked.value.kind !== "session-start") return await failed(checked.ok ? "invalid start" : checked.err);
+        const pending: PendingFork | undefined = fork ? { parentId: member.sessionId, conversationId: start.conversationId, label: member.label, at: Date.now(), forkLabel: start.label } : undefined;
         if (pending) pendingForks.push(pending);
         const launch = fork && start.backend === "codex" ? { ...checked.value, fork: true as const } : checked.value;
+        launched = true;
         const reply = await applyRuntimeControlMessage(launch, runtimeControlDispatchOptions);
         if (reply.kind !== "session-started" || !reply.sessionId) {
           if (pending) pendingForks.splice(pendingForks.indexOf(pending), 1);
-          return { error: reply.kind === "session-needs-trust" ? "the folder needs the user's trust" : reply.kind === "session-error" ? reply.error : "the session may have started but conch hasn't seen its id" };
+          // An error or a folder needing trust started nothing; one started without an id may be running in the worktree.
+          launched = reply.kind === "session-started";
+          return await failed(reply.kind === "session-needs-trust" ? "the folder needs the user's trust" : reply.kind === "session-error" ? reply.error : "the session may have started but conch hasn't seen its id");
         }
         return { sessionId: reply.sessionId };
-      } catch (error) { return { error: error instanceof Error ? error.message : String(error) }; }
+      } catch (error) { return await failed(error instanceof Error ? error.message : String(error)); }
     },
     place: (group, original, id, lead, fork) => {
       let layout = sidebarLayout;
@@ -5433,13 +5445,12 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       }
       if (!fork) teamDesk.rebindResumedMember(group, original.sessionId, id);
     },
-    restoreStarters: (group, mapping, members) => {
-      for (const member of members) {
-        if (!member.startedBy) continue;
-        const session = mapping.get(member.sessionId), by = mapping.get(member.startedBy) ?? (teamLiveness.state(member.startedBy).state === "live" ? member.startedBy : undefined);
-        const known = resumingStarters.get(member.sessionId) ?? startedSessions.started.find((one) => one.sessionId === member.sessionId)?.by;
-        resumingStarters.delete(member.sessionId);
-        if (session && by && known === member.startedBy) saveStartedSessions(recordStarted(startedSessions, { sessionId: session, by, at: Date.now() + 60_000 }), "resumed team ownership");
+    restoreStarters: (group, mapping, members, fork) => {
+      const known = (id: string) => resumingStarters.get(id) ?? startedSessions.started.find((one) => one.sessionId === id)?.by;
+      const records = starterRecords(members, mapping, fork, known, (id) => teamLiveness.state(id).state === "live");
+      for (const member of members) resumingStarters.delete(member.sessionId);
+      for (const record of records) {
+        saveStartedSessions(recordStarted(startedSessions, { ...record, at: Date.now() + 60_000 }), fork ? "a forked team's ownership" : "resumed team ownership");
       }
       resumingLeads.delete(group);
     },

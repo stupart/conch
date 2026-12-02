@@ -52,7 +52,11 @@ const sameFolder = (a: string, b: string): boolean => {
   try { return realpathSync(a) === realpathSync(b); } catch { return false; }
 };
 
-export async function checkMemberStart(member: PausedMember, records: MemberStartRecords): Promise<{ ok: true; launch: MemberLaunch } | { ok: false; error: string }> {
+/**
+ * `fork`: a fork's copy, labelled as the single session Fork labels one ("<label> · fork"), so the original and its copy
+ * never share a name in the sidebar.
+ */
+export async function checkMemberStart(member: PausedMember, records: MemberStartRecords, fork = false): Promise<{ ok: true; launch: MemberLaunch } | { ok: false; error: string }> {
   const no = (error: string) => ({ ok: false as const, error });
   const conversation = parseWindowKey(member.sessionId).sessionId;
   if (member.conversationId !== undefined && member.conversationId !== conversation) return no("the recorded conversation isn't this session's");
@@ -68,6 +72,6 @@ export async function checkMemberStart(member: PausedMember, records: MemberStar
   const model = choice && choice !== "default" && catalog?.models.some((one) => one.id === choice) ? choice : undefined;
   const effort = member.effort && teamAgentChoices(member.backend).efforts.includes(member.effort) ? member.effort : undefined;
   return { ok: true, launch: { backend: member.backend, conversationId: conversation, cwd: folder, accountId,
-    ...(member.signInId ? { signInId: member.signInId } : {}), label: member.label,
+    ...(member.signInId ? { signInId: member.signInId } : {}), label: fork ? `${member.label} · fork` : member.label,
     ...(model ? { model } : {}), ...(effort ? { effort } : {}) } };
 }

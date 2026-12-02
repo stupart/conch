@@ -1,13 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { forkTeamWorktree, memberWorktree, teamWorktree } from "../src/team-worktree.ts";
+import { forkTeamWorktree, memberWorktree, removeTeamWorktree, teamWorktree } from "../src/team-worktree.ts";
 
 const folders: string[] = [];
 afterEach(() => { for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true }); });
 
-test("a fork gets its own ignored worktree at the original commit", async () => {
+test("a fork gets its own ignored worktree at the original commit, taken away with its branch if nothing starts there", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "conch-team-worktree-")));
   folders.push(root);
   const repo = join(root, "repo");
@@ -29,11 +29,15 @@ test("a fork gets its own ignored worktree at the original commit", async () => 
   const worktree = await teamWorktree(original);
   expect(worktree).toEqual({ top: original, repo, folder: original });
   const fork = await forkTeamWorktree(worktree!);
-  expect(fork).not.toBe(original);
-  expect(readFileSync(join(fork, "file"), "utf8")).toBe("original\n");
-  expect((await teamWorktree(fork))?.top).toBe(fork);
+  expect(fork.folder).not.toBe(original);
+  expect(readFileSync(join(fork.folder, "file"), "utf8")).toBe("original\n");
+  expect((await teamWorktree(fork.folder))?.top).toBe(fork.folder);
   expect(git("check-ignore", "-q", ".worktrees")).toBe("");
-  writeFileSync(join(fork, "file"), "fork\n");
+  writeFileSync(join(fork.folder, "file"), "fork\n");
+  expect(readFileSync(join(original, "file"), "utf8")).toBe("original\n");
+  await removeTeamWorktree(fork);
+  expect(existsSync(fork.top)).toBe(false);
+  expect(git("branch", "--list", fork.branch)).toBe("");
   expect(readFileSync(join(original, "file"), "utf8")).toBe("original\n");
 });
 

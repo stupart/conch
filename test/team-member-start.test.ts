@@ -56,3 +56,11 @@ test("a member whose recorded folder is gone is reported, not started", async ()
   const member: PausedMember = { sessionId: "conv-1", conversationId: "conv-1", backend: "claude", cwd: gone, label: "Worker" };
   expect(await checkMemberStart(member, records(dir))).toMatchObject({ ok: false });
 });
+
+test("a fork's copy is labelled apart from the member it copies", async () => {
+  const folder = work();
+  const member: PausedMember = { sessionId: "conv-1", conversationId: "conv-1", backend: "claude", cwd: folder, label: "Worker" };
+  const forked = await checkMemberStart(member, records(account("conv-1", folder)), true);
+  expect(forked.ok && forked.launch.label).not.toBe("Worker");
+  expect(forked.ok && forked.launch.label).toContain("Worker");
+});

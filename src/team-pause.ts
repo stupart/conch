@@ -105,7 +105,8 @@ export interface TeamPauseDeps {
   mark(group: string, state: { paused?: true; members?: string[] }): void;
   start(member: PausedMember, fork: boolean, newWorktrees: boolean, host?: "terminal" | "background"): Promise<{ sessionId: string } | { error: string }>;
   place(group: string, original: PausedMember, started: string, lead: boolean, fork: boolean): void;
-  restoreStarters(group: string, started: ReadonlyMap<string, string>, members: readonly PausedMember[]): void;
+  /** Record who started whom among the started sessions (`starterRecords`). */
+  restoreStarters(group: string, started: ReadonlyMap<string, string>, members: readonly PausedMember[], fork: boolean): void;
   newTeam(name: string): { id: string } | { error: string };
   changed(): void;
   now(): number;
@@ -164,6 +165,22 @@ export function chiefClosable(chief: string, lead: string | undefined, live: rea
   const mine = startedUnder(chief, live, store).map((one) => one.sessionId);
   const ledBy = lead === undefined ? undefined : mine.find((id) => parseWindowKey(id).sessionId === lead);
   return new Set([...mine, ...(ledBy ? startedUnder(ledBy, live, store).map((one) => one.sessionId) : [])]);
+}
+
+/**
+ * Who started whom among the sessions a resume or fork started, from the members' recorded starters that conch's own
+ * record still agrees with (`known`). A resumed member is under its starter's resumed session, or the starter itself
+ * while that still runs. A fork's records point only at the fork's own sessions: a forked member is under the forked copy
+ * of its original starter, or under none, never the original team's lead or the chief.
+ */
+export function starterRecords(members: readonly PausedMember[], started: ReadonlyMap<string, string>, fork: boolean,
+  known: (session: string) => string | undefined, running: (session: string) => boolean): Array<{ sessionId: string; by: string }> {
+  return members.flatMap((member) => {
+    const session = started.get(member.sessionId);
+    if (!session || !member.startedBy || known(member.sessionId) !== member.startedBy) return [];
+    const by = started.get(member.startedBy) ?? (!fork && running(member.startedBy) ? member.startedBy : undefined);
+    return by ? [{ sessionId: session, by }] : [];
+  });
 }
 
 /** Said of a member the chief's pause leaves open; the app's pause can close it. */
@@ -365,7 +382,7 @@ export class TeamPause {
         reported.push({ id: member.sessionId, label: member.label, error: `started as ${result.sessionId}, but ${error instanceof Error ? error.message : String(error)}` });
       }
     }
-    this.deps.restoreStarters(group, started, order);
+    this.deps.restoreStarters(group, started, order, false);
     this.deps.mark(group, {});
     this.deps.store.delete(group);
     this.deps.changed();
@@ -391,7 +408,7 @@ export class TeamPause {
       try { this.deps.place(created.id, member, result.sessionId, false, true); started.set(member.sessionId, result.sessionId); }
       catch (error) { reported.push({ id: member.sessionId, label: member.label, error: `started as ${result.sessionId}, but ${error instanceof Error ? error.message : String(error)}` }); }
     }
-    this.deps.restoreStarters(created.id, started, members);
+    this.deps.restoreStarters(created.id, started, members, true);
     this.deps.changed();
     return { kind: "focus-groups", done: `forked ${started.size} team members`, group: created.id, planned: members.length,
       started: [...started.entries()].map(([from, session]) => ({ from, session })), reported,

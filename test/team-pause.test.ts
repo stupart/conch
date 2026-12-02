@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PausedTeams, type PausedMember } from "../src/paused-teams.ts";
-import { authorizeTeamPause, chiefClosable, recordedMember, TeamPause, type TeamPauseDeps, type TeamPauseMember } from "../src/team-pause.ts";
+import { authorizeTeamPause, chiefClosable, recordedMember, starterRecords, TeamPause, type TeamPauseDeps, type TeamPauseMember } from "../src/team-pause.ts";
 import type { SessionInfo } from "../src/sessions.ts";
 import type { SidebarGroups } from "../src/sidebar-groups.ts";
 
@@ -196,3 +196,13 @@ test("the chief's pause closes only what it or the lead it started started; the 
 });
 
 
+test("a fork's starter records point only at the fork's own sessions, a resume's at the starter still running", () => {
+  const member = (sessionId: string, startedBy: string): PausedMember => ({ sessionId, conversationId: sessionId, backend: "claude", label: sessionId, startedBy });
+  const members = [member("lead", "chief"), member("worker", "lead"), member("helper", "chief")];
+  const known = (id: string) => ({ lead: "chief", worker: "lead", helper: "chief" } as Record<string, string>)[id];
+  const running = (id: string) => id === "chief" || id === "lead";
+  const forked = new Map([["lead", "fork-lead"], ["worker", "fork-worker"], ["helper", "fork-helper"]]);
+  expect(starterRecords(members, forked, true, known, running)).toEqual([{ sessionId: "fork-worker", by: "fork-lead" }]);
+  expect(starterRecords(members, new Map([["worker", "worker"], ["helper", "helper"]]), false, known, running))
+    .toEqual([{ sessionId: "worker", by: "lead" }, { sessionId: "helper", by: "chief" }]);
+});
