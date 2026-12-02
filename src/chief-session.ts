@@ -2,6 +2,7 @@ import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, w
 import { basename, dirname, join, resolve } from "node:path";
 import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
 import { conchHome } from "./home.ts";
+import { realTempFolders, tempFolders } from "./temp-folders.ts";
 
 /**
  * The chief of staff's session: Claude Code in a folder conch owns, started by conch (`session-start {chief: true}`,
@@ -45,6 +46,46 @@ export function folderSpellings(path: string): string[] {
   let real = given;
   try { real = realpathSync(given); } catch {}
   return real === given ? [given] : [given, real];
+}
+
+const within = (path: string, folder: string) => path === folder || path.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
+
+/**
+ * A folder too wide or too private to be a project team's, or for the chief to read without asking: not absolute, or
+ * holding a character a permission rule reads as a pattern; the disk's root, the home folder or any above it; one
+ * holding conch's config; any hidden folder in the home folder (settings, keys, password stores) and ~/Library; and
+ * the system's own folders, apart from the temp folders (temp-folders.ts), which hold nothing of the user's to keep.
+ */
+export function sensitiveFolder(folder: string, home: string, configDir: string): boolean {
+  if (!folder.startsWith("/") || /[*?[\]\\!#\n\r]/.test(folder) || within(home, folder) || within(configDir, folder)) return true;
+  if (within(folder, join(home, "Library")) || folder.slice(home.length).startsWith("/.") && within(folder, home)) return true;
+  if ([...tempFolders(), ...realTempFolders()].some((temp) => folder.startsWith(`${temp}/`))) return false;
+  return ["/etc", "/private", "/var", "/System", "/Library", "/usr", "/bin", "/sbin", "/dev", "/cores", "/Volumes", "/opt"]
+    .some((system) => within(folder, system));
+}
+
+/** The top of the git work tree a folder is in (the nearest folder above it holding `.git`), or undefined. */
+export function gitTopLevel(folder: string): string | undefined {
+  for (let at = resolve(folder); ; at = dirname(at)) {
+    if (entryKind(join(at, ".git")) !== "none") return at;
+    if (dirname(at) === at) return undefined;
+  }
+}
+
+/**
+ * Why the chief may not point a project team at `folder` (`conch agent teams folder`), or undefined. A fresh lead starts
+ * there, and the user may let the chief read it; so it must be a project: inside a git work tree, not a sensitive
+ * place (`sensitiveFolder`), and at or under a folder where one of the team's running sessions works (`members`: their
+ * folders), so the chief can only point a team where its own sessions already are.
+ */
+export function teamFolderRefusal(folder: string, places: { home: string; configDir: string; members: readonly string[] }): string | undefined {
+  const spellings = folderSpellings(folder);
+  if (spellings.some((one) => sensitiveFolder(one, places.home, places.configDir))) return `${folder} is too wide or too private to be a project team's folder`;
+  if (!gitTopLevel(folder)) return `${folder} isn't inside a git work tree`;
+  const roots = places.members.flatMap((cwd) => [cwd, gitTopLevel(cwd)].flatMap((one) => one ? folderSpellings(one) : []));
+  if (!spellings.some((one) => roots.some((root) => within(one, root)))) {
+    return `${folder} isn't at or under a folder where one of the team's running sessions works: start or add one there first`;
+  }
 }
 
 /** Whether a launch runs in the chief's folder, however the folder is spelled. */

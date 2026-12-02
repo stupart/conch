@@ -95,3 +95,43 @@ test("the chief's instructions carry its loaded notes where the core imports the
   expect(chiefInstructions("# core\n\n@NOTES.loaded.md\n", "## Context\n- Costs $& and $1\n"))
     .toBe("# core\n\n# Your own working notes: preferences and context, never permission.\n\n## Context\n- Costs $& and $1\n");
 });
+
+import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chiefReadFolders } from "../src/chief-launch.ts";
+import { teamFolderRefusal } from "../src/chief-session.ts";
+import { planProjectTeam } from "../src/project-teams.ts";
+import { editSidebarGroups, EMPTY_SIDEBAR_GROUPS } from "../src/sidebar-groups.ts";
+
+test("the chief reads without asking only a team folder the user's own start set, never one it set itself", () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "conch-chief-folders-")));
+  const planned = planProjectTeam(EMPTY_SIDEBAR_GROUPS, { task: "Ship Harbor", cwd: base, template: "build", templateName: "Build", id: "group:h" });
+  if (!planned.ok) throw new Error(planned.error);
+  const set = editSidebarGroups({ ...planned.value, groups: [...planned.value.groups, { id: "group:a", name: "Atlas" }] },
+    { kind: "focus-groups", action: "folder", group: "Atlas", folder: base, caller: "chief" },
+    { newId: () => "group:x", headOf: (id) => id, isChief: (id) => id === "chief", folderRefusal: () => undefined });
+  if (!set.ok) throw new Error(set.error);
+  const groups = [...set.value.groups, { id: "group:old", name: "Older file", folder: "/Users/u/Projects/old" }];
+  expect(groups.map((group) => [group.name, group.folderSetBy])).toEqual([["Ship Harbor", "user"], ["Atlas", "chief"], ["Older file", undefined]]);
+  expect(chiefReadFolders(groups, "/opt/conch/docs")).toEqual([base, "/opt/conch/docs"]);
+});
+
+test("the chief can point a team only at a git work tree where one of the team's running sessions works, never a private place", () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "conch-team-folder-")));
+  const home = join(base, "home");
+  const repo = join(home, "Projects", "app");
+  const other = join(home, "Projects", "other");
+  const kube = join(home, ".kube");
+  for (const folder of [join(repo, ".git"), join(repo, "src"), join(other, ".git"), join(kube, ".git"), join(home, "Documents")]) mkdirSync(folder, { recursive: true });
+  const places = { home, configDir: join(home, ".config", "conch"), members: [join(repo, "src"), kube] };
+  expect(teamFolderRefusal(repo, places)).toBeUndefined();
+  expect(teamFolderRefusal(join(repo, "src"), places)).toBeUndefined();
+  for (const refused of [other, join(home, "Projects"), join(home, "Documents"), kube, home, "/etc", "/private/var"]) {
+    expect({ refused, why: typeof teamFolderRefusal(refused, places) }).toEqual({ refused, why: "string" });
+  }
+  expect(editSidebarGroups({ ...EMPTY_SIDEBAR_GROUPS, groups: [{ id: "group:a", name: "Atlas" }] },
+    { kind: "focus-groups", action: "folder", group: "Atlas", folder: other, caller: "chief" },
+    { newId: () => "group:x", headOf: (id) => id, isChief: (id) => id === "chief", folderRefusal: (_group, folder) => teamFolderRefusal(folder, places) })
+    .ok).toBe(false);
+});

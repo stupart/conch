@@ -1,6 +1,7 @@
 import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { CHIEF_MCP_PROFILE, chiefConfigDir, chiefLaunchPaths, chiefSessionDir, folderSpellings } from "./chief-session.ts";
+import { CHIEF_MCP_PROFILE, chiefConfigDir, chiefLaunchPaths, chiefSessionDir, folderSpellings, sensitiveFolder } from "./chief-session.ts";
+import type { SidebarGroups } from "./sidebar-groups.ts";
 import { conchHome } from "./home.ts";
 import { CLAUDE_HOOK_EVENTS } from "./install.ts";
 
@@ -43,16 +44,13 @@ export interface ChiefProfileInput {
 
 /** Characters a gitignore-style rule would read as a pattern: a folder holding one is left to ask, never widened. */
 const PATTERN = /[*?[\]\\!#\n\r]/;
-const within = (path: string, folder: string) => path === folder || path.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
 
 /**
- * A team's folder the chief may read without asking. The chief can set a team's folder itself (`teams folder`), so one
- * that would open far more than a project is left to ask: the disk's root, the home folder or any above it, one holding
- * conch's config, and the folders of settings and keys.
+ * The folders the chief reads without asking, besides its own: each project team's folder the user's own start set
+ * (`folderSetBy: "user"`), never one the chief set with `teams folder` (reads there ask the user), and conch's docs.
  */
-function readableFolder(folder: string, home: string, configDir: string): boolean {
-  if (!folder.startsWith("/") || PATTERN.test(folder) || within(home, folder) || within(configDir, folder)) return false;
-  return ![".config", ".claude", ".claude-swap-backup", ".codex", ".ssh", ".aws", ".gnupg", "Library"].some((name) => within(folder, join(home, name)));
+export function chiefReadFolders(groups: SidebarGroups["groups"], docs?: string): string[] {
+  return [...groups.flatMap((group) => group.folder && group.folderSetBy === "user" ? [group.folder] : []), ...(docs ? [docs] : [])];
 }
 const absolute = (path: string) => `/${path}`;
 
@@ -78,7 +76,8 @@ function protectedWrites(chiefDir: readonly string[], configDir: string): string
 
 /** The settings the chief is launched with (`--settings`): its permissions and conch's hooks, and nothing else. */
 export function chiefSettings(input: ChiefProfileInput): Record<string, unknown> {
-  const reads = [...new Set(input.readFolders)].filter((folder) => readableFolder(folder, input.home, input.configDir));
+  // Even a user's folder is left to ask when it is a sensitive place (chief-session.ts `sensitiveFolder`).
+  const reads = [...new Set(input.readFolders)].filter((folder) => !sensitiveFolder(folder, input.home, input.configDir));
   const notes = input.chiefDir.filter((dir) => !PATTERN.test(dir)).map((dir) => `Edit(${absolute(join(dir, "NOTES.md"))})`);
   return {
     permissions: {

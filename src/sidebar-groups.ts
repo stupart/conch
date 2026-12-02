@@ -34,7 +34,12 @@ export interface SidebarGroups {
    * lead's session id. A lead that isn't running is kept, and shown as none. `startedBy`: the agent session whose
    * template start made the team (project-teams.ts); such a team has no goal of the user's.
    */
-  groups: Array<{ id: string; name: string; priority?: FocusPriority; lead?: string; previousLead?: string; folder?: string; goal?: string; template?: string; startedBy?: string }>;
+  /**
+   * `folderSetBy`: who set `folder`. The user's own start of a team (project-teams.ts `planProjectTeam`) is "user", the
+   * chief's `teams folder` is "chief"; a folder without it (an older file) counts as the chief's. Only a user's folder is
+   * one the chief reads without asking (chief-launch.ts `chiefReadFolders`).
+   */
+  groups: Array<{ id: string; name: string; priority?: FocusPriority; lead?: string; previousLead?: string; folder?: string; folderSetBy?: "user" | "chief"; goal?: string; template?: string; startedBy?: string }>;
   /** Which group each session was put in, by session id. A session in none is under its folder. */
   placements: Record<string, string>;
   /** Each section's sessions in the order he dragged them, by section: a group's id or a folder's path. */
@@ -113,7 +118,8 @@ export function validateSidebarGroups(value: unknown, options: { templateExists?
       || (options.templateExists && !options.templateExists(group.template)))) return { ok: false, error: "a project team's template must name an existing team template" };
     kept.push({ id: group.id, name, ...(priority ? { priority } : {}), ...(group.lead !== undefined ? { lead: group.lead as string } : {}),
       ...(typeof group.previousLead === "string" ? { previousLead: group.previousLead } : {}),
-      ...(folder ? { folder } : {}), ...(typeof group.goal === "string" ? { goal: group.goal } : {}), ...(typeof group.template === "string" ? { template: group.template } : {}),
+      ...(folder ? { folder } : {}), ...(folder && (group.folderSetBy === "user" || group.folderSetBy === "chief") ? { folderSetBy: group.folderSetBy } : {}),
+      ...(typeof group.goal === "string" ? { goal: group.goal } : {}), ...(typeof group.template === "string" ? { template: group.template } : {}),
       ...(typeof group.startedBy === "string" ? { startedBy: group.startedBy } : {}) });
   }
   if (!object(placements) || Object.keys(placements).length > SIDEBAR_LIMITS.placements) return { ok: false, error: `at most ${SIDEBAR_LIMITS.placements} placements` };
@@ -209,9 +215,10 @@ export function writeSidebarGroups(layout: SidebarGroups, path = sidebarGroupsPa
  * one a save names, from whatever wrote it, is not taken.
  */
 export function keepLeads(saved: SidebarGroups, held: SidebarGroups): SidebarGroups {
-  const groups = saved.groups.map(({ lead: _named, previousLead: _previous, folder: _folder, goal: _goal, template: _template, startedBy: _by, ...group }) => {
+  const groups = saved.groups.map(({ lead: _named, previousLead: _previous, folder: _folder, folderSetBy: _setBy, goal: _goal, template: _template, startedBy: _by, ...group }) => {
     const existing = held.groups.find((one) => one.id === group.id);
     return { ...group, ...(existing?.lead ? { lead: existing.lead } : {}), ...(existing?.previousLead ? { previousLead: existing.previousLead } : {}), ...(existing?.folder ? { folder: existing.folder } : {}),
+      ...(existing?.folderSetBy ? { folderSetBy: existing.folderSetBy } : {}),
       ...(existing?.goal ? { goal: existing.goal } : {}), ...(existing?.template ? { template: existing.template } : {}), ...(existing?.startedBy ? { startedBy: existing.startedBy } : {}) };
   });
   return { ...saved, groups };
@@ -352,7 +359,11 @@ function noSuchGroup(layout: SidebarGroups, ref: string): { ok: false; error: st
 export function editSidebarGroups(
   layout: SidebarGroups,
   request: Exclude<FocusGroupsRequest, { action: "list" | "lead-new" }>,
-  options: { newId(): string; headOf(sessionId: string): string; isChief?(sessionId: string): boolean },
+  options: {
+    newId(): string; headOf(sessionId: string): string; isChief?(sessionId: string): boolean;
+    /** Why the chief may not point this team at this canonical folder (chief-session.ts `teamFolderRefusal`), or undefined. */
+    folderRefusal?(group: string, folder: string): string | undefined;
+  },
 ): { ok: true; value: SidebarGroups; said: string } | { ok: false; error: string } {
   const next: SidebarGroups = { ...layout, groups: layout.groups.map((group) => ({ ...group })), placements: { ...layout.placements }, sections: [...layout.sections] };
   const nameProblem = (name: string, renaming?: string): string | undefined => {
@@ -438,7 +449,10 @@ export function editSidebarGroups(
       let folder: string;
       try { folder = realpathSync(request.folder); if (!statSync(folder).isDirectory()) throw new Error(); }
       catch { return { ok: false, error: `${request.folder} is not a folder that exists` }; }
+      const refused = options.folderRefusal ? options.folderRefusal(group.id, folder) : "conch can't check that folder now";
+      if (refused) return { ok: false, error: refused };
       group.folder = folder;
+      group.folderSetBy = "chief";
       return { ok: true, value: next, said: `${group.name}'s folder is ${folder}` };
     }
   }

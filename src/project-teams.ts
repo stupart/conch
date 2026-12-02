@@ -69,7 +69,8 @@ export function planProjectTeam(layout: SidebarGroups, input: {
   const { startedBy: _agents, ...kept } = existing ?? { id, name: uniqueName(layout, goal) };
   const group: SidebarGroups["groups"][number] = input.agent
     ? { id, name: uniqueName(layout, input.templateName), template: input.template, startedBy: input.agent.session }
-    : { ...kept, folder: existing?.folder ?? input.cwd, goal, template: input.template };
+    // A folder the user's start gives is theirs; one the team already had keeps whoever set it.
+    : { ...kept, ...(existing?.folder ? {} : { folder: input.cwd, folderSetBy: "user" as const }), goal, template: input.template };
   const next = { ...layout, groups: existing ? layout.groups.map((one) => one.id === id ? group : one) : [...layout.groups, group],
     sections: !existing && layout.sections.length ? [id, ...layout.sections] : layout.sections };
   const selected = validateSidebarGroups({ v: 1, groups: [group], placements: {}, rows: {}, sections: [] }, { templateExists: (template) => template === input.template });

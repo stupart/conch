@@ -317,8 +317,8 @@ import {
 } from "./sidebar-groups.ts";
 import { transcriptFolder } from "./review-roots.ts";
 import { helpSessionDir } from "./help-session.ts";
-import { CHIEF_SESSION_LABEL, chiefLaunchPaths, chiefSessionDir, isChiefFolder, onChiefCoreRepaired, syncChiefHint } from "./chief-session.ts";
-import { atlasMcpServer, ChiefLaunchFiles, chiefLaunchFiles, chiefProfileInput, chiefWiring } from "./chief-launch.ts";
+import { CHIEF_SESSION_LABEL, chiefConfigDir, chiefLaunchPaths, chiefSessionDir, isChiefFolder, onChiefCoreRepaired, syncChiefHint, teamFolderRefusal } from "./chief-session.ts";
+import { atlasMcpServer, ChiefLaunchFiles, chiefLaunchFiles, chiefProfileInput, chiefReadFolders, chiefWiring } from "./chief-launch.ts";
 import { answerChiefDigest, answerChiefInbox, ChiefCapture, chiefInboxPath, chiefRunning, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
 import { publishedChiefInbox } from "./chief-inbox-summary.ts";
 import { ChiefNotesStore, chiefNotesHistoryDir } from "./chief-notes-store.ts";
@@ -2102,6 +2102,15 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       newId: () => `group:${crypto.randomUUID()}`,
       headOf: (sessionId) => familyHead(sessionId, projectAbove),
       isChief: (sessionId) => chief.isChief(sessionId),
+      // Only where one of the team's running sessions works, in a git work tree, never a private place (chief-session.ts).
+      folderRefusal: (groupId, folder) => {
+        const team = sidebarLayout.groups.find((one) => one.id === groupId);
+        const members = [...panelSessions.values()].filter((session) => {
+          const id = parseWindowKey(session.sessionId).sessionId;
+          return sidebarLayout.placements[session.sessionId] === groupId || sidebarLayout.placements[id] === groupId || team?.lead === id;
+        }).flatMap((session) => session.cwd ? [session.cwd] : []);
+        return teamFolderRefusal(folder, { home: conchHome(), configDir: chiefConfigDir(), members });
+      },
     });
     if (!edited.ok) return { kind: "focus-groups-error", error: edited.error };
     const saved = saveLayout(edited.value, "an agent's change");
@@ -5391,7 +5400,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     const blocked = chiefNotes ? chiefNotes.launchBlocker() : "conch hasn't checked the chief of staff's files yet.";
     if (blocked) throw new Error(blocked);
     // What it may read without asking: each project team's folder, as the layout has it now, and conch's docs.
-    const readFolders = [...sidebarLayout.groups.flatMap((group) => group.folder ? [group.folder] : []), ...(existsSync(conchDocs) ? [conchDocs] : [])];
+    const readFolders = chiefReadFolders(sidebarLayout.groups, existsSync(conchDocs) ? conchDocs : undefined);
     const [command, ...args] = [...conchArgv(), "mcp"];
     const atlas = atlasMcpServer(cfg.claudeDir);
     chiefLaunch.write(chiefLaunchFiles(chiefProfileInput({
