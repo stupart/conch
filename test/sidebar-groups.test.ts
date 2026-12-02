@@ -158,6 +158,9 @@ test("a session's tier is its family's focus group's priority; in no group, or o
   const parentOf = (id: string) => above[id];
   expect(["lead", "agent", "parked", "plain", "loose", "stale"].map((id) => focusPriority(focus, id, parentOf)))
     .toEqual(["top", "top", "shelf", "working", "working", "working"]);
+  // A team's lead open in a second window is keyed by that window, and is still the lead.
+  const led: SidebarGroups = { ...focus, groups: [{ id: "group:top", name: "Ship", priority: "top", lead: "boss" }], placements: {} };
+  expect(focusPriority(led, "boss#4242")).toBe("top");
 });
 
 test("an agent's change: a new group, a rename, a priority, a session in and out, each said in a line", () => {
@@ -181,11 +184,12 @@ test("an agent's change: a new group, a rename, a priority, a session in and out
 
 test("an agent's change that can't be made says why: a group no one has, a name taken, a session that goes with another", () => {
   const edit = (request: Parameters<typeof editSidebarGroups>[1]) =>
-    editSidebarGroups(focus, request, { newId: () => "group:new", headOf: (id) => (id === "helper" ? "lead" : id) });
+    editSidebarGroups(focus, request, { newId: () => "group:new", headOf: (id) => (id === "helper" ? "s-7f3a" : id) });
   expect(edit({ kind: "focus-groups", action: "priority", group: "Nowhere", priority: "top" })).toMatchObject({ ok: false });
   expect(edit({ kind: "focus-groups", action: "new", name: "ship" })).toMatchObject({ ok: false });
   expect(edit({ kind: "focus-groups", action: "rename", group: "Ship", name: "SHIP" })).toMatchObject({ ok: true });
-  expect(edit({ kind: "focus-groups", action: "add", group: "Ship", sessions: ["helper"] })).toMatchObject({ ok: false, error: expect.stringContaining("lead") });
+  // It names the session above, to put in instead.
+  expect(edit({ kind: "focus-groups", action: "add", group: "Ship", sessions: ["helper"] })).toMatchObject({ ok: false, error: expect.stringContaining("s-7f3a") });
   for (const body of [
     { kind: "focus-groups", action: "delete", group: "Ship" },
     { kind: "focus-groups", action: "new", name: "" },

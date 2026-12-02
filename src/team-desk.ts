@@ -343,7 +343,7 @@ export class TeamDesk {
       member.roleId === leadRole(team.type).id && member.sessionId !== undefined && this.deps.sessionStatus(member.sessionId) !== undefined));
   }
 
-  /** A chief-started lead is a one-role template run, so team commands can identify its membership. */
+  /** A chief-started lead joins its project's template run, else is a one-role template run of its own, so team commands know its team. */
   recordFreshLead(group: string, session: string, cwd: string, name: string, goal: string | undefined, model: string): void {
     // If a template run already supplies this project's roles, its new lead joins that hierarchy as well. Its existing
     // members remain there, so `conch team add` uses the project's roles rather than the one-role lead template's.
@@ -362,6 +362,10 @@ export class TeamDesk {
       const path = teamBriefPath(this.deps.configDir, existing.id, member.key);
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, PROJECT_TEAM_LEAD.brief(name, goal) + "\n", { mode: 0o600 });
+      // One run a session: the hierarchy it joined is its team.
+      this.saveTeams();
+      this.deps.changed();
+      return;
     }
     const type = structuredClone(FRESH_LEAD_TEMPLATE);
     type.builtIn = true;

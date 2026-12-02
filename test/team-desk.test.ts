@@ -170,6 +170,7 @@ describe("starting a team on a task", () => {
     w.desk.recordFreshLead("group:p", "s-new", "/work/app", "Project", "Ship it", "fable");
     w.callers.set(100, { sessionId: "s-new", label: "Lead" });
     expect(w.desk.teamForSession("s-new")).toEqual({ team: "build-review-1", member: "lead-2" });
+    expect(w.desk.published().map((team) => team.id)).toEqual(["build-review-1"]);
     expect(await w.desk.handle({ kind: "team-add", role: "builder", task: "Build it", team: "group:p", callerPid: 100 })).toMatchObject({ kind: "team-member-added", member: { roleId: "builder", state: "running" } });
     expect(w.starts.at(-1)?.startedBy).toBe("s-new");
   });

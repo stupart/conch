@@ -254,7 +254,8 @@ export function familyHead(sessionId: string, parentOf: (sessionId: string) => s
 /** Which tier a session is handed off in: its family's project team's priority, else working. */
 export function focusPriority(layout: SidebarGroups, sessionId: string, parentOf: (sessionId: string) => string | undefined = () => undefined): FocusPriority {
   const head = familyHead(sessionId, parentOf);
-  const lead = layout.groups.find((group) => group.lead === head);
+  // A lead is kept by session id; a window of a shared session is keyed `id#pid` (window-key.ts).
+  const lead = layout.groups.find((group) => group.lead === parseWindowKey(head).sessionId);
   if (lead) return lead.priority ?? "working";
   const placed = layout.placements[head];
   if (placed === undefined) return "working";
