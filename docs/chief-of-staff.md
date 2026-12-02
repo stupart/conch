@@ -34,7 +34,17 @@ The phone's ordinary session-start request still accepts a per-session `bypass-p
 global default does not prevent a phone or another socket caller from starting a non-chief session with prompts bypassed.
 The user's own route cancel and take-back (src/chief-route-control.ts) are the phone's too, so a shell that reads those
 files can stop or pull back a route as he can. Over the socket alone it can't: they need the Mac app's signature, or
-the phone forwarder's stamp on a connection the daemon itself opened.
+the phone forwarder's stamp on a connection the daemon itself opened. So is the phone's composer: a shell with those
+files can send words to the chief that are filed as typed on the phone.
+
+A line written to conch's socket by hand no longer forges his words (2026-12-02). A send that says it is the Mac
+composer's is his only on a connection proved to be conch's signed Mac app, and one stamped as the phone's only on the
+daemon's own connection (src/control-server.ts `socketSendOrigin`). Anything else is typed into the session as before,
+but the chief files none of it: it is noted as unfiled, and the chief can tell him conch couldn't verify it came from
+its Mac app. What a shell still has, short of the phone's files, is the inbox file edited while the daemon is down
+(below), the checkout the daemon runs from, and the keyboard. While no connection can be proved for a whole run (a
+macOS conch can't read processes on, or a daemon the app didn't start), nothing typed in the Mac's composer is filed;
+the keyboard in the chief's own window, the mic and the phone still are.
 
 Measured in the sandbox, an inbox file (`chief-inbox.json`) edited while the daemon is down can do this across a restart:
 
@@ -55,7 +65,8 @@ It cannot change an item's words, or make one from words that never reached the 
 prompt: an item is shown only once its words are found there again. It cannot name a chief.
 
 **What the protections do achieve.** No ordinary command, agent tool, MCP tool or accident produces the user's words.
-Anything filed says where it came from: the keyboard, the mic, the Mac's composer or the phone's. A route carries only an
+Anything filed says where it came from: the keyboard, the mic, the Mac's composer (from the signed app) or the phone's
+(through the daemon's own forwarder). A route carries only an
 item's exact words, framed as the user's. conch's own prompts in its fixed wording (a chief notice, a usage-limit
 carry-on, an approval, an answered browser ask, a team's task), machine frames and commands never count as the user's,
 whatever the inbox file's ledger says (src/chief-inbox.ts `notHisWording`). What the mic heard while other audio played

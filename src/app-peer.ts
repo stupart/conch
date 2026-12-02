@@ -66,7 +66,7 @@ export function appSigningTeams(settings: Readonly<Record<string, unknown>>, log
 }
 
 /** Said when this daemon has no app to check a connection against. */
-export const APP_UNAVAILABLE = "this conch daemon wasn't started by conch's Mac app, so it can't tell the app from other programs: stop the daemon and open conch.app; for launchd, choose ‘Let the app own it’ in conch Settings";
+export const APP_UNAVAILABLE = "this conch daemon wasn't started by conch's Mac app, so it can't tell the app from other programs, and doesn't file what you type to the chief of staff from the Mac: stop the daemon and open conch.app; for launchd, choose ‘Let the app own it’ in conch Settings";
 /** Said when it has one, and the process that asked isn't it. */
 export const APP_UNVERIFIED = `conch can't tell this came from conch's Mac app: the process that sent it isn't the app, signed as conch's (the daemon's log says why; an app you sign yourself is named in settings.json's ${APP_TEAM_SETTING})`;
 
@@ -275,7 +275,11 @@ export class AppPeers {
     if (!sameProgram(peer, this.image)) return { ok: false, keep: false };
     const verdict = await this.signature(peer.pid);
     if (!sameProgram(peer, this.image)) return { ok: false, keep: false };
-    if (verdict.ok) return { ok: true, keep: true };
+    if (verdict.ok) {
+      // Said once for each launch of the app: the way to see, in the log, that the app's proof works on this Mac.
+      this.log(`conch's Mac app is proved by its signature (pid ${peer.pid})`);
+      return { ok: true, keep: true };
+    }
     if (verdict.updated) {
       this.log(`conch's Mac app (pid ${peer.pid}, ${executable}) was replaced on disk while it runs, so it isn't taken for the app until it is reopened: ${verdict.why}`);
       return { ok: false, keep: false, updated: true };

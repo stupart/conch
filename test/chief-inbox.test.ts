@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { answerChiefDigest, answerChiefInbox, captureVerdict, ChiefCapture, chiefRunning, chiefStartRefusal, decodeChiefInboxRequest, fileItem, InboxFile, itemFor, listFor, noteSend, voiceUnconfirmed, type ChiefInbox, type InboxFileIo, type LiveRow, type SendOrigin } from "../src/chief-inbox.ts";
-import { socketSendOrigin, phoneStamped, validateSocketTurnEvent } from "../src/control-server.ts";
+import { AppPeers } from "../src/app-peer.ts";
+import { createControlServer, socketSendOrigin, phoneStamped, validateSocketTurnEvent } from "../src/control-server.ts";
 import { promptDigest } from "../src/delivery-evidence.ts";
 import { anyOutputOnlyDeviceRunning } from "../src/mic-claim.ts";
-import { isMacAppOnlyRequest } from "../src/phone-bridge.ts";
+import { forwardToDaemonSocket, isMacAppOnlyRequest } from "../src/phone-bridge.ts";
 import { validateRuntimeControlMessage } from "../src/settings.ts";
 
 // 2026-11-29, Tyler: "routes my exact messages to the right team lead". What makes a routed message his is that the
@@ -575,9 +576,78 @@ describe("who the chief is", () => {
 
 describe("whose a send on the socket is", () => {
   const send = { type: "inject" as const, sessionId: "chief", label: "chief", announce: "make the hero bigger" };
-  const whose = (event: Record<string, unknown>) => socketSendOrigin(event as never, "secret-of-this-run").sendOrigin;
+  /** As the daemon classes a send, given what the control server proved of its connection. */
+  const whose = (event: Record<string, unknown>, sender = { app: true, daemon: true }) =>
+    socketSendOrigin(event as never, "secret-of-this-run", sender).sendOrigin;
+  /** The chief's verdict on a prompt conch typed with that origin. */
+  const filed = (origin: SendOrigin | undefined) => verdict("make the hero bigger", typed(["make the hero bigger", origin ?? "unknown"]));
 
-  test("the Mac app's composer says so; the prompts the app words itself, and any send that doesn't wait on delivery, are not his", () => {
+  /**
+   * A control server on a scratch socket, whose idea of the Mac app is this test's own process, signed or not, handing
+   * each send to the daemon's classification as the daemon does.
+   */
+  async function socketWorld(signed: boolean) {
+    const root = mkdtempSync("/tmp/conch-composer-proof-");
+    const path = join(root, "daemon.sock");
+    const origins: Array<SendOrigin | undefined> = [];
+    const server = createControlServer({
+      socketPath: path, ownerDeviceId: "test-mac", log: () => {},
+      application: {
+        configuration: () => ({ kind: "config-error", error: "stub" }), session: () => ({ kind: "session-error", error: "stub" }),
+        runtime: () => ({ kind: "app-error-ack" }), device: () => ({ kind: "ack" }),
+        turn: (event, sender) => void origins.push(socketSendOrigin(event, "secret-of-this-run", sender).sendOrigin),
+      },
+      sessions: { resolve: (value) => value, current: () => ({ published: true, label: "chief" }) },
+      macAppProof: new AppPeers({ app: async () => ({ executable: realpathSync(process.execPath) }),
+        signature: async () => signed ? { ok: true } : { ok: false, why: "not signed as the app", settled: true } }),
+    });
+    expect(await server.start()).toBe(true);
+    return {
+      origins, path,
+      ask: (body: object) => forwardToDaemonSocket(path, JSON.stringify(body), 5_000),
+      close: async () => { await server.close(); rmSync(root, { recursive: true, force: true }); },
+    };
+  }
+
+  test("a composer's send is the user's only from the Mac app, proved by its signature", async () => {
+    const app = await socketWorld(true);
+    const other = await socketWorld(false);
+    try {
+      const composed = { ...send, awaitDelivery: true, composer: true };
+      await app.ask(composed);
+      await other.ask(composed);
+      await other.ask({ ...send, awaitDelivery: true });
+      expect(app.origins).toEqual(["mac-composer"]);
+      expect(filed(app.origins[0])).toEqual({ file: true, source: "composer" });
+      // One line written to the socket by hand, shaped as the composer's: delivered, never filed as his, and the chief can
+      // tell him why (no `conchs`, which would say there is nothing to tell).
+      expect(other.origins).toEqual(["unverified", "unverified"]);
+      expect(filed(other.origins[0])).toMatchObject({ file: false });
+      expect(filed(other.origins[0])).not.toHaveProperty("conchs");
+    } finally {
+      await app.close();
+      await other.close();
+    }
+  });
+
+  test("the phone's stamp counts only on the daemon's own connection", async () => {
+    const world = await socketWorld(false);
+    try {
+      const outbox = { ...send, awaitDelivery: true, opId: "op-1" };
+      await forwardToDaemonSocket(world.path, phoneStamped(JSON.stringify(outbox), "secret-of-this-run"), 5_000);
+      // Another process holding the stamp, as one would that had read it off the forwarder's connection.
+      const child = Bun.spawn([process.execPath, "-e",
+        `const { forwardToDaemonSocket } = await import(${JSON.stringify(join(import.meta.dir, "..", "src", "phone-bridge.ts"))});`
+        + `await forwardToDaemonSocket(${JSON.stringify(world.path)}, ${JSON.stringify(phoneStamped(JSON.stringify(outbox), "secret-of-this-run"))}, 5000);`],
+      { stdout: "ignore", stderr: "inherit" });
+      expect(await child.exited).toBe(0);
+      expect(world.origins).toEqual(["phone-composer", "unknown"]);
+      expect(filed(world.origins[0])).toEqual({ file: true, source: "phone" });
+      expect(filed(world.origins[1])).toMatchObject({ file: false });
+    } finally { await world.close(); }
+  });
+
+  test("of a proved sender, the composer's words are his; the prompts the app words itself, and any send that doesn't wait on delivery, are not", () => {
     expect(whose({ ...send, awaitDelivery: true, composer: true })).toBe("mac-composer");
     expect(whose({ ...send, awaitDelivery: true })).toBe("mac-app");
     expect(whose({ ...send, composer: true })).toBe("unknown");
@@ -591,7 +661,7 @@ describe("whose a send on the socket is", () => {
     expect(whose(forwarded({ ...send, awaitDelivery: true }))).toBe("conch");
     expect(whose(forwarded({ ...send, opId: "op-1", approve: { kind: "once", id: "a-1" } }))).toBe("conch");
     expect(whose({ ...send, awaitDelivery: true, composer: true, opId: "op-1", phoneProof: "a guess" })).toBe("unknown");
-    expect(socketSendOrigin(forwarded({ ...send, opId: "op-1" }), "secret-of-this-run")).not.toHaveProperty("phoneProof");
+    expect(socketSendOrigin(forwarded({ ...send, opId: "op-1" }), "secret-of-this-run", { app: false, daemon: true })).not.toHaveProperty("phoneProof");
   });
 
   test("no client says whose its own send is, and words come only with their fingerprint", () => {

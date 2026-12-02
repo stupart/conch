@@ -22,7 +22,7 @@ import type { SkillsLibraryReply, SkillsLibraryRequest } from "./skills-library.
 import { createServer, connect } from "node:net";
 import { chmodSync, existsSync, lstatSync, readFileSync, realpathSync, renameSync, unlinkSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { askingPeer, connectionPeer, lockSocketPath, type ConnectionPeer, type SocketOwnership } from "./socket-ownership.ts";
+import { askingPeer, connectionPeer, lockSocketPath, peerProofUnavailable, type ConnectionPeer, type SocketOwnership } from "./socket-ownership.ts";
 import { CODEX_TURN_ID, isSessionStartSource, type TurnEvent } from "./hook.ts";
 import { dialogFailureSentence, type SendFailure } from "./inject.ts";
 import { checkReviewScene, LINK_REFUSED_MAX, sanitizeReviewSummary } from "./snippet.ts";
@@ -1066,24 +1066,38 @@ export function phoneStamped(line: string, proof: string): string {
 }
 
 /**
- * Whose a socket's inject is (chief-inbox.ts `SendOrigin`): the user's only when it is the words of a composer.
- *
- * The phone's carries this daemon's secret, which only the daemon's own forwarder holds, and is its composer's when it
- * carries the outbox's id for a message (`opId`) and answers no question or permission: the phone's other sends (a
- * deliverable's "start the server", an answer's summary of options an agent wrote) carry none. The Mac app's composer
- * says so itself (`composer`), on a send that waits to hear it delivered (`awaitDelivery`); the app's other sends
- * (prompts it words around a page, an annotation, a skill's Try, and the composer of an app from before it said so)
- * are `mac-app`: never his, and said to him when one is taken (chief-inbox.ts `captureVerdict`). The app can't prove itself on this
- * socket, so its mark is a mark: no `conch` command, agent command or MCP tool sends an inject at all, and one made
- * up by a process that writes the socket by hand is outside what this guards. Any other inject is nobody's.
+ * What the control server proved of the connection an inject came on (`InjectSender`): whether it is conch's signed
+ * Mac app (app-peer.ts `AppPeers`, asked only of a send that says it is the app's), and whether it is this daemon's
+ * own, as its phone forwarder's is (the kernel's peer pid; any connection while no peer can be proved this run).
  */
-export function socketSendOrigin(event: TurnEvent, proof: string): TurnEvent {
+export interface InjectSender { app: boolean; daemon: boolean }
+
+/** How long a send that says it is the app's waits for that to be proved; past it, it goes in as nobody's. */
+export const APP_SEND_PROOF_MS = 1_000;
+
+/**
+ * Whose a socket's inject is (chief-inbox.ts `SendOrigin`): the user's only when it is the words of a composer, from
+ * where that composer is.
+ *
+ * The phone's carries this daemon's secret, which only the daemon's own forwarder holds, on the daemon's own connection
+ * (`sender.daemon`), and is its composer's when it carries the outbox's id for a message (`opId`) and answers no
+ * question or permission: the phone's other sends (a deliverable's "start the server", an answer's summary of options
+ * an agent wrote) carry none. The Mac app's composer says so itself (`composer`), on a send that waits to hear it
+ * delivered (`awaitDelivery`), and is the app's only from a connection proved to be the signed app's (`sender.app`);
+ * the app's other sends (prompts it words around a page, an annotation, a skill's Try, and the composer of an app from
+ * before it said so) are `mac-app`: never his, and said to him when one is taken (chief-inbox.ts `captureVerdict`). A
+ * send shaped as the app's from anything else is `unverified`, delivered as typed and never his; one stamped as the
+ * phone's from anything but the daemon, and any other inject, is nobody's.
+ */
+export function socketSendOrigin(event: TurnEvent, proof: string, sender: InjectSender = { app: false, daemon: false }): TurnEvent {
   if (event.type !== "inject") return event;
   const { phoneProof, sendOrigin: _claimed, heardOverSound: _heard, ...rest } = event;
   const plain = !rest.answers && !rest.approve;
   const origin: SendOrigin = phoneProof !== undefined
-    ? (phoneProof !== proof ? "unknown" : plain && rest.opId ? "phone-composer" : "conch")
-    : rest.awaitDelivery ? (plain && rest.composer ? "mac-composer" : plain ? "mac-app" : "conch") : "unknown";
+    ? (phoneProof !== proof || !sender.daemon ? "unknown" : plain && rest.opId ? "phone-composer" : "conch")
+    : !rest.awaitDelivery ? "unknown"
+    : !sender.app ? "unverified"
+    : plain && rest.composer ? "mac-composer" : plain ? "mac-app" : "conch";
   return { ...rest, sendOrigin: origin };
 }
 
@@ -1492,8 +1506,9 @@ export interface ControlApplication {
   /**
    * Accept synchronously; completion of injection/interrupt is owned by the
    * daemon. The returned work is awaited only for an `awaitDelivery` inject.
+   * `sender`: what this server proved of an inject's connection (`socketSendOrigin`).
    */
-  turn(event: TurnEvent): void | Promise<unknown>;
+  turn(event: TurnEvent, sender?: InjectSender): void | Promise<unknown>;
   device(message: DeviceCommand): DeviceControlResponse;
 }
 
@@ -1505,6 +1520,11 @@ export interface ControlServerOptions {
   application: ControlApplication;
   /** Only a peer proved to be the signed Mac app may change authority settings. */
   configAuthority?: { refusal(peer: ConnectionPeer | null): Promise<string | undefined> };
+  /**
+   * Why the process on a connection isn't conch's signed Mac app, or nothing when it is (app-peer.ts `AppPeers`): asked
+   * of an inject that says it is the app's, within `APP_SEND_PROOF_MS`. Without it no send is the app's.
+   */
+  macAppProof?: { refusal(peer: ConnectionPeer | null): Promise<string | undefined> };
   /** How long an `awaitDelivery` inject is held open. Tests shorten it. */
   deliveryWaitMs?: number;
   /** How long an `awaitVerdict` publication is held open for its filing (`REVIEW_VERDICT_WAIT_MS`). Tests shorten it. */
@@ -1668,6 +1688,31 @@ export function createControlServer(options: ControlServerOptions): ControlServe
     const askingPid = (): number | null => {
       const peer = asking();
       return peer && "pid" in peer ? peer.pid : null;
+    };
+    /**
+     * What this connection proves of an inject's sender (`InjectSender`). Only a send that says it is the app's waits,
+     * on the app's signature (cached for each app process); any other is handed on in the same turn, as it always was.
+     */
+    const injectSender = (event: TurnEvent): InjectSender | Promise<InjectSender> => {
+      const peer = asking();
+      const proved = peer && "pid" in peer ? peer : null;
+      // The phone forwarder dials this socket from inside the daemon. With no peer provable this run, its stamp alone.
+      const daemon = event.phoneProof !== undefined && (proved?.pid === process.pid || peerProofUnavailable() !== undefined);
+      if (event.phoneProof !== undefined && !daemon) log(`a send stamped as the phone's came from pid ${proved?.pid ?? "unknown"}, not this daemon's forwarder: it is nobody's`);
+      if (event.phoneProof !== undefined || event.awaitDelivery !== true) return { app: false, daemon };
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<string>((resolve) => {
+        timer = setTimeout(() => resolve(`conch took over ${APP_SEND_PROOF_MS / 1_000} s to check its signature`), APP_SEND_PROOF_MS);
+      });
+      return Promise.race([
+        options.macAppProof?.refusal(proved)
+          .catch((error: unknown) => `conch couldn't check which program sent it (${error instanceof Error ? error.message : String(error)})`)
+          ?? Promise.resolve("this conch can't check which program sent it"),
+        late,
+      ]).finally(() => clearTimeout(timer)).then((refusal) => {
+        if (refusal !== undefined) log(`a send that says it is the Mac app's goes in as typed, but as nobody's words: ${refusal}`);
+        return { app: refusal === undefined, daemon };
+      });
     };
     const frame = new ControlFrameReader();
     let handled = false;
@@ -2141,7 +2186,8 @@ export function createControlServer(options: ControlServerOptions): ControlServe
             } else {
               // A hook's event is how setup hears from an agent for the first time (setup.ts).
               options.setup?.noteTurn(turn.value);
-              const work = application.turn(turn.value);
+              const sender = turn.value.type === "inject" ? injectSender(turn.value) : undefined;
+              const work = application.turn(turn.value, sender instanceof Promise ? await sender : sender);
               // `review_to_front` waits to hear whether its publication was filed, and where it can be seen, rather
               // than being told "accepted" about something the daemon then refused (review-verdict.ts). Bounded; past
               // it, the filing is still running and the answer says so.
