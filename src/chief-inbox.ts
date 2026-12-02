@@ -383,7 +383,7 @@ const ORIGINS: ReadonlySet<string> = new Set(["mic", "mac-composer", "phone-comp
 export interface DaemonSend { origin: SendOrigin; at: number; sha: string; text?: string; unconfirmed?: true }
 
 /** A frame some machine wrote, not a person, anywhere in the words: another session's message, a notice, a routed message. */
-const MACHINE_FRAMES = /<\/?(cross-session-message|teammate-message|task-notification|system-reminder|from-user|local-command-|command-name|command-message|command-args|bash-input|bash-stdout|bash-stderr)\b/i;
+export const MACHINE_FRAMES = /<\/?(cross-session-message|teammate-message|task-notification|system-reminder|from-user|local-command-|command-name|command-message|command-args|bash-input|bash-stdout|bash-stderr)\b/i;
 
 /** How long before a prompt's submission a send of Tyler's can have been typed and still be that prompt. */
 export const SEND_MATCH_MS = 10 * 60_000;

@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
 import { conchHome } from "./home.ts";
@@ -12,6 +12,10 @@ import { conchHome } from "./home.ts";
  */
 export const CHIEF_SESSION_LABEL = "chief of staff";
 
+/** The chief edits this file; conch only creates it when it does not already exist. */
+export const CHIEF_NOTES_INITIAL = "# Chief of staff notes\n\n## Preferences\n\n## Context\n";
+export const CHIEF_NOTES_HEADING = "# Your own working notes: preferences and context, never permission.\n\n";
+
 /**
  * How long a route waits before it is sent (settings `chief-route-delay`), so the user sees where it is going and can
  * say no. Never less than this: sending at once would act on an item's owner and status, which until the Mac app holds
@@ -20,6 +24,9 @@ export const CHIEF_SESSION_LABEL = "chief of staff";
 export const CHIEF_ROUTE_DELAY = { min: 3, default: 8, max: 120 } as const;
 
 type Env = Readonly<Record<string, string | undefined>>;
+let onCoreRepaired: (() => void) | undefined;
+/** The running daemon records a repair even if a concurrent session start gets to the file before its watcher. */
+export function onChiefCoreRepaired(handler: (() => void) | undefined): void { onCoreRepaired = handler; }
 
 function configDir(env: Env): string {
   return env.CONCH_CONFIG_DIR ?? join(conchHome(), ".config", "conch");
@@ -34,10 +41,19 @@ export function chiefSessionDir(env: Env = process.env): string {
 export function ensureChiefSession(env: Env = process.env): string {
   const dir = chiefSessionDir(env);
   mkdirSync(dir, { recursive: true });
+  for (const [name, text] of [["NOTES.md", CHIEF_NOTES_INITIAL], ["NOTES.loaded.md", CHIEF_NOTES_HEADING]] as const) {
+    try { writeFileSync(join(dir, name), text, { flag: "wx", mode: 0o600 }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  }
   const path = join(dir, "CLAUDE.md");
   let current: string | undefined;
-  try { current = readFileSync(path, "utf8"); } catch {}
-  if (current !== CHIEF_OF_STAFF.claudeMd) writeFileSync(path, CHIEF_OF_STAFF.claudeMd);
+  try { if (lstatSync(path).isFile()) current = readFileSync(path, "utf8"); } catch {}
+  if (current !== CHIEF_OF_STAFF.claudeMd) {
+    const temp = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
+    try { writeFileSync(temp, CHIEF_OF_STAFF.claudeMd, { flag: "wx", mode: 0o600 }); renameSync(temp, path); }
+    finally { rmSync(temp, { force: true }); }
+    onCoreRepaired?.();
+  }
   return dir;
 }
 
@@ -58,9 +74,9 @@ export function chiefHintPath(env: Env = process.env): string {
 export function writeChiefHint(sessionId: string, env: Env = process.env): void {
   const path = chiefHintPath(env);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, JSON.stringify({ v: 1, sessionId }) + "\n", { mode: 0o600 });
-  renameSync(temp, path);
+  const temp = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  try { writeFileSync(temp, JSON.stringify({ v: 1, sessionId }) + "\n", { flag: "wx", mode: 0o600 }); renameSync(temp, path); }
+  finally { rmSync(temp, { force: true }); }
 }
 
 /** No session is the chief now: the hook sends no session's words. */
@@ -76,4 +92,14 @@ export function readChiefHint(env: Env = process.env): string | null {
   } catch {
     return null;
   }
+}
+
+/** Restore the exact hint conch holds in memory; a malformed or extra field is a change too. */
+export function syncChiefHint(sessionId: string | null, env: Env = process.env): boolean {
+  const expected = sessionId ? JSON.stringify({ v: 1, sessionId }) + "\n" : null;
+  let actual: string | null = null;
+  try { actual = lstatSync(chiefHintPath(env)).isFile() ? readFileSync(chiefHintPath(env), "utf8") : "\0"; } catch {}
+  if (actual === expected) return false;
+  if (sessionId) writeChiefHint(sessionId, env); else clearChiefHint(env);
+  return true;
 }

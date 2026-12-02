@@ -51,7 +51,7 @@ Optional / manual setup:
   conch service [install|off] | uninstall [--models]  manage or remove the install
   conch install-plugin | uninstall-plugin | config-toggle <agent> <plugin|mcp-server> <id> <on|off> [--scope user|project] [--project <dir>] [--preview] | config-rollback <file>  the conch plugin · a next-session switch in the agent's own file · undo it
   conch install [--codex] | pair | browser | logins [--refresh] [--json] | skills [discover [words]] [--json]   wire hooks · connect the iPhone app · conch's in-app browser (its profiles, a page as a tab) · which CLIs, agents, MCP servers and plugins are signed in, as whom · every skill in every account, or a search of the public indexes
-  conch doctor | help-session | chief | version | parity <session> | mcp-usage [--since 7d] | evals [--only tokens] [--compare] | failures [--all] [--json] [--from-logs]   live checks | a Claude session that knows conch | start conch's chief of staff, or say it is already running | version | debug: conch beside the session's terminal in one picture, PASS/FAIL on the last message sent (parity --help) | how agents use conch's MCP tools: calls, errors, p50/p90 ms (mcp-usage --help) | what conch costs: agent context, CPU and memory, latency, against the baseline (evals --help) | failure tickets: each kind of failure, how often, its status and fix PR (Settings › Failures)
+  conch doctor | help-session | chief | chief notes | version | parity <session> | mcp-usage [--since 7d] | evals [--only tokens] [--compare] | failures [--all] [--json] [--from-logs]   live checks | a Claude session that knows conch | start conch's chief of staff, or say it is already running | review its notes (chief notes history|diff|revert) | version | debug: conch beside the session's terminal in one picture, PASS/FAIL on the last message sent (parity --help) | how agents use conch's MCP tools: calls, errors, p50/p90 ms (mcp-usage --help) | what conch costs: agent context, CPU and memory, latency, against the baseline (evals --help) | failure tickets: each kind of failure, how often, its status and fix PR (Settings › Failures)
 
 Internal entrypoints: conch hook | codex-hook | daemon | mcp | browse <url> [--profile <name>] (open, in sessions conch starts)
 `;
@@ -1026,6 +1026,34 @@ switch (command) {
     break;
   }
   case "chief": {
+    if (rest[0] === "notes") {
+      const { runChiefNotesCommand } = await import("./chief-notes-cli.ts");
+      const code = await runChiefNotesCommand(rest.slice(1), {
+        env: process.env, out: (text) => process.stdout.write(text), err: (text) => process.stderr.write(text),
+        verifiedItems: async () => {
+          const { existsSync, readFileSync, realpathSync } = await import("node:fs");
+          const { ChiefCapture, InboxFile, chiefInboxPath } = await import("./chief-inbox.ts");
+          const { chiefSessionDir } = await import("./chief-session.ts");
+          const { claudeTranscriptGuess, readContinuedIn } = await import("./claude-title.ts");
+          const dir = chiefSessionDir();
+          let canonical = dir;
+          try { canonical = realpathSync(dir); } catch {}
+          const file = new InboxFile(chiefInboxPath(), {
+            read: (path) => { try { return readFileSync(path, "utf8"); } catch { return null; } },
+            write: () => {}, log: () => {},
+          });
+          const capture = new ChiefCapture({ file, live: () => null, chiefDir: dir,
+            chiefTranscript: (id) => [dir, canonical].map((folder) => claudeTranscriptGuess(cfg.claudeDir, folder, id))
+              .find((path) => path !== undefined && existsSync(path)),
+            continuedIn: readContinuedIn, hint: () => {}, log: () => {},
+          });
+          await capture.verify();
+          return new Map(capture.readable().items.filter((item) => !item.unconfirmed).map((item) => [item.id, item.text]));
+        },
+      });
+      if (code !== 0) process.exit(code);
+      break;
+    }
     if (rest.length > 0) {
       console.error("usage: conch chief");
       process.exit(1);
