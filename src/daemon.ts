@@ -5348,6 +5348,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   await chief.verify();
   chiefNotes = new ChiefNotesStore({
     verified: () => new Set(chief.readable().items.filter((item) => !item.unconfirmed).map((item) => item.id)),
+    pending: () => chief.unverified(),
     log,
     notify: (title, body) => { void notifier.notify({ title, body, source: "conch" }).catch((error: unknown) => log(`chief notes notice: ${error}`)); },
     changed: () => void renderSessionPanel(),

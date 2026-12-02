@@ -157,6 +157,28 @@ export function chiefParentInstructions(env: Env = process.env): string[] {
     .filter((path) => entryKind(path) !== "none");
 }
 
+export const sha256 = (text: string): string => new Bun.CryptoHasher("sha256").update(text).digest("hex");
+
+/**
+ * Each chief core conch wrote before this one: `CHIEF_OF_STAFF.claudeMd` as every commit on main (from c1e3c64f) and on
+ * feat/chief-core-notes had it, by sha256. A CLAUDE.md holding one of them is conch's own older text, put right without
+ * a word: only text conch never wrote is reported. From now on the notes' state also records the core conch last wrote
+ * (chief-notes-store.ts), so a release that changes the core needn't add its predecessor here.
+ */
+const EARLIER_CHIEF_CORES: ReadonlySet<string> = new Set([
+  "05f107e120a295f849a40c3c3a56e4d8def11cbf3a92613d558b8ad1d6166c26", "d9ae472a3ad2aa7abebb21f5c9f0abf13da1988502e50e69233c14800560cc15",
+  "825854a30a446cfedd841a58bf4ece290a3bcc5969c22ab1778a55825ab8da4a", "3590d7af5e97a5a8e6be124d0b0f80f09079aacbdacb75410e5f2c4af022915a",
+  "d4d36f9f19ecca4226835e85e661aafa7bd01281ad6a65c2cbe2c94e59988f89", "c33b5ddc2c3236e3339e907ef37b3c5f5847555731b0d515fdebbe73cca70321",
+  "a15934122db2ceb5db98fbdaaeb3706bb3e82d194f8f9e696fccf568405a4fee", "4061031ad4fa03cbd0f8756dabe76eb72c9b71bafb827ab3b8c391462fd69e5d",
+]);
+
+/** Whether conch wrote this core: an earlier release's, or the one `lastWritten` (its sha256) names. */
+export function conchWroteCore(text: string | null | undefined, lastWritten?: string): boolean {
+  if (typeof text !== "string") return false;
+  const hash = sha256(text);
+  return hash === sha256(CHIEF_OF_STAFF.claudeMd) || hash === lastWritten || EARLIER_CHIEF_CORES.has(hash);
+}
+
 /**
  * Create the folder and write its CLAUDE.md (agent-instructions.ts `CHIEF_OF_STAFF`), rewritten only when it differs (as
  * `ensureHelpSession`); first move aside anything Claude Code would load there, or that isn't a file where conch's are
@@ -180,7 +202,8 @@ export function ensureChiefSession(env: Env = process.env): string {
     const temp = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
     try { writeFileSync(temp, CHIEF_OF_STAFF.claudeMd, { flag: "wx", mode: 0o600 }); renameSync(temp, path); }
     finally { rmSync(temp, { force: true }); }
-    onCoreRepaired?.("managed instructions");
+    // An older core of conch's (a release changed it) is put right without a word.
+    if (!conchWroteCore(current)) onCoreRepaired?.("managed instructions");
   }
   return dir;
 }

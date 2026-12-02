@@ -1,7 +1,7 @@
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
-import { CHIEF_NOTES_HEADING, CHIEF_NOTES_INITIAL, chiefParentInstructions, chiefSessionDir, ensureChiefSession, entryKind, moveAside, sweepChiefFolder } from "./chief-session.ts";
+import { CHIEF_NOTES_HEADING, CHIEF_NOTES_INITIAL, chiefParentInstructions, chiefSessionDir, conchWroteCore, ensureChiefSession, entryKind, moveAside, sha256, sweepChiefFolder } from "./chief-session.ts";
 import { CHIEF_NOTES_HISTORY_LIMIT, CHIEF_NOTES_NOTICE_MS, chiefNotesDiff, loadedChiefNotes, NOTES_REFUSALS, notesChangeSummary, validateChiefNotes } from "./chief-notes.ts";
 import { NOTICE_BODY_MAX } from "./notice-wire.ts";
 
@@ -21,6 +21,8 @@ interface NotesNotice extends NotesEvent { added: number; removed: number; flagg
 interface StoredState {
   v: 1; observed: string; accepted: string; events: NotesEvent[]; queue: NotesNotice[]; lastNotice?: number;
   urgentSent?: number[]; noticed?: Array<{ version: string; at: number }>;
+  /** sha256 of the core and of the loaded copy conch last wrote, so what it wrote itself is never reported as altered. */
+  core?: string; loadedSha?: string;
 }
 /** Urgent notices (a flagged change, a refusal, a repair) sent at once, this many a minute; more are told as one. */
 const URGENT_PER_MINUTE = 3;
@@ -98,8 +100,10 @@ function readState(text: string | null, now: number): StoredState | undefined {
     const urgentSent = Array.isArray(raw.urgentSent) ? raw.urgentSent.filter(time).slice(-URGENT_PER_MINUTE) : [];
     const noticed = Array.isArray(raw.noticed) ? raw.noticed.flatMap((one) => record(one) && typeof one.version === "string" && VERSION.test(one.version) && time(one.at)
       ? [{ version: one.version, at: one.at }] : []).slice(-CHIEF_NOTES_HISTORY_LIMIT) : [];
+    const hash = (value: unknown) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value) ? value : undefined;
+    const core = hash(raw.core), loadedSha = hash(raw.loadedSha);
     return { v: 1, observed: raw.observed, accepted: raw.accepted, events, queue, ...(lastNotice !== undefined ? { lastNotice } : {}),
-      ...(urgentSent.length ? { urgentSent } : {}), ...(noticed.length ? { noticed } : {}) };
+      ...(urgentSent.length ? { urgentSent } : {}), ...(noticed.length ? { noticed } : {}), ...(core ? { core } : {}), ...(loadedSha ? { loadedSha } : {}) };
   } catch { return undefined; }
 }
 
@@ -173,6 +177,11 @@ export function diffChiefNotes(version: string | undefined, env: Env = process.e
 export interface ChiefNotesStoreOptions {
   env?: Env;
   verified(): ReadonlySet<string>;
+  /**
+   * Items conch can't verify yet (the inbox's `unverified`: after a restart, before the chief's transcript can be read).
+   * A note already accepted that cites one stays loaded until verification can say; a new citation of one is refused.
+   */
+  pending?(): ReadonlySet<string>;
   now?(): number;
   log(line: string): void;
   notify(title: string, body: string): void;
@@ -234,10 +243,13 @@ export class ChiefNotesStore {
       // No state: conch's own initial notes are what it last wrote.
       this.#lastAccepted = hint ? hint.accepted : CHIEF_NOTES_INITIAL;
       this.#stateText = read(this.#statePath) ?? "";
-      if ((oldCore !== null || hint) && oldCore !== CHIEF_OF_STAFF.claudeMd) this.#repairNotice("managed instructions");
+      // Only what conch never wrote is reported: an older core of conch's (a release changed it) is put right silently.
+      if (oldCore !== null && !conchWroteCore(oldCore, hint?.core)) this.#repairNotice("managed instructions");
+      this.#state.core = sha256(CHIEF_OF_STAFF.claudeMd);
+      // Compared with the copy conch last wrote, not with what it would write now: notes it couldn't load then aren't a change.
       const oldLoaded = read(join(this.#dir, "NOTES.loaded.md"));
-      if (hint && oldLoaded !== loadedChiefNotes(hint.accepted)) this.#repairNotice("loaded notes");
-      this.#write(join(this.#dir, "NOTES.loaded.md"), loadedChiefNotes(this.#loaded));
+      if (hint?.loadedSha && (oldLoaded === null || sha256(oldLoaded) !== hint.loadedSha)) this.#repairNotice("loaded notes");
+      this.#writeLoaded();
       this.#saveState();
     } catch (error) {
       this.#fail(error);
@@ -275,6 +287,18 @@ export class ChiefNotesStore {
       this.#options.log(`chief: conch moved what was at ${path} (not a file) to ${kept}`);
     }
     privateWrite(path, text);
+  }
+  /** The loaded copy as this store holds it, and its hash in the state. */
+  #writeLoaded(): void {
+    const text = loadedChiefNotes(this.#loaded);
+    this.#write(join(this.#dir, "NOTES.loaded.md"), text);
+    this.#state.loadedSha = sha256(text);
+  }
+  /** Items not verified yet, of those the accepted notes cite: theirs may wait for verification; any other may not. */
+  #pending(): ReadonlySet<string> {
+    const pending = this.#options.pending?.() ?? new Set<string>();
+    const accepted = this.#state.accepted || this.#lastAccepted || "";
+    return new Set([...accepted.matchAll(/\(item (i-[A-Za-z0-9_-]+)\)$/gm)].map((match) => match[1]!).filter((id) => pending.has(id)));
   }
   #saveState(): void {
     const next = JSON.stringify(this.#state) + "\n";
@@ -383,10 +407,11 @@ export class ChiefNotesStore {
     if (read(this.#statePath) !== this.#stateText) { this.#saveState(); this.#repairNotice("notes state"); }
     this.#guardCopy("CLAUDE.md", CHIEF_OF_STAFF.claudeMd, "managed instructions");
     this.#guardCopy("NOTES.loaded.md", loadedChiefNotes(this.#loaded), "loaded notes");
-    const usable = validateChiefNotes(this.#state.accepted, this.#options.verified()).ok ? this.#state.accepted : "";
+    // A citation conch can't verify yet keeps the notes loaded until it can (`pending`); one it refutes unloads them.
+    const usable = validateChiefNotes(this.#state.accepted, this.#options.verified(), this.#pending()).ok ? this.#state.accepted : "";
     if (usable !== this.#loaded) {
       this.#loaded = usable;
-      this.#write(join(this.#dir, "NOTES.loaded.md"), loadedChiefNotes(this.#loaded));
+      this.#writeLoaded();
     }
     // After a restart, the notes loaded are NOTES.md's own. Unchanged, and what the state says was accepted: loaded once
     // it validates again, silently. Unchanged, but the state names another text as accepted: validated now, and loaded
@@ -396,10 +421,10 @@ export class ChiefNotesStore {
     let revalidate = false;
     if (candidate !== null && candidate === this.#state.observed && this.#state.accepted !== candidate) {
       if (candidate === this.#lastAccepted) {
-        if (validateChiefNotes(candidate, this.#options.verified()).ok) {
+        if (validateChiefNotes(candidate, this.#options.verified(), this.#pending()).ok) {
           this.#state.accepted = candidate;
           this.#loaded = candidate;
-          this.#write(join(this.#dir, "NOTES.loaded.md"), loadedChiefNotes(this.#loaded));
+          this.#writeLoaded();
         }
       } else if (startup) {
         revalidate = validateChiefNotes(candidate, this.#options.verified()).ok;
@@ -409,7 +434,8 @@ export class ChiefNotesStore {
     if (candidate !== null && (candidate !== this.#state.observed || revalidate)) {
       const before = this.#state.observed;
       const version = revertedSnapshot ?? this.#archive(before);
-      const checked = validateChiefNotes(candidate, this.#options.verified());
+      // A new change may keep citing what the accepted notes cited and conch can't verify yet; nothing new.
+      const checked = validateChiefNotes(candidate, this.#options.verified(), this.#pending());
       if (!checked.ok) this.#archive(candidate, true);
       else { this.#state.accepted = candidate; this.#loaded = candidate; }
       this.#state.observed = candidate;
@@ -421,7 +447,7 @@ export class ChiefNotesStore {
       summary.cited = summary.cited.filter((id) => /^i-[a-f0-9]{8}$/.test(id) && this.#options.verified().has(id));
       this.#state.queue.push({ ...event, ...summary, ...(!checked.ok ? { reason: checked.reason } : {}) });
       this.#options.log(`chief notes: ${new Date(at).toISOString()} ${Buffer.byteLength(before)} → ${Buffer.byteLength(candidate)} bytes${checked.ok ? "" : " (refused)"}`);
-      this.#write(join(this.#dir, "NOTES.loaded.md"), loadedChiefNotes(this.#loaded));
+      this.#writeLoaded();
       this.#lastAccepted = undefined;
       this.#prune();
       this.#options.changed?.();

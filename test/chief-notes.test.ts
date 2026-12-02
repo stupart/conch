@@ -416,3 +416,37 @@ test("notes and diff print text: no escape gets through, invisible characters sh
   expect(out.join("")).toBe("");
   w.store.stop();
 });
+
+test("a core conch itself wrote is put right without a notice after an upgrade; text it never wrote is reported", () => {
+  const w = notesWorld();
+  w.store.stop();
+  const core = join(w.env.CONCH_CONFIG_DIR, "chief", "CLAUDE.md");
+  const state = join(chiefNotesHistoryDir(w.env), ".state.json");
+  // As an earlier release left it: its own core in the folder, and that core's hash in the state.
+  const earlier = "# conch's chief of staff, as an earlier release wrote it\n";
+  writeFileSync(core, earlier);
+  writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, "utf8")), core: new Bun.CryptoHasher("sha256").update(earlier).digest("hex") }));
+  const upgraded = new ChiefNotesStore({ env: w.env, verified: () => w.world.ids, now: () => w.world.time, log: () => {}, notify: (title, body) => w.world.notices.push({ title, body }) });
+  expect(readFileSync(core, "utf8")).toBe(CHIEF_OF_STAFF.claudeMd);
+  expect(w.world.notices).toHaveLength(0);
+  writeFileSync(core, "# forged\n");
+  upgraded.check();
+  expect(w.world.notices).toHaveLength(1);
+  upgraded.stop();
+});
+
+test("notes citing an item conch can't verify yet stay loaded across restarts, with no notice", () => {
+  const w = notesWorld();
+  const valid = "## Preferences\n- Brief replies (item i-12345678)\n";
+  w.edit(valid);
+  w.store.stop();
+  const told = w.world.notices.length;
+  const options = { env: w.env, now: () => w.world.time, log: () => {}, notify: (title: string, body: string) => void w.world.notices.push({ title, body }) };
+  const waiting = new ChiefNotesStore({ ...options, verified: () => new Set<string>(), pending: () => new Set(["i-12345678"]) });
+  expect(waiting.loaded).toBe(valid);
+  waiting.stop();
+  const verifiedAgain = new ChiefNotesStore({ ...options, verified: () => w.world.ids });
+  expect(verifiedAgain.loaded).toBe(valid);
+  expect(w.world.notices).toHaveLength(told);
+  verifiedAgain.stop();
+});

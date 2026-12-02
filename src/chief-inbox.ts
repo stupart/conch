@@ -649,6 +649,8 @@ export class ChiefCapture {
   get inbox(): ChiefInbox { return this.#deps.file.inbox; }
   /** The inbox as anyone may be shown it, or act on it: an item not yet found in the chief's transcript is left out. */
   readable(): ChiefInbox { return { ...this.inbox, items: this.inbox.items.filter((item) => this.#verified.has(item.id)) }; }
+  /** Items in the file not yet found again in the chief's transcript: neither shown nor dropped, until `verify` can say. */
+  unverified(): ReadonlySet<string> { return new Set(this.inbox.items.filter((item) => !this.#verified.has(item.id)).map((item) => item.id)); }
   #now(): number { return (this.#deps.now ?? Date.now)(); }
   #save(next: ChiefInbox): void { this.#deps.file.save(next); }
   #same(a: string | undefined, b: string): boolean {
