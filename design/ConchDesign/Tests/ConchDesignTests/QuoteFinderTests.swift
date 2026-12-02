@@ -103,6 +103,25 @@ final class QuoteFinderTests: XCTestCase {
         XCTAssertEqual(page.scrolled, 1)
     }
 
+    /// The page and the quote are folded the same way, a character at a time, and a match's range is still the page's own
+    /// characters where folding made more of them, or fewer.
+    func testFoldingIsUnicodesAndKeepsThePagesOwnRange() throws {
+        let page = try Page()
+        // A final sigma in the quote, a capital sigma on the page.
+        XCTAssertEqual(rect(try page.find(["ΟΔΟΣ ΑΘΗΝΩΝ"], "οδος")), [0, 0, 1, 5])
+        // İ is two units folded (i and a combining dot): the range starts on it and ends where the words do.
+        XCTAssertEqual(rect(try page.find(["VISIT İSTANBUL NOW"], "İstanbul now")), [0, 6, 1, 19])
+        // One ligature, two letters folded.
+        XCTAssertEqual(rect(try page.find(["Open the ﬁle menu"], "the file menu")), [0, 5, 1, 18])
+        // Full-width letters.
+        XCTAssertEqual(rect(try page.find(["ＡＣＭＥ Corp"], "acme corp")), [0, 0, 1, 10])
+        // The minus sign is a dash like the others.
+        XCTAssertEqual(rect(try page.find(["X – Y — Z − W"], "x - y - z - w")), [0, 0, 1, 14])
+        // An accent written apart matches one written in its letter; a letter without it doesn't.
+        XCTAssertEqual(rect(try page.find(["Café au lait"], "CAFE\u{301} AU LAIT")), [0, 0, 1, 13])
+        XCTAssertNil(rect(try page.find(["Order a café"], "order a cafe")))
+    }
+
     /// What it keeps of a page between looks is the page's as it is now: a change to it is read on the next look.
     func testThePageIsReadAgainAfterItChanges() throws {
         let page = try Page()

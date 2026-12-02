@@ -171,16 +171,24 @@ public enum AgentInk {
                 const rect = range.getBoundingClientRect();
                 return rect.width > 0 && rect.height > 0 ? { range, rect, node: startNode, offset: startOffset } : null;
             }
-            // One character folded: curly quotes straight, dashes a hyphen, lower case. Each kind worked out once.
+            // One character folded, the page's and the quote's alike: decomposed by compatibility (ﬁ is f and i, Ａ is A, é is
+            // e and its accent), lower case without a locale, decomposed again (a capital's small letter may be composed),
+            // curly quotes straight, every dash and the minus sign a hyphen, and a final sigma a sigma, the one letter whose
+            // lower case hangs on what follows it. A character at a time, so each folded unit maps back to the character it
+            // came from; decomposed rather than composed, so a character's accent written apart matches one written in it.
+            // Each kind is worked out once.
             const memo = new Map();
             function foldChar(ch) {
                 let folded = memo.get(ch);
                 if (folded === undefined) {
-                    folded = ch.replace(/[‘’‚‛]/g, "'").replace(/[“”„‟]/g, '"').replace(/[–—]/g, "-").toLowerCase();
+                    folded = ch.normalize("NFKD").toLowerCase().normalize("NFKD")
+                        .replace(/[‘’‚‛]/g, "'").replace(/[“”„‟]/g, '"').replace(/[‐‑‒–—―−]/g, "-").replace(/ς/g, "σ");
                     memo.set(ch, folded);
                 }
                 return folded;
             }
+            // A mark that composes with what is before it: a folded match may not end on one's letter without it.
+            const mark = /^\\p{M}/u;
             // Folded words into `out`, each folded unit mapped back to the original UTF-16 offsets it came from, any run of
             // spaces one space.
             function emit(out, folded, start, end) {
@@ -262,6 +270,7 @@ public enum AgentInk {
                 const candidates = [];
                 let seen = false;
                 for (let from = page.text.indexOf(sought), tried = 0; from >= 0 && tried < tries; from = page.text.indexOf(sought, from + 1), tried++) {
+                    if (mark.test(page.text.slice(from + sought.length, from + sought.length + 1))) continue;
                     seen = true;
                     const match = measure(ix, page.starts[from], page.ends[from + sought.length - 1]);
                     if (!match) continue;
