@@ -75,7 +75,10 @@ and handled inside `applyRuntimeControlMessage` with no daemon wiring at all:
 unified diff, and only an apply writes — temp file and rename under Claude's
 own `<file>.lock`, `<file>.conch-backup-<ms>` kept to the newest three, and a
 readback that refuses and restores the previous bytes when the file does not
-parse or lacks the change. It is the first message that changes something
+parse or lacks the change. An apply and a rollback are conch's Mac app's alone,
+proved by its signature before dispatch (`MAC_ONLY_REQUESTS` in `settings.ts`);
+a preview is anyone's. `conch config-toggle` previews only, and `conch
+config-rollback` says how to put a backup back by hand. It is the first message that changes something
 outside conch, so its refusals cross the wire in the module's own words, the
 apply carries the preview's hash so a file that moved in between is refused
 rather than overwritten, and every surface that offers it says "next session",
