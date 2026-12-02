@@ -325,7 +325,7 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     group: "Sessions",
     usage: "roster",
     summary: "who is on what: project teams, their leads and live sessions",
-    help: "Each project team in the user's order, its goal, priority and lead, then its live sessions, roles and open items; sessions in no team by folder, and Claude sign-ins; last, how many open items are owned by sessions no longer running, to route again. --json gives the same.",
+    help: "Each project team in the user's order, its goal, priority and lead, then its live sessions, roles and open items; sessions in no team by folder, and Claude sign-ins; last, how many open items are owned by sessions that have ended, to route again, and by hidden ones still running, not to. --json gives the same.",
   },
   {
     name: "route",

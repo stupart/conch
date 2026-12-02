@@ -1006,8 +1006,12 @@ function renderRoster(value: Record<string, unknown>): string[] {
   }
   if (!lines.length) lines.push("no live sessions");
   if (Array.isArray(value.signIns) && value.signIns.length) lines.push(`claude sign-ins: ${value.signIns.map(String).join(", ")}`);
-  const orphaned = typeof value.ownedByEnded === "number" ? value.ownedByEnded : 0;
-  if (orphaned > 0) lines.push(`${orphaned} open inbox item${orphaned === 1 ? " is" : "s are"} owned by sessions no longer running: route ${orphaned === 1 ? "it" : "them"} again`);
+  const count = (key: string) => (typeof value[key] === "number" ? value[key] as number : 0);
+  const items = (n: number) => `${n} open inbox item${n === 1 ? " is" : "s are"}`;
+  const ended = count("ownedByEnded");
+  const hidden = count("ownedByHidden");
+  if (ended > 0) lines.push(`${items(ended)} owned by sessions that have ended: route ${ended === 1 ? "it" : "them"} again`);
+  if (hidden > 0) lines.push(`${items(hidden)} owned by sessions hidden from the sidebar but still running, which no route reaches until the user shows them again: still theirs, so don't route ${hidden === 1 ? "it" : "them"} again`);
   return lines;
 }
 

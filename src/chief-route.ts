@@ -857,10 +857,16 @@ export interface Roster {
   /** The Claude sign-ins a session can start on, by label. */
   signIns: string[];
   /**
-   * How many open items of the inbox are owned by sessions no longer running (ended, closed, or off the list), which
-   * no line above counts: the chief's to route again. Absent when none are.
+   * How many open items of the inbox are owned by sessions that have ended (closed, or gone from the registry), which no
+   * line above counts: the chief's to route again. Absent when none are.
    */
   ownedByEnded?: number;
+  /**
+   * How many are owned by sessions hidden from the sidebar but still running (the person dismissed them, or a close
+   * could only dismiss a Codex thread): still at work on them, so not to be routed again, and no route reaches them
+   * while hidden (daemon.ts `deliverChiefMessage`). Absent when none are.
+   */
+  ownedByHidden?: number;
 }
 
 /**
@@ -876,6 +882,8 @@ export function buildRoster(world: {
   teams?: ReadonlyArray<{ group?: string; members: ReadonlyArray<{ sessionId?: string; roleName: string }> }>;
   isChief(sessionId: string): boolean;
   isHelp(session: RouteSession): boolean;
+  /** Sessions hidden from the sidebar whose process still runs: no route reaches them, but they haven't ended. */
+  hidden?: readonly string[];
 }): Roster {
   const live = liveRouteSessions(world.sessions).filter((row) => !row.parentSessionId && !world.isChief(row.id) && !world.isHelp(row));
   const owned = new Map<string, number>();
@@ -907,8 +915,14 @@ export function buildRoster(world: {
   }
   const ungrouped = [...folders].sort(([a], [b]) => a.localeCompare(b)).map(([folder, sessions]) => ({ folder, sessions }));
   const running = new Set(liveRouteSessions(world.sessions).map((row) => bare(row.id)));
-  const ownedByEnded = world.inbox.items.filter((item) => item.owner && open(item) && !running.has(item.owner.sessionId)).length;
-  return { groups, ungrouped, signIns: [...world.signIns], ...(ownedByEnded ? { ownedByEnded } : {}) };
+  const hidden = new Set((world.hidden ?? []).map(bare));
+  const unlisted = world.inbox.items.flatMap((item) => item.owner && open(item) && !running.has(item.owner.sessionId) ? [item.owner.sessionId] : []);
+  const ownedByHidden = unlisted.filter((owner) => hidden.has(owner)).length;
+  const ownedByEnded = unlisted.length - ownedByHidden;
+  return {
+    groups, ungrouped, signIns: [...world.signIns],
+    ...(ownedByEnded ? { ownedByEnded } : {}), ...(ownedByHidden ? { ownedByHidden } : {}),
+  };
 }
 
 /**

@@ -5596,6 +5596,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         return { kind: "chief-inbox", ...buildRoster({
           layout: sidebarLayout, sessions: routeSessions(), inbox: chief.readable(),
           teams: teamDesk.published(),
+          // Dismissed, still running: no route reaches them, but they haven't ended (`deliverChiefMessage`).
+          hidden: [...panelSessions.values()].filter((session) => dismissedSessionIds.has(session.sessionId) && !sessionProcessEnded(session))
+            .map((session) => session.sessionId),
           signIns: (readSessionSignInsQuietly() ?? []).map((one) => one.label),
           isChief: (sessionId) => chief.isChief(sessionId), isHelp: isHelpSession,
         }) };
