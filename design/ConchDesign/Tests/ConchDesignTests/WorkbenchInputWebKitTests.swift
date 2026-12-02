@@ -59,7 +59,7 @@ final class WorkbenchInputWebKitTests: XCTestCase {
     </script></body></html>
     """
 
-    private func view() async throws -> (PressedView, NSWindow, NSTextView) {
+    private func view(page: String? = nil) async throws -> (PressedView, NSWindow, NSTextView) {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         let configuration = WKWebViewConfiguration()
@@ -76,7 +76,7 @@ final class WorkbenchInputWebKitTests: XCTestCase {
         window.orderFrontRegardless()
         window.makeFirstResponder(composer)
         self.window = window
-        view.loadHTMLString(Self.page, baseURL: URL(string: "https://swatchbook.example/"))
+        view.loadHTMLString(page ?? Self.page, baseURL: URL(string: "https://swatchbook.example/"))
         let deadline = Date().addingTimeInterval(10)
         while view.isLoading || view.url == nil {
             guard Date() < deadline else { throw XCTSkip("WebKit didn't load a page in this process") }
@@ -111,24 +111,9 @@ final class WorkbenchInputWebKitTests: XCTestCase {
         try await Task.sleep(nanoseconds: 300_000_000)
     }
 
+    /// The app's typing (`WorkbenchKeys`), a quick typist's: 15 ms a key, evenly.
     private func type(_ strokes: [WorkbenchInput.Stroke], into view: WKWebView, window: NSWindow) async throws {
-        var shifted = false
-        for stroke in strokes {
-            switch stroke {
-            case let .key(character, unshifted, code, shift):
-                if shift != shifted {
-                    shifted = shift
-                    view.flagsChanged(with: try XCTUnwrap(WorkbenchInput.shiftEvent(down: shift, window: window)))
-                }
-                view.keyDown(with: try XCTUnwrap(WorkbenchInput.keyEvent(.keyDown, character: character, unshifted: unshifted, keyCode: code, shift: shift, window: window)))
-                view.keyUp(with: try XCTUnwrap(WorkbenchInput.keyEvent(.keyUp, character: character, unshifted: unshifted, keyCode: code, shift: shift, window: window)))
-            case let .text(text):
-                view.insertText(text)
-            }
-            try await Task.sleep(nanoseconds: 15_000_000)
-        }
-        if shifted { view.flagsChanged(with: try XCTUnwrap(WorkbenchInput.shiftEvent(down: false, window: window))) }
-        try await Task.sleep(nanoseconds: 200_000_000)
+        await WorkbenchKeys(view: view, window: window, world: Self.world).strike(strokes, gap: 0.015, unit: { 0.5 })
     }
 
     func testAPressAndKeysAreTheBrowsersOwnTrustedAndTheKeyboardStays() async throws {
@@ -164,6 +149,44 @@ final class WorkbenchInputWebKitTests: XCTestCase {
         // Shift down for each capital (its release is a keyup), and no key for the é an input method would commit.
         XCTAssertEqual(keys, ["Shift/ShiftLeft", "H/KeyH", "i/KeyI", " /Space", "Shift/ShiftLeft", "J/KeyJ", "o/KeyO", " /Space"])
         XCTAssertTrue(window.firstResponder === composer, "nor do its keys")
+    }
+
+    /// WebKit hands a page one key at a time, the next when the page has done with the last; text an input method
+    /// commits goes straight in. A page slow over a key (a search box filtering as it is typed: here a third of a second
+    /// over the o) held the space behind it, and the é went in first: "Joé ".
+    func testTextAfterKeysWaitsForThemOnAPageSlowToHearAKey() async throws {
+        let slow = Self.page.replacingOccurrences(of: "</script>", with: """
+        document.addEventListener("keyup", (event) => { if (event.key === "o") { const until = performance.now() + 300; while (performance.now() < until) {} } }, true);
+        </script>
+        """)
+        let (view, window, _) = try await view(page: slow)
+        let ready = try await script(view, "focus-field", "#name")
+        XCTAssertEqual(ready["ready"] as? Bool, true)
+        try await Task.sleep(nanoseconds: 80_000_000)
+        try await type(WorkbenchInput.strokes(for: "Jo é", singleLine: true), into: view, window: window)
+        _ = try await script(view, "end-field", "#name")
+        let value = try await view.callAsyncJavaScript("return document.getElementById('name').value", arguments: [:], in: nil, contentWorld: .page) as? String
+        XCTAssertEqual(value, "Jo é")
+    }
+
+    /// A page that keeps its keys from conch's world (its own listener first, stopping them) never says it heard them,
+    /// so the first wait for them runs out; the typing waits no more after that, all of it typed. Waiting the whole
+    /// time again before each é took 2 s apiece, and a type has 12 s (src/browser-workbench.ts `BROWSER_OP_MS`).
+    func testAPageThatHidesItsKeysCostsOneWaitAtMost() async throws {
+        let hiding = Self.page.replacingOccurrences(of: "<script>", with: """
+        <script>
+        for (const type of ["keydown", "keyup"]) window.addEventListener(type, (event) => event.stopImmediatePropagation(), true);
+        """)
+        let (view, window, _) = try await view(page: hiding)
+        _ = try await script(view, "focus-field", "#name")
+        try await Task.sleep(nanoseconds: 80_000_000)
+        let started = Date()
+        try await type(WorkbenchInput.strokes(for: "aé bü cö", singleLine: true), into: view, window: window)
+        let took = Date().timeIntervalSince(started)
+        _ = try await script(view, "end-field", "#name")
+        let value = try await view.callAsyncJavaScript("return document.getElementById('name').value", arguments: [:], in: nil, contentWorld: .page) as? String
+        XCTAssertEqual(value, "aé bü cö")
+        XCTAssertLessThan(took, 4, "one wait of 2 s, not one before each of three é-like letters and one at the end")
     }
 
     func testReturnSubmitsAsAPersonsWouldAndAKeyBeforeTheSelectionTypesNothing() async throws {
