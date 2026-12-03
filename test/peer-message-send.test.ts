@@ -262,6 +262,7 @@ describe("answers", () => {
     const listed = await p.ask({ action: "list" } as Partial<PeerMessageRequest>);
     expect(listed.kind === "peer-messages" && listed.sent[0]).toMatchObject({ state: "answered", answeredBy: "000000000002" });
     expect(outcome(await p.ask({ replyTo: "000000000001", as: "s-reef" }))).toBe("not-yours");
+    expect(outcome(await p.ask({ to: "harbor", replyTo: "000000000001", as: "s-reef" }))).toBe("not-yours");
     expect(outcome(await p.ask({ replyTo: "ffffffffffff" }))).toBe("unknown-message");
   });
 

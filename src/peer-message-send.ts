@@ -688,6 +688,7 @@ export function createPeerMessenger(deps: PeerMessengerDeps) {
       if (!original) {
         return refused("unknown-message", `conch delivered no message ${replyTo}. A message Claude Code delivered (SendMessage) is answered with SendMessage to its sender; or name the session: conch agent message <session> --reply ${replyTo} "…"`);
       }
+      if (original.to !== me.sessionId && original.from !== me.sessionId) return refused("not-yours", `message ${replyTo} was between two other sessions.`);
     }
     if (request.to) {
       const found = resolvePeerTarget(request.to, sessions);
@@ -695,8 +696,7 @@ export function createPeerMessenger(deps: PeerMessengerDeps) {
       target = found.session;
     } else if (original) {
       // The receiver answers the sender; the sender may follow up its own message.
-      const other = original.to === me.sessionId ? original.from : original.from === me.sessionId ? original.to : undefined;
-      if (!other) return refused("not-yours", `message ${replyTo} was between two other sessions.`);
+      const other = original.to === me.sessionId ? original.from : original.to;
       target = sessions.find((session) => session.sessionId === other);
       if (!target) {
         const label = original.to === me.sessionId ? original.fromLabel : original.toLabel;
@@ -718,9 +718,9 @@ export function createPeerMessenger(deps: PeerMessengerDeps) {
       const retryAt = now() + blocked.waitMs();
       return refused("rate-limited", `too many ${blocked.what} in ${Math.round(blocked.policy.windowMs / 60_000)} minutes (at most ${blocked.policy.limit}); conch takes another after ${clock(retryAt)}. If the two of you are going back and forth, stop and tell your user what you need.`, { retryAt });
     }
-    const held = [...records().values()].filter((record) => record.to === target!.sessionId && record.state === "waiting").length;
-    if (held >= PEER_WAITING_PER_TARGET) {
-      return refused("too-many-waiting", `conch already holds ${held} messages for "${target.label}", which can't take them yet; wait for those (conch agent messages shows them).`);
+    const holding = [...records().values()].filter((record) => record.to === target!.sessionId && record.state === "waiting").length;
+    if (holding >= PEER_WAITING_PER_TARGET) {
+      return refused("too-many-waiting", `conch already holds ${holding} messages for "${target.label}", which can't take them yet; wait for those (conch agent messages shows them).`);
     }
     pair.record();
     all.record();
@@ -738,7 +738,7 @@ export function createPeerMessenger(deps: PeerMessengerDeps) {
       ...(record.state === "waiting" ? { until: record.at + PEER_HOLD_MS } : {}),
     });
     // The answer to a message its sender is still waiting on goes to that wait, not into its prompt as well.
-    const waiter = original && original.from === target.sessionId ? waiters.get(original.msgId) : undefined;
+    const waiter = original && original.to === me.sessionId && original.from === target.sessionId ? waiters.get(original.msgId) : undefined;
     if (waiter) {
       remember(record);
       delivered(record, `handed to "${target.label}", which was waiting on its message ${original!.msgId}`);
