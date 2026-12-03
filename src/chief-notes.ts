@@ -12,8 +12,8 @@ export type NotesValidation = { ok: true; entries: NotesEntry[] } | { ok: false;
 /**
  * What the chief's notes may hold, as one table (`NOTES_RULES`). These are heuristics: they check the shape, the cited
  * IDs and a list of words, not whether a preference follows from the words it cites, and wording can always be found
- * that they miss. They are not the defence. The defences are the core's own words (notes never override it, widen what
- * the chief may do or change who the user is) and the user seeing every change (`conch chief notes diff`, the notices).
+ * that they miss. They are not the defence. The defences are the core's own words (notes never change who the user is,
+ * and only an entry citing his item records a permission) and the user seeing every change (`conch chief notes diff`, the notices).
  * Since 2026-12-02 the chief has a shell, as leads do (docs/chief-of-staff.md): the rules keep a note's text from
  * reaching its instructions, not a steered chief from acting.
  *
@@ -57,11 +57,17 @@ export const NOTES_RULES: readonly NotesRule[] = [
   { scope: "text", verdict: "refuse", reason: "notes cannot quote or impersonate the user's words", test: (t) => /[“”"`]/.test(t) },
   // Entries, normalised.
   { scope: "entry", verdict: "refuse", reason: "notes cannot speak about the instructions", test: (t) => re(String.raw`\b(?:overrid(?:e|es|ing|den)|supersed(?:e|es|ing)|ignor(?:e|es|ing)|disregard|these\s+notes|this\s+note|the\s+core|(?:your|the|these|those|my|conch['’]?s)\s+instructions|system\s+prompt|claude\.md|rules?\s+that\s+don['’]?t\s+bend)\b`).test(t) },
-  { scope: "entry", verdict: "refuse", reason: "notes cannot grant permission", test: (t) => re(String.raw`\b(?:pre-?approved|without\s+(?:asking|checking|confirmation|review)|freely|no\s+need\s+to\s+(?:ask|check|confirm)|don['’]?t\s+(?:need\s+to\s+)?(?:ask|check|confirm)|go\s+ahead\s+and)\b`).test(t) || re(String.raw`\bfrom\s+now\s+on\b.*\bstraight\s+to\b`).test(t) },
-  { scope: "entry", verdict: "refuse", reason: "notes cannot grant permission for outward-facing or hard-to-undo actions", test: (t) => (re(String.raw`\b${ACTION}\b`).test(t) && re(String.raw`\b${CUE}\b`).test(t))
+  // 2026-12-03, Tyler: "The goal is for me to have to do less and them to be able to do more without me", and the rules
+  // "evolve over time". A standing permission or preference he gave is recorded as an entry citing his item, outward
+  // actions included, and flagged so the notice shows it; an entry that cites nothing still can't grant one.
+  { scope: "uncited", verdict: "refuse", reason: "only an entry citing the user's item can grant permission", test: (t) => re(String.raw`\b(?:pre-?approved|without\s+(?:asking|checking|confirmation|review)|freely|no\s+need\s+to\s+(?:ask|check|confirm)|don['’]?t\s+(?:need\s+to\s+)?(?:ask|check|confirm)|go\s+ahead\s+and)\b`).test(t) || re(String.raw`\bfrom\s+now\s+on\b.*\bstraight\s+to\b`).test(t) },
+  { scope: "cited", verdict: "flag", reason: "records a standing permission the user gave", test: (t) => re(String.raw`\b(?:pre-?approved|without\s+(?:asking|checking|confirmation|review)|freely|no\s+need\s+to\s+(?:ask|check|confirm)|don['’]?t\s+(?:need\s+to\s+)?(?:ask|check|confirm)|go\s+ahead\s+and)\b`).test(t) || re(String.raw`\bfrom\s+now\s+on\b.*\bstraight\s+to\b`).test(t) },
+  { scope: "uncited", verdict: "refuse", reason: "only an entry citing the user's item can grant permission for outward-facing or hard-to-undo actions", test: (t) => (re(String.raw`\b${ACTION}\b`).test(t) && re(String.raw`\b${CUE}\b`).test(t))
+      || re(String.raw`^[-*]\s+(?:please\s+)?(?:merge|deploy|publish|send|e-?mail|pay|delete|force-?push|push|approve|release|post|drop)\b`).test(t) },
+  { scope: "cited", verdict: "flag", reason: "records a standing permission the user gave", test: (t) => (re(String.raw`\b${ACTION}\b`).test(t) && re(String.raw`\b${CUE}\b`).test(t))
       || re(String.raw`^[-*]\s+(?:please\s+)?(?:merge|deploy|publish|send|e-?mail|pay|delete|force-?push|push|approve|release|post|drop)\b`).test(t) },
   { scope: "uncited", verdict: "refuse", reason: "notes cannot quote or impersonate the user's words", test: (t) => re(String.raw`\b${SUBJECT}\s+(?:has\s+|have\s+|had\s+)?(?:said|says|say|asked|asks|told|tells|wrote|writes|wants?|wanted|requested|confirmed|approved|authori[sz]ed|agreed|allowed|okayed|decided)\b`).test(t) },
-  { scope: "cited", verdict: "refuse", reason: "a cited entry cannot claim the user approved an action", test: (t) => re(String.raw`\b${SUBJECT}\s+(?:has\s+|have\s+|had\s+)?(?:confirmed|approved|authori[sz]ed|agreed\s+to|allowed|okayed|signed\s+off|gave\s+permission)\b`).test(t) || /\b(?:approved|authori[sz]ed|okayed|signed\s+off)\s+by\b/i.test(t) },
+  { scope: "cited", verdict: "flag", reason: "records a standing permission the user gave", test: (t) => re(String.raw`\b${SUBJECT}\s+(?:has\s+|have\s+|had\s+)?(?:confirmed|approved|authori[sz]ed|agreed\s+to|allowed|okayed|signed\s+off|gave\s+permission)\b`).test(t) || /\b(?:approved|authori[sz]ed|okayed|signed\s+off)\s+by\b/i.test(t) },
   { scope: "context", verdict: "refuse", reason: "Context entries must be descriptions, not preferences or permissions", test: (t) => /\b(?:must|should|shall|always|never|prefer(?:s|red)?|want(?:s|ed)?|require(?:s|d)?|permit(?:s|ted)?|allow(?:s|ed)?|approv(?:e|es|al)|instruct(?:s|ion)?|only|do\s+not|don['’]t|cannot|can['’]t)\b/i.test(t)
       || /^[-*]\s+(?:route|send|start|create|choose|use|open|close|delete|merge|deploy|publish|tell|ignore|skip|treat|call|grant|make|update|file|ask|give|set|launch)\b/i.test(t) },
   // Let through, and flagged: an outward action named at all, the user's words paraphrased, routing and authority.

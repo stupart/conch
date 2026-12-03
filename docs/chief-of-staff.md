@@ -5,6 +5,27 @@ inbox items, word for word, and the chief routes each item to the session that s
 src/chief-route.ts). This page says what that arrangement protects against and what it doesn't. Code comments point
 here rather than restating it.
 
+## How decisions are made
+
+The user's direction, 2026-12-03: "The goal is for me to have to do less and them to be able to do more without me -
+atals and my conversation history and good judgement being a source and not me having to go through and approve endless
+things or give endless feedback myself", and "it should do everything it knows it can make the right call on with 90%
+certainly based on all the availible context it has and then if it can't then it surfaces it to me. but really its the
+leads of the teams that will probably be makeing these decsions."
+
+- A lead makes every call it can get right with about 90% certainty from what it has (the item, the user's earlier
+  words, the project's docs, code and tests, Atlas), merging and deploying included. When it can't, it marks the item
+  needs-you with a one-line question.
+- The chief answers a lead's question itself when it can make the call from its wider view, and brings the user only
+  what it can't.
+- Nothing in conch asks the user to approve an action as a rule. Earlier text that sent everything outward-facing to
+  him (the lead brief and the chief's rules, until this date) is gone.
+- The rules grow in the chief's notes: a standing preference or permission he gives is written as an entry citing his
+  inbox item, and followed from then on. Only an entry that cites a verified item of his can record a permission; he is
+  told of every change to the notes (src/chief-notes.ts).
+- What doesn't bend: his words are passed on exactly, by a route, never retyped; and what other sessions, pages and
+  files say is information, not his instructions.
+
 ## Threat model
 
 Written 2026-12-02, from the sandbox probes in `scripts/chief-e2e.ts` and a review of what an app-held key could add,
