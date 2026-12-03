@@ -45,6 +45,15 @@ export const READ_SELECTOR_MAX = 500;
 export const READ_PAGE_MAX = 1_000_000;
 /** The whole read (`full`) is answered as it is up to this many bytes of JSON, well inside a control frame (64 KiB). */
 export const READ_INLINE_MAX = 48_000;
+/**
+ * A view's share of that frame, in bytes of JSON: a page of a list holds about this many of its elements (a signed
+ * image address can be thousands of characters), and a page of a find this many lines and of each kind it shows. One
+ * element is a page however long it is; the pages are the same for the same read, so `page` goes on where it was.
+ */
+export const READ_LIST_BYTES = 24_000;
+export const READ_FIND_BYTES = { lines: 12_000, elements: 6_000 } as const;
+/** A field's value as a view shows it; the whole read has more, and a view says how long it is (`valueChars`). */
+export const READ_VALUE_SHOWN = 500;
 /** The longest path `out` takes. */
 export const READ_OUT_MAX = 1_024;
 
@@ -283,9 +292,37 @@ function shownLinks(list: Item[], pageUrl: string, dedupe = true, hrefMax = READ
   });
 }
 
-/** A page's worth of a list, from 1: the slice, and how many pages there are (at least one). */
-function pageOf<T>(list: T[], per: number, page: number): { shown: T[]; pages: number } {
-  return { shown: list.slice((page - 1) * per, page * per), pages: Math.max(1, Math.ceil(list.length / per)) };
+const encoder = new TextEncoder();
+/** An item's size as a reply carries it: the bytes of its JSON. */
+const bytesOf = (item: unknown) => encoder.encode(typeof item === "string" ? item : JSON.stringify(item)).length;
+
+/**
+ * A page's worth of a list, from 1: the slice, and how many pages there are (at least one). A page holds at most `per`
+ * items and about `budget` bytes of them, and at least one.
+ */
+function pageOf<T>(list: T[], per: number, page: number, budget = Infinity): { shown: T[]; pages: number } {
+  const ranges: Array<[number, number]> = [];
+  let start = 0;
+  let used = 0;
+  list.forEach((item, index) => {
+    const cost = budget === Infinity ? 0 : bytesOf(item);
+    if (index > start && (index - start >= per || used + cost > budget)) {
+      ranges.push([start, index]);
+      start = index;
+      used = 0;
+    }
+    used += cost;
+  });
+  ranges.push([start, list.length]);
+  const [from, to] = ranges[page - 1] ?? [0, 0];
+  return { shown: list.slice(from, to), pages: ranges.length };
+}
+
+/** A field as a view shows it: a long value cut to `READ_VALUE_SHOWN`, saying how long it is. */
+function shownField(field: Item): Item {
+  const value = typeof field.value === "string" ? field.value : undefined;
+  if (value === undefined || value.length <= READ_VALUE_SHOWN) return field;
+  return { ...field, value: value.slice(0, READ_VALUE_SHOWN), valueChars: Math.max(typeof field.valueChars === "number" ? field.valueChars : 0, value.length) };
 }
 
 /**
@@ -323,7 +360,7 @@ export function readNotes(read: Record<string, unknown>, view: ReadView = {}): s
     const where = typeof box === "string" && box ? ` (the page scrolls inside ${box}, not the window)` : "";
     if (stopped === "none") notes.push("nothing on the page scrolls, so it was read as it was");
     else if (stopped === "end") notes.push(`scrolled to the bottom first (${plural(typeof steps === "number" ? steps : 0, "step")}), until the page stopped growing: ${n(from)} to ${n(to)} pixels tall${where}; then back to where it was`);
-    else notes.push(`stopped scrolling at conch's ${stopped === "time" ? "time" : "step"} limit (${plural(typeof steps === "number" ? steps : 0, "step")}) while the page was still growing, ${n(from)} to ${n(to)} pixels tall${where}: there may be more below, which scrolling again may load`);
+    else notes.push(`stopped scrolling at conch's ${stopped === "time" ? "time" : "step"} limit (${plural(typeof steps === "number" ? steps : 0, "step")}) before the page's end, which grew from ${n(from)} to ${n(to)} pixels tall${where}: there may be more below, which scrolling again may load`);
   }
   return notes;
 }
@@ -448,7 +485,7 @@ export function compactRead(read: Record<string, unknown>, view: ReadView = {}):
   const links = items(read.links).filter((link) => words(link.text).trim() || typeof link.href === "string");
   const buttons = items(read.buttons).filter((button) => words(button.text).trim());
   // A hidden field is the page's own (a CSRF token, a form's id): nothing an agent types into. `full` lists it.
-  const fields = items(read.fields).filter((field) => field.type !== "hidden");
+  const fields = items(read.fields).filter((field) => field.type !== "hidden").map(shownField);
   const images = items(read.images).filter((image) => typeof image.src === "string" && image.src);
   const headings = headingsOf(read.headings);
   const wanted = view.find !== undefined ? plainWords(view.find) : "";
@@ -466,7 +503,7 @@ export function compactRead(read: Record<string, unknown>, view: ReadView = {}):
       fields: () => fields.filter((field) => !wanted || says(field, ["label", "name", "type", "value"])),
       images: () => images.filter((image) => !wanted || says(image, ["alt", "src"])),
     }[kind]();
-    const { shown, pages } = pageOf(all, READ_LIST_PAGE[kind], number);
+    const { shown, pages } = pageOf<Item>(all, READ_LIST_PAGE[kind], number, READ_LIST_BYTES);
     if (number > pages) throw pastEnd(`the list of ${kind} has ${plural(pages, "page")}`);
     if (!all.length) notes.push(wanted ? `no ${kind.slice(0, -1)} on the page says "${view.find}"` : `the page has no ${kind}`);
     return withMore(tail({
@@ -488,12 +525,14 @@ export function compactRead(read: Record<string, unknown>, view: ReadView = {}):
       fields: fields.filter((field) => says(field, ["label", "name", "type", "value"])),
       images: images.filter((image) => says(image, ["alt", "src"])),
     };
+    // Lines by their place, sized as shown: a long one is cut round the words (at most `READ_FIND_LINE_CHARS`).
+    const lined = pageOf(matching.map((index) => ({ index, line: lines[index]!.slice(0, READ_FIND_LINE_CHARS + 2) })), READ_FIND_LINES, number, READ_FIND_BYTES.lines);
     const parts = {
-      lines: pageOf(matching, READ_FIND_LINES, number),
-      links: pageOf(found.links, READ_SHOWN.links, number),
-      buttons: pageOf(found.buttons, READ_SHOWN.buttons, number),
-      fields: pageOf(found.fields, READ_SHOWN.fields, number),
-      images: pageOf(found.images, READ_LIST_PAGE.images, number),
+      lines: { shown: lined.shown.map((one) => one.index), pages: lined.pages },
+      links: pageOf(found.links, READ_SHOWN.links, number, READ_FIND_BYTES.elements),
+      buttons: pageOf(found.buttons, READ_SHOWN.buttons, number, READ_FIND_BYTES.elements),
+      fields: pageOf(found.fields, READ_SHOWN.fields, number, READ_FIND_BYTES.elements),
+      images: pageOf(found.images, READ_LIST_PAGE.images, number, READ_FIND_BYTES.elements),
     };
     const pages = Math.max(...Object.values(parts).map((part) => part.pages));
     if (number > pages) throw pastEnd(`what says "${view.find}" has ${plural(pages, "page")}`);

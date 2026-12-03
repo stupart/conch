@@ -225,6 +225,24 @@ describe("browser read, compact", () => {
   });
 });
 
+describe("browser read, of a whole page", () => {
+  /**
+   * 2026-12-03: a read is of the whole page now, whose image addresses (signed ones run to thousands of characters) and
+   * field values the socket's answer never carried. A view still fits one answer (64 KiB): pages by size as well as
+   * count, and a value cut, saying how long it is.
+   */
+  test("a view stays inside one answer: long addresses take more pages, and a long value is cut, saying how long it is", () => {
+    const images = Array.from({ length: 10 }, (_, i) => ({ ref: `e${i + 1}`, src: `https://cdn.acme.dev/${i}.jpg?X-Amz-Signature=${"f".repeat(10_000)}`, alt: `Photo ${i}`, width: 640, height: 480 }));
+    const read = { url: URL, title: "Photos", text: "Photos", links: [], buttons: [], fields: [{ ref: "e11", type: "textarea", label: "Notes", value: "n".repeat(9_000) }], images };
+    const pages = (compactRead(read, { list: "images" }).page as { of: number }).of;
+    expect(pages).toBe(5);
+    const listed = Array.from({ length: pages }, (_, i) => compactRead(read, { list: "images", page: i + 1 }));
+    for (const page of listed) expect(JSON.stringify(page).length).toBeLessThan(48_000);
+    expect(listed.flatMap((page) => (page.images as Array<{ ref: string }>).map((image) => image.ref))).toEqual(images.map((image) => image.ref));
+    expect(compactRead(read).fields).toEqual([{ ref: "e11", type: "textarea", label: "Notes", value: "n".repeat(500), valueChars: 9_000 }]);
+  });
+});
+
 describe("browser read's arguments", () => {
   test("each is checked, and combinations that mean nothing are refused", () => {
     expect(readView({})).toEqual({});
