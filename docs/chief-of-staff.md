@@ -7,18 +7,25 @@ here rather than restating it.
 
 ## Threat model
 
-Written 2026-12-02, from the sandbox probes in `scripts/chief-e2e.ts` and a review of what an app-held key could add.
+Written 2026-12-02, from the sandbox probes in `scripts/chief-e2e.ts` and a review of what an app-held key could add,
+and revised the same day when the chief got a shell again.
 
-**The boundary that holds is shell access.** The chief has none. It runs with a profile of its own whatever conch's
-bypass setting says (src/chief-launch.ts), and reaches conch through twelve `conch agent` commands (src/chief-session.ts
-`CHIEF_AGENT_COMMANDS`). Without asking, it writes only its NOTES.md. Anything else asks the user, and a yes allows
-whatever isn't on its never list: never a shell, the web or subagents, secrets, conch's control files or any agent's
-settings, but a yes does let it edit other files, a project's or conch's own checkout among them. So, short of a
-mistaken yes, a chief steered by a page or a message cannot forge the user's words, widen its own rights, or edit conch.
+**Every session has a shell, the chief included: the user's choice on 2026-12-02.** From #661 until then the chief ran
+with few permissions: no shell, the web or subagents, conch reached through twelve `conch agent` commands, and a launch
+conch checked word for word. The user found that unusable ("cheif need to be on dangerously skip permissions liek.
+otehr sessions or its literally unusable"): the chief reviews what leads hand up, running and checking the work and
+directing sessions of its own, and for that it has to be "the most capable not the least". So it launches as any
+session conch starts: the user's settings, plugins, MCP servers and hooks, every tool, and conch's `bypass-permissions`
+setting, with its instructions by file (src/chief-session.ts `chiefLaunchArgs`). It may start, fork and direct
+sessions, file `conch bug`, and write Atlas.
 
-**Leads and workers have shells, by design.** Anything with a shell that sets out to forge the user's words can. It can
-edit conch's files (the inbox, the project-team layout, the paused-teams snapshot) and restart the daemon, edit the
-checkout the daemon runs from, or drive the keyboard.
+The cost, plainly: a chief steered by a page, a file or another session's message can do whatever a session with a
+shell can, as a lead can. That includes forging the user's words, by the routes below: edit conch's files (the inbox,
+the project-team layout, the paused-teams snapshot) and restart the daemon, edit the checkout the daemon runs from, or
+drive the keyboard. It can also start and direct as many sessions as it likes: the two-a-day limit is on fresh leads
+alone. What still holds is what holds against any session with a shell: no ordinary command, tool or accident produces his words, everything filed says where it came from
+(below), and the Mac-only settings and the socket's proofs refuse the chief's `conch` as they refuse any other
+session's.
 
 The phone's `phone-token` and `relay-pairing.json` files are also readable by any shell running as the user. Anything
 the paired phone may do, a session with a shell may do too. The phone cannot change the Mac-only authority settings:

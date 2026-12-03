@@ -285,8 +285,8 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   the request, the daemon's check, and the phone's and the Mac's inspectors sending it. Not done yet because it is that
   much, for a read a shell can already do.
 - **open, deferred until the user chooses a bundled-helper daemon** — an app-held key for the chief's inbox file
-  (2026-12-02). What an edited inbox file can do today, and why shell access is the boundary that holds, is in
-  [docs/chief-of-staff.md](chief-of-staff.md#threat-model). What the Keychain offers:
+  (2026-12-02). What an edited inbox file can do today, and what a session with a shell (the chief included, since
+  the user chose it that day) can do, is in [docs/chief-of-staff.md](chief-of-staff.md#threat-model). What the Keychain offers:
   - a legacy keychain item with an access list keeps a key secret from other programs without a provisioning profile,
     but any process of the same user can silently overwrite it: secret, not authentic;
   - the data-protection keychain needs a provisioning profile;
@@ -294,16 +294,17 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   So a key would only help on an install whose daemon is the app's bundled, signed helper. Waiting on it too: filing
   what the mic heard over other sound again (since 2026-12-02 it is noted as unfiled, with no words), with a control
   for the user to confirm it.
-- **open, for Tyler to decide after real use** — project leads still start with conch's `bypass-permissions`
-  setting, as before; only the chief of staff runs with its own few permissions (chief-launch.ts, 2026-12-02). The
-  question left: a lead profile with deny rules for the riskiest outward actions (pushing to a default branch,
-  deploying, publishing, sending messages), so a lead fed a bad page asks before them.
+- **open, for Tyler to decide after real use** — project leads and the chief of staff start with conch's
+  `bypass-permissions` setting, as every session conch starts does. The chief ran with few permissions from #661 until
+  Tyler chose otherwise on 2026-12-02 ("its literally unusable"; it reviews the leads' work with sessions of its own).
+  The question left: a profile for leads and the chief with deny rules for the riskiest outward actions (pushing to a
+  default branch, deploying, publishing, sending messages), so a session fed a bad page asks before them.
 - **open** — auto-fix never starts from a bug report (failure-tickets.ts `autoFixable`, 2026-12-02): a report is someone's
   words, maybe a steered agent's, and the fix session runs with the bypass setting. Follow-up: let a report through when a
   failure conch observed itself (a daemon, app or hook record of the same operation) corroborates it.
-- **open, phase 4** — the chief of staff reads Atlas and no longer writes it (chief-launch.ts, 2026-12-02: a wiki that
-  leaves this Mac; its search queries and page paths still carry text it chooses to the Atlas server). Its Atlas index page is to be written by conch from the inbox's state in a fixed shape, or through a
-  conch command taking structured fields under one path, never free text.
+- **open, phase 4** — an Atlas index page of the teams, written by conch from the inbox's state in a fixed shape, so it
+  stays true to the inbox whoever else writes Atlas. The chief writes Atlas again since 2026-12-02 (it read it only,
+  from #661); an overview it writes is its own words.
 - **open** — MCP servers accumulate per Codex session: 15 alive, **756 MB** combined (2026-09-21).
   One per long-lived session is the design; `pgrep -f 'cli.ts mcp'` shows pid `92162` owning
   FOUR (Sep 19, 14:50, 15:20, 16:13) and `54952` owning two. Measured while checking whether
