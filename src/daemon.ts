@@ -1976,7 +1976,6 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
             void checking?.then((found) => discardCapture(found.snapshot?.path, captureFolderPath()));
             return verdict;
           }
-          chiefRouterReady?.deliverablePublished(verdict.filing);
           // Its announcement, in its turn: the voice loop knows this one is filed already (`filePublication`).
           void eventQueue.submit(incoming);
           const { audio, ...filed } = verdict;
@@ -2601,6 +2600,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   const voice = createVoiceLoop({
     cfg,
     log,
+    reviewFiled: (filing) => chiefRouterReady?.deliverablePublished(filing),
     bringBackParked: (event) => parkedJobs.forDelivery(event),
     // A window key names its session's hook reports: the hook knows the session, not the window.
     promptSubmitted: (sessionId, since, words, pid) => promptSubmissions.submitted(parseWindowKey(sessionId).sessionId, since, words, pid),
@@ -6008,6 +6008,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
           const proven = await provenCaller(request.caller, peerPid(), { chiefOnly: true, isChief: (id) => chief.met(id),
             walk: (pid) => sessionForCallerPid(pid, { infos: [...panelSessions.values()], claudeDir: cfg.claudeDir }) });
           if (!("error" in proven)) check = await chiefRouter.checkReviewed(request.id);
+          else if (chief.readable().items.some((item) => item.id === request.id && item.reviewedVersions)) check = "unavailable";
         }
         return { ...answerChiefInbox(chief.readable(), request, (sessionId) => panelSessions.has(sessionId) ? labelForSessionId(sessionId) : undefined, (id) => chiefRouter.pendingFor(id), (id) => chiefRouter.tellingFor(id)),
           ...(check === "unavailable" ? { versionCheck: "The reviewed versions could not be checked." } : {}) };

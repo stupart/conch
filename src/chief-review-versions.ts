@@ -2,15 +2,29 @@ import type { InboxItem, ReviewedVersion } from "./chief-inbox.ts";
 import type { SessionReview } from "./panel.ts";
 import { parseWindowKey } from "./window-key.ts";
 
-/** Only public GitHub's canonical pull-request URLs can be inspected by the installed gh. */
-function pullRequest(ref: string): { owner: string; repo: string; number: number } | undefined {
+/** GitHub PR URLs are also PRs when linked as `url`, including ordinary fragments and subpages. */
+function githubPath(ref: string): string | undefined {
   try {
     const url = new URL(ref);
-    const match = /^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/([1-9][0-9]*)\/?$/.exec(url.pathname);
-    const number = Number(match?.[3]);
-    return url.protocol === "https:" && url.hostname.toLowerCase() === "github.com" && !url.port && !url.username && !url.password
-      && !url.search && !url.hash && match && Number.isSafeInteger(number) ? { owner: match[1]!, repo: match[2]!, number } : undefined;
+    const host = url.hostname.toLowerCase().replace(/\.+$/, "");
+    if ((url.protocol !== "https:" && url.protocol !== "http:") || (host !== "github.com" && host !== "www.github.com")
+      || url.username || url.password) return undefined;
+    return decodeURIComponent(url.pathname);
   } catch { return undefined; }
+}
+
+export function versionedLink(link: InboxItem["links"][number]): boolean {
+  if (link.kind === "pr" || link.kind === "deliverable") return true;
+  const path = link.kind === "url" ? githubPath(link.ref) : undefined;
+  return path !== undefined && /^\/[^/]+\/[^/]+\/pull\/[^/]+(?:\/.*)?$/i.test(path);
+}
+
+/** `gh` only receives validated repository and number arguments, never a URL or a shell line. */
+function pullRequest(ref: string): { owner: string; repo: string; number: number } | undefined {
+  const path = githubPath(ref);
+  const match = path && /^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/([1-9][0-9]*)(?:\.(?:diff|patch))?(?:\/.*)?$/i.exec(path);
+  const number = Number(match?.[3]);
+  return match && Number.isSafeInteger(number) ? { owner: match[1]!, repo: match[2]!, number } : undefined;
 }
 
 export interface PullRequestState { head: string; needsUser: boolean }
@@ -77,9 +91,9 @@ export function deliverableVersion(item: InboxItem, ref: string, sessions: Reado
 export type VersionCheck = { versions: ReviewedVersion[]; needsUser: boolean } | { error: string };
 export async function reviewVersions(item: InboxItem, sessions: ReadonlyMap<string, { review?: SessionReview; reviews?: SessionReview[] }>,
   readPr: (ref: string) => Promise<PullRequestState | undefined> = readPullRequest): Promise<VersionCheck> {
-  const links = item.links.filter((link) => link.kind === "pr" || link.kind === "deliverable");
+  const links = item.links.filter(versionedLink);
   // Resolve local filings only after the asynchronous PR reads, just before the caller commits the transition.
-  const prs = await Promise.all(links.map((link) => link.kind === "pr" ? readPr(link.ref) : Promise.resolve(undefined)));
+  const prs = await Promise.all(links.map((link) => link.kind !== "deliverable" ? readPr(link.ref) : Promise.resolve(undefined)));
   const results = links.map((link, index): { version: ReviewedVersion; needsUser: boolean } | undefined => {
     if (link.kind === "deliverable") {
       const version = deliverableVersion(item, link.ref, sessions);

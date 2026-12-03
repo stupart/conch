@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, type Config } from "../src/config.ts";
 import type { TurnEvent } from "../src/hook.ts";
-import { captureVerdict, noteSend, type ChiefInbox } from "../src/chief-inbox.ts";
+import { captureVerdict, InboxFile, noteSend, type ChiefInbox } from "../src/chief-inbox.ts";
+import { ChiefRouter } from "../src/chief-route.ts";
 import { AudioHolder } from "../src/audio-holder.ts";
 import { AudioSinkLease } from "../src/daemon.ts";
 import { MISSING_GRACE_MS, SessionLedger } from "../src/session-ledger.ts";
@@ -137,6 +138,7 @@ class FakeSession {
 interface Options {
   hostedSend?: VoiceLoopDeps["hostedSend"];
   observeRecords?: VoiceLoopDeps["observeRecords"];
+  reviewFiled?: VoiceLoopDeps["reviewFiled"];
   cfg?: Partial<Config>;
   paused?: boolean;
   /** Utterances play until the test finishes them. */
@@ -292,6 +294,7 @@ function harness(options: Options = {}) {
   });
   const deps: VoiceLoopDeps = {
     observeRecords: options.observeRecords,
+    reviewFiled: options.reviewFiled,
     hostedSend: options.hostedSend,
     cfg,
     ...(options.realTime ? {} : { sleep: async () => {} }),
@@ -4339,6 +4342,33 @@ describe("a publication's verdict, and what it files", () => {
   };
   const publication = (review: TurnEvent["review"], over: Partial<TurnEvent> = {}): TurnEvent => ({
     type: "review-published", sessionId: "s1", label: "alpha", announce: "alpha has work ready", eventAt: 2_000, review, ...over,
+  });
+
+  test("both a legacy review marker and review_to_front invalidate a signed-off version when they file the next one", async () => {
+    const s = scratch();
+    try {
+      let router: ChiefRouter | undefined;
+      const h = harness({ paused: true, ledger: s.ledger(), reviewFiled: (filing) => router?.deliverablePublished(filing) });
+      const first = await h.voice.filePublication(publication({ summary: "Synthetic result" }, { eventAt: 1_000 }));
+      if (first.kind !== "review-filed") throw new Error(first.reason);
+      const pin = (id: string, artifact: string) => ({ id: "i-1", text: "Synthetic request", at: 1, source: "terminal" as const,
+        status: "done" as const, reviewedBy: "chief", signedOffBy: "user" as const, links: [{ kind: "deliverable" as const, ref: artifact }],
+        deliveries: [], reviewedVersions: [{ kind: "deliverable" as const, ref: artifact, version: id, artifact }] });
+      let disk = JSON.stringify({ v: 1, chief: { sessionId: "chief", since: 1 }, items: [pin(first.filing.id, first.filing.artifact)] });
+      const file = new InboxFile("/virtual/inbox", { read: () => disk, write: (_path, text) => { disk = text; }, log: () => {} });
+      router = new ChiefRouter({ file, readable: () => file.inbox, isChief: (id) => id === "chief", sessions: () => [],
+        isHelp: () => false, groupOf: () => undefined, delaySeconds: () => 3, deliver: async () => ({ delivered: true }), log: () => {} });
+      await h.voice.handle(accepted(h, turnEnd({ eventAt: 3_000, review: { summary: "Synthetic result" } })));
+      expect(file.inbox.items[0]).toMatchObject({ status: "review", notes: [{ by: "conch", text: "changed after review" }] });
+      expect(file.inbox.items[0]!.signedOffBy).toBeUndefined();
+
+      const marker = h.ledger.sessionStates.get("s1")!.review!;
+      file.save({ ...file.inbox, items: [pin(marker.id, marker.artifact!)] });
+      const next = await h.voice.filePublication(publication({ summary: "Synthetic result" }, { eventAt: 4_000 }));
+      expect(next.kind).toBe("review-filed");
+      expect(file.inbox.items[0]).toMatchObject({ status: "review", notes: [{ by: "conch", text: "changed after review" }] });
+      expect(file.inbox.items[0]!.signedOffBy).toBeUndefined();
+    } finally { s.done(); }
   });
 
   test("filed: the id, artifact, version, kind and link it was filed under, and what conch's voice does with it", async () => {

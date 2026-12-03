@@ -7,7 +7,7 @@ import {
   INBOX_LIMITS, itemFor, showItem, type ChiefInbox, type ChiefInboxRequest, type InboxFile, type InboxItem, type PendingShown, type StoredRoute,
   type TellingShown, type ReviewedVersion,
 } from "./chief-inbox.ts";
-import type { VersionCheck } from "./chief-review-versions.ts";
+import { versionedLink, type VersionCheck } from "./chief-review-versions.ts";
 import { CHIEF_ROUTE_DELAY } from "./chief-session.ts";
 import { CONTROL_FRAME_MAX_BYTES } from "./control-framing.ts";
 import { peerProofText, peerProofUnavailable } from "./socket-ownership.ts";
@@ -945,7 +945,7 @@ export class ChiefRouter {
     if (links.length > INBOX_LIMITS.links) return refused(`an item keeps at most ${INBOX_LIMITS.links} links`);
     const candidate = { ...item, links };
     const epoch = this.#versionEpoch;
-    const checked = this.#deps.versions ? await this.#deps.versions(candidate) : links.some((link) => link.kind === "pr" || link.kind === "deliverable")
+    const checked = this.#deps.versions ? await this.#deps.versions(candidate) : links.some(versionedLink)
       ? { error: "linked versions cannot be checked; --for-user is required when a PR cannot be checked" } : { versions: [], needsUser: false };
     if ("error" in checked) return refused(checked.error);
     if (epoch !== this.#versionEpoch) return refused("a deliverable was published while the links were checked; look again");
@@ -986,7 +986,7 @@ export class ChiefRouter {
     const item = this.#deps.readable().items.find((one) => one.id === id);
     if (!item || (item.status !== "ready" && item.status !== "done") || !item.reviewedVersions) return "current";
     const epoch = this.#versionEpoch;
-    const checked = this.#deps.versions ? await this.#deps.versions(item, true) : item.links.some((link) => link.kind === "pr" || link.kind === "deliverable")
+    const checked = this.#deps.versions ? await this.#deps.versions(item, true) : item.links.some(versionedLink)
       ? { error: "versions unavailable" } : { versions: [], needsUser: false };
     if ("error" in checked) return "unavailable";
     if (this.#deps.file.inbox.items.find((one) => one.id === id) !== item) return "changed";

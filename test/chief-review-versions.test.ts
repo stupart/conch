@@ -47,3 +47,19 @@ test("an approval starts a fresh PR read even if an earlier read is still runnin
   expect(await shared).toEqual({ head: "a".repeat(40), needsUser: true });
   expect(await approval).toEqual({ head: "b".repeat(40), needsUser: false });
 });
+
+test("a GitHub PR linked as a URL is versioned and requires sign-off when it targets the default branch", async () => {
+  const sessions = new Map<string, { reviews: SessionReview[] }>();
+  const read = createPullRequestReader(async (args) => args[0] === "repo" ? { defaultBranchRef: { name: "main" } }
+    : { state: "OPEN", baseRefName: "main", headRefOid: "a".repeat(40) });
+  for (const ref of ["https://github.com/acme/site/pull/12", "https://github.com/acme/site/pull/12/files?view=diff#file",
+    "http://www.github.com./%61cme/site/pull/12.patch"]) {
+    const linked = { ...item, links: [{ kind: "url" as const, ref }] };
+    expect(await reviewVersions(linked, sessions, read)).toEqual({
+      needsUser: true, versions: [{ kind: "pr", ref, version: "a".repeat(40) }],
+    });
+    expect(await reviewVersions(linked, sessions, async () => undefined)).toHaveProperty("error");
+  }
+  expect(await reviewVersions({ ...item, links: [{ kind: "url", ref: "https://example.com/page" }] }, sessions))
+    .toEqual({ versions: [], needsUser: false });
+});

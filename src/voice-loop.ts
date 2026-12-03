@@ -436,6 +436,8 @@ export const NEW_SESSION_CODE = "prompt-new-session";
 
 export interface VoiceLoopDeps {
   observeRecords?: RecordObserver;
+  /** A new deliverable version was actually filed, including a legacy conch:review marker. */
+  reviewFiled?(filing: { id: string; artifact: string }): void;
   cfg: Config;
   sleep?: (ms: number) => Promise<void>;
   log(message: string): void;
@@ -1064,6 +1066,9 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     sessionStates.set(sessionId, incoming);
     // A newly filed deliverable is written out, so a daemon restart keeps it.
     if (carried !== prior?.review) ledger.saveReviews();
+    if (minted?.artifact && !(prior?.reviews ?? (prior?.review ? [prior.review] : [])).some((one) => one.id === minted.id)) {
+      deps.reviewFiled?.({ id: minted.id, artifact: minted.artifact });
+    }
     if (review && carried) emitRecordObservation(deps.observeRecords, reviewPublicationObservation(recordScope(sessionId), carried));
     void renderSessionPanel();
     return true;
@@ -1281,6 +1286,9 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
         : { label, status: "waiting", at: 0, review, ...(held?.length ? { reviews: held } : {}), versions },
     );
     ledger.saveReviews();
+    if (review.artifact && !(prior?.reviews ?? (prior?.review ? [prior.review] : [])).some((one) => one.id === review.id)) {
+      deps.reviewFiled?.({ id: review.id, artifact: review.artifact });
+    }
     emitRecordObservation(deps.observeRecords, reviewPublicationObservation(recordScope(sessionId, event.transcriptPath), review));
     void renderSessionPanel();
     filedPublications.add(event);

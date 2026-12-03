@@ -21,6 +21,7 @@ import { publishedChiefInbox } from "../src/chief-inbox-summary.ts";
 import { parseWindowKey } from "../src/window-key.ts";
 import { AppPeers } from "../src/app-peer.ts";
 import { userRouteControl } from "../src/chief-route-control.ts";
+import { reviewVersions } from "../src/chief-review-versions.ts";
 import { createControlServer, phoneStamped, type ControlApplication } from "../src/control-server.ts";
 import { createPhoneBridgeApplication, forwardToDaemonSocket } from "../src/phone-bridge.ts";
 
@@ -1152,6 +1153,13 @@ test("a changed PR or deliverable invalidates a pinned review and user sign-off"
   e.router.deliverablePublished({ id: "version-two", artifact });
   expect(e.held("i-art")).toMatchObject({ status: "review", notes: [{ by: "conch", text: "changed after review" }] });
   expect(e.events).toContainEqual({ id: "i-art", kind: "review" });
+
+  const generic = desk([item("i-url", "request", { status: "review", links: [{ kind: "url", ref: pr }] })], {
+    versions: (candidate) => reviewVersions(candidate, new Map(), async () => ({ head: "d".repeat(40), needsUser: true })),
+  });
+  expect(await generic.router.handle({ ...pass, id: "i-url" })).toMatchObject({ kind: "chief-inbox-error" });
+  expect(await generic.router.handle({ ...pass, id: "i-url", forUser: true })).toMatchObject({ kind: "chief-inbox" });
+  expect(generic.held("i-url")).toMatchObject({ status: "ready", reviewedVersions: [{ kind: "pr", ref: pr, version: "d".repeat(40) }] });
 });
 
 test("a publication during a version check and a failed save cannot create an approval", async () => {
