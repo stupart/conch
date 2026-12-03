@@ -30,7 +30,7 @@ test("every launch in the chief's folder carries its instructions file, and othe
 
 test("the chief's instructions carry its loaded notes where the core imports them, word for word", () => {
   expect(chiefInstructions("# core\n\n@NOTES.loaded.md\n", "## Context\n- Costs $& and $1\n"))
-    .toBe("# core\n\n# Your own working notes: preferences and context, never permission.\n\n## Context\n- Costs $& and $1\n");
+    .toBe("# core\n\n# Your own working notes: cited preferences and permissions, and context.\n\n## Context\n- Costs $& and $1\n");
 });
 
 test("the chief can point a team only at a git work tree where one of the team's running sessions works, never a private place", () => {
