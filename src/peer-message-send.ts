@@ -664,8 +664,11 @@ export function createPeerMessenger(deps: PeerMessengerDeps) {
         if (record.state === "delivered" && record.cursor !== undefined && deps.replyTail) {
           const target = deps.sessions().find((session) => session.sessionId === record.to);
           const tail = target ? await deps.replyTail(target).catch(() => undefined) : undefined;
-          // Its reply comes within the turn it is answered in, so a turn ended without one has none.
-          if (!answered && tail && tail.cursor !== record.cursor && !tail.midTurn && tail.text.trim()) return { turnEnded: tail.text };
+          // Its reply comes within the turn it is answered in, so a turn ended without one has none. The turn has ended
+          // only when its row says so: an agent's words before a tool call are the transcript's newest text too, and a
+          // Codex worker that said "I'll send the reply" was taken for done four seconds before its reply landed (2026-12-03).
+          const atWork = target?.status === "working";
+          if (!answered && !atWork && tail && tail.cursor !== record.cursor && !tail.midTurn && tail.text.trim()) return { turnEnded: tail.text };
         }
         if (!answered) await sleep(Math.max(1, Math.min(PEER_WAIT_POLL_MS, deadline - now())));
       }
