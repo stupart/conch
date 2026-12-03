@@ -20,6 +20,7 @@ export type ChiefNotesNoticeInfo =
   | { kind: "change"; version: string; refused: boolean; flagged: boolean; added: number; removed: number; cited: string[]; reason?: string }
   | { kind: "loaded"; version: string; refused: boolean; differs: boolean; flagged: boolean; reason?: string }
   | { kind: "repair"; repair: string }
+  | { kind: "foreign"; names: string[] }
   | { kind: "batch"; count: number; flagged: number; refused: number; repairs: number }
   | { kind: "failure"; reason: string };
 
@@ -46,6 +47,8 @@ interface StoredState {
   urgentSent?: number[]; noticed?: Array<{ version: string; at: number }>;
   /** sha256 of the core conch last wrote into the chief's folder, before 2026-12-02: that CLAUDE.md is conch's to take away. */
   core?: string;
+  /** Files already reported while they remain present; removal permits a fresh notice if they reappear. */
+  foreignPresent?: string[];
 }
 /** Urgent notices (a flagged change, a refusal, a repair) sent at once, this many a minute; more are told as one. */
 const URGENT_PER_MINUTE = 3;
@@ -131,8 +134,9 @@ function readState(text: string | null, now: number): StoredState | undefined {
       ? [{ version: one.version, at: one.at }] : []).slice(-CHIEF_NOTES_HISTORY_LIMIT) : [];
     const hash = (value: unknown) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value) ? value : undefined;
     const core = hash(raw.core);
+    const foreignPresent = Array.isArray(raw.foreignPresent) ? raw.foreignPresent.filter((name): name is string => name === "CLAUDE.md" || name === ".claude/") : [];
     return { v: 1, observed: raw.observed, accepted: raw.accepted, events, queue, ...(lastNotice !== undefined ? { lastNotice } : {}),
-      ...(urgentSent.length ? { urgentSent } : {}), ...(noticed.length ? { noticed } : {}), ...(core ? { core } : {}) };
+      ...(urgentSent.length ? { urgentSent } : {}), ...(noticed.length ? { noticed } : {}), ...(core ? { core } : {}), ...(foreignPresent.length ? { foreignPresent } : {}) };
   } catch { return undefined; }
 }
 
@@ -242,7 +246,8 @@ export interface ChiefNotesStoreOptions {
  * chief (`launchBlocker`).
  *
  * The chief's folder itself is the chief's: since 2026-12-02 it runs as any session does (docs/chief-of-staff.md), and
- * conch watches only its NOTES.md there. The notes reach it through its instructions file (daemon.ts), from `loaded`.
+ * conch validates NOTES.md there and reports the appearance of other Claude instruction files without blocking them.
+ * The notes reach it through its instructions file (daemon.ts), from `loaded`.
  *
  * Every text conch accepts is a version in the history (outside the chief's folder), so the newest is what it last
  * loaded. On a start, NOTES.md goes through the accept path against that version, never against the state file (which
@@ -397,6 +402,7 @@ export class ChiefNotesStore {
   /** Called on the shared directory watcher and on the panel's periodic backstop. Never throws. */
   check(): void {
     try {
+      this.#checkForeign();
       // Nothing it guards changed, and it looked within the minute: only what can change without a file (a citation
       // verified or refuted since) is looked at again.
       if (!this.#startup && this.#print !== undefined && this.#now() - this.#printedAt < 60_000 && this.#fingerprint() === this.#print) {
@@ -411,6 +417,21 @@ export class ChiefNotesStore {
       this.#fail(error);
     }
     try { this.#saveState(); this.#sendOrSchedule(); } catch (error) { this.#fail(error); }
+  }
+
+  /** Visibility only: the chief may keep these files, and their appearance never blocks a launch. */
+  #checkForeign(): void {
+    const claude = join(this.#dir, "CLAUDE.md");
+    const present = [
+      ...(entryKind(claude) !== "none" && !conchWroteCore(read(claude), this.#state.core) ? ["CLAUDE.md"] : []),
+      ...(entryKind(join(this.#dir, ".claude")) !== "none" ? [".claude/"] : []),
+    ];
+    const added = present.filter((name) => !(this.#state.foreignPresent ?? []).includes(name));
+    if (JSON.stringify(present) === JSON.stringify(this.#state.foreignPresent ?? [])) return;
+    this.#state.foreignPresent = present;
+    this.#saveState();
+    if (added.length) this.#options.notify("The chief's folder has additional instructions",
+      `${added.join(" and ")} appeared in the chief's folder. conch did not write it; Claude Code may load it.`, { kind: "foreign", names: added });
   }
 
   /** A citation conch can't verify yet keeps the notes loaded until it can (`pending`); one it refutes unloads them. */

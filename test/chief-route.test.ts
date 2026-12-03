@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,7 @@ import { AGENT_COMMANDS } from "../src/agent-instructions.ts";
 import type { ChiefEvent } from "../src/chief-notify.ts";
 import { answerChiefDigest, answerChiefInbox, decodeChiefInboxRequest, InboxFile, itemFor, type ChiefInbox, type InboxItem } from "../src/chief-inbox.ts";
 import { sessionForCallerPid } from "../src/caller-session.ts";
-import { buildRoster, ChiefRouter, provenCaller, routedFrame, routeJournal, type RouteDelivery, type RouteSession } from "../src/chief-route.ts";
+import { buildRoster, ChiefRouter, provenCaller, routedFrame, routeJournal, type ChiefRouterDeps, type RouteDelivery, type RouteSession } from "../src/chief-route.ts";
 import { promptDigest } from "../src/delivery-evidence.ts";
 import type { SessionInfo } from "../src/sessions.ts";
 import { sessionProcessEnded } from "../src/daemon.ts";
@@ -21,6 +21,7 @@ import { publishedChiefInbox } from "../src/chief-inbox-summary.ts";
 import { parseWindowKey } from "../src/window-key.ts";
 import { AppPeers } from "../src/app-peer.ts";
 import { userRouteControl } from "../src/chief-route-control.ts";
+import { reviewVersions, type VersionCheck } from "../src/chief-review-versions.ts";
 import { createControlServer, phoneStamped, type ControlApplication } from "../src/control-server.ts";
 import { createPhoneBridgeApplication, forwardToDaemonSocket } from "../src/phone-bridge.ts";
 
@@ -39,7 +40,7 @@ const SESSIONS: RouteSession[] = [
 ];
 
 /** A daemon's router over a chief's inbox held in memory, with a clock, timers the test runs, and what was typed where. */
-function desk(items: InboxItem[], options: { stored?: ChiefInbox; now?: number; notifying?: boolean; unverified?: string[]; delay?: number; suffixes?: string[]; outcomes?: Array<RouteDelivery | Promise<RouteDelivery>> } = {}) {
+function desk(items: InboxItem[], options: { stored?: ChiefInbox; now?: number; notifying?: boolean; unverified?: string[]; delay?: number; suffixes?: string[]; outcomes?: Array<RouteDelivery | Promise<RouteDelivery>>; versions?: ChiefRouterDeps["versions"] } = {}) {
   const world = { now: options.now ?? 10_000, chief: "chief", met: true, sessions: [...SESSIONS] };
   const state = { file: JSON.stringify(options.stored ?? { v: 1, chief: { sessionId: "chief", since: 1 }, items } satisfies ChiefInbox), fail: false };
   const file = new InboxFile("/virtual/chief-inbox.json", { read: () => state.file, write: (_path, text) => { if (state.fail) throw new Error("disk unavailable"); state.file = text; }, log: () => {}, now: () => world.now });
@@ -62,6 +63,7 @@ function desk(items: InboxItem[], options: { stored?: ChiefInbox; now?: number; 
     notifying: () => options.notifying ?? true,
     resumed: (ids) => void resumed.push(ids),
     deliver: async (session, text) => { typed.push([session.id, text]); return outcomes.shift() ?? { delivered: true }; },
+    versions: options.versions,
     log: () => {},
     event: (event) => void events.push(event),
     now: () => world.now,
@@ -92,8 +94,11 @@ function desk(items: InboxItem[], options: { stored?: ChiefInbox; now?: number; 
 
 const heldFor = (reason: string): RouteDelivery => ({ delivered: false, why: `held: ${reason}`, reason });
 
-test("only a signed app or stamped phone can cancel or take back the displayed route", async () => {
-  const d = desk([item("i-1", "One request"), item("i-2", "Another request"), item("i-3", "Third request"), item("i-4", "Fourth request")]);
+test("only a signed app or stamped phone can control a route or approve its current review", async () => {
+  const reviewId = "01234567-89ab-4cde-8f01-23456789abcd";
+  const ready = { status: "ready" as const, reviewedBy: "chief", reviewId, reviewedVersions: [] };
+  const d = desk([item("i-1", "One request"), item("i-2", "Another request"), item("i-3", "Third request"), item("i-4", "Fourth request"),
+    item("i-5", "A reviewed result", ready), item("i-6", "Another reviewed result", ready)]);
   const root = mkdtempSync("/tmp/conch-user-route-");
   const application: ControlApplication = {
     configuration: () => ({ kind: "config-error", error: "stub" }), session: () => ({ kind: "session-error", error: "stub" }),
@@ -162,6 +167,14 @@ test("only a signed app or stamped phone can cancel or take back the displayed r
     await d.elapse();
     expect(await askPhone({ kind: "control-envelope", body: back("i-4") })).toMatchObject({ kind: "chief-route-ok" });
     expect(d.held("i-4")).toMatchObject({ status: "new", routeHistory: [{ takenBackBy: "user" }] });
+    const approve = (id: string) => ({ kind: "chief-item-approve", item: id, review: reviewId });
+    expect(await ask(session.path, approve("i-5"))).toMatchObject({ kind: "chief-route-error", code: "unauthorized" });
+    expect(await ask(session.path, { ...approve("i-5"), phoneProof: "forged" })).toMatchObject({ kind: "chief-route-error", code: "unauthorized" });
+    expect(d.held("i-5").status).toBe("ready");
+    expect(await ask(app.path, approve("i-5"))).toMatchObject({ kind: "chief-route-ok" });
+    expect(d.held("i-5")).toMatchObject({ status: "done", reviewedBy: "chief", signedOffBy: "user" });
+    expect(await askPhone(approve("i-6"))).toMatchObject({ kind: "chief-route-ok" });
+    expect(d.held("i-6")).toMatchObject({ status: "done", signedOffBy: "user" });
   } finally {
     await app.server.close();
     await session.server.close();
@@ -853,9 +866,10 @@ describe("taking an item back, and saying how it is going", () => {
     expect(d.update("lead-a", "i-3", "dropped")).toBe("chief-inbox-error");
     expect(d.update("lead-a", "i-1", "done")).toBe("chief-inbox-error");
     expect(d.update("lead-a", "i-1", "done", [{ kind: "pr", ref: "https://github.com/acme/site/pull/12" }])).toBe("chief-inbox");
-    expect(d.held("i-1")).toMatchObject({ status: "done", statusAt: 18_000, links: [{ kind: "pr", ref: "https://github.com/acme/site/pull/12" }] });
-    // Done, it is the chief's to reopen; and the chief may close one without a link, or drop one.
-    expect(d.update("lead-a", "i-1", "working")).toBe("chief-inbox-error");
+    expect(d.held("i-1")).toMatchObject({ status: "review", statusAt: 18_000, links: [{ kind: "pr", ref: "https://github.com/acme/site/pull/12" }] });
+    // Handed up, it is still the lead's to take back to work until the chief has looked; the chief may close an
+    // unrouted item or drop one.
+    expect(d.update("lead-a", "i-1", "working")).toBe("chief-inbox");
     expect(d.update("chief", "i-2", "done")).toBe("chief-inbox");
     expect(d.update("chief", "i-3", "dropped")).toBe("chief-inbox");
   });
@@ -1075,4 +1089,159 @@ describe("the roster", () => {
       goal: "Ship the site", lead: { id: "lead-a", role: "Lead" }, sessions: [{ id: "s-docs", role: "Writer" }],
     });
   });
+});
+
+test("a lead hands up linked work; only the chief passes it or returns it with an attributed note", async () => {
+  const d = desk([item("i-review", "private request"), item("i-back", "another private request"), item("i-quiet", "a third private request"),
+    item("i-close", "a fourth private request")]);
+  for (const id of ["i-review", "i-back", "i-quiet", "i-close"]) d.route(id, "lead-a");
+  await d.elapse();
+  const update = (id: string, status: "review" | "done", links?: InboxItem["links"]) => d.router.handle({
+    kind: "chief-inbox", action: "update", caller: "lead-a", id, status, ...(links ? { links } : {}),
+  });
+  expect(await update("i-review", "review")).toMatchObject({ kind: "chief-inbox-error" });
+  expect(await update("i-review", "done", [{ kind: "url", ref: "https://example.com/result" }])).toMatchObject({ kind: "chief-inbox", done: expect.stringContaining("review") });
+  expect(d.held("i-review").status).toBe("review");
+  expect(d.events).toContainEqual({ id: "i-review", kind: "review", by: "owner", label: "Harbor lead", delivery: 18_000 });
+  const request = { kind: "chief-inbox", action: "review", id: "i-review", verdict: "pass" } as const;
+  expect(await d.router.handle({ ...request, caller: "lead-a" })).toMatchObject({ kind: "chief-inbox-error" });
+  expect(await d.router.handle({ ...request, caller: "chief", note: "Checked the result" })).toMatchObject({ kind: "chief-inbox" });
+  expect(d.held("i-review")).toMatchObject({ status: "done", reviewedBy: "chief", reviewNote: { by: "chief", text: "Checked the result" } });
+  expect(d.held("i-review").reviewedVersions).toBeUndefined();
+  expect(await update("i-back", "review", [{ kind: "url", ref: "https://example.com/other" }])).toMatchObject({ kind: "chief-inbox" });
+  expect(await d.router.handle({ ...request, id: "i-back", caller: "chief", verdict: "back", note: "Please correct the spacing" })).toMatchObject({ kind: "chief-inbox" });
+  expect(d.held("i-back").status).toBe("working");
+  expect(d.typed.at(-1)).toEqual(["lead-a", expect.stringContaining("i-back")]);
+  expect(d.typed.at(-1)?.[1]).not.toContain("Please correct");
+  expect(answerChiefInbox(d.inbox(), { kind: "chief-inbox", action: "show", caller: "lead-a", id: "i-back" }, () => undefined))
+    .toMatchObject({ item: { text: "another private request", notes: [{ by: "chief", byChief: true, text: "Please correct the spacing" }] } });
+  // Work its lead never handed up is the chief's to close all the same, by a pass or a done of its own.
+  expect(await d.router.handle({ ...request, id: "i-quiet", caller: "chief" })).toMatchObject({ kind: "chief-inbox" });
+  expect(d.held("i-quiet")).toMatchObject({ status: "done", reviewedBy: "chief" });
+  expect(d.update("chief", "i-close", "done")).toBe("chief-inbox");
+  expect(d.held("i-close").status).toBe("done");
+});
+
+test("a changed PR or deliverable invalidates a pinned review and user sign-off; taking it back clears the review", async () => {
+  const pr = "https://github.com/acme/site/pull/12";
+  let head = "a".repeat(40);
+  let cachedHead = head;
+  const d = desk([item("i-pr", "request", { status: "review", owner: { sessionId: "lead-a" },
+    links: [{ kind: "pr", ref: pr }], deliveries: [{ to: "lead-a", at: 2, digest: "d" }] })], {
+    versions: async (_item, fresh) => ({ versions: [{ kind: "pr", ref: pr, version: fresh ? head : cachedHead }], unpinned: [] }),
+  });
+  const pass = { kind: "chief-inbox", action: "review", id: "i-pr", caller: "chief", verdict: "pass" } as const;
+  await d.router.handle({ ...pass, forUser: true });
+  const oldReview = d.held("i-pr").reviewId!;
+  expect(d.held("i-pr")).toMatchObject({ status: "ready", reviewedVersions: [{ kind: "pr", ref: pr, version: "a".repeat(40) }] });
+  head = "b".repeat(40);
+  expect(await d.router.userApprove("i-pr", oldReview)).toMatchObject({ kind: "chief-inbox-error" });
+  expect(d.held("i-pr")).toMatchObject({ status: "review", notes: [{ by: "conch" }] });
+  cachedHead = head;
+  await d.router.handle({ ...pass, forUser: true });
+  const currentReview = d.held("i-pr").reviewId!;
+  expect(await d.router.userApprove("i-pr", oldReview)).toMatchObject({ kind: "chief-inbox-error" });
+  expect((await d.router.userApprove("i-pr", currentReview)).kind).toBe("chief-inbox");
+  expect(d.held("i-pr")).toMatchObject({ status: "done", signedOffBy: "user", reviewedVersions: [{ version: "b".repeat(40) }] });
+  head = "c".repeat(40);
+  expect(await d.router.checkReviewed("i-pr")).toBe("changed");
+  expect(d.held("i-pr")).toMatchObject({ status: "review" });
+  expect(d.held("i-pr").signedOffBy).toBeUndefined();
+  cachedHead = head;
+  await d.router.handle({ ...pass, forUser: true });
+  expect((await d.takeBack("i-pr")).kind).toBe("chief-inbox");
+  expect(d.held("i-pr").status).toBe("new");
+  expect([d.held("i-pr").reviewedBy, d.held("i-pr").reviewId, d.held("i-pr").reviewedVersions]).toEqual([undefined, undefined, undefined]);
+
+  const artifact = "0123456789abcdef";
+  const ref = artifact;
+  const e = desk([item("i-art", "request", { status: "review", owner: { sessionId: "lead-a" },
+    links: [{ kind: "deliverable", ref }], deliveries: [{ to: "lead-a", at: 2, digest: "d" }] })], {
+    versions: async () => ({ versions: [{ kind: "deliverable", ref, version: "version-one", artifact }], unpinned: [] }),
+  });
+  await e.router.handle({ ...pass, id: "i-art", forUser: true });
+  e.router.deliverablePublished({ id: "version-two", artifact, summary: "Synthetic result" });
+  expect(e.held("i-art")).toMatchObject({ status: "review", notes: [{ by: "conch" }] });
+  expect(e.events).toContainEqual({ id: "i-art", kind: "review" });
+
+  const generic = desk([item("i-url-done", "request", { status: "review", links: [{ kind: "url", ref: pr }] }),
+    item("i-url-ready", "request", { status: "review", links: [{ kind: "url", ref: pr }] })], {
+    versions: (candidate) => reviewVersions(candidate, new Map(), async () => ({ head: "d".repeat(40) })),
+  });
+  expect(await generic.router.handle({ ...pass, id: "i-url-done" })).toMatchObject({ kind: "chief-inbox" });
+  expect(generic.held("i-url-done").status).toBe("done");
+  expect(await generic.router.handle({ ...pass, id: "i-url-ready", forUser: true })).toMatchObject({ kind: "chief-inbox" });
+  expect(generic.held("i-url-ready")).toMatchObject({ status: "ready", reviewedVersions: [{ kind: "pr", ref: pr, version: "d".repeat(40) }] });
+});
+
+test("a review waiting on GitHub isn't refused for a filing published meanwhile, and a failed save approves nothing", async () => {
+  let finish!: (value: VersionCheck) => void;
+  const d = desk([item("i-race", "request", { status: "review", owner: { sessionId: "lead-a" },
+    links: [{ kind: "url", ref: "https://example.com" }], deliveries: [{ to: "lead-a", at: 2, digest: "d" }] })], {
+    versions: () => new Promise((resolve) => { finish = resolve; }),
+  });
+  const result = d.router.handle({ kind: "chief-inbox", action: "review", caller: "chief", id: "i-race", verdict: "pass", forUser: true });
+  d.router.deliverablePublished({ id: "new", artifact: "0123456789abcdef", summary: "Another result" });
+  finish({ versions: [], unpinned: [] });
+  expect(await result).toMatchObject({ kind: "chief-inbox" });
+  expect(d.held("i-race").status).toBe("ready");
+
+  const reviewId = "01234567-89ab-4cde-8f01-23456789abcd";
+  const e = desk([item("i-save", "request", { status: "ready", reviewedBy: "chief", reviewId, reviewedVersions: [] })]);
+  e.state.fail = true;
+  expect(await e.router.userApprove("i-save", reviewId)).toMatchObject({ kind: "chief-inbox-error" });
+  expect(e.held("i-save")).toMatchObject({ status: "ready" });
+  expect(e.held("i-save").signedOffBy).toBeUndefined();
+});
+
+test("GitHub not answering never stops a pass or the user's Approve: the PR is left unpinned, or approved unchecked, and that is said", async () => {
+  const pr = "https://github.com/acme/site/pull/12";
+  let github: string | undefined;
+  const reviewed = { status: "review" as const, owner: { sessionId: "lead-a" }, links: [{ kind: "pr" as const, ref: pr }], deliveries: [{ to: "lead-a", at: 2, digest: "d" }] };
+  const d = desk([item("i-unpinned", "Synthetic request", reviewed), item("i-pinned", "Another request", reviewed)], {
+    versions: (candidate) => reviewVersions(candidate, new Map(), async () => (github ? { head: github } : undefined)),
+  });
+  const pass = { kind: "chief-inbox", action: "review", caller: "chief", verdict: "pass", forUser: true } as const;
+  expect(await d.router.handle({ ...pass, id: "i-unpinned" })).toMatchObject({ kind: "chief-inbox", notPinned: expect.stringContaining(pr) });
+  expect(d.held("i-unpinned")).toMatchObject({ status: "ready", reviewedVersions: [] });
+  github = "a".repeat(40);
+  expect(await d.router.handle({ ...pass, id: "i-pinned" })).not.toHaveProperty("notPinned");
+  expect(d.held("i-pinned")).toMatchObject({ status: "ready", reviewedVersions: [{ kind: "pr", ref: pr, version: "a".repeat(40) }] });
+  // Readable now where it wasn't at the review: nothing was pinned to change.
+  expect((await d.router.userApprove("i-unpinned", d.held("i-unpinned").reviewId!)).kind).toBe("chief-inbox");
+  expect(d.held("i-unpinned")).toMatchObject({ status: "done", signedOffBy: "user" });
+  github = undefined;
+  expect(await d.router.userApprove("i-pinned", d.held("i-pinned").reviewId!)).toMatchObject({ kind: "chief-inbox", unchecked: expect.any(String) });
+  expect(d.held("i-pinned")).toMatchObject({ status: "done", signedOffBy: "user", notes: [{ by: "conch" }] });
+});
+
+test("a deliverable filed again with the bytes reviewed keeps its review; bytes changed since, filed or not, send it back", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "conch-pin-"));
+  try {
+    const path = join(dir, "design.html");
+    writeFileSync(path, "<p>first</p>");
+    const artifact = "0123456789abcdef";
+    const filing = (id: string, at: number) => ({ id, at, summary: "Synthetic design", link: path, artifact });
+    const sessions = new Map([["lead-a", { reviews: [filing("v1", 1)] }]]);
+    const d = desk([item("i-design", "request", { status: "review", owner: { sessionId: "lead-a" },
+      links: [{ kind: "deliverable", ref: artifact }], deliveries: [{ to: "lead-a", at: 2, digest: "d" }] })], {
+      versions: (candidate) => reviewVersions(candidate, sessions, async () => undefined),
+    });
+    const pass = { kind: "chief-inbox", action: "review", caller: "chief", id: "i-design", verdict: "pass", forUser: true } as const;
+    await d.router.handle(pass);
+    expect(d.held("i-design")).toMatchObject({ status: "ready", reviewedVersions: [{ kind: "deliverable", ref: artifact, version: "v1" }] });
+    sessions.set("lead-a", { reviews: [filing("v1", 1), filing("v2", 2)] });
+    d.router.deliverablePublished(filing("v2", 2));
+    expect(d.held("i-design").status).toBe("ready");
+    writeFileSync(path, "<p>second</p>");
+    expect(await d.router.userApprove("i-design", d.held("i-design").reviewId!)).toMatchObject({ kind: "chief-inbox-error" });
+    expect(d.held("i-design")).toMatchObject({ status: "review", notes: [{ by: "conch" }] });
+    await d.router.handle(pass);
+    expect(d.held("i-design").status).toBe("ready");
+    writeFileSync(path, "<p>third</p>");
+    d.router.deliverablePublished(filing("v3", 3));
+    expect(d.held("i-design").status).toBe("review");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

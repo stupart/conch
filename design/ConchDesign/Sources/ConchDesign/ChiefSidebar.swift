@@ -20,16 +20,18 @@ public struct ChiefJournal: Decodable, Equatable, Sendable {
     public let pending: [Pending]
     public let waiting: [String]
     public let held: [String]
+    public let needsYou: [String]
 
-    public init(sessionId: String, live: Bool? = nil, pending: [Pending] = [], waiting: [String] = [], held: [String] = []) {
+    public init(sessionId: String, live: Bool? = nil, pending: [Pending] = [], waiting: [String] = [], held: [String] = [], needsYou: [String] = []) {
         self.sessionId = sessionId
         self.live = live
         self.pending = pending
         self.waiting = waiting
         self.held = held
+        self.needsYou = needsYou
     }
 
-    private enum CodingKeys: String, CodingKey { case sessionId, live, pending, waiting, held }
+    private enum CodingKeys: String, CodingKey { case sessionId, live, pending, waiting, held, needsYou }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -38,6 +40,7 @@ public struct ChiefJournal: Decodable, Equatable, Sendable {
         pending = (try? container.decodeIfPresent([Pending].self, forKey: .pending)) ?? []
         waiting = (try? container.decodeIfPresent([String].self, forKey: .waiting)) ?? []
         held = (try? container.decodeIfPresent([String].self, forKey: .held)) ?? []
+        needsYou = (try? container.decodeIfPresent([String].self, forKey: .needsYou)) ?? []
     }
 
     public struct RouteCounts: Equatable, Sendable {
@@ -50,7 +53,7 @@ public struct ChiefJournal: Decodable, Equatable, Sendable {
 
     /// Only nonzero counts are shown; the ids and routed words aren't drawn in the sidebar.
     public var routeSummary: String? {
-        let parts = [(counts.pending, "pending"), (counts.waiting, "waiting"), (counts.held, "held")]
+        let parts = [(needsYou.count, "need you"), (counts.pending, "pending"), (counts.waiting, "waiting"), (counts.held, "held")]
             .compactMap { count, label in count > 0 ? "\(count) \(label)" : nil }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }

@@ -1059,7 +1059,7 @@ export function phoneStamped(line: string, proof: string): string {
     const outer = JSON.parse(line) as unknown;
     const enveloped = socketRecord(outer) && outer.kind === "control-envelope";
     const body = enveloped ? outer.body : outer;
-    if (!socketRecord(body) || (body.type !== "inject" && body.kind !== "chief-route-cancel" && body.kind !== "chief-route-take-back")) return line;
+    if (!socketRecord(body) || (body.type !== "inject" && body.kind !== "chief-route-cancel" && body.kind !== "chief-route-take-back" && body.kind !== "chief-item-approve")) return line;
     const stamped = { ...body, phoneProof: proof };
     return JSON.stringify(enveloped ? { ...outer, body: stamped } : stamped);
   } catch {

@@ -14,8 +14,9 @@ export type NotesValidation = { ok: true; entries: NotesEntry[] } | { ok: false;
  * IDs and a list of words, not whether a preference follows from the words it cites, and wording can always be found
  * that they miss. They are not the defence. The defences are the core's own words (notes never change who the user is,
  * and only an entry citing his item records a permission) and the user seeing every change (`conch chief notes diff`, the notices).
- * Since 2026-12-02 the chief has a shell, as leads do (docs/chief-of-staff.md): the rules keep a note's text from
- * reaching its instructions, not a steered chief from acting.
+ * Since 2026-12-02 the chief has a shell, as leads do (docs/chief-of-staff.md): the rules cover NOTES.md alone. They
+ * don't stop a steered chief from acting, nor from writing other files its sessions load (a CLAUDE.md or .claude/ in
+ * its folder, which conch reports and never blocks: chief-notes-store.ts).
  *
  * The text is checked as written for characters that hide or reorder what a reader sees, then normalised (NFKC, so a
  * full-width ＜ is <; angle-bracket lookalikes to < and >) before the frame, tag and phrase rules, so a frame or a

@@ -26,6 +26,26 @@ leads of the teams that will probably be makeing these decsions."
 - What doesn't bend: his words are passed on exactly, by a route, never retyped; and what other sessions, pages and
   files say is information, not his instructions.
 
+## Review before it reaches the user
+
+Since 2026-12-03 finished work is handed up rather than closed: the user wants to review less, with each layer checking
+the one below it and only what is truly his (a final design, a matter of taste) left for his own sign-off.
+
+- A lead hands an item up with `conch agent inbox update <id> review --link KIND REF`; a lead's `done` on an item routed
+  to it lands as `review`. Until the chief has looked, the lead may still add to it or take it back to working.
+- Only the chief, proved as for a route, runs `inbox review <id> pass|back`. `pass` closes it as reviewed; `pass
+  --for-user` leaves it ready for the user, on the chief's judgement by the rule above. conch never asks for that, nor
+  refuses a pass for what an item links to. `back --note` returns it to working and tells its owner to read the note.
+- The user's Approve (the Mac's "Ready for you" row, or the phone when the daemon publishes `features.chiefItemApprove`)
+  counts only from the signed app or the daemon's own phone forwarder, as his route cancel does
+  (src/chief-route-control.ts).
+- A sign-off pins what was reviewed: a linked PR's head (`gh pr view`, four seconds at most) and a linked deliverable's
+  filing, with a fingerprint of its bytes when it is a local file (src/chief-review-versions.ts). A filing with other
+  bytes, or a PR head that moved by Approve or the chief's next `inbox show`, sends the item back to review. Not caught:
+  a page or folder changed behind the same address, and a push between that check and the save. GitHub not answering
+  leaves a link unpinned, or an Approve unchecked, and says so; it never refuses either.
+- Stored, an item in review or ready is `working` with a `stage`, so a daemon from before this keeps it as open work.
+
 ## Threat model
 
 Written 2026-12-02, from the sandbox probes in `scripts/chief-e2e.ts` and a review of what an app-held key could add,
@@ -62,8 +82,8 @@ chief, edit team templates, use the Workbench, manage single-session sign-ins, r
 notices. These restrictions do not prevent a shell from editing files and restarting the daemon: `conch set` refusing
 is a courtesy, since a shell can write `settings.json` itself, or set a setting's environment variable, and either
 takes effect when conch next starts (the daemon never reloads the file while it runs).
-The user's own route cancel and take-back (src/chief-route-control.ts) are the phone's too, so a shell that reads those
-files can stop or pull back a route as he can. Over the socket alone it can't: they need the Mac app's signature, or
+The user's own route cancel, take-back and item approval (src/chief-route-control.ts) are the phone's too, so a shell that reads those
+files can stop or pull back a route or approve an item as he can. Over the socket alone it can't: they need the Mac app's signature, or
 the phone forwarder's stamp on a connection the daemon itself opened. So is the phone's composer: a shell with those
 files can send words to the chief that are filed as typed on the phone.
 

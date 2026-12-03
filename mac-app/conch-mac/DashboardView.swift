@@ -154,7 +154,8 @@ struct DashboardView: View {
                                            now: now, onConversation: selectChiefConversation,
                                            linkTarget: chiefInboxLinkTarget(in: state),
                                            onLink: openChiefInboxLink, onClose: { chiefInboxOpen = false },
-                                           onRouteAction: state.features?.chiefRouteCancel == 1 ? { await store.userRouteAction($0, item: $1, to: $2) } : nil)
+                                           onRouteAction: state.features?.chiefRouteCancel == 1 ? { await store.userRouteAction($0, item: $1, to: $2) } : nil,
+                                           onApprove: state.features?.chiefItemApprove == 1 ? { await store.approveChiefItem($0, review: $1) } : nil)
                         }
                         .id(countingDown)
                         .frame(width: min(340, max(240, proxy.size.width * 0.32)))

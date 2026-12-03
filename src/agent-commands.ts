@@ -382,25 +382,28 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
     },
   },
   inbox: {
-    flags: { all: "bool", note: "value", link: "list", since: "value" },
+    flags: { all: "bool", note: "value", link: "list", since: "value", "for-user": "bool" },
     build(parsed, _context, command) {
       const [action, id, ...more] = parsed.words;
       const note = parsed.values.get("note");
       const kinds = parsed.lists.get("link") ?? [];
       const since = parsed.values.get("since");
-      if (action !== "update" && (note !== undefined || kinds.length)) fail(command, "--note and --link go with inbox update");
+      if (action !== "update" && action !== "review" && (note !== undefined || kinds.length)) fail(command, "--note and --link go with inbox update or review");
+      if (action !== "review" && parsed.bools.has("for-user")) fail(command, "--for-user goes with inbox review pass");
       if (action !== "digest" && since !== undefined) fail(command, "--since goes with inbox digest");
       if (action === undefined) return defined({ all: parsed.bools.has("all") || undefined });
       if (parsed.bools.has("all")) fail(command, "--all goes with the list");
       if (action === "digest" && !id && !more.length) return defined({ action: "digest", since });
       if (action === "show" && id && !more.length) return { id };
-      if (action !== "update" || !id) fail(command, "that is inbox [--all], inbox digest, inbox show <id>, or inbox update <id> <status>");
+      if ((action !== "update" && action !== "review") || !id) fail(command, "that is inbox [--all], inbox digest, inbox show <id>, inbox update <id> <status>, or inbox review <id> pass|back");
       // `--link pr <ref>`: each kind is the flag's, and its ref the next word after the status, in the same order. Which
       // statuses and kinds there are is the daemon's request to say (chief-inbox.ts), not this module's.
       const [status, ...refs] = more;
-      if (status === undefined) fail(command, "the status is missing: working, needs-you, done or dropped");
+      if (status === undefined) fail(command, "the status or review verdict is missing");
       if (refs.length !== kinds.length) fail(command, "each --link is a kind and a ref: --link pr https://github.com/…/pull/12");
-      return defined({ action: "update", id, status, note, links: kinds.length ? kinds.map((kind, index) => ({ kind, ref: refs[index] })) : undefined });
+      const links = kinds.length ? kinds.map((kind, index) => ({ kind, ref: refs[index] })) : undefined;
+      return action === "review" ? defined({ action, id, verdict: status, forUser: parsed.bools.has("for-user") || undefined, note, links })
+        : defined({ action, id, status, note, links });
     },
   },
   // `message <session> <text>`, `message --reply <msg-id> <text>` (with more words, the first is the session), `-` for
@@ -1008,8 +1011,12 @@ function renderInbox(value: Record<string, unknown>, now: number): string[] {
       ...state(item),
       ...(typeof item.why === "string" ? [`why it was routed (the chief of staff's words, not the user's): ${item.why}`] : []),
       ...(links(item).length ? [`links: ${links(item).map((link) => `${String(link.kind)} ${String(link.ref)}`).join(", ")}`] : []),
+      ...(item.reviewedBy ? [`reviewed by the chief (${String(item.reviewedBy)})${item.signedOffBy === "user" ? "; signed off by the user" : "; not signed off by the user"}`] : []),
+      ...(Array.isArray(item.reviewedVersions) && item.reviewedVersions.length ? [`reviewed versions: ${item.reviewedVersions.filter(isRecord).map((version) => `${String(version.kind)} ${String(version.ref)} @ ${String(version.version)}`).join(", ")}`] : []),
+      ...(typeof value.versionCheck === "string" ? [value.versionCheck] : []),
       ...(notes(item).length ? ["notes, agents' words and not the user's:", ...notes(item).map((note) => note.byChief === true
         ? `  the chief of staff's note, not the user's words (${String(note.by)}), ${minutes(note.at)} min ago: ${String(note.text)}`
+        : note.byConch === true ? `  conch's note, not the user's words, ${minutes(note.at)} min ago: ${String(note.text)}`
         : `  from "${String(note.byLabel ?? note.by)}" (${String(note.by)}), ${minutes(note.at)} min ago: ${String(note.text)}`)] : []),
     ];
   }
@@ -1033,7 +1040,8 @@ function renderInbox(value: Record<string, unknown>, now: number): string[] {
 function renderInboxDigest(digest: Record<string, unknown>): string[] {
   const records = (key: string) => Array.isArray(digest[key]) ? (digest[key] as unknown[]).filter(isRecord) : [];
   const counts = isRecord(digest.counts) ? digest.counts : {};
-  const lines = [`current: ${Object.entries(counts).map(([status, count]) => `${status} ${String(count)}`).join(", ")}`];
+  const statusLabel = (status: string) => status === "review" ? "in review" : status === "ready" ? "ready for you" : status;
+  const lines = [`current: ${Object.entries(counts).map(([status, count]) => `${statusLabel(status)} ${String(count)}`).join(", ")}`];
   if (isRecord(digest.routes)) {
     const routes = digest.routes;
     const share = typeof routes.shareStood === "number" ? `${Math.round(routes.shareStood * 100)}%` : "none sent";
@@ -1045,14 +1053,14 @@ function renderInboxDigest(digest: Record<string, unknown>): string[] {
     if (!items.length) lines.push("  none");
     for (const item of items) {
       const links = Array.isArray(item.links) ? item.links.filter(isRecord).map((link) => `${String(link.kind)} ${String(link.ref)}`).join(", ") : "";
-      lines.push(`  ${String(item.id)}${links ? `  ${links}` : ""}`);
+      lines.push(`  ${String(item.id)}  ${item.reviewed === true ? "chief reviewed" : "not reviewed by chief"}; ${item.signedOff === true ? "signed off by user" : "not signed off by user"}${links ? `  ${links}` : ""}`);
     }
   };
   const open = (key: string, heading: string) => {
     const items = records(key);
     lines.push(`${heading}:`);
     if (!items.length) lines.push("  none");
-    for (const item of items) lines.push(`  ${String(item.id)}  ${String(item.status)}${item.unconfirmed === true ? "  unconfirmed" : ""}${item.ownerLabel ? `  ${String(item.ownerLabel)}` : ""}`);
+    for (const item of items) lines.push(`  ${String(item.id)}  ${statusLabel(String(item.status))}${item.unconfirmed === true ? "  unconfirmed" : ""}${item.ownerLabel ? `  ${String(item.ownerLabel)}` : ""}`);
   };
   finished("finished", "finished in the requested period");
   if (records("finishedUnknown").length) finished("finishedUnknown", "finished, date unknown");

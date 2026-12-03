@@ -7,12 +7,14 @@ import {
   INBOX_LIMITS, itemFor, showItem, type ChiefInbox, type ChiefInboxRequest, type InboxFile, type InboxItem, type PendingShown, type StoredRoute,
   type TellingShown,
 } from "./chief-inbox.ts";
+import { deliverableFingerprint, versionChanged, versionedLink, type VersionCheck } from "./chief-review-versions.ts";
 import { CHIEF_ROUTE_DELAY } from "./chief-session.ts";
 import { CONTROL_FRAME_MAX_BYTES } from "./control-framing.ts";
 import { peerProofText, peerProofUnavailable } from "./socket-ownership.ts";
 import { promptDigest } from "./delivery-evidence.ts";
 import { escapeAttribute } from "./peer-messages.ts";
 import { listFocusGroups, type FocusPriority, type SidebarGroups } from "./sidebar-groups.ts";
+import type { SessionReview } from "./panel.ts";
 import { parseWindowKey } from "./window-key.ts";
 
 /**
@@ -176,10 +178,14 @@ export interface ChiefRouterDeps {
   resumed?(ids: string[]): void;
   /** Types words into a row's prompt, as a route's (send origin `route`), and says whether they landed. */
   deliver(session: RouteSession, text: string): Promise<RouteDelivery>;
+  /** A notice is conch's own wording, not a routed copy of the user's words. */
+  notifyOwner?(session: RouteSession, text: string): Promise<RouteDelivery>;
   log(line: string): void;
   /** The published state should be drawn again. */
   changed?(): void;
   event?(event: ChiefEvent): void;
+  /** Current, independently resolved versions of linked PRs and deliverables. */
+  versions?(item: InboxItem, fresh?: boolean): Promise<VersionCheck>;
   now?(): number;
   /** Runs `run` after `ms`; the function it returns cancels it. */
   schedule?(ms: number, run: () => void): () => void;
@@ -233,6 +239,11 @@ type Answer = Record<string, unknown>;
 const refused = (error: string): Answer => ({ kind: "chief-inbox-error", error });
 const bare = (id: string) => parseWindowKey(id).sessionId;
 const open = (item: InboxItem) => item.status !== "done" && item.status !== "dropped";
+/** The item with no review on it: what a change of hands or a new version leaves of the chief's verdict and his sign-off. */
+function withoutReview(item: InboxItem): InboxItem {
+  const { reviewedBy: _by, reviewNote: _note, reviewId: _id, reviewedVersions: _versions, signedOffBy: _signed, ...rest } = item;
+  return rest;
+}
 /** The delivery that has it now: the latest, unless it was taken back. */
 const holding = (item: InboxItem) => {
   const latest = item.deliveries.at(-1);
@@ -433,12 +444,13 @@ export class ChiefRouter {
   }
 
   /** `route`, `--cancel`, `--take-back` and `inbox update`. */
-  handle(request: Extract<ChiefInboxRequest, { action: "route" | "cancel" | "take-back" | "update" }>): Answer | Promise<Answer> {
+  handle(request: Extract<ChiefInboxRequest, { action: "route" | "cancel" | "take-back" | "update" | "review" }>): Answer | Promise<Answer> {
     switch (request.action) {
       case "route": return this.route(request);
       case "cancel": return this.cancel(request);
       case "take-back": return this.takeBack(request);
       case "update": return this.update(request);
+      case "review": return this.review(request);
     }
   }
 
@@ -732,7 +744,7 @@ export class ChiefRouter {
     if (!with_) return refused(`item ${request.id} isn't with any session: there is nothing to take back`);
     const at = this.#now();
     this.#save(request.id, (one) => {
-      const { owner: _owner, notTold: _notTold, ...rest } = one;
+      const { owner: _owner, notTold: _notTold, ...rest } = withoutReview(one);
       return {
         ...markRoute(rest, with_.to, "takenBackAt", at, with_.at, user ? { at: with_.at, why: one.route?.why || "Earlier route" } : undefined), status: "new", statusAt: at,
         deliveries: one.deliveries.map((delivery, index) => (index === one.deliveries.length - 1
@@ -855,7 +867,8 @@ export class ChiefRouter {
 
   /**
    * `inbox update`: by the item's owner now, or the chief. A note and a link are an agent's, kept apart from his words.
-   * Dropping an item is the chief's alone, at his word: an owner that could would hide what he asked for.
+   * Dropping an item is the chief's alone: an owner that could would hide what the user asked for. An owner's done on
+   * an item routed to it is handed up for the chief's review (`review`); the chief's own done closes it.
    */
   update(request: Extract<ChiefInboxRequest, { action: "update" }>): Answer {
     const inbox = this.#deps.readable();
@@ -866,31 +879,180 @@ export class ChiefRouter {
     const item = inbox.items.find((one) => one.id === request.id)!;
     if (!chief && !showItem(item, caller).routedToYou) return refused(`item ${request.id} isn't yours now: only the session it is with, or the chief of staff, updates it`);
     if (!chief && !open(item)) return refused(`item ${request.id} is ${item.status}: only the chief of staff changes it now`);
-    if (!chief && request.status === "dropped") return refused("only the chief of staff drops an item, at the user's word: say why with needs-you, or done with a link");
+    if (!chief && request.status === "dropped") return refused("only the chief of staff drops an item: say why with needs-you, or hand it up with review and a link");
+    const status = request.status === "done" && !chief && holding(item) ? "review" : request.status;
+    if (!chief && item.status === "ready" && status === "review") return refused(`item ${request.id} was reviewed and waits for the user's sign-off: if the work changed since, set it to working and hand it up again`);
     const pending = this.#pending.get(request.id);
     if (pending?.sending) return refused(`conch is typing ${request.id} into "${pending.to.label}" now: try again in a moment`);
+    if (pending && status === "review") return refused(`item ${request.id} is still being routed; wait for the route before handing it up`);
     const links = [...item.links];
     for (const link of request.links ?? []) if (!links.some((one) => one.kind === link.kind && one.ref === link.ref)) links.push(link);
     if (links.length > INBOX_LIMITS.links) return refused(`an item keeps at most ${INBOX_LIMITS.links} links`);
-    if (request.status === "done" && !chief && !links.length) {
-      return refused("done needs evidence: add --link pr|atlas|deliverable|session|url <ref>, what shows it is done");
+    if (status === "review" && !links.length) {
+      return refused("review needs evidence: add --link pr|atlas|deliverable|session|url <ref>, what shows the work");
     }
     // The chief closing an item stops a route on its way.
-    if (pending && !open({ ...item, status: request.status })) this.#drop(request.id);
+    if (pending && !open({ ...item, status })) this.#drop(request.id);
     const at = this.#now();
     this.#save(request.id, (one) => ({
-      ...one, status: request.status, ...(one.status !== request.status ? { statusAt: at } : {}), links,
+      ...(one.status !== status ? withoutReview(one) : one), status, ...(one.status !== status ? { statusAt: at } : {}), links,
       ...(request.note ? { notes: [...(one.notes ?? []), { at, by: caller, text: request.note }].slice(-INBOX_LIMITS.notes) } : {}),
     }));
     // Who changed it, and which delivery it is on: the chief's own changes wake nobody, and he hears of a needs-you once a delivery.
-    if (item.status !== request.status && request.status !== "dropped") {
+    if (item.status !== status && status !== "dropped") {
       const owner = item.owner?.sessionId ?? (chief ? undefined : caller);
       const label = owner ? this.#deps.sessions().find((row) => bare(row.id) === bare(owner))?.label : undefined;
       const delivery = holding(item)?.at;
-      this.#deps.event?.({ id: request.id, kind: request.status, by: chief ? "chief" : "owner", ...(label ? { label } : {}), ...(delivery !== undefined ? { delivery } : {}) });
+      this.#deps.event?.({ id: request.id, kind: status, by: chief ? "chief" : "owner", ...(label ? { label } : {}), ...(delivery !== undefined ? { delivery } : {}) });
     }
-    this.#deps.log(`inbox: ${request.id} is ${request.status} (${chief ? "the chief of staff" : `"${this.#label(caller)}"`})`);
-    return { kind: "chief-inbox", done: `${request.id} is ${request.status}` };
+    this.#deps.log(`inbox: ${request.id} is ${status} (${chief ? "the chief of staff" : `"${this.#label(caller)}"`})`);
+    return { kind: "chief-inbox", done: `${request.id} is ${status}${status !== request.status ? " (handed up for the chief's review)" : ""}` };
+  }
+
+  /** Tell the owner only conch's words and the id; its note is read from the inbox with authorship intact. */
+  async #tellOwner(item: InboxItem, message: string): Promise<boolean> {
+    if (!item.owner) return true;
+    const target = item.owner && this.#deps.sessions().find((row) => bare(row.id) === bare(item.owner!.sessionId) && !row.parentSessionId && !row.ended);
+    if (!target || !PLAIN_ID.test(item.id)) { this.#deps.event?.({ id: item.id, kind: "owner-not-told" }); return false; }
+    let cancel = (): void => {};
+    const late = new Promise<RouteDelivery>((resolve) => { cancel = this.#schedule(2_000, () => resolve({ delivered: false, why: "the notice has not answered yet" })); });
+    const result = await Promise.race([(this.#deps.notifyOwner ?? this.#deps.deliver)(target, message)
+      .catch((): RouteDelivery => ({ delivered: false, why: "delivery failed" })), late]).finally(cancel);
+    if (!result.delivered) {
+      this.#deps.log(`inbox: the notice to the owner of ${item.id} was not confirmed: ${result.why}`);
+      this.#deps.event?.({ id: item.id, kind: "owner-not-told" });
+    }
+    return result.delivered;
+  }
+
+  /**
+   * `inbox review`: the chief's verdict on an open item. `pass` closes it as reviewed, or with `forUser` leaves it ready
+   * for his sign-off with the versions of its linked PRs and deliverables pinned; a link conch can't read the version of
+   * now (GitHub slow or unreachable, a filing it no longer holds) is left unpinned and the answer says so: nothing here
+   * waits on GitHub. `back` returns work handed up to its owner, who is told to read the chief's note.
+   */
+  async review(request: Extract<ChiefInboxRequest, { action: "review" }>): Promise<Answer> {
+    if (!this.#deps.isChief(request.caller)) return refused("only conch's chief of staff reviews an item");
+    const item = this.#deps.readable().items.find((one) => one.id === request.id);
+    if (!item) return refused(`no such item: ${request.id}`);
+    if (!PLAIN_ID.test(item.id)) return refused("that item id cannot be put in a notice");
+    const at = this.#now();
+    if (request.verdict === "back") {
+      if (item.status !== "review" && item.status !== "ready") return refused(`item ${request.id} is ${item.status}: back returns work handed up for review`);
+      if (!request.note) return refused("review back needs a note");
+      if (!this.#save(item.id, (one) => ({ ...withoutReview(one), status: "working", statusAt: at,
+        notes: [...(one.notes ?? []), { at, by: bare(request.caller), text: request.note! }].slice(-INBOX_LIMITS.notes) }))) {
+        this.#save(item.id, () => item);
+        return refused("the review could not be saved; check the item before trying again");
+      }
+      const told = await this.#tellOwner(item, `conch inbox: item ${item.id} was sent back by the chief. Read the chief's note with conch agent inbox show ${item.id}.`);
+      return { kind: "chief-inbox", done: `${item.id} is working`, ...(!told ? { notTold: "The owner's notice was not confirmed; ensure it reads the chief's note." } : {}) };
+    }
+    if (!open(item)) return refused(`item ${request.id} is ${item.status} already`);
+    const merged = (base: InboxItem) => {
+      const links = [...base.links];
+      for (const link of request.links ?? []) if (!links.some((one) => one.kind === link.kind && one.ref === link.ref)) links.push(link);
+      return links;
+    };
+    if (merged(item).length > INBOX_LIMITS.links) return refused(`an item keeps at most ${INBOX_LIMITS.links} links`);
+    const checked: VersionCheck = !request.forUser ? { versions: [], unpinned: [] } : this.#deps.versions
+      ? await this.#deps.versions({ ...item, links: merged(item) })
+      : { versions: [], unpinned: merged(item).filter(versionedLink).map((link) => link.ref) };
+    // The item as it is now: GitHub may have taken seconds to answer.
+    const current = this.#deps.readable().items.find((one) => one.id === request.id);
+    if (!current || !open(current)) return refused(`item ${request.id} is ${current?.status ?? "gone"} now`);
+    const pending = this.#pending.get(request.id);
+    if (pending?.sending) return refused(`conch is typing ${request.id} into "${pending.to.label}" now: try again in a moment`);
+    const links = merged(current);
+    if (links.length > INBOX_LIMITS.links) return refused(`an item keeps at most ${INBOX_LIMITS.links} links`);
+    const versions = checked.versions.filter((version) => links.some((link) => link.ref === version.ref));
+    const unpinned = request.forUser ? links.filter((link) => versionedLink(link) && !versions.some((version) => version.ref === link.ref)).map((link) => link.ref) : [];
+    // The chief's verdict stands over a route still waiting to go.
+    if (pending) this.#drop(request.id);
+    const note = request.note ? { at, by: bare(request.caller), text: request.note } : undefined;
+    const status = request.forUser ? "ready" : "done";
+    if (!this.#save(item.id, (one) => ({ ...withoutReview(one), links, status, statusAt: this.#now(), reviewedBy: bare(request.caller),
+      ...(request.forUser ? { reviewedVersions: versions, reviewId: crypto.randomUUID() } : {}), ...(note ? { reviewNote: note } : {}),
+      ...(note ? { notes: [...(one.notes ?? []), note].slice(-INBOX_LIMITS.notes) } : {}) }))) {
+      this.#save(item.id, () => current);
+      return refused("the review could not be saved; check the item before trying again");
+    }
+    this.#deps.event?.({ id: item.id, kind: status, by: "chief" });
+    return { kind: "chief-inbox", done: `${item.id} is ${status}`,
+      ...(unpinned.length ? { notPinned: `conch couldn't read the current version of ${unpinned.join(", ")}, so a change to ${unpinned.length === 1 ? "it" : "them"} after this review won't be caught` } : {}) };
+  }
+
+  /** Invalidate a review and sign-off together, never carrying either across a new version. */
+  #changedAfterReview(item: InboxItem): void {
+    const at = this.#now();
+    this.#save(item.id, (one) => ({ ...withoutReview(one), status: "review", statusAt: at,
+      notes: [...(one.notes ?? []), { at, by: "conch", text: "changed after review" }].slice(-INBOX_LIMITS.notes) }));
+    this.#deps.event?.({ id: item.id, kind: "review" });
+  }
+
+  /**
+   * Called as a deliverable is filed: a reviewed item pinned to an earlier filing of the same artifact goes back to
+   * review, unless the new filing holds what was reviewed (`versionChanged`: the same bytes, or the same address).
+   */
+  deliverablePublished(filing: Pick<SessionReview, "id" | "artifact" | "summary" | "link" | "focus">): void {
+    if (!filing.artifact) return;
+    let fingerprint: string | undefined;
+    for (const item of [...this.#deps.file.inbox.items]) {
+      if (item.status !== "ready" && item.status !== "done") continue;
+      const pinned = (item.reviewedVersions ?? []).filter((version) => version.kind === "deliverable" && version.artifact === filing.artifact && version.version !== filing.id);
+      if (!pinned.length) continue;
+      fingerprint ??= deliverableFingerprint(filing);
+      if (pinned.some((version) => versionChanged(version, { ...version, version: filing.id, fingerprint }))) this.#changedAfterReview(item);
+    }
+  }
+
+  /**
+   * At approval and on the chief's next look: whether what was pinned still is. `unavailable` when conch couldn't read a
+   * pinned version now (GitHub didn't answer); that is said, never taken for a change.
+   */
+  async checkReviewed(id: string): Promise<"current" | "changed" | "unavailable"> {
+    const item = this.#deps.readable().items.find((one) => one.id === id);
+    if (!item || (item.status !== "ready" && item.status !== "done") || !item.reviewedVersions?.length) return "current";
+    const checked: VersionCheck = this.#deps.versions ? await this.#deps.versions(item, true)
+      : { versions: [], unpinned: item.reviewedVersions.map((version) => version.ref) };
+    const now = this.#deps.readable().items.find((one) => one.id === id);
+    if (!now || (now.status !== "ready" && now.status !== "done") || !now.reviewedVersions?.length) return "current";
+    let unavailable = false;
+    for (const pinned of now.reviewedVersions) {
+      const found = checked.versions.find((version) => version.kind === pinned.kind && version.ref === pinned.ref);
+      if (!found) unavailable = true;
+      else if (versionChanged(pinned, found)) {
+        this.#changedAfterReview(now);
+        return "changed";
+      }
+    }
+    return unavailable ? "unavailable" : "current";
+  }
+
+  /**
+   * The user's Approve, from the signed Mac app or the phone (chief-route-control.ts): the review he saw, by its id, is
+   * done and signed off by him. A pinned version that changed sends it back to review instead; one conch can't read now
+   * doesn't stop him, and the item says it wasn't checked.
+   */
+  async userApprove(id: string, review: string): Promise<Answer> {
+    const stale = refused("This review is no longer ready for approval. Refresh and look at the current review.");
+    const item = this.#deps.readable().items.find((one) => one.id === id);
+    if (!item || item.status !== "ready" || !item.reviewedBy || item.reviewId !== review) return stale;
+    const checked = await this.checkReviewed(id);
+    if (checked === "changed") return refused("The work changed after it was reviewed, so it went back to the chief to review again.");
+    const current = this.#deps.readable().items.find((one) => one.id === id);
+    if (!current || current.status !== "ready" || current.reviewId !== review) return stale;
+    const at = this.#now();
+    const unchecked = checked === "unavailable" ? "approved without re-checking every pinned version: conch couldn't read one now" : undefined;
+    if (!this.#save(id, (one) => ({ ...one, status: "done", statusAt: at, signedOffBy: "user",
+      ...(unchecked ? { notes: [...(one.notes ?? []), { at, by: "conch", text: unchecked }].slice(-INBOX_LIMITS.notes) } : {}) }))) {
+      this.#save(id, () => current);
+      return refused("The approval could not be saved. Check the item before trying again.");
+    }
+    this.#deps.event?.({ id, kind: "approved", by: "user" });
+    const told = await this.#tellOwner(current, `conch inbox: the user approved item ${id}. Read its status with conch agent inbox show ${id}.`);
+    return { kind: "chief-inbox", done: `${id} is done`, ...(unchecked ? { unchecked: "Approved. conch couldn't re-check a linked pull request or deliverable just now." } : {}),
+      ...(!told ? { notTold: "The owner's notice was not confirmed." } : {}) };
   }
 }
 

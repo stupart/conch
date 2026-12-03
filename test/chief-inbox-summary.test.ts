@@ -9,6 +9,14 @@ const item = (id: string, fields: Partial<InboxItem> = {}): InboxItem => ({
 const inbox = (items: InboxItem[]): ChiefInbox => ({ v: 1, chief: { sessionId: "chief", since: 0 }, items });
 
 describe("the public inbox summary", () => {
+  test("ready publishes the chief's verdict and review id without the user's words or the lead's note", () => {
+    const result = publishedChiefInbox(inbox([item("ready", { status: "ready", reviewedBy: "chief", reviewId: "01234567-89ab-4cde-8f01-23456789abcd",
+      reviewNote: { at: 2, by: "chief", text: "Checked the page" }, notes: [{ at: 1, by: "lead", text: "lead-only note" }] })]), EMPTY_SIDEBAR_GROUPS);
+    expect(result.items[0]).toMatchObject({ status: "ready", reviewed: true, reviewId: "01234567-89ab-4cde-8f01-23456789abcd", reviewNote: "Checked the page" });
+    expect(JSON.stringify(result)).not.toContain("private message");
+    expect(JSON.stringify(result)).not.toContain("lead-only note");
+  });
+
   test("publishes only the permitted fields, with a project's name and route state", () => {
     const data = inbox([
       item("working", { status: "working", owner: { sessionId: "lead", group: "group:harbor" }, route: { why: "The lead handles this" },
