@@ -1104,7 +1104,8 @@ test("a lead hands up linked work; only the chief passes it or returns it with a
   const request = { kind: "chief-inbox", action: "review", id: "i-review", verdict: "pass" } as const;
   expect(await d.router.handle({ ...request, caller: "lead-a" })).toMatchObject({ kind: "chief-inbox-error" });
   expect(await d.router.handle({ ...request, caller: "chief", note: "Checked the result" })).toMatchObject({ kind: "chief-inbox" });
-  expect(d.held("i-review")).toMatchObject({ status: "done", reviewedBy: "chief", reviewNote: { by: "chief", text: "Checked the result" }, reviewedVersions: [] });
+  expect(d.held("i-review")).toMatchObject({ status: "done", reviewedBy: "chief", reviewNote: { by: "chief", text: "Checked the result" } });
+  expect(d.held("i-review").reviewedVersions).toBeUndefined();
   expect(await update("i-back", "review", [{ kind: "url", ref: "https://example.com/other" }])).toMatchObject({ kind: "chief-inbox" });
   expect(await d.router.handle({ ...request, id: "i-back", caller: "chief", verdict: "back", note: "Please correct the spacing" })).toMatchObject({ kind: "chief-inbox" });
   expect(d.held("i-back").status).toBe("working");
@@ -1118,20 +1119,17 @@ test("a changed PR or deliverable invalidates a pinned review and user sign-off"
   const pr = "https://github.com/acme/site/pull/12";
   let head = "a".repeat(40);
   let cachedHead = head;
-  let needsUser = true;
   const d = desk([item("i-pr", "request", { status: "review", owner: { sessionId: "lead-a" },
     links: [{ kind: "pr", ref: pr }], deliveries: [{ to: "lead-a", at: 2, digest: "d" }] })], {
-    versions: async (_item, fresh) => ({ versions: [{ kind: "pr", ref: pr, version: fresh ? head : cachedHead }], needsUser }),
+    versions: async (_item, fresh) => ({ versions: [{ kind: "pr", ref: pr, version: fresh ? head : cachedHead }] }),
   });
   const pass = { kind: "chief-inbox", action: "review", id: "i-pr", caller: "chief", verdict: "pass" } as const;
-  expect(await d.router.handle(pass)).toMatchObject({ kind: "chief-inbox-error" });
   await d.router.handle({ ...pass, forUser: true });
   const oldReview = d.held("i-pr").reviewId!;
   expect(d.held("i-pr")).toMatchObject({ status: "ready", reviewedVersions: [{ kind: "pr", ref: pr, version: "a".repeat(40) }] });
   head = "b".repeat(40);
   expect(await d.router.userApprove("i-pr", oldReview)).toMatchObject({ kind: "chief-inbox-error" });
   expect(d.held("i-pr")).toMatchObject({ status: "review", notes: [{ by: "conch", text: "changed after review" }] });
-  needsUser = false;
   cachedHead = head;
   await d.router.handle({ ...pass, forUser: true });
   const currentReview = d.held("i-pr").reviewId!;
@@ -1147,30 +1145,32 @@ test("a changed PR or deliverable invalidates a pinned review and user sign-off"
   const ref = artifact;
   const e = desk([item("i-art", "request", { status: "review", owner: { sessionId: "lead-a" },
     links: [{ kind: "deliverable", ref }], deliveries: [{ to: "lead-a", at: 2, digest: "d" }] })], {
-    versions: async () => ({ versions: [{ kind: "deliverable", ref, version: "version-one", artifact }], needsUser: false }),
+    versions: async () => ({ versions: [{ kind: "deliverable", ref, version: "version-one", artifact }] }),
   });
   await e.router.handle({ ...pass, id: "i-art", forUser: true });
   e.router.deliverablePublished({ id: "version-two", artifact });
   expect(e.held("i-art")).toMatchObject({ status: "review", notes: [{ by: "conch", text: "changed after review" }] });
   expect(e.events).toContainEqual({ id: "i-art", kind: "review" });
 
-  const generic = desk([item("i-url", "request", { status: "review", links: [{ kind: "url", ref: pr }] })], {
-    versions: (candidate) => reviewVersions(candidate, new Map(), async () => ({ head: "d".repeat(40), needsUser: true })),
+  const generic = desk([item("i-url-done", "request", { status: "review", links: [{ kind: "url", ref: pr }] }),
+    item("i-url-ready", "request", { status: "review", links: [{ kind: "url", ref: pr }] })], {
+    versions: (candidate) => reviewVersions(candidate, new Map(), async () => ({ head: "d".repeat(40) })),
   });
-  expect(await generic.router.handle({ ...pass, id: "i-url" })).toMatchObject({ kind: "chief-inbox-error" });
-  expect(await generic.router.handle({ ...pass, id: "i-url", forUser: true })).toMatchObject({ kind: "chief-inbox" });
-  expect(generic.held("i-url")).toMatchObject({ status: "ready", reviewedVersions: [{ kind: "pr", ref: pr, version: "d".repeat(40) }] });
+  expect(await generic.router.handle({ ...pass, id: "i-url-done" })).toMatchObject({ kind: "chief-inbox" });
+  expect(generic.held("i-url-done").status).toBe("done");
+  expect(await generic.router.handle({ ...pass, id: "i-url-ready", forUser: true })).toMatchObject({ kind: "chief-inbox" });
+  expect(generic.held("i-url-ready")).toMatchObject({ status: "ready", reviewedVersions: [{ kind: "pr", ref: pr, version: "d".repeat(40) }] });
 });
 
 test("a publication during a version check and a failed save cannot create an approval", async () => {
-  let finish!: (value: { versions: []; needsUser: false }) => void;
+  let finish!: (value: { versions: [] }) => void;
   const d = desk([item("i-race", "request", { status: "review", owner: { sessionId: "lead-a" },
     links: [{ kind: "url", ref: "https://example.com" }], deliveries: [{ to: "lead-a", at: 2, digest: "d" }] })], {
     versions: () => new Promise((resolve) => { finish = resolve; }),
   });
   const result = d.router.handle({ kind: "chief-inbox", action: "review", caller: "chief", id: "i-race", verdict: "pass", forUser: true });
   d.router.deliverablePublished({ id: "new", artifact: "0123456789abcdef" });
-  finish({ versions: [], needsUser: false });
+  finish({ versions: [] });
   expect(await result).toMatchObject({ kind: "chief-inbox-error" });
   expect(d.held("i-race").status).toBe("review");
 
@@ -1180,4 +1180,18 @@ test("a publication during a version check and a failed save cannot create an ap
   expect(await e.router.userApprove("i-save", reviewId)).toMatchObject({ kind: "chief-inbox-error" });
   expect(e.held("i-save")).toMatchObject({ status: "ready" });
   expect(e.held("i-save").signedOffBy).toBeUndefined();
+});
+
+test("a chief can pass a PR to done without checking GitHub; sign-off still requires a version", async () => {
+  const pr = "https://github.com/acme/site/pull/12";
+  const d = desk([item("i-done", "Synthetic request", { status: "review", links: [{ kind: "pr", ref: pr }] }),
+    item("i-ready", "Another request", { status: "review", links: [{ kind: "pr", ref: pr }] })], {
+    versions: async () => ({ error: "GitHub unavailable" }),
+  });
+  const pass = { kind: "chief-inbox", action: "review", caller: "chief", verdict: "pass" } as const;
+  expect(await d.router.handle({ ...pass, id: "i-done" })).toMatchObject({ kind: "chief-inbox" });
+  expect(d.held("i-done")).toMatchObject({ status: "done", reviewedBy: "chief" });
+  expect(d.held("i-done").signedOffBy).toBeUndefined();
+  expect(await d.router.handle({ ...pass, id: "i-ready", forUser: true })).toMatchObject({ kind: "chief-inbox-error" });
+  expect(d.held("i-ready").status).toBe("review");
 });

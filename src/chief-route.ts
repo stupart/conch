@@ -863,7 +863,7 @@ export class ChiefRouter {
 
   /**
    * `inbox update`: by the item's owner now, or the chief. A note and a link are an agent's, kept apart from his words.
-   * Dropping an item is the chief's alone, at his word: an owner that could would hide what he asked for.
+   * Dropping an item is the chief's alone: an owner that could would hide what the user asked for.
    */
   update(request: Extract<ChiefInboxRequest, { action: "update" }>): Answer {
     const inbox = this.#deps.readable();
@@ -875,7 +875,7 @@ export class ChiefRouter {
     if (!chief && !showItem(item, caller).routedToYou) return refused(`item ${request.id} isn't yours now: only the session it is with, or the chief of staff, updates it`);
     if (!chief && !open(item)) return refused(`item ${request.id} is ${item.status}: only the chief of staff changes it now`);
     if (!chief && (item.status === "review" || item.status === "ready")) return refused(`item ${request.id} is awaiting review; wait for the chief`);
-    if (!chief && request.status === "dropped") return refused("only the chief of staff drops an item, at the user's word: say why with needs-you, or done with a link");
+    if (!chief && request.status === "dropped") return refused("only the chief of staff drops an item: say why with needs-you, or hand it up with review and a link");
     const pending = this.#pending.get(request.id);
     if (pending?.sending) return refused(`conch is typing ${request.id} into "${pending.to.label}" now: try again in a moment`);
     if (pending && request.status === "review") return refused(`item ${request.id} is still being routed; wait for the route before handing it up`);
@@ -943,18 +943,20 @@ export class ChiefRouter {
     const links = [...item.links];
     for (const link of request.links ?? []) if (!links.some((one) => one.kind === link.kind && one.ref === link.ref)) links.push(link);
     if (links.length > INBOX_LIMITS.links) return refused(`an item keeps at most ${INBOX_LIMITS.links} links`);
-    const candidate = { ...item, links };
-    const epoch = this.#versionEpoch;
-    const checked = this.#deps.versions ? await this.#deps.versions(candidate) : links.some(versionedLink)
-      ? { error: "linked versions cannot be checked; --for-user is required when a PR cannot be checked" } : { versions: [], needsUser: false };
-    if ("error" in checked) return refused(checked.error);
-    if (epoch !== this.#versionEpoch) return refused("a deliverable was published while the links were checked; look again");
-    if (checked.needsUser && !request.forUser) return refused("an open PR targets the default branch; use --for-user");
-    if (this.#deps.file.inbox.items.find((one) => one.id === item.id) !== item) return refused("the item changed while its links were checked; look again");
+    let versions: ReviewedVersion[] | undefined;
+    if (request.forUser) {
+      const epoch = this.#versionEpoch;
+      const checked = this.#deps.versions ? await this.#deps.versions({ ...item, links }) : links.some(versionedLink)
+        ? { error: "linked versions cannot be checked for user sign-off" } : { versions: [] };
+      if ("error" in checked) return refused(checked.error);
+      if (epoch !== this.#versionEpoch) return refused("a deliverable was published while the links were checked; look again");
+      if (this.#deps.file.inbox.items.find((one) => one.id === item.id) !== item) return refused("the item changed while its links were checked; look again");
+      versions = checked.versions;
+    }
     const note = request.note ? { at, by: bare(request.caller), text: request.note } : undefined;
     const status = request.forUser ? "ready" : "done";
     if (!this.#save(item.id, (one) => ({ ...one, links, status, statusAt: this.#now(), reviewedBy: bare(request.caller),
-      reviewedVersions: checked.versions, signedOffBy: undefined, reviewNote: note, reviewId: request.forUser ? crypto.randomUUID() : undefined,
+      reviewedVersions: versions, signedOffBy: undefined, reviewNote: note, reviewId: request.forUser ? crypto.randomUUID() : undefined,
       ...(note ? { notes: [...(one.notes ?? []), note].slice(-INBOX_LIMITS.notes) } : {}) }))) {
       this.#save(item.id, () => item);
       return refused("the review could not be saved; check the item before trying again");
@@ -987,7 +989,7 @@ export class ChiefRouter {
     if (!item || (item.status !== "ready" && item.status !== "done") || !item.reviewedVersions) return "current";
     const epoch = this.#versionEpoch;
     const checked = this.#deps.versions ? await this.#deps.versions(item, true) : item.links.some(versionedLink)
-      ? { error: "versions unavailable" } : { versions: [], needsUser: false };
+      ? { error: "versions unavailable" } : { versions: [] };
     if ("error" in checked) return "unavailable";
     if (this.#deps.file.inbox.items.find((one) => one.id === id) !== item) return "changed";
     if (epoch !== this.#versionEpoch) return "unavailable";

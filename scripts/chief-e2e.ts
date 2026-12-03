@@ -664,11 +664,12 @@ async function main(): Promise<void> {
     .find((text) => text.startsWith("conch inbox:") && text.includes(first.id)), 10_000);
   const sentBack = await agent(target, "inbox", "show", first.id);
   await agent(target, "inbox", "update", first.id, "review");
-  await agent(chief, "inbox", "review", first.id, "pass", "--note", "Checked again");
+  await agent(chief, "inbox", "review", first.id, "pass", "--note", "Checked again", "--link", "pr", "https://example.invalid/pull/1");
   const finished = await agent(chief, "inbox", "show", first.id);
   check(!!returnedNotice && sentBack.item?.status === "working" && sentBack.item?.notes?.some((note: any) => note.byChief && note.text === "Please check the synthetic result again")
-    && finished.item?.status === "done" && finished.item?.reviewedBy === chief,
-    "the chief returns work with an attributed note, tells the owner, then passes the revised result", { returnedNotice, sentBack, finished });
+    && finished.item?.status === "done" && finished.item?.reviewedBy === chief
+    && finished.item?.links?.some((link: any) => link.kind === "pr" && link.ref === "https://example.invalid/pull/1"),
+    "the chief returns work with an attributed note, then passes the revised result even with an uncheckable PR", { returnedNotice, sentBack, finished });
   check(received(target).filter((text) => /^<from-user-[0-9a-f]{8} /.test(text)).length === 2,
     "each of the two deliberate routes delivers one frame", received(target));
 

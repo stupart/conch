@@ -27,7 +27,7 @@ function pullRequest(ref: string): { owner: string; repo: string; number: number
   return match && Number.isSafeInteger(number) ? { owner: match[1]!, repo: match[2]!, number } : undefined;
 }
 
-export interface PullRequestState { head: string; needsUser: boolean }
+export interface PullRequestState { head: string }
 
 /** Run without a shell, with an asynchronous deadline and bounded expected output. */
 async function ghJson(args: string[]): Promise<any> {
@@ -55,15 +55,9 @@ export function createPullRequestReader(run: (args: string[]) => Promise<any> = 
     const checking = (async () => {
       // Do not let GH_HOST or a nearby checkout redirect a github.com link to a different host.
       const repository = `github.com/${pr.owner}/${pr.repo}`;
-      const [found, repo] = await Promise.all([
-        run(["pr", "view", String(pr.number), "--repo", repository, "--json", "state,baseRefName,headRefOid"]),
-        run(["repo", "view", repository, "--json", "defaultBranchRef"]),
-      ]);
-      const defaultBranch = repo?.defaultBranchRef?.name;
-      if (!found || typeof defaultBranch !== "string" || typeof found.baseRefName !== "string"
-        || !["OPEN", "CLOSED", "MERGED"].includes(found.state) || typeof found.headRefOid !== "string"
-        || !/^[a-f0-9]{40,64}$/i.test(found.headRefOid)) return undefined;
-      return { head: found.headRefOid.toLowerCase(), needsUser: found.state === "OPEN" && found.baseRefName === defaultBranch };
+      const found = await run(["pr", "view", String(pr.number), "--repo", repository, "--json", "headRefOid"]);
+      if (!found || typeof found.headRefOid !== "string" || !/^[a-f0-9]{40,64}$/i.test(found.headRefOid)) return undefined;
+      return { head: found.headRefOid.toLowerCase() };
     })().catch(() => undefined);
     if (!fresh) {
       pending.set(ref, checking);
@@ -89,20 +83,20 @@ export function deliverableVersion(item: InboxItem, ref: string, sessions: Reado
   return { kind: "deliverable", ref, version: first.id, artifact: first.artifact };
 }
 
-export type VersionCheck = { versions: ReviewedVersion[]; needsUser: boolean } | { error: string };
+export type VersionCheck = { versions: ReviewedVersion[] } | { error: string };
 export async function reviewVersions(item: InboxItem, sessions: ReadonlyMap<string, { review?: SessionReview; reviews?: SessionReview[] }>,
   readPr: (ref: string) => Promise<PullRequestState | undefined> = readPullRequest): Promise<VersionCheck> {
   const links = item.links.filter(versionedLink);
   // Resolve local filings only after the asynchronous PR reads, just before the caller commits the transition.
   const prs = await Promise.all(links.map((link) => link.kind !== "deliverable" ? readPr(link.ref) : Promise.resolve(undefined)));
-  const results = links.map((link, index): { version: ReviewedVersion; needsUser: boolean } | undefined => {
+  const results = links.map((link, index): ReviewedVersion | undefined => {
     if (link.kind === "deliverable") {
       const version = deliverableVersion(item, link.ref, sessions);
-      return version ? { version, needsUser: false } : undefined;
+      return version;
     }
     const found = prs[index];
-    return found ? { version: { kind: "pr", ref: link.ref, version: found.head }, needsUser: found.needsUser } : undefined;
+    return found ? { kind: "pr", ref: link.ref, version: found.head } : undefined;
   });
-  if (results.some((result) => !result)) return { error: "A linked PR or deliverable could not be checked; --for-user is required when a PR cannot be checked, and its exact version must be available before sign-off." };
-  return { versions: results.map((result) => result!.version), needsUser: results.some((result) => result!.needsUser) };
+  if (results.some((result) => !result)) return { error: "A linked PR or deliverable's exact version could not be checked for user sign-off. Try again when it is available." };
+  return { versions: results as ReviewedVersion[] };
 }
