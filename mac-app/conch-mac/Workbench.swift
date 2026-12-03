@@ -837,10 +837,25 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
             if let failure { return answer(request, error: failure) }
             return answer(request, result: [:])
         case "read":
-            // Its target, when the agent named one, is the part of the page to read (`--selector`, 2026-11-11).
-            switch await script(front, op: "read", target: request.target?.pair, text: nil, submit: false) {
-            case let .failure(message): return answer(request, error: message)
-            case let .success(value): return answer(request, result: value)
+            // Its target, when the agent named one, is the part of the page to read (`--selector`, 2026-11-11). The whole
+            // page goes to the file the daemon named, far past what an answer on the socket carries (2026-12-03).
+            guard request.whole == true else {
+                switch await script(front, op: "read", target: request.target?.pair, text: nil, submit: false) {
+                case let .failure(message): return answer(request, error: message)
+                case let .success(value): return answer(request, result: value)
+                }
+            }
+            guard let named = request.folder, let folder = PageCapture.folder(named, home: NSHomeDirectory()),
+                  let name = WorkbenchScript.readFileName(request: request.id)
+            else { return answer(request, error: "the daemon named a folder that isn't conch's capture folder") }
+            let options: [String: Any] = ["whole": true, "scroll": request.scroll == true]
+            switch await script(front, op: "read", target: request.target?.pair, text: nil, submit: false, options: options) {
+            case let .failure(message):
+                return answer(request, error: message)
+            case let .success(value):
+                guard case let .string(json)? = value["json"] else { return answer(request, error: "the page didn't answer conch's browser") }
+                guard let path = WorkbenchScript.saveRead(json, folder: folder, name: name) else { return answer(request, error: "conch couldn't write the page's read") }
+                return answer(request, result: ["path": .string(path)])
             }
         case "click":
             guard let target = request.target?.pair else { return answer(request, error: "a click needs its target") }
@@ -1086,8 +1101,8 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
     /// `WorkbenchScript`, in conch's own content world, in the page's main frame; given up on after `seconds`, when
     /// given (a page that hangs its own main thread never answers).
     private func script(_ view: WKWebView, op: String, target: (how: String, what: String)?, text: String?, submit: Bool,
-                        within seconds: TimeInterval? = nil) async -> ScriptOutcome {
-        let arguments: [String: Any] = ["op": op, "how": target?.how ?? "", "what": target?.what ?? "", "text": text ?? "", "submit": submit]
+                        options: [String: Any] = [:], within seconds: TimeInterval? = nil) async -> ScriptOutcome {
+        let arguments: [String: Any] = ["op": op, "how": target?.how ?? "", "what": target?.what ?? "", "text": text ?? "", "submit": submit, "options": options]
         let value: Any?
         do {
             if let seconds {

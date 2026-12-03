@@ -348,7 +348,7 @@ describe("answers, short", () => {
       "Run it",
       "",
       'link e1 "Pricing" /pricing',
-      "more: --page 2 for page 2 of 3; 2 more links in this part; --find WORDS, --section HEADING or --selector CSS to narrow it; --full for the whole read",
+      "more: --page 2 for page 2 of 3; 2 more links in this part: --links lists every one; --find WORDS, --section HEADING or --selector CSS to narrow it; --full for the whole read",
     ]);
     // --json says the way to more in flags too: this is the shell's answer, not the MCP tool's.
     expect(JSON.parse(renderAgentAnswer(read, answer, true)).more).toStartWith("--page 2 for page 2 of 3");
@@ -374,6 +374,8 @@ describe("answers, short", () => {
       'button e2 "Sign in"',
       'field e3 email "Email" = "me@example.com"',
       'field e4 password "Password"',
+      // The last line says where the read is: here, at its end.
+      "end: all of the page",
     ]);
   });
 });

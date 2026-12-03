@@ -14,9 +14,18 @@ import Foundation
 ///   tab, where they can see what they type into.
 ///
 /// Called by `callAsyncJavaScript` with `op` ("read", "click", "type", "locate", "locate-field", "focus-field", "keys" or
-/// "end-field"), `how` ("ref", "selector", "text" or "auto"), `what`, `text` and `submit`. It answers an object; `{error}`
-/// when it can't do what was asked, saying why. A `read` with `how` "selector" reads only the part of the page `what`
-/// selects, and says so (`scope`).
+/// "end-field"), `how` ("ref", "selector", "text" or "auto"), `what`, `text`, `submit` and, for a read, `options`. It
+/// answers an object; `{error}` when it can't do what was asked, saying why. A `read` with `how` "selector" reads only
+/// the part of the page `what` selects, and says so (`scope`).
+///
+/// A read of the whole page (`options.whole`, 2026-12-03; an agent had left for Chrome: "Conch's reader cuts long pages
+/// short") answers `{json}`, the read as one JSON string, which the app writes to the file the daemon named
+/// (`saveRead`): every word and element up to `ceiling`, and what it left out past it (`cut`); the words and elements
+/// in open shadow roots, which `innerText` and `querySelectorAll` leave out; the words of frames from the page's own
+/// site, and the others by their address (`frames`); the page's images (an `img`'s address, words and natural size, a
+/// background's by its element's size; a `data:` address by its kind and length alone); and, with `options.scroll`,
+/// the page scrolled to its bottom first and back (`scrolled`). Without `whole`, a read is as before, cut to fit an
+/// answer on the socket, for a daemon from before.
 ///
 /// So the user can watch an agent work (2026-10-16): `locate` and `locate-field` find what a click or a type will land
 /// on, scroll it into view, and answer only its box, which the app marks over the page; and `type` fills a field in a
@@ -45,6 +54,26 @@ public enum WorkbenchScript {
     public static let fieldsMax = 100
     /// The headings a `read` lists, which conch cuts the words into sections by (src/browser-read.ts).
     public static let headingsMax = 60
+    /// What a read of the whole page holds at most, for conch's own memory, said when a page reaches it
+    /// (src/browser-workbench.ts `BROWSER_READ_CEILING`).
+    public static let ceiling = (text: 5_000_000, elements: 25_000, headings: 5_000, images: 5_000)
+    /// How long and how far a read scrolls a page that loads more as it is scrolled, at most.
+    public static let scrollSeconds = 20.0
+    public static let scrollSteps = 150
+
+    /// The file a whole read is written to, `<id>.read.json` in the capture folder (src/browser-workbench.ts
+    /// `takeReadFile`); nil for an id that isn't the daemon's shape.
+    public static func readFileName(request: String) -> String? {
+        PageCapture.fileName(request: request) == nil ? nil : "\(request).read.json"
+    }
+
+    /// A whole read, written where the daemon takes it from, its owner's alone: its path, or nil when it couldn't be.
+    public static func saveRead(_ json: String, folder: String, name: String) -> String? {
+        let path = (folder as NSString).appendingPathComponent(name)
+        try? FileManager.default.removeItem(atPath: path)
+        guard FileManager.default.createFile(atPath: path, contents: Data(json.utf8), attributes: [.posixPermissions: 0o600]) else { return nil }
+        return path
+    }
 
     /// How a type fills its field: this many steps at most, this many milliseconds apart.
     public static let fillSteps = 12
@@ -54,6 +83,9 @@ public enum WorkbenchScript {
     const W = window, D = document;
     const PASSWORD_REFUSAL = "agents don't type passwords; sign in yourself in the tab";
     const LIMITS = { text: 12000, links: 150, buttons: 100, fields: 100, hidden: 20, headings: 60, bytes: 45000 };
+    const CEILING = { text: 5000000, links: 25000, buttons: 25000, fields: 25000, hidden: 20, headings: 5000, images: 5000, value: 10000, frames: 50 };
+    const SCROLL = { ms: 20000, steps: 150, wait: 150, settle: 700 };
+    const OPTIONS = typeof options === "object" && options ? options : {};
     const FILL = { steps: 12, ms: 28 };
     const KEYS_WAIT_MS = 2000;
     const state = W.__conchWorkbench || (W.__conchWorkbench = { refs: new Map() });
@@ -229,9 +261,127 @@ public enum WorkbenchScript {
     // either way, so a ref from one read never names a different element after the other. Its headings let conch cut
     // the words into sections (src/browser-read.ts); a whole read averaged 8.6 KB in agents' context, most of it the
     // words and links of parts they never asked about.
-    const read = () => {
+    const tidy = (text) => String(text == null ? "" : text).replace(/[^\S\n]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    // The node above this one, out of a shadow root to its host.
+    const up = (node) => { const parent = node && node.parentNode; return parent && parent.nodeType === 11 && parent.host ? parent.host : parent; };
+    // An element as a note names it: its tag, and its id or first class.
+    const named = (el) => tag(el) + (el.id ? "#" + el.id : el.classList && el.classList[0] ? "." + el.classList[0] : "");
+    // 2026-12-03: every open shadow root on the page, nested ones too: a page's components, whose words innerText leaves
+    // out and whose elements querySelectorAll doesn't reach. A closed one can't be seen from a script at all.
+    const shadowRoots = () => {
+        const found = [];
+        const visit = (root) => {
+            const elements = root.querySelectorAll("*");
+            for (let i = 0; i < elements.length; i++) { const shadow = elements[i].shadowRoot; if (shadow) { found.push(shadow); visit(shadow); } }
+        };
+        visit(D);
+        return found;
+    };
+    // A part of the page's words as they show, its shadow roots' included: innerText for each subtree with none in it,
+    // and a walk of the rest, a host by its shadow root and a slot by what is put in it.
+    const composedText = (top, roots) => {
+        const onPath = new Set();
+        for (const shadow of roots) {
+            for (let node = shadow.host; node && !onPath.has(node); node = up(node)) onPath.add(node);
+            for (const slot of all("slot", shadow)) {
+                if (!slot.assignedNodes || !slot.assignedNodes({ flatten: true }).length) continue;
+                for (let node = slot; node && !onPath.has(node); node = up(node)) onPath.add(node);
+            }
+        }
+        if (!onPath.has(top) && !top.shadowRoot) return top.innerText || top.textContent || "";
+        const pieces = [];
+        const walk = (node) => {
+            let kids = node.childNodes;
+            if (node.shadowRoot) kids = node.shadowRoot.childNodes;
+            else if (tag(node) === "slot" && node.assignedNodes) { const given = node.assignedNodes({ flatten: true }); if (given.length) kids = given; }
+            for (const kid of Array.from(kids || [])) {
+                if (kid.nodeType === 3) { if (kid.data.trim()) pieces.push(kid.data); continue; }
+                if (kid.nodeType !== 1 || UNSAID.indexOf(tag(kid)) >= 0) continue;
+                const style = W.getComputedStyle ? W.getComputedStyle(kid) : null;
+                const display = style ? String(style.display) : "block";
+                if (display === "none") continue;
+                const block = display !== "contents" && !/^inline/.test(display);
+                if (block) pieces.push("\n");
+                if (onPath.has(kid) || kid.shadowRoot || tag(kid) === "slot") walk(kid);
+                else if (tag(kid) === "br") pieces.push("\n");
+                else pieces.push(kid.innerText || "");
+                if (block) pieces.push("\n");
+            }
+        };
+        walk(top);
+        return pieces.join("");
+    };
+    // An image's address as a read carries it: whole, or a data: one by its kind and length alone.
+    const addressOf = (src) => {
+        if (!/^data:/i.test(src)) return { src };
+        const comma = src.indexOf(",");
+        return { src: src.slice(0, comma > 0 ? Math.min(comma, 100) : 100), dataChars: src.length };
+    };
+    const BACKGROUND = /url\(\s*(["']?)(.*?)\1\s*\)/g;
+    const pause = (ms) => new Promise((resolve) => W.setTimeout(resolve, ms));
+    // 2026-12-03: a page that loads more as it is scrolled (a feed, lazy pictures), read with it loaded: scrolled to its
+    // bottom most of a screen at a time, waiting at the bottom for it to grow, until it stops or the time or the steps
+    // run out, then put back where it was. The window, or the largest box that scrolls when the window doesn't.
+    const scrollThrough = async () => {
+        const started = Date.now();
+        const page = D.scrollingElement || D.documentElement;
+        let box = null;
+        if (page.scrollHeight <= (W.innerHeight || 0) + 4) {
+            let area = 0;
+            for (const el of all("*")) {
+                if (el.scrollHeight <= el.clientHeight + 40 || el.clientHeight < 100) continue;
+                if (!/(auto|scroll|overlay)/.test(String(W.getComputedStyle(el).overflowY))) continue;
+                if (el.clientWidth * el.clientHeight > area) { area = el.clientWidth * el.clientHeight; box = el; }
+            }
+            if (!box) return { steps: 0, from: page.scrollHeight, to: page.scrollHeight, stopped: "none" };
+        }
+        const height = () => (box || page).scrollHeight;
+        const top = () => (box ? box.scrollTop : W.scrollY || page.scrollTop || 0);
+        const view = () => (box ? box.clientHeight : W.innerHeight || page.clientHeight || 600);
+        const go = (y) => {
+            if (box) { if (box.scrollTo) box.scrollTo({ top: y, behavior: "instant" }); else box.scrollTop = y; }
+            else W.scrollTo({ top: y, left: W.scrollX || 0, behavior: "instant" });
+        };
+        const back = top(), from = height();
+        let steps = 0, stopped = "end";
+        for (;;) {
+            if (Date.now() - started > SCROLL.ms) { stopped = "time"; break; }
+            if (steps >= SCROLL.steps) { stopped = "steps"; break; }
+            const at = top();
+            if (at + view() < height() - 2) {
+                go(at + Math.max(100, Math.floor(view() * 0.9)));
+                steps++;
+                await pause(SCROLL.wait);
+                if (top() > at) continue;
+            }
+            // At the bottom, or it won't go further: a moment for more to load, then on if it did.
+            const was = height();
+            await pause(SCROLL.settle);
+            if (height() <= was + 2) break;
+        }
+        const said = { steps, from, to: height(), stopped };
+        go(back);
+        if (box) said.box = named(box);
+        return said;
+    };
+
+    // 2026-11-11: a read of one part of the page (`how` "selector", the agent's --selector) brings back that part's
+    // words and the elements inside it, each with the ref a whole read gives it: refs are numbered over the whole page
+    // either way, so a ref from one read never names a different element after the other. Its headings let conch cut
+    // the words into sections (src/browser-read.ts); a whole read averaged 8.6 KB in agents' context, most of it the
+    // words and links of parts they never asked about. 2026-12-03: `whole`, all of it (see the top).
+    const read = async (whole) => {
+        const scrolled = whole && OPTIONS.scroll === true ? await scrollThrough() : undefined;
         const scope = how === "selector" && what ? bySelector(what, false) : null;
-        const inside = (el) => !scope || scope === el || Boolean(scope.contains && scope.contains(el));
+        const roots = whole ? shadowRoots() : [];
+        const every = (selector) => { const found = all(selector); for (const root of roots) for (const el of all(selector, root)) found.push(el); return found; };
+        const inside = (el) => {
+            if (!scope || scope === el || (scope.contains && scope.contains(el))) return true;
+            for (let node = up(el); roots.length && node; node = up(node)) if (node === scope) return true;
+            return false;
+        };
+        const limits = whole ? CEILING : LIMITS;
+        const cutBy = {};
         state.refs = new Map();
         let next = 0;
         const ref = (el) => { const name = "e" + (++next); state.refs.set(name, el); return name; };
@@ -242,50 +392,111 @@ public enum WorkbenchScript {
         // of the menu alone.
         const width = W.innerWidth || 0, height = W.innerHeight || 0;
         const onScreen = (el) => { const box = el.getBoundingClientRect(); return box.top + box.height > 0 && box.left + box.width > 0 && box.top < height && box.left < width; };
-        const pick = (selector, limit, keep) => {
+        const pick = (kind, selector, keep) => {
             const found = [];
-            for (const el of all(selector)) if (keep(el)) { const name = ref(el); if (inside(el)) found.push([el, name]); }
+            for (const el of every(selector)) if (keep(el)) { const name = ref(el); if (inside(el)) found.push([el, name]); }
+            const limit = limits[kind];
             if (found.length <= limit) return found;
             truncated = true;
+            if (whole) { cutBy[kind] = found.length; return found.slice(0, limit); }
             const kept = new Set(found.filter(([el]) => onScreen(el)).slice(0, limit));
             for (const one of found) { if (kept.size >= limit) break; kept.add(one); }
             return found.filter((one) => kept.has(one));
         };
-        const links = pick(LINKS, LIMITS.links, visible).map(([el, name]) => {
+        const links = pick("links", LINKS, visible).map(([el, name]) => {
             const href = String(el.href || "");
             const link = { ref: name, text: wordsOf(el) };
             if (/^https?:/i.test(href)) link.href = href;
             return link;
         });
-        const buttons = pick(BUTTONS, LIMITS.buttons, visible).map(([el, name]) => ({ ref: name, text: wordsOf(el) }));
+        const buttons = pick("buttons", BUTTONS, visible).map(([el, name]) => ({ ref: name, text: wordsOf(el) }));
         const fields = [], headings = [];
         let hidden = 0;
         const fieldLike = (el) => { const type = typeOf(el); return BUTTON_TYPES.indexOf(type) < 0 && (type === "hidden" ? ++hidden <= LIMITS.hidden : visible(el)); };
-        for (const [el, name] of pick(FIELDS, LIMITS.fields, fieldLike)) {
+        const valueOf = (value) => {
+            const all = String(value == null ? "" : value);
+            return all.length > limits.value ? { value: all.slice(0, limits.value), valueChars: all.length } : { value: all };
+        };
+        for (const [el, name] of pick("fields", FIELDS, fieldLike)) {
             const type = typeOf(el);
             const field = { ref: name, type, label: labelOf(el), name: cut(attr(el, "name") || attr(el, "id"), 120) };
             if (el.disabled) field.disabled = true;
             if (isSecret(el)) field.secret = true;
             else if (type === "checkbox" || type === "radio") field.checked = Boolean(el.checked);
             else if (type === "select") { const chosen = el.selectedOptions && el.selectedOptions[0]; field.value = chosen ? cut(chosen.text || chosen.value, 200) : ""; }
-            else if (type === "contenteditable") field.value = cut(el.innerText || el.textContent, 500);
-            else field.value = String(el.value == null ? "" : el.value).slice(0, 500);
+            else if (!whole && type === "contenteditable") field.value = cut(el.innerText || el.textContent, 500);
+            else if (!whole) field.value = String(el.value == null ? "" : el.value).slice(0, 500);
+            else Object.assign(field, valueOf(type === "contenteditable" ? el.innerText || el.textContent : el.value));
             fields.push(field);
         }
-        for (const el of all(HEADINGS)) {
-            if (headings.length >= LIMITS.headings) break;
+        let headingCount = 0;
+        for (const el of every(HEADINGS)) {
             if (!visible(el) || !inside(el)) continue;
             const words = cut(el.innerText || el.textContent, 120);
             if (!words) continue;
+            if (++headingCount > limits.headings) { if (!whole) break; continue; }
             const level = /^h[1-6]$/.test(tag(el)) ? Number(tag(el).slice(1)) : Math.min(6, Math.max(1, Number(attr(el, "aria-level")) || 2));
             headings.push({ level, text: words });
         }
+        if (whole && headingCount > limits.headings) cutBy.headings = headingCount;
         const body = scope || D.body || D.documentElement;
-        let text = String((body && (body.innerText || body.textContent)) || "")
-            .replace(/[^\S\n]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-        if (text.length > LIMITS.text) { text = text.slice(0, LIMITS.text); truncated = true; }
+        let text = tidy(body ? (whole ? composedText(body, roots) : body.innerText || body.textContent) : "");
         const page = { text, links, buttons, fields, headings };
         if (scope) page.scope = what;
+        if (whole) {
+            // The pictures: an img by its address as shown (srcset's pick), its words and its natural size; an element
+            // drawn with a background picture by its size on the page. Refs after every link, button and field's.
+            const images = [];
+            let imageCount = 0;
+            const keep = (image) => { if (++imageCount <= limits.images) images.push(image); };
+            for (const el of every("img")) {
+                const src = String(el.currentSrc || el.src || "");
+                if (!src) continue;
+                const name = ref(el);
+                if (!inside(el)) continue;
+                const image = Object.assign({ ref: name }, addressOf(src), { alt: cut(attr(el, "alt"), 300), width: el.naturalWidth || 0, height: el.naturalHeight || 0 });
+                if (!visible(el)) image.shown = false;
+                keep(image);
+            }
+            for (const el of every("*")) {
+                const value = W.getComputedStyle ? String(W.getComputedStyle(el).backgroundImage || "") : "";
+                if (value.indexOf("url(") < 0) continue;
+                const box = el.getBoundingClientRect();
+                if (box.width < 8 || box.height < 8) continue;
+                const name = ref(el);
+                if (!inside(el)) continue;
+                BACKGROUND.lastIndex = 0;
+                for (let match = BACKGROUND.exec(value); match; match = BACKGROUND.exec(value)) {
+                    if (match[2]) keep(Object.assign({ ref: name }, addressOf(match[2]), { width: Math.round(box.width), height: Math.round(box.height), kind: "background" }));
+                }
+            }
+            if (imageCount > limits.images) cutBy.images = imageCount;
+            page.images = images;
+            // Frames: one from the page's own site has its words after the page's, under its address, with no refs (a
+            // click there would land somewhere else); one from another site can't be reached from here, and is named.
+            const frames = [], frameWords = [];
+            for (const el of every("iframe, frame")) {
+                if (frames.length >= CEILING.frames) break;
+                if (!inside(el) || !visible(el)) continue;
+                const box = el.getBoundingClientRect();
+                if (box.width < 2 || box.height < 2) continue;
+                const src = String(el.src || "") || (attr(el, "srcdoc") ? "about:srcdoc" : "");
+                let doc = null;
+                try { doc = el.contentDocument; } catch (_) { doc = null; }
+                if (!doc) { frames.push({ src, read: false }); continue; }
+                const said = tidy(doc.body ? doc.body.innerText || doc.body.textContent : "");
+                if (!said) continue;
+                frames.push({ src, read: true });
+                frameWords.push("[frame " + (src || "about:blank") + "]\n" + said);
+            }
+            if (frameWords.length) page.text = text = text + "\n\n" + frameWords.join("\n\n");
+            if (frames.length) page.frames = frames;
+            if (text.length > limits.text) { cutBy.text = text.length; page.text = text.slice(0, limits.text); }
+            if (Object.keys(cutBy).length) page.cut = cutBy;
+            if (scrolled) page.scrolled = scrolled;
+            return { json: JSON.stringify(page) };
+        }
+        if (text.length > LIMITS.text) { page.text = text = text.slice(0, LIMITS.text); truncated = true; }
         // Inside one control frame with room to spare: the words give way first, then the longest lists.
         const bytes = () => new TextEncoder().encode(JSON.stringify(page)).length;
         for (let rounds = 0; rounds < 40 && bytes() > LIMITS.bytes; rounds++) {
@@ -459,7 +670,7 @@ public enum WorkbenchScript {
     };
 
     try {
-        if (op === "read") return read();
+        if (op === "read") return await read(OPTIONS.whole === true);
         if (op === "click") return click();
         if (op === "type") return await type();
         if (op === "locate") return locate(false);

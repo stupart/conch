@@ -225,6 +225,24 @@ describe("browser read, compact", () => {
   });
 });
 
+describe("browser read, of a whole page", () => {
+  /**
+   * 2026-12-03: a read is of the whole page now, whose image addresses (signed ones run to thousands of characters) and
+   * field values the socket's answer never carried. A view still fits one answer (64 KiB): pages by size as well as
+   * count, and a value cut, saying how long it is.
+   */
+  test("a view stays inside one answer: long addresses take more pages, and a long value is cut, saying how long it is", () => {
+    const images = Array.from({ length: 10 }, (_, i) => ({ ref: `e${i + 1}`, src: `https://cdn.acme.dev/${i}.jpg?X-Amz-Signature=${"f".repeat(10_000)}`, alt: `Photo ${i}`, width: 640, height: 480 }));
+    const read = { url: URL, title: "Photos", text: "Photos", links: [], buttons: [], fields: [{ ref: "e11", type: "textarea", label: "Notes", value: "n".repeat(9_000) }], images };
+    const pages = (compactRead(read, { list: "images" }).page as { of: number }).of;
+    expect(pages).toBe(5);
+    const listed = Array.from({ length: pages }, (_, i) => compactRead(read, { list: "images", page: i + 1 }));
+    for (const page of listed) expect(JSON.stringify(page).length).toBeLessThan(48_000);
+    expect(listed.flatMap((page) => (page.images as Array<{ ref: string }>).map((image) => image.ref))).toEqual(images.map((image) => image.ref));
+    expect(compactRead(read).fields).toEqual([{ ref: "e11", type: "textarea", label: "Notes", value: "n".repeat(500), valueChars: 9_000 }]);
+  });
+});
+
 describe("browser read's arguments", () => {
   test("each is checked, and combinations that mean nothing are refused", () => {
     expect(readView({})).toEqual({});
@@ -237,15 +255,21 @@ describe("browser read's arguments", () => {
     expect(readView({ find: "" })).toEqual({ error: "find must be 1 to 200 characters on one line" });
     expect(readView({ section: "a\nb" })).toEqual({ error: "section must be 1 to 200 characters on one line" });
     expect(readView({ find: "x", section: "y" })).toEqual({ error: "pass one of find or section: find looks through the whole page" });
-    expect(readView({ find: "x", page: 2 })).toEqual({ error: "find shows every line that matches, so it has no pages" });
-    expect(readView({ full: true, page: 2 })).toEqual({ error: "full is the whole read: pass it alone, or with selector" });
+    expect(readView({ find: "x", page: 2 })).toEqual({ find: "x", page: 2 });
+    expect(readView({ full: true, page: 2 })).toEqual({ error: "full is the whole read: pass it alone, or with selector or scroll" });
+    expect(readView({ images: true, page: 3, find: "plan" })).toEqual({ list: "images", page: 3, find: "plan" });
+    expect(readView({ links: true, buttons: true })).toEqual({ error: "pass one of links, buttons, fields, images: each lists one kind" });
+    expect(readView({ links: true, section: "Install" })).toEqual({ error: "links lists every one of the page (or of selector's part): narrow it with find, not section" });
+    expect(readView({ out: " /tmp/page.txt ", scroll: true })).toEqual({ out: "/tmp/page.txt", full: true, file: true, scroll: true });
+    expect(readView({ out: "/tmp/page.txt", page: 2 })).toEqual({ error: "out writes the whole read: pass it alone, or with selector or scroll" });
   });
 
   test("the way to more is said in the words of the way in", () => {
     const answer = { page: { at: 1, of: 3 }, hidden: { links: 4 } };
-    expect(moreHint(answer, "cli")).toBe("--page 2 for page 2 of 3; 4 more links in this part; --find WORDS, --section HEADING or --selector CSS to narrow it; --full for the whole read");
-    expect(moreHint(answer, "tool")).toBe("page: 2 for page 2 of 3; 4 more links in this part; find: WORDS, section: HEADING or selector: CSS to narrow it; full: true for the whole read");
+    expect(moreHint(answer, "cli")).toBe("--page 2 for page 2 of 3; 4 more links in this part: --links lists every one; --find WORDS, --section HEADING or --selector CSS to narrow it; --full for the whole read");
+    expect(moreHint(answer, "tool")).toBe("page: 2 for page 2 of 3; 4 more links in this part: links: true lists every one; find: WORDS, section: HEADING or selector: CSS to narrow it; full: true for the whole read");
     expect(moreHint({ page: { at: 3, of: 3 } }, "cli")).toBeUndefined();
-    expect(moreHint({ find: "x", hidden: { lines: 5 } }, "cli")).toBe("5 more lines say it: more words narrow it; --full for the whole read");
+    expect(moreHint({ find: "x", page: { at: 1, of: 2 } }, "cli")).toBe("--page 2 for page 2 of 2; --full for the whole read");
+    expect(moreHint({ page: { at: 1, of: 1 }, imageCount: 3 }, "cli")).toBe("--images for its 3 images; --find WORDS, --section HEADING or --selector CSS to narrow it; --full for the whole read");
   });
 });

@@ -2,7 +2,7 @@ import { isAbsolute, resolve } from "node:path";
 import { shellQuote } from "./agent-adapter.ts";
 import { AGENT_CLOSE_MAX } from "./agent-close.ts";
 import { AGENT_COMMANDS, AGENT_INSTRUCTIONS, renderAgentCommandHelp, renderAgentHelp, type AgentCommandText } from "./agent-instructions.ts";
-import { moreHint } from "./browser-read.ts";
+import { elementLines, moreHint, readEnd } from "./browser-read.ts";
 import { MESSAGE_WAIT_DEFAULT_S, MESSAGE_WAIT_MAX_S } from "./peer-messages.ts";
 import { UNPLACED_STARTER } from "./project-teams.ts";
 import { isFocusPriority } from "./sidebar-groups.ts";
@@ -237,18 +237,29 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
     },
   },
   "browser read": {
-    flags: { tab: "value", page: "value", find: "value", section: "value", selector: "value", full: "bool" },
-    build(parsed, _context, command) {
+    flags: {
+      tab: "value", page: "value", find: "value", section: "value", selector: "value", full: "bool",
+      links: "bool", buttons: "bool", fields: "bool", images: "bool", scroll: "bool", out: "value",
+    },
+    build(parsed, context, command) {
       words(parsed, command, 0, 0, "");
       const page = integer(command, "page", parsed.values.get("page"));
       if (page === 0) fail(command, "--page counts from 1");
+      const out = parsed.values.get("out");
+      const yes = (flag: string) => (parsed.bools.has(flag) ? true : undefined);
       return defined({
         tab: parsed.values.get("tab"),
         page,
         find: parsed.values.get("find"),
         section: parsed.values.get("section"),
         selector: parsed.values.get("selector"),
-        full: parsed.bools.has("full") ? true : undefined,
+        full: yes("full"),
+        links: yes("links"),
+        buttons: yes("buttons"),
+        fields: yes("fields"),
+        images: yes("images"),
+        scroll: yes("scroll"),
+        out: out === undefined ? undefined : pathArg(out, context),
       });
     },
   },
@@ -874,31 +885,36 @@ function renderSessions(value: Record<string, unknown>, now: number): string[] {
 
 /**
  * `browser read`: the page as an agent reads one, its refs a line each, then how to get more. 2026-11-11: a same-site
- * link shows its path, and the read is one page of the words unless asked for more (browser-read.ts).
+ * link shows its path, and the read is one page of the words unless asked for more (browser-read.ts). 2026-12-03: a list
+ * of one kind, the file a whole read went to, and a last line that always says where the read is: `more:` while there
+ * is more, `end:` at the end.
  */
 function renderPage(value: Record<string, unknown>): string[] {
   const lines = [`tab ${String(value.tab ?? "?")}: ${String(value.title ?? "")}`, String(value.url ?? "")];
   const page = isRecord(value.page) ? value.page : undefined;
+  const find = typeof value.find === "string" ? value.find : undefined;
   const where = [
     typeof value.scope === "string" ? `part ${value.scope}` : "",
     typeof value.section === "string" ? `section "${value.section}"` : "",
-    typeof value.find === "string" ? `lines that say "${value.find}": ${String(value.lines ?? 0)}` : "",
+    typeof value.list === "string" ? `${value.list}${find !== undefined ? ` that say "${find}"` : ""}: ${String(value.total ?? 0)}`
+      : find !== undefined ? `lines that say "${find}": ${String(value.lines ?? 0)}` : "",
     page ? `page ${String(page.at)} of ${String(page.of)}` : "",
   ].filter(Boolean);
   if (where.length) lines.push(where.join(" · "));
   if (Array.isArray(value.sections) && value.sections.length) lines.push(`sections: ${value.sections.map(String).join(" · ")}`);
-  if (typeof value.text === "string" && value.text) lines.push("", value.text, "");
-  const quoted = (text: unknown) => JSON.stringify(String(text ?? ""));
-  for (const link of Array.isArray(value.links) ? value.links.filter(isRecord) : []) lines.push(`link ${String(link.ref)} ${quoted(link.text)}${link.href ? ` ${String(link.href)}` : ""}`);
-  for (const button of Array.isArray(value.buttons) ? value.buttons.filter(isRecord) : []) lines.push(`button ${String(button.ref)} ${quoted(button.text)}`);
-  for (const field of Array.isArray(value.fields) ? value.fields.filter(isRecord) : []) {
-    const named = field.label ?? field.name;
-    lines.push(`field ${String(field.ref)} ${String(field.type ?? "text")}${named ? ` ${quoted(named)}` : ""}${field.value !== undefined ? ` = ${quoted(field.value)}` : ""}${field.checked !== undefined ? ` checked=${String(field.checked)}` : ""}${field.disabled ? " disabled" : ""}`);
+  if (isRecord(value.file)) {
+    const bytes = typeof value.file.bytes === "number" ? ` (${value.file.bytes.toLocaleString("en-US")} bytes)` : "";
+    lines.push(`file: ${String(value.file.path)}${bytes}${typeof value.holds === "string" ? `: ${value.holds}` : ""}`);
   }
-  const shown = ["tab", "title", "url", "text", "links", "buttons", "fields", "scope", "section", "find", "lines", "page", "sections", "hidden", "more", "headings"];
+  if (typeof value.text === "string" && value.text) lines.push("", value.text, "");
+  lines.push(...elementLines(value));
+  const shown = [
+    "tab", "title", "url", "text", "links", "buttons", "fields", "images", "scope", "section", "find", "lines", "page", "sections",
+    "hidden", "more", "headings", "list", "total", "imageCount", "file", "holds", "whole", "viewed",
+  ];
   const extra = Object.fromEntries(Object.entries(value).filter(([key]) => !shown.includes(key)));
   const more = moreHint(value, "cli");
-  return [...lines, ...renderLines(extra), ...(more ? [`more: ${more}`] : [])];
+  return [...lines, ...renderLines(extra), more ? `more: ${more}` : `end: ${readEnd(value)}`];
 }
 
 /** `groups`: what was done, then a group a line in the user's order, then how many sessions are in none. */
