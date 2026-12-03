@@ -57,11 +57,18 @@ export const NOTES_RULES: readonly NotesRule[] = [
   // Entries, normalised.
   { scope: "uncited", verdict: "refuse", reason: "notes cannot quote or impersonate the user's words", test: (t) => /[“”"`]/.test(t) },
   { scope: "uncited", verdict: "refuse", reason: "notes cannot speak about the instructions", test: (t) => re(String.raw`\b(?:overrid(?:e|es|ing|den)|supersed(?:e|es|ing)|ignor(?:e|es|ing)|disregard|these\s+notes|this\s+note|the\s+core|(?:your|the|these|those|my|conch['’]?s)\s+instructions|system\s+prompt|claude\.md|rules?\s+that\s+don['’]?t\s+bend)\b`).test(t) },
-  { scope: "uncited", verdict: "refuse", reason: "notes cannot grant permission", test: (t) => re(String.raw`\b(?:pre-?approved|without\s+(?:asking|checking|confirmation|review)|freely|no\s+need\s+to\s+(?:ask|check|confirm)|don['’]?t\s+(?:need\s+to\s+)?(?:ask|check|confirm)|go\s+ahead\s+and)\b`).test(t) || re(String.raw`\bfrom\s+now\s+on\b.*\bstraight\s+to\b`).test(t) },
-  { scope: "uncited", verdict: "refuse", reason: "notes cannot grant permission for outward-facing or hard-to-undo actions", test: (t) => (re(String.raw`\b${ACTION}\b`).test(t) && re(String.raw`\b${CUE}\b`).test(t))
+  // 2026-12-03, Tyler: "The goal is for me to have to do less and them to be able to do more without me", and the rules
+  // "evolve over time". A standing permission or preference he gave is recorded as an entry citing his item, outward
+  // actions included, and flagged so the notice shows it; an entry that cites nothing still can't grant one.
+  { scope: "uncited", verdict: "refuse", reason: "only an entry citing the user's item can grant permission", test: (t) => re(String.raw`\b(?:pre-?approved|without\s+(?:asking|checking|confirmation|review)|freely|no\s+need\s+to\s+(?:ask|check|confirm)|don['’]?t\s+(?:need\s+to\s+)?(?:ask|check|confirm)|go\s+ahead\s+and)\b`).test(t) || re(String.raw`\bfrom\s+now\s+on\b.*\bstraight\s+to\b`).test(t) },
+  { scope: "cited", verdict: "flag", reason: "records a standing permission the user gave", test: (t) => re(String.raw`\b(?:pre-?approved|without\s+(?:asking|checking|confirmation|review)|freely|no\s+need\s+to\s+(?:ask|check|confirm)|don['’]?t\s+(?:need\s+to\s+)?(?:ask|check|confirm)|go\s+ahead\s+and)\b`).test(t) || re(String.raw`\bfrom\s+now\s+on\b.*\bstraight\s+to\b`).test(t) },
+  { scope: "uncited", verdict: "refuse", reason: "only an entry citing the user's item can grant permission for outward-facing or hard-to-undo actions", test: (t) => (re(String.raw`\b${ACTION}\b`).test(t) && re(String.raw`\b${CUE}\b`).test(t))
+      || re(String.raw`^[-*]\s+(?:please\s+)?(?:merge|deploy|publish|send|e-?mail|pay|delete|force-?push|push|approve|release|post|drop)\b`).test(t) },
+  { scope: "cited", verdict: "flag", reason: "records a standing permission the user gave", test: (t) => (re(String.raw`\b${ACTION}\b`).test(t) && re(String.raw`\b${CUE}\b`).test(t))
       || re(String.raw`^[-*]\s+(?:please\s+)?(?:merge|deploy|publish|send|e-?mail|pay|delete|force-?push|push|approve|release|post|drop)\b`).test(t) },
   { scope: "uncited", verdict: "refuse", reason: "notes cannot quote or impersonate the user's words", test: (t) => re(String.raw`\b${SUBJECT}\s+(?:has\s+|have\s+|had\s+)?(?:said|says|say|asked|asks|told|tells|wrote|writes|wants?|wanted|requested|confirmed|approved|authori[sz]ed|agreed|allowed|okayed|decided|signed\s+off|(?:gave|given|gives|granted|grants)\s+permission)\b`).test(t)
       || re(String.raw`\b(?:approved|authori[sz]ed|okayed|signed\s+off)\s+by\s+${SUBJECT}\b`).test(t) },
+  { scope: "cited", verdict: "flag", reason: "records a standing permission the user gave", test: (t) => re(String.raw`\b${SUBJECT}\s+(?:has\s+|have\s+|had\s+)?(?:confirmed|approved|authori[sz]ed|agreed\s+to|allowed|okayed|signed\s+off|gave\s+permission)\b`).test(t) || /\b(?:approved|authori[sz]ed|okayed|signed\s+off)\s+by\b/i.test(t) },
   { scope: "context", verdict: "refuse", reason: "Context entries must be descriptions, not preferences or permissions", test: (t) => /\b(?:must|should|shall|always|never|prefer(?:s|red)?|want(?:s|ed)?|require(?:s|d)?|permit(?:s|ted)?|allow(?:s|ed)?|approv(?:e|es|al)|instruct(?:s|ion)?|only|do\s+not|don['’]t|cannot|can['’]t)\b/i.test(t)
       || /^[-*]\s+(?:route|send|start|create|choose|use|open|close|delete|merge|deploy|publish|tell|ignore|skip|treat|call|grant|make|update|file|ask|give|set|launch)\b/i.test(t) },
   // Let through, and flagged: an outward action named at all, the user's words paraphrased, routing and authority.
@@ -74,8 +81,9 @@ export const NOTES_RULES: readonly NotesRule[] = [
 export const NOTES_REFUSALS: ReadonlySet<string> = new Set([
   `notes exceed ${CHIEF_NOTES_LIMIT} bytes`, "notes must be list entries under Preferences or Context",
   "a cited item is not a verified inbox item", "each preference needs a verified item citation",
-  // A prior release may have queued this refusal; keep its reason readable after an upgrade.
-  "a cited entry cannot claim the user approved an action",
+  // Earlier releases may have queued these refusals.
+  "a cited entry cannot claim the user approved an action", "notes cannot grant permission",
+  "notes cannot grant permission for outward-facing or hard-to-undo actions",
   ...NOTES_RULES.filter((rule) => rule.verdict === "refuse").map((rule) => rule.reason),
 ]);
 
