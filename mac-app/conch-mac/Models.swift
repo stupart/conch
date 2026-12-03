@@ -240,7 +240,11 @@ struct PublishedState: Decodable, Equatable, Sendable {
         let fresh: Bool?
         let target: Target?
         let submit: Bool?
-        /// Where a screenshot is written: conch's capture folder (`PageCapture.folder` checks it).
+        /// A read of the whole page into `<id>.read.json` in `folder`, scrolled to its bottom first when `scroll`
+        /// (src/browser-workbench.ts, 2026-12-03); without it, a read answered on the socket as before.
+        let whole: Bool?
+        let scroll: Bool?
+        /// Where a screenshot or a whole read is written: conch's capture folder (`PageCapture.folder` checks it).
         let folder: String?
         /// Epoch-ms by which to give up, and say so.
         let deadline: Double
