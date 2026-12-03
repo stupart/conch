@@ -8,15 +8,15 @@ const filing = (id: string, at: number): SessionReview => ({ id, at, summary: "S
 const item: InboxItem = { id: "i-1", text: "Synthetic request", at: 1, source: "terminal", status: "review",
   owner: { sessionId: "lead" }, links: [], deliveries: [] };
 
-test("a deliverable pin names the filing the app opens, and an unavailable PR fails closed", async () => {
+test("a deliverable pin names the filing the app opens, and a PR GitHub doesn't answer for is left unpinned", async () => {
   const sessions = new Map([
     ["lead", { reviews: [filing("lead-old", 1), filing("lead-new", 2)] }],
     ["other", { reviews: [filing("other-new", 3)] }],
   ]);
-  expect(deliverableVersion(item, artifact, sessions)).toEqual({ kind: "deliverable", ref: artifact, version: "lead-new", artifact });
-  expect(deliverableVersion(item, "lead-old", sessions)).toEqual({ kind: "deliverable", ref: "lead-old", version: "lead-old", artifact });
+  expect(deliverableVersion(item, artifact, sessions)).toMatchObject({ kind: "deliverable", ref: artifact, version: "lead-new", artifact });
+  expect(deliverableVersion(item, "lead-old", sessions)).toMatchObject({ kind: "deliverable", ref: "lead-old", version: "lead-old", artifact });
   const pr = "https://github.com/acme/site/pull/12";
-  expect(await reviewVersions({ ...item, links: [{ kind: "pr", ref: pr }] }, sessions, async () => undefined)).toHaveProperty("error");
+  expect(await reviewVersions({ ...item, links: [{ kind: "pr", ref: pr }] }, sessions, async () => undefined)).toEqual({ versions: [], unpinned: [pr] });
   expect(await readPullRequest("https://example.com/not-a-github-pr")).toBeUndefined();
 });
 
@@ -28,9 +28,9 @@ test("local versions are resolved after slow PR checks finish", async () => {
     () => new Promise((resolve) => { finish = resolve; }));
   sessions.set("lead", { reviews: [filing("v1", 1), filing("v2", 2)] });
   finish({ head: "a".repeat(40) });
-  expect(await checked).toEqual({ versions: [
+  expect(await checked).toMatchObject({ versions: [
     { kind: "deliverable", ref: artifact, version: "v2", artifact }, { kind: "pr", ref: pr, version: "a".repeat(40) },
-  ] });
+  ], unpinned: [] });
 });
 
 test("an approval starts a fresh PR read even if an earlier read is still running", async () => {
@@ -55,10 +55,10 @@ test("a GitHub PR linked as a URL is pinned when user sign-off is requested", as
     "http://www.github.com./%61cme/site/pull/12.patch"]) {
     const linked = { ...item, links: [{ kind: "url" as const, ref }] };
     expect(await reviewVersions(linked, sessions, read)).toEqual({
-      versions: [{ kind: "pr", ref, version: "a".repeat(40) }],
+      versions: [{ kind: "pr", ref, version: "a".repeat(40) }], unpinned: [],
     });
-    expect(await reviewVersions(linked, sessions, async () => undefined)).toHaveProperty("error");
+    expect(await reviewVersions(linked, sessions, async () => undefined)).toEqual({ versions: [], unpinned: [ref] });
   }
   expect(await reviewVersions({ ...item, links: [{ kind: "url", ref: "https://example.com/page" }] }, sessions))
-    .toEqual({ versions: [] });
+    .toEqual({ versions: [], unpinned: [] });
 });

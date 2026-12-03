@@ -6006,14 +6006,16 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     chiefInbox: async (request, peerPid) => {
       if (request.action === "list" || request.action === "show") {
         let check: "current" | "changed" | "unavailable" = "current";
-        if (request.action === "show" && chief.met(request.caller)) {
+        // The chief's next look at a reviewed item checks its pinned versions again (chief-route.ts `checkReviewed`).
+        const pinned = request.action === "show" && chief.readable().items.some((item) => item.id === request.id
+          && (item.status === "ready" || item.status === "done") && item.reviewedVersions?.length);
+        if (pinned && chief.met(request.caller)) {
           const proven = await provenCaller(request.caller, peerPid(), { chiefOnly: true, isChief: (id) => chief.met(id),
             walk: (pid) => sessionForCallerPid(pid, { infos: [...panelSessions.values()], claudeDir: cfg.claudeDir }) });
-          if (!("error" in proven)) check = await chiefRouter.checkReviewed(request.id);
-          else if (chief.readable().items.some((item) => item.id === request.id && item.reviewedVersions)) check = "unavailable";
+          check = "error" in proven ? "unavailable" : await chiefRouter.checkReviewed(request.id);
         }
         return { ...answerChiefInbox(chief.readable(), request, (sessionId) => panelSessions.has(sessionId) ? labelForSessionId(sessionId) : undefined, (id) => chiefRouter.pendingFor(id), (id) => chiefRouter.tellingFor(id)),
-          ...(check === "unavailable" ? { versionCheck: "The reviewed versions could not be checked." } : {}) };
+          ...(check === "unavailable" ? { versionCheck: "conch couldn't re-check every pinned version just now." } : {}) };
       }
       if (request.action === "roster") {
         return { kind: "chief-inbox", ...buildRoster({

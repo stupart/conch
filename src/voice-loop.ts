@@ -66,7 +66,7 @@ import { findSessionBySpokenName, findTranscript, sessionLabel, type SessionInfo
 import { eventTimestamp, refreshTurnIdentity, type SessionLedger } from "./session-ledger.ts";
 import type { EventQueue } from "./event-queue.ts";
 import { sessionHasLiveBackgroundWork } from "./agent-activity.ts";
-import { carriedReview, carriedReviews, fileReview, filedVersions, latestLatchedState, nextVersion, type SessionStatus } from "./panel.ts";
+import { carriedReview, carriedReviews, fileReview, filedVersions, latestLatchedState, nextVersion, type SessionReview, type SessionStatus } from "./panel.ts";
 import { gateTurnForControls } from "./instant-controls.ts";
 import {
   emitRecorderTrace,
@@ -437,7 +437,7 @@ export const NEW_SESSION_CODE = "prompt-new-session";
 export interface VoiceLoopDeps {
   observeRecords?: RecordObserver;
   /** A new deliverable version was actually filed, including a legacy conch:review marker. */
-  reviewFiled?(filing: { id: string; artifact: string }): void;
+  reviewFiled?(filing: SessionReview): void;
   cfg: Config;
   sleep?: (ms: number) => Promise<void>;
   log(message: string): void;
@@ -1068,7 +1068,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     // A newly filed deliverable is written out, so a daemon restart keeps it.
     if (carried !== prior?.review) ledger.saveReviews();
     if (minted?.artifact && !(prior?.reviews ?? (prior?.review ? [prior.review] : [])).some((one) => one.id === minted.id)) {
-      deps.reviewFiled?.({ id: minted.id, artifact: minted.artifact });
+      deps.reviewFiled?.(minted);
     }
     if (review && carried) emitRecordObservation(deps.observeRecords, reviewPublicationObservation(recordScope(sessionId), carried));
     void renderSessionPanel();
@@ -1288,7 +1288,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     );
     ledger.saveReviews();
     if (review.artifact && !(prior?.reviews ?? (prior?.review ? [prior.review] : [])).some((one) => one.id === review.id)) {
-      deps.reviewFiled?.({ id: review.id, artifact: review.artifact });
+      deps.reviewFiled?.(review);
     }
     emitRecordObservation(deps.observeRecords, reviewPublicationObservation(recordScope(sessionId, event.transcriptPath), review));
     void renderSessionPanel();

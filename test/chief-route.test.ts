@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,7 +21,7 @@ import { publishedChiefInbox } from "../src/chief-inbox-summary.ts";
 import { parseWindowKey } from "../src/window-key.ts";
 import { AppPeers } from "../src/app-peer.ts";
 import { userRouteControl } from "../src/chief-route-control.ts";
-import { reviewVersions } from "../src/chief-review-versions.ts";
+import { reviewVersions, type VersionCheck } from "../src/chief-review-versions.ts";
 import { createControlServer, phoneStamped, type ControlApplication } from "../src/control-server.ts";
 import { createPhoneBridgeApplication, forwardToDaemonSocket } from "../src/phone-bridge.ts";
 
@@ -867,8 +867,9 @@ describe("taking an item back, and saying how it is going", () => {
     expect(d.update("lead-a", "i-1", "done")).toBe("chief-inbox-error");
     expect(d.update("lead-a", "i-1", "done", [{ kind: "pr", ref: "https://github.com/acme/site/pull/12" }])).toBe("chief-inbox");
     expect(d.held("i-1")).toMatchObject({ status: "review", statusAt: 18_000, links: [{ kind: "pr", ref: "https://github.com/acme/site/pull/12" }] });
-    // Awaiting review, it is the chief's to return; the chief may close an unrouted item or drop one.
-    expect(d.update("lead-a", "i-1", "working")).toBe("chief-inbox-error");
+    // Handed up, it is still the lead's to take back to work until the chief has looked; the chief may close an
+    // unrouted item or drop one.
+    expect(d.update("lead-a", "i-1", "working")).toBe("chief-inbox");
     expect(d.update("chief", "i-2", "done")).toBe("chief-inbox");
     expect(d.update("chief", "i-3", "dropped")).toBe("chief-inbox");
   });
@@ -1091,8 +1092,9 @@ describe("the roster", () => {
 });
 
 test("a lead hands up linked work; only the chief passes it or returns it with an attributed note", async () => {
-  const d = desk([item("i-review", "private request"), item("i-back", "another private request")]);
-  for (const id of ["i-review", "i-back"]) d.route(id, "lead-a");
+  const d = desk([item("i-review", "private request"), item("i-back", "another private request"), item("i-quiet", "a third private request"),
+    item("i-close", "a fourth private request")]);
+  for (const id of ["i-review", "i-back", "i-quiet", "i-close"]) d.route(id, "lead-a");
   await d.elapse();
   const update = (id: string, status: "review" | "done", links?: InboxItem["links"]) => d.router.handle({
     kind: "chief-inbox", action: "update", caller: "lead-a", id, status, ...(links ? { links } : {}),
@@ -1113,15 +1115,20 @@ test("a lead hands up linked work; only the chief passes it or returns it with a
   expect(d.typed.at(-1)?.[1]).not.toContain("Please correct");
   expect(answerChiefInbox(d.inbox(), { kind: "chief-inbox", action: "show", caller: "lead-a", id: "i-back" }, () => undefined))
     .toMatchObject({ item: { text: "another private request", notes: [{ by: "chief", byChief: true, text: "Please correct the spacing" }] } });
+  // Work its lead never handed up is the chief's to close all the same, by a pass or a done of its own.
+  expect(await d.router.handle({ ...request, id: "i-quiet", caller: "chief" })).toMatchObject({ kind: "chief-inbox" });
+  expect(d.held("i-quiet")).toMatchObject({ status: "done", reviewedBy: "chief" });
+  expect(d.update("chief", "i-close", "done")).toBe("chief-inbox");
+  expect(d.held("i-close").status).toBe("done");
 });
 
-test("a changed PR or deliverable invalidates a pinned review and user sign-off", async () => {
+test("a changed PR or deliverable invalidates a pinned review and user sign-off; taking it back clears the review", async () => {
   const pr = "https://github.com/acme/site/pull/12";
   let head = "a".repeat(40);
   let cachedHead = head;
   const d = desk([item("i-pr", "request", { status: "review", owner: { sessionId: "lead-a" },
     links: [{ kind: "pr", ref: pr }], deliveries: [{ to: "lead-a", at: 2, digest: "d" }] })], {
-    versions: async (_item, fresh) => ({ versions: [{ kind: "pr", ref: pr, version: fresh ? head : cachedHead }] }),
+    versions: async (_item, fresh) => ({ versions: [{ kind: "pr", ref: pr, version: fresh ? head : cachedHead }], unpinned: [] }),
   });
   const pass = { kind: "chief-inbox", action: "review", id: "i-pr", caller: "chief", verdict: "pass" } as const;
   await d.router.handle({ ...pass, forUser: true });
@@ -1129,7 +1136,7 @@ test("a changed PR or deliverable invalidates a pinned review and user sign-off"
   expect(d.held("i-pr")).toMatchObject({ status: "ready", reviewedVersions: [{ kind: "pr", ref: pr, version: "a".repeat(40) }] });
   head = "b".repeat(40);
   expect(await d.router.userApprove("i-pr", oldReview)).toMatchObject({ kind: "chief-inbox-error" });
-  expect(d.held("i-pr")).toMatchObject({ status: "review", notes: [{ by: "conch", text: "changed after review" }] });
+  expect(d.held("i-pr")).toMatchObject({ status: "review", notes: [{ by: "conch" }] });
   cachedHead = head;
   await d.router.handle({ ...pass, forUser: true });
   const currentReview = d.held("i-pr").reviewId!;
@@ -1140,16 +1147,21 @@ test("a changed PR or deliverable invalidates a pinned review and user sign-off"
   expect(await d.router.checkReviewed("i-pr")).toBe("changed");
   expect(d.held("i-pr")).toMatchObject({ status: "review" });
   expect(d.held("i-pr").signedOffBy).toBeUndefined();
+  cachedHead = head;
+  await d.router.handle({ ...pass, forUser: true });
+  expect((await d.takeBack("i-pr")).kind).toBe("chief-inbox");
+  expect(d.held("i-pr").status).toBe("new");
+  expect([d.held("i-pr").reviewedBy, d.held("i-pr").reviewId, d.held("i-pr").reviewedVersions]).toEqual([undefined, undefined, undefined]);
 
   const artifact = "0123456789abcdef";
   const ref = artifact;
   const e = desk([item("i-art", "request", { status: "review", owner: { sessionId: "lead-a" },
     links: [{ kind: "deliverable", ref }], deliveries: [{ to: "lead-a", at: 2, digest: "d" }] })], {
-    versions: async () => ({ versions: [{ kind: "deliverable", ref, version: "version-one", artifact }] }),
+    versions: async () => ({ versions: [{ kind: "deliverable", ref, version: "version-one", artifact }], unpinned: [] }),
   });
   await e.router.handle({ ...pass, id: "i-art", forUser: true });
-  e.router.deliverablePublished({ id: "version-two", artifact });
-  expect(e.held("i-art")).toMatchObject({ status: "review", notes: [{ by: "conch", text: "changed after review" }] });
+  e.router.deliverablePublished({ id: "version-two", artifact, summary: "Synthetic result" });
+  expect(e.held("i-art")).toMatchObject({ status: "review", notes: [{ by: "conch" }] });
   expect(e.events).toContainEqual({ id: "i-art", kind: "review" });
 
   const generic = desk([item("i-url-done", "request", { status: "review", links: [{ kind: "url", ref: pr }] }),
@@ -1162,17 +1174,17 @@ test("a changed PR or deliverable invalidates a pinned review and user sign-off"
   expect(generic.held("i-url-ready")).toMatchObject({ status: "ready", reviewedVersions: [{ kind: "pr", ref: pr, version: "d".repeat(40) }] });
 });
 
-test("a publication during a version check and a failed save cannot create an approval", async () => {
-  let finish!: (value: { versions: [] }) => void;
+test("a review waiting on GitHub isn't refused for a filing published meanwhile, and a failed save approves nothing", async () => {
+  let finish!: (value: VersionCheck) => void;
   const d = desk([item("i-race", "request", { status: "review", owner: { sessionId: "lead-a" },
     links: [{ kind: "url", ref: "https://example.com" }], deliveries: [{ to: "lead-a", at: 2, digest: "d" }] })], {
     versions: () => new Promise((resolve) => { finish = resolve; }),
   });
   const result = d.router.handle({ kind: "chief-inbox", action: "review", caller: "chief", id: "i-race", verdict: "pass", forUser: true });
-  d.router.deliverablePublished({ id: "new", artifact: "0123456789abcdef" });
-  finish({ versions: [] });
-  expect(await result).toMatchObject({ kind: "chief-inbox-error" });
-  expect(d.held("i-race").status).toBe("review");
+  d.router.deliverablePublished({ id: "new", artifact: "0123456789abcdef", summary: "Another result" });
+  finish({ versions: [], unpinned: [] });
+  expect(await result).toMatchObject({ kind: "chief-inbox" });
+  expect(d.held("i-race").status).toBe("ready");
 
   const reviewId = "01234567-89ab-4cde-8f01-23456789abcd";
   const e = desk([item("i-save", "request", { status: "ready", reviewedBy: "chief", reviewId, reviewedVersions: [] })]);
@@ -1182,16 +1194,54 @@ test("a publication during a version check and a failed save cannot create an ap
   expect(e.held("i-save").signedOffBy).toBeUndefined();
 });
 
-test("a chief can pass a PR to done without checking GitHub; sign-off still requires a version", async () => {
+test("GitHub not answering never stops a pass or the user's Approve: the PR is left unpinned, or approved unchecked, and that is said", async () => {
   const pr = "https://github.com/acme/site/pull/12";
-  const d = desk([item("i-done", "Synthetic request", { status: "review", links: [{ kind: "pr", ref: pr }] }),
-    item("i-ready", "Another request", { status: "review", links: [{ kind: "pr", ref: pr }] })], {
-    versions: async () => ({ error: "GitHub unavailable" }),
+  let github: string | undefined;
+  const reviewed = { status: "review" as const, owner: { sessionId: "lead-a" }, links: [{ kind: "pr" as const, ref: pr }], deliveries: [{ to: "lead-a", at: 2, digest: "d" }] };
+  const d = desk([item("i-unpinned", "Synthetic request", reviewed), item("i-pinned", "Another request", reviewed)], {
+    versions: (candidate) => reviewVersions(candidate, new Map(), async () => (github ? { head: github } : undefined)),
   });
-  const pass = { kind: "chief-inbox", action: "review", caller: "chief", verdict: "pass" } as const;
-  expect(await d.router.handle({ ...pass, id: "i-done" })).toMatchObject({ kind: "chief-inbox" });
-  expect(d.held("i-done")).toMatchObject({ status: "done", reviewedBy: "chief" });
-  expect(d.held("i-done").signedOffBy).toBeUndefined();
-  expect(await d.router.handle({ ...pass, id: "i-ready", forUser: true })).toMatchObject({ kind: "chief-inbox-error" });
-  expect(d.held("i-ready").status).toBe("review");
+  const pass = { kind: "chief-inbox", action: "review", caller: "chief", verdict: "pass", forUser: true } as const;
+  expect(await d.router.handle({ ...pass, id: "i-unpinned" })).toMatchObject({ kind: "chief-inbox", notPinned: expect.stringContaining(pr) });
+  expect(d.held("i-unpinned")).toMatchObject({ status: "ready", reviewedVersions: [] });
+  github = "a".repeat(40);
+  expect(await d.router.handle({ ...pass, id: "i-pinned" })).not.toHaveProperty("notPinned");
+  expect(d.held("i-pinned")).toMatchObject({ status: "ready", reviewedVersions: [{ kind: "pr", ref: pr, version: "a".repeat(40) }] });
+  // Readable now where it wasn't at the review: nothing was pinned to change.
+  expect((await d.router.userApprove("i-unpinned", d.held("i-unpinned").reviewId!)).kind).toBe("chief-inbox");
+  expect(d.held("i-unpinned")).toMatchObject({ status: "done", signedOffBy: "user" });
+  github = undefined;
+  expect(await d.router.userApprove("i-pinned", d.held("i-pinned").reviewId!)).toMatchObject({ kind: "chief-inbox", unchecked: expect.any(String) });
+  expect(d.held("i-pinned")).toMatchObject({ status: "done", signedOffBy: "user", notes: [{ by: "conch" }] });
+});
+
+test("a deliverable filed again with the bytes reviewed keeps its review; bytes changed since, filed or not, send it back", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "conch-pin-"));
+  try {
+    const path = join(dir, "design.html");
+    writeFileSync(path, "<p>first</p>");
+    const artifact = "0123456789abcdef";
+    const filing = (id: string, at: number) => ({ id, at, summary: "Synthetic design", link: path, artifact });
+    const sessions = new Map([["lead-a", { reviews: [filing("v1", 1)] }]]);
+    const d = desk([item("i-design", "request", { status: "review", owner: { sessionId: "lead-a" },
+      links: [{ kind: "deliverable", ref: artifact }], deliveries: [{ to: "lead-a", at: 2, digest: "d" }] })], {
+      versions: (candidate) => reviewVersions(candidate, sessions, async () => undefined),
+    });
+    const pass = { kind: "chief-inbox", action: "review", caller: "chief", id: "i-design", verdict: "pass", forUser: true } as const;
+    await d.router.handle(pass);
+    expect(d.held("i-design")).toMatchObject({ status: "ready", reviewedVersions: [{ kind: "deliverable", ref: artifact, version: "v1" }] });
+    sessions.set("lead-a", { reviews: [filing("v1", 1), filing("v2", 2)] });
+    d.router.deliverablePublished(filing("v2", 2));
+    expect(d.held("i-design").status).toBe("ready");
+    writeFileSync(path, "<p>second</p>");
+    expect(await d.router.userApprove("i-design", d.held("i-design").reviewId!)).toMatchObject({ kind: "chief-inbox-error" });
+    expect(d.held("i-design")).toMatchObject({ status: "review", notes: [{ by: "conch" }] });
+    await d.router.handle(pass);
+    expect(d.held("i-design").status).toBe("ready");
+    writeFileSync(path, "<p>third</p>");
+    d.router.deliverablePublished(filing("v3", 3));
+    expect(d.held("i-design").status).toBe("review");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

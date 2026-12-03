@@ -673,9 +673,10 @@ async function main(): Promise<void> {
   const ready = await agent(chief, "inbox", "show", first.id);
   const revision = inbox()?.items?.find((one: any) => one.id === first.id)?.reviewId;
   const forgedApprove = await ask({ kind: "chief-item-approve", item: first.id, review: revision });
+  const stillReady = await agent(chief, "inbox", "show", first.id);
   check(handedUp.item?.status === "review" && deniedReview.code === REFUSED && ready.item?.status === "ready"
-    && forgedApprove?.kind === "chief-route-error" && inbox()?.items?.find((one: any) => one.id === first.id)?.status === "ready",
-    "the owner's old done is handed up, only the chief can review, and a bare socket cannot approve", { done, handedUp, deniedReview, ready, forgedApprove });
+    && forgedApprove?.kind === "chief-route-error" && stillReady.item?.status === "ready",
+    "the owner's old done is handed up, only the chief can review, and a bare socket cannot approve", { done, handedUp, deniedReview, ready, forgedApprove, stillReady });
   const beforeReturned = received(target).length;
   await agent(chief, "inbox", "review", first.id, "back", "--note", "Please check the synthetic result again");
   const returnedNotice = await until("the owner told of the returned item", () => received(target).slice(beforeReturned)
