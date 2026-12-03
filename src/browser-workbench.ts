@@ -1,6 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstat, readFile, realpath, unlink } from "node:fs/promises";
 import { connect } from "node:net";
-import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { compactRead, READ_INLINE_MAX, readView, ReadViewError, wholeReadText, type ReadView } from "./browser-read.ts";
 import {
   addBrowserProfile,
   DEFAULT_BROWSER_PROFILE,
@@ -69,13 +72,33 @@ interface ClosedTab { id: string; sessionId: string; closedAt: number; closedBy:
 export const BROWSER_URL_MAX = 4096;
 export const BROWSER_TEXT_MAX = 4000;
 export const BROWSER_TARGET_MAX = 500;
-/** What one `read` may bring back: well inside one control frame (64 KiB) with the rest of the reply round it. */
+/**
+ * What one `read` may bring back over the socket: well inside one control frame (64 KiB) with the rest of the reply
+ * round it. Only an app or a client from before 2026-12-03 reads a page this way (`readPageResult`'s `whole` false).
+ */
 export const BROWSER_READ_TEXT_MAX = 12_000;
 export const BROWSER_READ_LINKS_MAX = 150;
 export const BROWSER_READ_BUTTONS_MAX = 100;
 export const BROWSER_READ_FIELDS_MAX = 100;
 /** The headings a read lists (ConchDesign `WorkbenchScript.headingsMax`). */
 export const BROWSER_READ_HEADINGS_MAX = 60;
+/**
+ * 2026-12-03: what a read of the whole page may hold, which the app hands over in a file (`<request>.read.json` in the
+ * capture folder) rather than an answer on the socket: a ceiling for conch's own memory, not a view's size, and said
+ * when a page reaches it (browser-read.ts `readNotes`). The app's script stops at the same (ConchDesign
+ * `WorkbenchScript.ceiling`).
+ */
+export const BROWSER_READ_CEILING = { text: 5_000_000, elements: 25_000, headings: 5_000, images: 5_000 } as const;
+/** The largest whole read the daemon takes from the app's file: the ceiling's words and elements, as JSON, with room. */
+export const BROWSER_READ_FILE_MAX = 48 * 1024 * 1024;
+/** A field's value in a whole read; past it, the read says how long the value is (`valueChars`). */
+const BROWSER_READ_VALUE_MAX = 10_000;
+/** An image's address: a signed one carries its signature in the query, often a few thousand characters. */
+const BROWSER_IMAGE_URL_MAX = 16_384;
+/** How long the whole reads written for agents (`--full` too large to answer) are kept in their temp folder. */
+const BROWSER_READ_KEPT_MS = 24 * 60 * 60 * 1000;
+/** A whole read the app wrote and nobody took (the daemon gave up first), swept after this long. */
+const BROWSER_READ_STALE_MS = 10 * 60_000;
 /** The longest an agent's `browser_ask` reason may be: one short line, as the Workdesk shows it ("Sign in to Mobbin"). */
 export const BROWSER_ASK_REASON_MAX = 80;
 /** How often the daemon reads the sign-ins report again while an ask waits on a sign-in (`checkAsks`). */
@@ -83,6 +106,12 @@ export const BROWSER_ASK_CHECK_MS = 2_000;
 
 /** The app's own deadline for each command, from the request; the daemon waits a few seconds past it. */
 export const BROWSER_OP_MS = { open: 30_000, read: 12_000, click: 15_000, type: 12_000, screenshot: 15_000 } as const;
+/**
+ * A read of the whole page: longer, for a page of megabytes; and one that scrolls the page to its bottom first, longer
+ * again (the script scrolls for at most 20 s), inside the 50 s an agent's command waits (`BROWSER_REPLY_MS`).
+ */
+export const BROWSER_READ_WHOLE_MS = 20_000;
+export const BROWSER_READ_SCROLL_MS = 40_000;
 const DAEMON_SLACK_MS = 5_000;
 
 /**
@@ -197,7 +226,14 @@ export interface BrowserAppRequest {
   target?: BrowserTarget;
   /** type: press Return (submit the form) after typing. */
   submit?: boolean;
-  /** screenshot: where to write `<id>.png`, conch's capture folder (ConchDesign `PageCapture.folder` checks it). */
+  /**
+   * read: the whole page, every word and element up to `BROWSER_READ_CEILING`, its images, its open shadow roots and
+   * its same-site frames, written to `<id>.read.json` in `folder` (2026-12-03). An app from before reads it as before.
+   */
+  whole?: true;
+  /** read: scroll the page to its bottom first, then back, so what it loads as it is scrolled is read too. */
+  scroll?: true;
+  /** screenshot, a whole read: where to write `<id>.png` or `<id>.read.json`, conch's capture folder (ConchDesign `PageCapture.folder` checks it). */
   folder?: string;
   /** Epoch-ms by which the app gives up and says so. */
   deadline: number;
@@ -219,6 +255,11 @@ export type BrowserMessage =
     submit?: boolean;
     /** ask: what the user is asked to do in the tab, one short line. */
     reason?: string;
+    /**
+     * read: what part of the whole page to answer with (browser-read.ts `ReadView`; its selector is `target`), which the
+     * daemon reads whole and answers compact (2026-12-03). Absent, from a client from before: the read as it came.
+     */
+    view?: ReadView;
   }
   | { kind: "browser-answer"; request: string; ack?: true; error?: string; result?: Record<string, unknown> }
   | {
@@ -362,6 +403,16 @@ export function decodeBrowserMessage(value: unknown): BrowserMessage | { refused
         if (!("selector" in parsed)) return no("a read's target is {selector}: the part of the page to read");
         target = parsed;
       }
+      // 2026-12-03: the part of the whole page to answer with. Where the agent's own file goes (`out`) is its process's
+      // to write, never the daemon's, and the part read is `target`'s.
+      let view: ReadView | undefined;
+      if (op === "read" && value.view !== undefined) {
+        if (!isRecord(value.view)) return no("a read's view is an object (browser-read.ts ReadView)");
+        const parsed = readView(value.view);
+        if ("error" in parsed) return no(parsed.error);
+        const { out: _out, selector: _selector, ...rest } = parsed;
+        view = rest;
+      }
       let text: string | undefined;
       if (op === "type") {
         if (typeof value.text !== "string" || value.text.length > BROWSER_TEXT_MAX || TYPED_CONTROL.test(value.text)) {
@@ -387,6 +438,7 @@ export function decodeBrowserMessage(value: unknown): BrowserMessage | { refused
         ...(text !== undefined ? { text } : {}),
         ...(op === "type" && value.submit === true ? { submit: true } : {}),
         ...(reason !== undefined ? { reason } : {}),
+        ...(view ? { view } : {}),
       };
     }
     case "browser-answer": {
@@ -461,41 +513,113 @@ const REF = /^e\d{1,6}$/;
 const SECRET_TYPES = new Set(["password", "hidden"]);
 
 /**
+ * An image's address as a read may carry it: an http(s) one whole (a signed one is long), a `blob:` one, or a `data:`
+ * one by its kind alone, with how long it is (`dataChars`): never its body. Undefined for anything else.
+ */
+function imageAddress(src: unknown, dataChars: unknown): { src: string; dataChars?: number } | undefined {
+  if (typeof src !== "string" || !src) return undefined;
+  // Its kind alone, however long its body: the app's script sends no more, and an older one's body stops here.
+  if (/^data:/i.test(src)) {
+    const kind = /^data:[\w.+/-]*(?:;[\w.+=-]+)*/i.exec(src.slice(0, 200))?.[0] ?? "data:";
+    const chars = typeof dataChars === "number" && Number.isInteger(dataChars) && dataChars > 0 ? dataChars : src.length;
+    return { src: kind.slice(0, 100), dataChars: chars };
+  }
+  if (src.length > BROWSER_IMAGE_URL_MAX || CONTROL.test(src)) return undefined;
+  if (/^blob:https?:\/\/[^\s/]+\/[\w-]+$/i.test(src) && src.length <= 300) return { src };
+  try {
+    const url = new URL(src);
+    return (url.protocol === "http:" || url.protocol === "https:") && url.hostname ? { src } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : undefined);
+
+/**
  * `read`'s answer, rebuilt from the fields it is allowed to have: the page's title and address, its words, its links
  * and buttons each with a ref, and its fields, never a password's or a hidden field's value (checked here again, after
- * the app's script, which already leaves them out).
+ * the app's script, which already leaves them out). `whole` (2026-12-03): a read of the whole page, from the app's file,
+ * to `BROWSER_READ_CEILING`, with its images, and what the app says it left out (`cut`, past the ceiling; `frames`) or
+ * did (`scrolled`); without it, a read as the socket carried it before, cut to fit.
  */
-export function readPageResult(value: Record<string, unknown>): Record<string, unknown> {
-  const { text, cut } = pageText(value.text, BROWSER_READ_TEXT_MAX);
-  const list = (items: unknown, max: number) => (Array.isArray(items) ? items.filter(isRecord).slice(0, max) : []);
-  const links = list(value.links, BROWSER_READ_LINKS_MAX).flatMap((link) => {
+export function readPageResult(value: Record<string, unknown>, whole = false): Record<string, unknown> {
+  const max = whole
+    ? { text: BROWSER_READ_CEILING.text, links: BROWSER_READ_CEILING.elements, buttons: BROWSER_READ_CEILING.elements, fields: BROWSER_READ_CEILING.elements, headings: BROWSER_READ_CEILING.headings, images: BROWSER_READ_CEILING.images }
+    : { text: BROWSER_READ_TEXT_MAX, links: BROWSER_READ_LINKS_MAX, buttons: BROWSER_READ_BUTTONS_MAX, fields: BROWSER_READ_FIELDS_MAX, headings: BROWSER_READ_HEADINGS_MAX, images: 0 };
+  // What the app said it left out past the ceiling, and what is past it here: each kind's whole count.
+  const cutBy: Record<string, number> = {};
+  if (whole && isRecord(value.cut)) {
+    for (const kind of ["text", "links", "buttons", "fields", "headings", "images"]) {
+      const total = count(value.cut[kind]);
+      if (total !== undefined) cutBy[kind] = total;
+    }
+  }
+  const { text, cut } = pageText(value.text, max.text);
+  if (whole && cut && typeof value.text === "string") cutBy.text = Math.max(cutBy.text ?? 0, value.text.length);
+  const list = (kind: keyof typeof max, items: unknown) => {
+    const all = Array.isArray(items) ? items.filter(isRecord) : [];
+    if (whole && all.length > max[kind]) cutBy[kind] = Math.max(cutBy[kind] ?? 0, all.length);
+    return all.slice(0, max[kind]);
+  };
+  const links = list("links", value.links).flatMap((link) => {
     if (typeof link.ref !== "string" || !REF.test(link.ref)) return [];
     const href = webUrl(link.href) ?? undefined;
-    return [{ ref: link.ref, text: said(link.text, 120) ?? "", ...(href ? { href: href.length > 400 ? `${href.slice(0, 399)}…` : href } : {}) }];
+    return [{ ref: link.ref, text: said(link.text, 120) ?? "", ...(href ? { href: !whole && href.length > 400 ? `${href.slice(0, 399)}…` : href } : {}) }];
   });
-  const buttons = list(value.buttons, BROWSER_READ_BUTTONS_MAX).flatMap((button) =>
+  const buttons = list("buttons", value.buttons).flatMap((button) =>
     typeof button.ref === "string" && REF.test(button.ref) ? [{ ref: button.ref, text: said(button.text, 120) ?? "" }] : []);
-  const fields = list(value.fields, BROWSER_READ_FIELDS_MAX).flatMap((field) => {
+  const valueMax = whole ? BROWSER_READ_VALUE_MAX : 500;
+  const fields = list("fields", value.fields).flatMap((field) => {
     if (typeof field.ref !== "string" || !REF.test(field.ref)) return [];
     const type = said(field.type, 40)?.toLowerCase() ?? "text";
     const secret = SECRET_TYPES.has(type) || field.secret === true;
+    const chars = whole ? count(field.valueChars) : undefined;
     return [{
       ref: field.ref,
       type,
       ...(said(field.label, 120) ? { label: said(field.label, 120) } : {}),
       ...(said(field.name, 120) ? { name: said(field.name, 120) } : {}),
-      ...(!secret && typeof field.value === "string" ? { value: field.value.slice(0, 500) } : {}),
+      ...(!secret && typeof field.value === "string" ? { value: field.value.slice(0, valueMax) } : {}),
+      ...(!secret && typeof field.value === "string" && (field.value.length > valueMax || (chars ?? 0) > field.value.length)
+        ? { valueChars: Math.max(chars ?? 0, field.value.length) } : {}),
       ...(!secret && typeof field.checked === "boolean" ? { checked: field.checked } : {}),
       ...(field.disabled === true ? { disabled: true } : {}),
     }];
   });
   // 2026-11-11: the page's headings, which `browser read` cuts the words into sections by (browser-read.ts), and the
   // selector a read of one part was limited to. An app from before sends neither.
-  const headings = list(value.headings, BROWSER_READ_HEADINGS_MAX).flatMap((heading) => {
+  const headings = list("headings", value.headings).flatMap((heading) => {
     const words = said(heading.text, 120);
     const level = typeof heading.level === "number" && Number.isInteger(heading.level) ? Math.min(6, Math.max(1, heading.level)) : undefined;
     return words && level ? [{ level, text: words }] : [];
   });
+  // 2026-12-03: the page's pictures, each with its ref, address, words and size; a data: one never with its body.
+  const images = list("images", value.images).flatMap((image) => {
+    const address = typeof image.ref === "string" && REF.test(image.ref) ? imageAddress(image.src, image.dataChars) : undefined;
+    if (!address) return [];
+    return [{
+      ref: image.ref as string,
+      ...address,
+      ...(said(image.alt, 300) ? { alt: said(image.alt, 300) } : {}),
+      width: count(image.width) ?? 0,
+      height: count(image.height) ?? 0,
+      ...(image.kind === "background" ? { kind: "background" } : {}),
+      ...(image.shown === false ? { shown: false } : {}),
+    }];
+  });
+  const frames = whole && Array.isArray(value.frames)
+    ? value.frames.filter(isRecord).slice(0, 50).map((frame) => ({ src: webUrl(frame.src) ?? said(frame.src, 300) ?? "", read: frame.read === true }))
+    : [];
+  const scrolled = whole && isRecord(value.scrolled) && ["end", "time", "steps", "none"].includes(String(value.scrolled.stopped))
+    ? {
+      steps: count(value.scrolled.steps) ?? 0,
+      from: count(value.scrolled.from) ?? 0,
+      to: count(value.scrolled.to) ?? 0,
+      stopped: String(value.scrolled.stopped),
+      ...(said(value.scrolled.box, 120) ? { box: said(value.scrolled.box, 120) } : {}),
+    }
+    : undefined;
   const scope = said(value.scope, BROWSER_TARGET_MAX);
   return {
     url: webUrl(value.url) ?? said(value.url, BROWSER_URL_MAX) ?? "",
@@ -505,10 +629,79 @@ export function readPageResult(value: Record<string, unknown>): Record<string, u
     buttons,
     fields,
     ...(headings.length ? { headings } : {}),
+    ...(images.length ? { images } : {}),
     ...(scope ? { scope } : {}),
-    ...(cut || value.truncated === true ? { truncated: true } : {}),
+    ...(whole && Object.keys(cutBy).length ? { cut: cutBy } : {}),
+    ...(frames.length ? { frames } : {}),
+    ...(scrolled ? { scrolled } : {}),
+    ...(!whole && (cut || value.truncated === true) ? { truncated: true } : {}),
     ...(value.popup === true ? { popup: true } : {}),
   };
+}
+
+/**
+ * The whole read the app says it wrote, trusted for nothing: `<request>.read.json` directly in the capture folder, 0600,
+ * under `BROWSER_READ_FILE_MAX`, JSON of an object. Read once and removed; with it, any the app wrote after the daemon
+ * had given up on them, once they are `BROWSER_READ_STALE_MS` old.
+ */
+export async function takeReadFile(path: unknown, folder: string, name: string, now = Date.now()): Promise<{ ok: true; read: Record<string, unknown> } | { ok: false; why: string }> {
+  try {
+    for (const old of readdirSync(folder)) {
+      if (!old.endsWith(".read.json") || old === name) continue;
+      const found = statSync(join(folder, old), { throwIfNoEntry: false });
+      if (found?.isFile() && now - found.mtimeMs > BROWSER_READ_STALE_MS) rmSync(join(folder, old), { force: true });
+    }
+  } catch {}
+  if (typeof path !== "string" || !path.startsWith("/")) return { ok: false, why: "no file named" };
+  const [real, home] = await Promise.all([realpath(path).catch(() => null), realpath(folder).catch(() => null)]);
+  if (!real || !home || dirname(real) !== home || basename(real) !== name) return { ok: false, why: `not ${name} in conch's capture folder` };
+  try {
+    const found = await lstat(real);
+    if (!found.isFile()) return { ok: false, why: "not a file" };
+    if ((found.mode & 0o077) !== 0) return { ok: false, why: "a read must be readable by its owner alone (0600)" };
+    if (found.size > BROWSER_READ_FILE_MAX) return { ok: false, why: "the read is larger than conch takes" };
+    const read: unknown = JSON.parse(await readFile(real, "utf8"));
+    return isRecord(read) ? { ok: true, read } : { ok: false, why: "the read isn't an object" };
+  } catch (error) {
+    return { ok: false, why: error instanceof Error ? error.message : String(error) };
+  } finally {
+    await unlink(real).catch(() => {});
+  }
+}
+
+/** Where the whole reads written for agents go: a temp folder of conch's own, its owner's alone. */
+export function readFilesFolder(root: string = tmpdir()): string {
+  return join(root, "conch-reads");
+}
+
+/**
+ * The whole read in a file an agent reads (browser-read.ts `wholeReadText`), for a `--full` too large to answer or one
+ * asked for as a file: `<tab>-<time>.txt` in `readFilesFolder`, 0600; those a day old go as it is written.
+ */
+export function writeReadFile(read: Record<string, unknown>, tab: string, folder: string = readFilesFolder(), now = Date.now()): { path: string; bytes: number } {
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  try {
+    for (const old of readdirSync(folder)) {
+      const found = statSync(join(folder, old), { throwIfNoEntry: false });
+      if (found?.isFile() && now - found.mtimeMs > BROWSER_READ_KEPT_MS) rmSync(join(folder, old), { force: true });
+    }
+  } catch {}
+  const text = wholeReadText(read);
+  const path = join(folder, `${tab}-${new Date(now).toISOString().replace(/[:.]/g, "-")}-${crypto.randomUUID().slice(0, 4)}.txt`);
+  writeFileSync(path, text, { mode: 0o600 });
+  return { path, bytes: Buffer.byteLength(text) };
+}
+
+/** What a read holds, as said beside the file it went to. */
+function readHolds(read: Record<string, unknown>): string {
+  const n = (key: string) => (Array.isArray(read[key]) ? (read[key] as unknown[]).length : 0);
+  const chars = typeof read.text === "string" ? read.text.length : 0;
+  return `${chars.toLocaleString("en-US")} characters of words, ${n("links")} links, ${n("buttons")} buttons, ${n("fields")} fields, ${n("images")} images`;
+}
+
+/** Whether two reads of a page are the same page: its words and every element it lists, as the agent sees them. */
+function readVersion(read: Record<string, unknown>): string {
+  return String(Bun.hash(JSON.stringify([read.url, read.text, read.links, read.buttons, read.fields, read.images])));
 }
 
 /** The page after a command: where it is now, what it is called, and whether the command's own words came back. */
@@ -953,15 +1146,19 @@ export class BrowserWorkbench {
   /** Ask the Mac app to run a command against a tab's page: what the page said, or why there is nothing. */
   ask(
     tab: Pick<BrowserTab, "id">,
-    command: { op: BrowserAppOp | "reclaim"; url?: string; fresh?: true; target?: BrowserTarget; text?: string; submit?: boolean; candidates?: Array<{ id: string; touched: number }>; reclaimBefore?: number },
+    command: {
+      op: BrowserAppOp | "reclaim"; url?: string; fresh?: true; target?: BrowserTarget; text?: string; submit?: boolean;
+      candidates?: Array<{ id: string; touched: number }>; reclaimBefore?: number; whole?: true; scroll?: true;
+    },
   ): Promise<BrowserOutcome> {
     if (this.#options.appRunning && !this.#options.appRunning()) return Promise.resolve({ ok: false, error: BROWSER_APP_DOWN });
     const limit = this.#options.limit ?? BROWSER_IN_FLIGHT;
     if (this.#pending.size >= limit) {
       return Promise.resolve({ ok: false, error: `conch's browser is already running ${this.#pending.size} commands; wait for them, then try again` });
     }
+    const whole = command.op === "read" && command.whole === true;
     let folder: string | undefined;
-    if (command.op === "screenshot") {
+    if (command.op === "screenshot" || whole) {
       try {
         folder = this.#options.folder();
       } catch (error) {
@@ -970,7 +1167,9 @@ export class BrowserWorkbench {
     }
     const now = this.#options.now();
     const id = `${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    const ms = command.op === "reclaim" ? BROWSER_RECLAIM_MS : BROWSER_OP_MS[command.op];
+    const ms = command.op === "reclaim" ? BROWSER_RECLAIM_MS
+      : whole ? (command.scroll ? BROWSER_READ_SCROLL_MS : BROWSER_READ_WHOLE_MS)
+      : BROWSER_OP_MS[command.op];
     const request: BrowserAppRequest = {
       id,
       tab: tab.id,
@@ -981,6 +1180,8 @@ export class BrowserWorkbench {
       ...(command.fresh ? { fresh: true as const } : {}),
       ...(command.target ? { target: command.target } : {}),
       ...(command.op === "type" ? { submit: command.submit === true } : {}),
+      ...(whole ? { whole: true as const } : {}),
+      ...(whole && command.scroll ? { scroll: true as const } : {}),
       ...(folder ? { folder } : {}),
       deadline: now + ms,
     };
@@ -1033,9 +1234,22 @@ export class BrowserWorkbench {
     const result = message.result ?? {};
     let outcome: Record<string, unknown>;
     switch (request.op) {
-      case "read":
-        outcome = readPageResult(result);
+      case "read": {
+        // 2026-12-03: the whole page comes in a file, far past what an answer on the socket can carry. An app from
+        // before answers with what it always read, cut short when the page is long: said, so the agent knows.
+        if (request.whole && result.path !== undefined) {
+          const taken = await takeReadFile(result.path, request.folder ?? "", `${request.id}.read.json`);
+          if (!taken.ok) {
+            waiting.done({ ok: false, error: "the Mac app's read of the page was refused" });
+            return { ok: false, error: taken.why };
+          }
+          outcome = readPageResult({ ...taken.read, ...pageAfter(result) }, true);
+        } else {
+          outcome = readPageResult(result);
+          if (request.whole && outcome.truncated === true) outcome.older = true;
+        }
         break;
+      }
       case "screenshot": {
         const file = await ownCapture(result.path, request.folder ?? "", `${request.id}.png`);
         if (!file.ok) {
@@ -1097,6 +1311,8 @@ export interface BrowserServiceDependencies {
    */
   tell?(sessionId: string, text: string): void;
   log?(line: string): void;
+  /** Where a whole read too large to answer is written (`writeReadFile`; tests name a folder of their own). */
+  writeRead?(read: Record<string, unknown>, tab: string): { path: string; bytes: number };
 }
 
 export interface BrowserService {
@@ -1112,6 +1328,8 @@ export interface BrowserService {
 /** Every Workbench kind, answered: the profiles, agent B's `open`, an agent's command, the app's answers and its tabs' news. */
 export function createBrowserService(deps: BrowserServiceDependencies): BrowserService {
   const { workbench } = deps;
+  /** The last whole read of each tab (and part of one), by `readVersion`: whether the page changed between pages. */
+  const readVersions = new Map<string, string>();
   const fail = (error: string): BrowserReply => ({ kind: "browser-error", error });
   const view = (tab: BrowserTab, current?: BrowserTab): BrowserTabView => {
     const profile = deps.profiles().find((known) => known.id === tab.profile);
@@ -1356,12 +1574,64 @@ export function createBrowserService(deps: BrowserServiceDependencies): BrowserS
     if (tab.paused) return fail(pausedRefusal(tab.id));
     // Acting in the tab again, it no longer waits on the user there. Reading it or looking at it isn't acting.
     if (op === "click" || op === "type") workbench.withdrawAsk(tab.id);
+    if (op === "read" && message.view) return readWhole(tab, message.view, message.target);
     return run(tab, {
       op,
       ...(message.target ? { target: message.target } : {}),
       ...(message.text !== undefined ? { text: message.text } : {}),
       ...(message.submit ? { submit: true } : {}),
     });
+  }
+
+  /**
+   * 2026-12-03: a read of the whole page, answered as the agent asked for it (browser-read.ts `compactRead`): every page
+   * of the words, every find and every list is of all of it. Each read reads the page afresh, so its refs are the ones
+   * the page has now; a page after the first that comes from a page changed since the last read of it (its words or
+   * elements differ) says so, since it may not follow on from the one before. The whole read itself (`full`) is answered
+   * when it fits well inside a control frame, and written to a file otherwise, or when the agent asked for one.
+   */
+  async function readWhole(tab: BrowserTab, asked: ReadView, target: BrowserTarget | undefined): Promise<BrowserReply> {
+    const outcome = await workbench.ask(tab, {
+      op: "read",
+      whole: true,
+      ...(asked.scroll ? { scroll: true as const } : {}),
+      ...(target ? { target } : {}),
+    });
+    if (!outcome.ok) return fail(outcome.error);
+    const now = workbench.tab(tab.id) ?? tab;
+    const selector = target && "selector" in target ? target.selector : undefined;
+    const read: Record<string, unknown> = { tab: tab.id, ...outcome.result };
+    const key = `${tab.id}\u0000${selector ?? ""}`;
+    const version = readVersion(read);
+    const before = readVersions.get(key);
+    readVersions.delete(key);
+    readVersions.set(key, version);
+    while (readVersions.size > 64) readVersions.delete(readVersions.keys().next().value!);
+    if ((asked.page ?? 1) > 1 && before !== undefined && before !== version) read.changed = true;
+    let answer: Record<string, unknown>;
+    try {
+      answer = compactRead(read, { ...asked, ...(selector ? { selector } : {}) });
+    } catch (error) {
+      if (error instanceof ReadViewError) return fail(error.message);
+      throw error;
+    }
+    if (asked.full && (asked.file || Buffer.byteLength(JSON.stringify(answer)) > READ_INLINE_MAX)) {
+      try {
+        const file = (deps.writeRead ?? writeReadFile)(read, tab.id);
+        answer = {
+          tab: tab.id,
+          url: answer.url,
+          title: answer.title,
+          ...(typeof answer.scope === "string" ? { scope: answer.scope } : {}),
+          file,
+          holds: readHolds(read),
+          ...(typeof answer.note === "string" ? { note: answer.note } : {}),
+        };
+      } catch (error) {
+        return fail(`conch couldn't write the whole read to a file: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return { kind: "browser-result", op: "read", tab: view(now, workbench.current(tab.sessionId)), result: { ...answer, viewed: true } };
   }
 
   async function run(tab: BrowserTab, spec: Omit<Parameters<BrowserWorkbench["ask"]>[1], "op"> & { op: BrowserAppOp }): Promise<BrowserReply> {

@@ -34,9 +34,9 @@ conch shows this session in the user’s Mac app, overlay and iPhone. Its Mac ap
 
 Whenever you produce something the user would look at (a page, screenshot, file, document, plan, diff or PR, build, app state), publish it with `review_to_front` as you go, not only at the end: a short summary and the best artifact link. Tell the user where it landed from the result’s `surfaces`. With no link (an app window, the Simulator), pass its `kind` and say where to look. For a written explanation, use scene kind `conversation` and keep it in your reply.
 
-A link is an http(s) URL, or a path to a file or a folder (shown as its file tree) under this session’s folders (where it started or is now, its git repository, `conch agent folders`) or a temp folder (/tmp, /var/folders/…/T), which conch copies. Never a hidden file, key or executable.
+A link is an http(s) URL, or a path to a file or folder under this session’s folders (where it started or is now, its git repository, `conch agent folders`) or a temp folder (/tmp, /var/folders/…/T), which conch copies. Never a hidden file, key or executable.
 
-Everything else is a command in your shell: `conch agent help` lists them; if your shell can’t reach conch (a sandbox), the `conch_run` tool runs the same words. Browse for the user with `conch agent browser …` so they can watch in the Workdesk; other browser tools are fine when they ask or the task needs them. At a sign-in, ask them to sign in in the tab with `conch agent browser ask`; never type passwords. `conch agent capture <url>` shows part of a page. `open <url>` lands in the Workdesk; `CONCH_OPEN_EXTERNAL=1 open <url>` uses the default browser. Show an Atlas page that matters to the user with `conch agent atlas`.
+Everything else is a command in your shell: `conch agent help` lists them; if your shell can’t reach conch (a sandbox), the `conch_run` tool runs the same words. Browse for the user with `conch agent browser …` so they can watch (`read` pages to the end; `--images` lists pictures); other browser tools are for when they ask or the task needs them. At a sign-in, ask them to sign in in the tab with `conch agent browser ask`; never type passwords. `conch agent capture <url>` shows part of a page. `open <url>` lands in the Workdesk; `CONCH_OPEN_EXTERNAL=1 open <url>` uses the default browser. Show an Atlas page that matters with `conch agent atlas`.
 
 Publishing never interrupts the user: open no apps, move no windows, start no microphone. Publish again whenever it changes in a way worth seeing, not after every edit: the same link or `key` files its next version. `conch agent deliverables` lists yours; `conch agent unpublish` takes back a wrong one.
 
@@ -486,12 +486,22 @@ conch refused (the message says why and what to do instead).
     links and buttons in those words, each with a short ref (`link e12
     "Pricing" /pricing`: a same-site link by its path), and its form fields
     (ref, type, label and value; never a password's or a hidden field's value).
-    Its last line, `more:`, says what else there is. `--page N` is the next
-    page; `--find WORDS` shows only the lines, links, buttons and fields that
-    say them; `--section HEADING` the words under that heading; `--selector
-    CSS` reads only that part of the page; `--full` the whole read, every word,
-    link, button and field. Refs are the same in every view of a page, and last
-    until it changes: read again after it navigates.
+    It reads the whole page, however long, and its last line says where you
+    are: `more:` with what else there is, or `end:`. `--page N` goes on, to the
+    last page; `--find WORDS` shows the lines, links, buttons, fields and images
+    that say them anywhere on the page, a page at a time; `--section HEADING`
+    the words under that heading; `--links`, `--buttons`, `--fields` or
+    `--images` lists every one of that kind (`image e40 1200x800 "Floor plan"
+    https://…`: an image's whole address, a signed one included; a `data:` one
+    by its kind and length); `--selector CSS` reads only that part of the page;
+    `--scroll` scrolls to the bottom first, for a page that loads more as it
+    is scrolled, and says how far it got; `--full` the whole read, written to a
+    file in a temp folder when it is long (`--out FILE` writes it there: under
+    your session's folders or a temp folder). A `note:` says what a read
+    couldn't hold and why: a frame from another site, a page past conch's
+    ceiling (5,000,000 characters), or that the page changed between pages
+    (read it again from page 1). Refs are the same in every view of a page, and
+    last until it changes: read again after it navigates.
   - `conch agent browser click <target>` and `conch agent browser type <target>
     <text> [--submit]` take a ref, a CSS selector, or the visible text of the
     element (a field's label); a bare target is tried as each in that order,
