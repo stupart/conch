@@ -354,10 +354,12 @@ public enum WorkbenchScript {
                 await pause(SCROLL.wait);
                 if (top() > at) continue;
             }
-            // At the bottom, or it won't go further: a moment for more to load, then on if it did.
+            // At the bottom, or it won't go further: time for more to load, then on if it did. A page loads when it
+            // gets to it (the network, a busy Mac), so it is asked a few times before the bottom is taken for the end.
             const was = height();
-            await pause(SCROLL.settle);
-            if (height() <= was + 2) break;
+            let grew = false;
+            for (let tries = 0; tries < 5 && !grew; tries++) { await pause(SCROLL.settle); grew = height() > was + 2; }
+            if (!grew) break;
         }
         const said = { steps, from, to: height(), stopped };
         go(back);

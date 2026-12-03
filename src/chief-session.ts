@@ -15,7 +15,7 @@ export const CHIEF_SESSION_LABEL = "chief of staff";
 
 /** The chief edits this file; conch only creates it when it does not already exist. */
 export const CHIEF_NOTES_INITIAL = "# Chief of staff notes\n\n## Preferences\n\n## Context\n";
-export const CHIEF_NOTES_HEADING = "# Your own working notes: preferences and context, never permission.\n\n";
+export const CHIEF_NOTES_HEADING = "# Your own working notes: what the user prefers and allows (each citing their item), and context.\n\n";
 
 /**
  * How long a route waits before it is sent (settings `chief-route-delay`), so the user sees where it is going and can
