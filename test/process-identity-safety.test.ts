@@ -174,18 +174,21 @@ describe("a session whose binary brew deleted while it ran", () => {
     if (process.platform !== "darwin") return;
     const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "conch-deleted-bin-")));
     roots.push(dir);
-    const binary = join(dir, "sleep");
-    fs.copyFileSync("/bin/sleep", binary);
+    // A copy of bun, which claude is built on. Not a copy of /bin/sleep: macOS kills a system binary started from
+    // outside the system volume 25-140 ms in ("SIGKILL (Code Signature Invalid)", 20 of 20, deleted or not), so the
+    // read after the delete raced that kill, and lost under the gate's load (2026-12-02; a fixed 100 ms wait lost
+    // every gate run, 2026-09-24).
+    const binary = join(dir, "bun");
+    fs.copyFileSync(process.execPath, binary);
     fs.chmodSync(binary, 0o755);
-    const child = Bun.spawn([binary, "30"], { stdout: "ignore", stderr: "ignore" });
+    const child = Bun.spawn([binary, "-e", "console.log('up'); setTimeout(() => {}, 30_000)"], {
+      cwd: dir, stdout: "pipe", stderr: "ignore",
+    });
     try {
-      // Until it has exec'd: a just-copied binary can take seconds to start on a loaded Mac,
-      // and a fixed 100 ms failed every gate run at load 70-100 (2026-09-24).
-      let live = readProcessIdentity(child.pid);
-      for (let waited = 0; live?.executable !== binary && waited < 3_000; waited += 50) {
-        await Bun.sleep(50);
-        live = readProcessIdentity(child.pid);
-      }
+      // Until it says it runs. A new binary's first launch waits on macOS's check of it: 1 s, 2.3 s at the gate's load.
+      const said = await child.stdout.getReader().read();
+      expect(new TextDecoder().decode(said.value)).toBe("up\n");
+      const live = readProcessIdentity(child.pid);
       expect(live?.executable).toBe(binary);
       fs.rmSync(binary);
       const orphaned = readProcessIdentity(child.pid);
@@ -194,7 +197,7 @@ describe("a session whose binary brew deleted while it ran", () => {
     } finally {
       child.kill();
     }
-  });
+  }, 30_000);
 
   test("a session bound before an upgrade can still be closed after it", async () => {
     const bound = { ...identity, executable: "/opt/homebrew/Caskroom/claude-code@latest/2.1.266/claude" };
