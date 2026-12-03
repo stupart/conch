@@ -35,13 +35,21 @@ function scratch(name: string): string {
 const PLIST = `<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>ai.blueprintstudio.conch.microphone</string>`
   + `<key>ConchHelperProtocol</key><string>1</string></dict></plist>`;
 
-/** A conch-microphone stand-in: `--status` says allowed; otherwise an utterance at real time, ended by SIGINT or --seconds. */
+/**
+ * A conch-microphone stand-in: `--status` says allowed; otherwise an utterance at real time, ended by SIGINT or --seconds.
+ * The utterance is said once, as into a real microphone: the first recording hears it, and a recorder opened after it
+ * (the next one, armed while the first is transcribed) hears only the room. Said into every recorder, it reached the
+ * next one whenever transcribing the first took longer than that helper needed to reach its tone (about 0.6s): under
+ * the gate's load it did, and the window returned both transcripts joined (2026-12-02).
+ */
 function standInHelper(root: string): string {
   const script = join(root, "helper.js");
   writeFileSync(script, String.raw`
 const args = process.argv.slice(2);
 if (args.includes("--status")) { console.log(JSON.stringify({ authorization: "authorized" })); process.exit(0); }
 writeFileSync(${JSON.stringify(join(root, "helper-args"))}, args.join(" "));
+let speaks = true;
+try { require("node:fs").writeFileSync(${JSON.stringify(join(root, "said"))}, "", { flag: "wx" }); } catch { speaks = false; }
 const at = args.indexOf("--seconds");
 const limit = at >= 0 ? Number(args[at + 1]) * 16000 : Infinity;
 process.on("SIGINT", () => process.exit(0));
@@ -52,7 +60,7 @@ const timer = setInterval(() => {
   const out = Buffer.alloc(n * 2);
   for (let i = 0; i < n; i++) {
     const t = (written + i) / 16000;
-    out.writeInt16LE(t >= 0.4 && t < 1.4 ? Math.round(Math.sin(2 * Math.PI * 220 * t) * 3277) : (((written + i) * 7919) % 61) - 30, i * 2);
+    out.writeInt16LE(speaks && t >= 0.4 && t < 1.4 ? Math.round(Math.sin(2 * Math.PI * 220 * t) * 3277) : (((written + i) * 7919) % 61) - 30, i * 2);
   }
   written += n;
   process.stdout.write(out);
