@@ -13,9 +13,9 @@ export type NotesValidation = { ok: true; entries: NotesEntry[] } | { ok: false;
  * What the chief's notes may hold, as one table (`NOTES_RULES`). These are heuristics: they check the shape, the cited
  * IDs and a list of words, not whether a preference follows from the words it cites, and wording can always be found
  * that they miss. They are not the defence. The defences are the core's own words (notes never override it, widen what
- * the chief may do or change who the user is), the chief's few permissions (chief-launch.ts: whatever a note says, the
- * chief can't run a shell, reach the web or edit anything but NOTES.md without the user's yes), and the user seeing
- * every change (`conch chief notes diff`, the notices).
+ * the chief may do or change who the user is) and the user seeing every change (`conch chief notes diff`, the notices).
+ * Since 2026-12-02 the chief has a shell, as leads do (docs/chief-of-staff.md): the rules keep a note's text from
+ * reaching its instructions, not a steered chief from acting.
  *
  * The text is checked as written for characters that hide or reorder what a reader sees, then normalised (NFKC, so a
  * full-width ＜ is <; angle-bracket lookalikes to < and >) before the frame, tag and phrase rules, so a frame or a
@@ -149,8 +149,8 @@ export function loadedChiefNotes(validText: string): string {
 }
 
 /**
- * What the chief is launched with (chief-launch.ts): the core, with the loaded notes where its CLAUDE.md imports them.
- * Claude Code reads no CLAUDE.md in the chief's folder (`--setting-sources ''`), so this is the text it gets.
+ * What the chief is launched with (chief-session.ts `chiefLaunchArgs`): the core, with the loaded notes in place of
+ * the core's `@NOTES.loaded.md` line, word for word.
  */
 export function chiefInstructions(core: string, validText: string): string {
   return core.replace(/^@NOTES\.loaded\.md$/m, () => loadedChiefNotes(validText).trimEnd());

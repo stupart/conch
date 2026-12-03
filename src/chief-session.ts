@@ -25,10 +25,6 @@ export const CHIEF_NOTES_HEADING = "# Your own working notes: preferences and co
 export const CHIEF_ROUTE_DELAY = { min: 3, default: 8, max: 120 } as const;
 
 type Env = Readonly<Record<string, string | undefined>>;
-export type ChiefFolderRepair = "managed instructions" | "foreign files" | "chief folder";
-let onCoreRepaired: ((what: ChiefFolderRepair) => void) | undefined;
-/** The running daemon records a repair even if a concurrent session start gets to the file before its watcher. */
-export function onChiefCoreRepaired(handler: ((what: ChiefFolderRepair) => void) | undefined): void { onCoreRepaired = handler; }
 
 export function chiefConfigDir(env: Env = process.env): string {
   return env.CONCH_CONFIG_DIR ?? join(conchHome(), ".config", "conch");
@@ -51,10 +47,10 @@ export function folderSpellings(path: string): string[] {
 const within = (path: string, folder: string) => path === folder || path.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
 
 /**
- * A folder too wide or too private to be a project team's, or for the chief to read without asking: not absolute, or
- * holding a character a permission rule reads as a pattern; the disk's root, the home folder or any above it; one
- * holding conch's config; any hidden folder in the home folder (settings, keys, password stores) and ~/Library; and
- * the system's own folders, apart from the temp folders (temp-folders.ts), which hold nothing of the user's to keep.
+ * A folder too wide or too private to be a project team's: not absolute, or holding a character a permission rule
+ * reads as a pattern; the disk's root, the home folder or any above it; one holding conch's config; any hidden folder
+ * in the home folder (settings, keys, password stores) and ~/Library; and the system's own folders, apart from the temp
+ * folders (temp-folders.ts), which hold nothing of the user's to keep.
  */
 export function sensitiveFolder(folder: string, home: string, configDir: string): boolean {
   if (!folder.startsWith("/") || /[*?[\]\\!#\n\r]/.test(folder) || within(home, folder) || within(configDir, folder)) return true;
@@ -74,8 +70,8 @@ export function gitTopLevel(folder: string): string | undefined {
 
 /**
  * Why the chief may not point a project team at `folder` (`conch agent teams folder`), or undefined. A fresh lead starts
- * there, and the user may let the chief read it; so it must be a project: inside a git work tree, not a sensitive
- * place (`sensitiveFolder`), and at or under a folder where one of the team's running sessions works (`members`: their
+ * there, with conch's bypass setting, so it must be a project: inside a git work tree, not a sensitive place
+ * (`sensitiveFolder`), and at or under a folder where one of the team's running sessions works (`members`: their
  * folders), so the chief can only point a team where its own sessions already are.
  */
 export function teamFolderRefusal(folder: string, places: { home: string; configDir: string; members: readonly string[] }): string | undefined {
@@ -96,45 +92,45 @@ export function isChiefFolder(cwd: string | undefined, env: Env = process.env): 
 }
 
 /**
- * What the chief is launched with (chief-launch.ts writes them, before each launch, from what the daemon holds): outside
- * its folder, so nothing it may edit changes them, and none of its folder's own files is loaded.
+ * The chief's instructions, the core and its accepted notes as the daemon holds them (chief-notes.ts
+ * `chiefInstructions`), written outside its folder just before each launch there (daemon.ts `prepareChiefLaunch`).
  */
-export function chiefLaunchPaths(env: Env = process.env): { settings: string; mcp: string; instructions: string } {
-  const dir = join(configDir(env), "chief-launch");
-  return { settings: join(dir, "settings.json"), mcp: join(dir, "mcp.json"), instructions: join(dir, "instructions.md") };
-}
-
-/** The chief's built-in tools: reading, and editing, which its settings allow without asking for NOTES.md alone. */
-export const CHIEF_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write"] as const;
-
-/**
- * Claude Code's flags for every launch in the chief's folder (session-lifecycle.ts `terminalSessionCommand`), checked
- * against Claude Code 2.1.334: no settings file of the user's, the folder's or its parents' (`--setting-sources ''`, which
- * also leaves out every CLAUDE.md and rule there), only conch's settings and MCP servers, no shell or web tool, and asking
- * for anything the settings don't allow. Its instructions come in by file, as the system prompt's last part.
- */
-export function chiefLaunchArgs(paths: { settings: string; mcp: string; instructions: string }): string[] {
-  return [
-    "--setting-sources", "",
-    "--settings", paths.settings,
-    "--strict-mcp-config", "--mcp-config", paths.mcp,
-    "--tools", CHIEF_TOOLS.join(","),
-    "--permission-mode", "default",
-    "--append-system-prompt-file", paths.instructions,
-  ];
+export function chiefInstructionsPath(env: Env = process.env): string {
+  return join(configDir(env), "chief-launch", "instructions.md");
 }
 
 /**
- * The `conch agent` commands the chief may run through its conch MCP server (mcp.ts, `CONCH_MCP_PROFILE=chief`): its
- * inbox, routes and teams, and reading sessions. Never a start, fork or browser of its own, a command that reads a file
- * or changes conch's settings, nor `bug`: a bug report becomes a failure ticket whose words a fix session (with conch's
- * bypass setting, in conch's own checkout) is handed, so a steered chief would be writing that session's brief. It tells
- * the user in a line instead. A fresh lead comes only from `teams lead --new`, which conch limits.
+ * What conch adds to every launch in the chief's folder (session-lifecycle.ts `terminalSessionCommand`): its
+ * instructions, as the system prompt's last part. Otherwise the chief launches as any session conch starts (the
+ * user's settings, plugins, MCP servers and hooks, every tool, conch's bypass setting), by the user's choice on
+ * 2026-12-02 (docs/chief-of-staff.md). By file rather than its folder's CLAUDE.md, so a start, a restart, a resume and
+ * a fork all get the text conch validated, whatever is in the folder.
  */
-export const CHIEF_AGENT_COMMANDS: ReadonlySet<string> = new Set([
-  "inbox", "roster", "route", "teams", "started", "close", "sessions", "tail", "history", "item", "deliverables", "whoami",
-]);
-export const CHIEF_MCP_PROFILE = "chief";
+export function chiefLaunchArgs(instructions: string): string[] {
+  return ["--append-system-prompt-file", instructions];
+}
+
+/**
+ * The flags of a launch in the chief's folder that are conch's to put on again, never carried over by a restart
+ * (session-lifecycle.ts `restartRequest`), by whether each takes a value: its instructions now, and before 2026-12-02
+ * the profile that gave it few permissions, so a chief started then comes back as one started now.
+ */
+export const CHIEF_LAUNCH_FLAGS: Readonly<Record<string, boolean>> = {
+  "--append-system-prompt-file": true,
+  "--setting-sources": true, "--settings": true, "--strict-mcp-config": false, "--mcp-config": true, "--tools": true, "--permission-mode": true,
+};
+
+/** Writes the chief's instructions when they differ from the file's, atomically and privately. */
+export function writeChiefInstructions(text: string, env: Env = process.env): void {
+  const path = chiefInstructionsPath(env);
+  let current: string | null = null;
+  try { current = lstatSync(path).isFile() ? readFileSync(path, "utf8") : null; } catch {}
+  if (current === text) return;
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const temp = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  try { writeFileSync(temp, text, { flag: "wx", mode: 0o600 }); renameSync(temp, path); }
+  finally { rmSync(temp, { force: true }); }
+}
 
 /** What is at a path, never following a link: nothing, a regular file, a real folder, or something else. */
 export function entryKind(path: string): "none" | "file" | "dir" | "other" {
@@ -147,14 +143,14 @@ export function entryKind(path: string): "none" | "file" | "dir" | "other" {
   }
 }
 
-/** Where conch keeps what it moved out of the chief's way, beside the notes' history (outside the chief's folder). */
+/** Where conch keeps what it moved out of the way of its notes' history and state, beside them (outside the chief's folder). */
 export function chiefForeignDir(env: Env = process.env): string {
   return join(configDir(env), "chief-notes-history", "foreign");
 }
 
 /**
  * Moves whatever is at `path` (a file, a folder, a link) into the foreign folder, kept for the user to look at, and
- * returns where it went. Throws when it can't: a guard that can't clear its path must not carry on as if it had.
+ * returns where it went. Throws when it can't: a check that can't clear its path must not carry on as if it had.
  */
 export function moveAside(path: string, env: Env = process.env, now = Date.now()): string {
   const history = dirname(chiefForeignDir(env));
@@ -166,53 +162,20 @@ export function moveAside(path: string, env: Env = process.env, now = Date.now()
   return target;
 }
 
-/**
- * What Claude Code loads from a project's folder besides CLAUDE.md (instructions, rules, settings, commands, agents,
- * skills, MCP servers). The chief is launched without its folder's files (`chiefLaunchArgs`), and its folder holds
- * none of them either: only conch's CLAUDE.md and NOTES.loaded.md, and its NOTES.md.
- */
-export const CHIEF_FOLDER_LOADED = ["CLAUDE.local.md", "AGENTS.md", ".mcp.json", ".claude"] as const;
-const CHIEF_FOLDER_OWN = ["CLAUDE.md", "NOTES.loaded.md", "NOTES.md"] as const;
-export type ChiefFolderName = (typeof CHIEF_FOLDER_LOADED)[number] | (typeof CHIEF_FOLDER_OWN)[number];
-
-/** Moves aside everything Claude Code would load from the chief's folder, and anything not a file where conch's are. */
-export function sweepChiefFolder(env: Env = process.env, now = Date.now()): ChiefFolderName[] {
-  const dir = chiefSessionDir(env);
-  const moved: ChiefFolderName[] = [];
-  for (const name of CHIEF_FOLDER_LOADED) {
-    if (entryKind(join(dir, name)) !== "none") { moveAside(join(dir, name), env, now); moved.push(name); }
-  }
-  for (const name of CHIEF_FOLDER_OWN) {
-    const kind = entryKind(join(dir, name));
-    if (kind === "dir" || kind === "other") { moveAside(join(dir, name), env, now); moved.push(name); }
-  }
-  return moved;
-}
-
-/**
- * Instruction files above the chief's folder that Claude Code loads from a project's parents when it reads a project's
- * own (`~/.config/conch`, `~/.config`). Not conch's to move: they may be the user's. The chief isn't started while one
- * is there (daemon.ts `prepareChiefLaunch`).
- */
-export function chiefParentInstructions(env: Env = process.env): string[] {
-  const config = configDir(env);
-  return [config, dirname(config)].flatMap((dir) => ["CLAUDE.md", "CLAUDE.local.md"].map((name) => join(dir, name)))
-    .filter((path) => entryKind(path) !== "none");
-}
-
 export const sha256 = (text: string): string => new Bun.CryptoHasher("sha256").update(text).digest("hex");
 
 /**
- * Each chief core conch wrote before this one: `CHIEF_OF_STAFF.claudeMd` as every commit on main (from c1e3c64f) and on
- * feat/chief-core-notes had it, by sha256. A CLAUDE.md holding one of them is conch's own older text, put right without
- * a word: only text conch never wrote is reported. From now on the notes' state also records the core conch last wrote
- * (chief-notes-store.ts), so a release that changes the core needn't add its predecessor here.
+ * Each chief core conch wrote into the chief's folder as its CLAUDE.md, until 2026-12-02: `CHIEF_OF_STAFF.claudeMd` as
+ * every commit on main (from c1e3c64f) and on feat/chief-core-notes had it, by sha256, the last being main's at #673.
+ * The notes' state also records the core conch last wrote (chief-notes-store.ts). A CLAUDE.md holding one of them is
+ * conch's own, and goes (chief-notes-store.ts); any other is the chief's or the user's, and stays.
  */
 const EARLIER_CHIEF_CORES: ReadonlySet<string> = new Set([
   "05f107e120a295f849a40c3c3a56e4d8def11cbf3a92613d558b8ad1d6166c26", "d9ae472a3ad2aa7abebb21f5c9f0abf13da1988502e50e69233c14800560cc15",
   "825854a30a446cfedd841a58bf4ece290a3bcc5969c22ab1778a55825ab8da4a", "3590d7af5e97a5a8e6be124d0b0f80f09079aacbdacb75410e5f2c4af022915a",
   "d4d36f9f19ecca4226835e85e661aafa7bd01281ad6a65c2cbe2c94e59988f89", "c33b5ddc2c3236e3339e907ef37b3c5f5847555731b0d515fdebbe73cca70321",
   "a15934122db2ceb5db98fbdaaeb3706bb3e82d194f8f9e696fccf568405a4fee", "4061031ad4fa03cbd0f8756dabe76eb72c9b71bafb827ab3b8c391462fd69e5d",
+  "eda0ce04970d4cb8696e17727c0c5fc98fd6d499971cd9887ecbf9fbcd10c36c",
 ]);
 
 /** Whether conch wrote this core: an earlier release's, or the one `lastWritten` (its sha256) names. */
@@ -222,32 +185,12 @@ export function conchWroteCore(text: string | null | undefined, lastWritten?: st
   return hash === sha256(CHIEF_OF_STAFF.claudeMd) || hash === lastWritten || EARLIER_CHIEF_CORES.has(hash);
 }
 
-/**
- * Create the folder and write its CLAUDE.md (agent-instructions.ts `CHIEF_OF_STAFF`), rewritten only when it differs (as
- * `ensureHelpSession`); first move aside anything Claude Code would load there, or that isn't a file where conch's are
- * (`sweepChiefFolder`). Each change is reported (`onChiefCoreRepaired`); a path it can't clear throws.
- */
+/** Create the folder and its NOTES.md, when they don't exist yet. Its instructions come by file (`chiefLaunchArgs`). */
 export function ensureChiefSession(env: Env = process.env): string {
   const dir = chiefSessionDir(env);
-  // The folder itself: a real one, never a link to somewhere else.
-  if (entryKind(dir) !== "dir" && entryKind(dir) !== "none") { moveAside(dir, env); onCoreRepaired?.("chief folder"); }
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const moved = sweepChiefFolder(env);
-  if (moved.length) onCoreRepaired?.("foreign files");
-  for (const [name, text] of [["NOTES.md", CHIEF_NOTES_INITIAL], ["NOTES.loaded.md", CHIEF_NOTES_HEADING]] as const) {
-    try { writeFileSync(join(dir, name), text, { flag: "wx", mode: 0o600 }); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
-  }
-  const path = join(dir, "CLAUDE.md");
-  let current: string | undefined;
-  try { if (lstatSync(path).isFile()) current = readFileSync(path, "utf8"); } catch {}
-  if (current !== CHIEF_OF_STAFF.claudeMd) {
-    const temp = `${path}.${process.pid}.${crypto.randomUUID()}.tmp`;
-    try { writeFileSync(temp, CHIEF_OF_STAFF.claudeMd, { flag: "wx", mode: 0o600 }); renameSync(temp, path); }
-    finally { rmSync(temp, { force: true }); }
-    // An older core of conch's (a release changed it) is put right without a word.
-    if (!conchWroteCore(current)) onCoreRepaired?.("managed instructions");
-  }
+  try { writeFileSync(join(dir, "NOTES.md"), CHIEF_NOTES_INITIAL, { flag: "wx", mode: 0o600 }); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
   return dir;
 }
 

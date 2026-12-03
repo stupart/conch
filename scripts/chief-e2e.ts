@@ -343,7 +343,12 @@ async function main(): Promise<void> {
   writeFileSync(join(home, ".claude.json"), JSON.stringify({ projects: Object.fromEntries([work, childWork, chiefWork].map((dir) => [dir, { hasTrustDialogAccepted: true }])) }));
   // An absent reviews file makes the daemon read its old shared /tmp location; seed an empty sandbox ledger instead.
   writeFileSync(join(root, "reviews.json"), "{}");
-  writeFileSync(join(config, "settings.json"), JSON.stringify({ "chief-route-delay": 8 }));
+  // conch's bypass setting on, as the user runs it: every session conch starts gets it, the chief included.
+  writeFileSync(join(config, "settings.json"), JSON.stringify({ "chief-route-delay": 8, "bypass-permissions": true }));
+  // conch's hooks in the sandbox's Claude settings, as `conch install` puts them in the user's: the stand-in runs their
+  // SessionStart hook, as Claude Code does for a launch that loads the user's settings.
+  writeFileSync(join(claude, "settings.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command",
+    command: `'${process.execPath}' '${join(repo, "src", "cli.ts")}' hook`, timeout: 15 }] }] } }));
   // `claude` on the sandbox PATH starts the stand-in under a name of its own: a live conch lists any process named
   // `claude` with a terminal that it has no row for as "Not in conch" (elsewhere.ts), and these are no one's. The file
   // it runs is still `claude-…`, which is what the sandbox daemon checks before it binds or closes one (process-identity.ts).
@@ -373,6 +378,15 @@ async function main(): Promise<void> {
   const target = await startSession({ cwd: work, trustFolder: true });
   const outsider = await startSession({ cwd: childWork, trustFolder: true });
   console.log("✓ real daemon started three sandbox sessions");
+
+  // The chief launches as any session conch starts (2026-12-02): conch's bypass setting, the user's settings, every tool,
+  // and no profile of its own; only its instructions come by a file conch writes, holding its core.
+  const chiefArgs: string[] = readJson(join(root, "control", chief, "ready"))?.args ?? [];
+  const instructionsAt = chiefArgs.indexOf("--append-system-prompt-file");
+  const instructions = instructionsAt >= 0 ? (() => { try { return readFileSync(chiefArgs[instructionsAt + 1]!, "utf8"); } catch { return ""; } })() : "";
+  check(chiefArgs.includes("--dangerously-skip-permissions") && instructions.startsWith("# conch's chief of staff\n")
+    && !["--setting-sources", "--settings", "--strict-mcp-config", "--mcp-config", "--tools", "--permission-mode"].some((flag) => chiefArgs.includes(flag)),
+    "the chief launches with conch's bypass setting and its instructions by file, and nothing narrowing it", { chiefArgs });
 
   // What a live daemon's "Not in conch" would make of them: its discovery over this Mac's process table, as a daemon
   // with none of the sandbox's rows or registry folders. Run with the sandbox environment, like everything of conch's here.
@@ -615,7 +629,7 @@ async function main(): Promise<void> {
   daemon.kill("SIGKILL");
   await daemon.exited;
   // The routes keep the delay they were made with; what is made from here waits three seconds again.
-  writeFileSync(join(config, "settings.json"), JSON.stringify({ "chief-route-delay": 3 }));
+  writeFileSync(join(config, "settings.json"), JSON.stringify({ "chief-route-delay": 3, "bypass-permissions": true }));
   // Gone, the sessions file is the new daemon's first registry read when it is back.
   rmSync(state, { force: true });
   await startDaemon();
@@ -641,10 +655,14 @@ async function main(): Promise<void> {
   check(received(target).filter((text) => /^<from-user-[0-9a-f]{8} /.test(text)).length === 2,
     "each of the two deliberate routes delivers one frame", received(target));
 
-  // The chief starts no session itself (#661): its one start is a fresh lead, which conch starts for it.
-  const rowsBeforeStart = rows().map((row) => row.id).join(" ");
-  const deniedStart = await command(chief, ["agent", "start", "--backend", "claude", "--folder", childWork, "--host", "background"]);
-  check(deniedStart.code !== 0 && rows().map((row) => row.id).join(" ") === rowsBeforeStart, "the chief's own agent start is refused, and nothing starts", deniedStart);
+  // The chief starts sessions of its own, as a lead does (2026-12-02): a reviewer, here, which it lists and closes.
+  const reviewer = (await agent(chief, "start", "--backend", "claude", "--folder", childWork, "--host", "background")).sessionId;
+  const chiefStarted = await agent(chief, "started");
+  const reviewerClosed = typeof reviewer === "string" ? await agent(chief, "close", reviewer) : undefined;
+  check(typeof reviewer === "string" && chiefStarted.sessions?.some((session: any) => session.id === reviewer && session.startedBy === chief)
+    && reviewerClosed?.closed?.some((session: any) => session.id === reviewer),
+    "the chief can start a session, which it lists as its own and closes", { reviewer, chiefStarted, reviewerClosed });
+  await until("the chief's reviewer gone", () => !rows().some((row) => row.id === reviewer), 10_000).catch(() => false);
 
   // A project team holding the target, the user's own session, and a lead: a session the chief names but didn't start.
   // (A fresh lead, the one start the chief may ask for, always opens in Terminal, which the sandbox doesn't have.)
@@ -730,14 +748,10 @@ async function main(): Promise<void> {
     "the lead's forced close of its worker, with a reply held for quiet mode, takes the row away at once and keeps its deliverable filed",
     { closedWorker, row: rows().find((row) => row.id === worker), reviews: readJson(join(root, "reviews.json"))?.[worker] });
 
-  // As conch launched it, the chief started conch's MCP server and ran its SessionStart hook: once conch's one-minute
-  // check of that has run its course (daemon.ts `checkChiefWiring`), it is still the chief.
+  // The chief ran conch's SessionStart hook from the user's settings: once conch's one-minute check of that has run its
+  // course (daemon.ts `checkChiefHooks`), it is still the chief.
   await Bun.sleep(Math.max(0, chiefStartedAt + 62_000 - Date.now()));
-  const chiefPid = standInPid(chief);
-  const serverReports = existsSync(join(config, "mcp-servers")) ? readdirSync(join(config, "mcp-servers")).filter((name) => name.endsWith(".json"))
-    .map((name) => readJson(join(config, "mcp-servers", name))) : [];
-  check(serverReports.some((report: any) => report?.sessionPid === chiefPid) && inbox()?.chief?.sessionId === chief,
-    "the stand-in chief runs the MCP server conch's launch names, and stays the chief", { chiefPid, serverReports, recorded: inbox()?.chief });
+  check(inbox()?.chief?.sessionId === chief, "the chief, its hooks reaching conch, is still the chief after conch's one-minute check", { recorded: inbox()?.chief });
 
   // An edited inbox file can't make conch's own words the user's (chief-inbox.ts `notHisWording`): with the record of
   // conch's "route resumed" notice struck from the file's ledger and an item claiming it, the next daemon drops the item.

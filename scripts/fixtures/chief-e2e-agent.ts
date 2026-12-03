@@ -23,7 +23,8 @@ const received = join(root, "received", `${id}.jsonl`);
 for (const dir of [join(claude, "sessions"), join(claude, "projects", project), control, join(root, "received")]) mkdirSync(dir, { recursive: true });
 if (!existsSync(transcript)) writeFileSync(transcript, "");
 writeFileSync(registry, JSON.stringify({ pid: process.pid, sessionId: id, cwd, startedAt: Date.now(), kind: "interactive", entrypoint: "cli", status: "idle", name: `sandbox-${id.slice(0, 8)}` }));
-writeFileSync(join(control, "ready"), JSON.stringify({ id, pid: process.pid, cwd }));
+// Its command line too, as conch launched it, for the driver to read.
+writeFileSync(join(control, "ready"), JSON.stringify({ id, pid: process.pid, cwd, args }));
 
 async function run(argv: string[], input?: string): Promise<{ code: number; stdout: string; stderr: string }> {
   const child = Bun.spawn([bun, cli, ...argv], { cwd, env: process.env, stdin: input === undefined ? "ignore" : "pipe", stdout: "pipe", stderr: "pipe" });
@@ -36,22 +37,16 @@ const hook = (event: string, prompt?: string) => run(["hook"], JSON.stringify({
   hook_event_name: event, session_id: id, cwd, transcript_path: transcript, ...(prompt !== undefined ? { prompt } : {}),
 }));
 
-// What Claude Code does with a launch's own files, as conch launches the chief with them (chief-session.ts
-// `chiefLaunchArgs`): it starts the MCP servers `--mcp-config` names, each a child of this process, and runs the
-// SessionStart hooks `--settings` names. Nothing here is sent by the driver: only what conch put on the command line.
+// What Claude Code does with its settings at a start: it runs the SessionStart hooks of the user's own settings
+// ($CLAUDE_CONFIG_DIR/settings.json, where conch's install puts its hooks), unless `--setting-sources` leaves the
+// user's out, and those of a `--settings` file. Nothing here is sent by the driver: only what the settings and conch's
+// command line say.
 const flag = (name: string) => { const at = args.indexOf(name); return at >= 0 ? args[at + 1] : undefined; };
-const servers: Array<ReturnType<typeof Bun.spawn>> = [];
-const mcpConfig = flag("--mcp-config");
-if (mcpConfig) {
-  const config = JSON.parse(readFileSync(mcpConfig, "utf8")) as { mcpServers?: Record<string, { command?: string; args?: string[]; env?: Record<string, string> }> };
-  for (const server of Object.values(config.mcpServers ?? {})) {
-    if (!server.command) continue;
-    servers.push(Bun.spawn([server.command, ...(server.args ?? [])], { cwd, env: { ...process.env, ...(server.env ?? {}) }, stdin: "pipe", stdout: "ignore", stderr: "ignore" }));
-  }
-}
-const settings = flag("--settings");
-if (settings) {
-  const hooks = (JSON.parse(readFileSync(settings, "utf8")) as { hooks?: Record<string, Array<{ hooks?: Array<{ type?: string; command?: string }> }>> }).hooks ?? {};
+const sources = args.includes("--setting-sources") ? (flag("--setting-sources")?.startsWith("-") ? "" : flag("--setting-sources") ?? "") : "user,project,local";
+const settingsFiles = [...(sources.split(",").includes("user") ? [join(claude, "settings.json")] : []), ...(flag("--settings") ? [flag("--settings")!] : [])];
+for (const file of settingsFiles) {
+  let hooks: Record<string, Array<{ hooks?: Array<{ type?: string; command?: string }> }>> = {};
+  try { hooks = (JSON.parse(readFileSync(file, "utf8")) as { hooks?: typeof hooks }).hooks ?? {}; } catch { continue; }
   for (const one of (hooks.SessionStart ?? []).flatMap((entry) => entry.hooks ?? [])) {
     if (one.type !== "command" || !one.command) continue;
     const started = Bun.spawn(["/bin/sh", "-c", one.command], { cwd, env: process.env, stdin: "pipe", stdout: "ignore", stderr: "ignore" });
@@ -159,8 +154,7 @@ setInterval(() => {
 }, 50);
 
 process.on("exit", () => {
-  for (const server of servers) { try { server.kill(); } catch {} }
   if (existsSync(registry)) rmSync(registry, { force: true });
 });
-// Stopped by conch's close or the driver's cleanup: as Claude Code does, its servers go with it.
+// Stopped by conch's close or the driver's cleanup.
 for (const signal of ["SIGTERM", "SIGHUP"] as const) process.on(signal, () => process.exit(0));
