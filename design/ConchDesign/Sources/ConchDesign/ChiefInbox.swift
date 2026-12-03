@@ -163,8 +163,15 @@ public enum ChiefInboxPresentation {
             let seconds = pending.dueAt.map { max(0, Int(ceil(($0 - now.timeIntervalSince1970 * 1_000) / 1_000))) }
             return .cancel(to: pending.to, seconds: seconds)
         }
-        guard ["routed", "working", "needs-you"].contains(item.status), let owner = item.owner else { return nil }
+        // Handed up for review, or reviewed and waiting for his sign-off, it is still with its owner, and his to take back.
+        guard ["routed", "working", "needs-you", "review", "ready"].contains(item.status), let owner = item.owner else { return nil }
         return .takeBack(to: owner.sessionId)
+    }
+
+    /// The phone's strip in the chief's conversation: what he can act on there. A route he can cancel or take back, a
+    /// take-back its session wasn't told of, and work ready for his sign-off.
+    public static func stripItems(_ items: [ChiefInboxItem], now: Date) -> [ChiefInboxItem] {
+        items.filter { routeControl($0, now: now) != nil || $0.notTold != nil || $0.status == "ready" }
     }
 
     /// Estimate the Mac's current time from a fresh transmission and the phone's receipt time.

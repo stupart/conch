@@ -973,7 +973,7 @@ final class StateStore: ObservableObject {
         switch await socketClient.request(["kind": "chief-item-approve", "item": item, "review": review], timeout: 10) {
         case let .reply(data):
             guard let reply = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return .init(message: "Unexpected reply from daemon.") }
-            if reply["kind"] as? String == "chief-route-ok" { return .init(message: reply["notTold"] as? String) }
+            if reply["kind"] as? String == "chief-route-ok" { return .init(message: (reply["unchecked"] ?? reply["notTold"]) as? String) }
             return .init(code: reply["code"] as? String, message: reply["error"] as? String ?? "The item could not be approved.")
         case .connectFailed: return .init(message: "Daemon not running.")
         case .timeout: return .init(message: "Daemon did not reply. Check the item before trying again.")

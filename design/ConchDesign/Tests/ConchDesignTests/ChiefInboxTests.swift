@@ -20,6 +20,18 @@ final class ChiefInboxTests: XCTestCase {
         XCTAssertEqual(inbox.items[3].signedOff, true)
     }
 
+    func testThePhoneStripHoldsWhatTheUserCanActOnThereReadyWorkIncluded() {
+        let now = Date(timeIntervalSince1970: 10)
+        let items = [
+            ChiefInboxItem(id: "i-ready", at: 1, status: "ready", owner: .init(sessionId: "lead"), reviewId: "01234567-89ab-4cde-8f01-23456789abcd"),
+            ChiefInboxItem(id: "i-ready-unrouted", at: 2, status: "ready"),
+            ChiefInboxItem(id: "i-routed", at: 3, status: "routed", owner: .init(sessionId: "lead")),
+            ChiefInboxItem(id: "i-new", at: 4, status: "new"),
+            ChiefInboxItem(id: "i-done", at: 5, status: "done", owner: .init(sessionId: "lead")),
+        ]
+        XCTAssertEqual(ChiefInboxPresentation.stripItems(items, now: now).map(\.id), ["i-ready", "i-ready-unrouted", "i-routed"])
+    }
+
     func testDecodingKeepsTheSummaryAndSkipsAnUnreadableItem() throws {
         let json = #"""
         {"items":[{"id":"i-1","at":1000,"source":"voice","unconfirmed":true,"status":"held",
@@ -82,6 +94,7 @@ final class ChiefInboxTests: XCTestCase {
         XCTAssertNil(ChiefInboxPresentation.routeControl(ChiefInboxItem(id: "i-1", at: 0, status: "held",
             held: .init(to: "lead", why: "Unknown", uncertain: true)), now: now))
         XCTAssertEqual(ChiefInboxPresentation.routeControl(ChiefInboxItem(id: "i-1", at: 0, status: "working", owner: .init(sessionId: "lead")), now: now), .takeBack(to: "lead"))
+        XCTAssertEqual(ChiefInboxPresentation.routeControl(ChiefInboxItem(id: "i-1", at: 0, status: "review", owner: .init(sessionId: "lead")), now: now), .takeBack(to: "lead"))
         XCTAssertNil(ChiefInboxPresentation.routeControl(ChiefInboxItem(id: "i-1", at: 0, status: "done", owner: .init(sessionId: "lead")), now: now))
         XCTAssertNil(ChiefInboxPresentation.routeControl(ChiefInboxItem(id: "i-1", at: 0, status: "new"), now: now))
     }

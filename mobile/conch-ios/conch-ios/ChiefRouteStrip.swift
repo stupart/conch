@@ -28,11 +28,11 @@ struct ChiefRouteStrip: View {
            let inbox = state.chiefRoutes?.inbox, let macTime = state.chiefRoutes?.macNow, let receivedAt = bridge.routeClockReceivedAt {
             TimelineView(.periodic(from: .now, by: 1)) { timeline in
                 let now = ChiefInboxPresentation.macNow(localNow: timeline.date, macAtReceipt: macTime, receivedAt: receivedAt)
-                let active = inbox.items.filter { $0.status != "done" && $0.status != "dropped" }
+                let active = ChiefInboxPresentation.stripItems(inbox.items, now: now)
                 if !active.isEmpty {
                     let rows = VStack(alignment: .leading, spacing: 8) {
                         ForEach(active) { item in
-                            if ChiefInboxPresentation.routeControl(item, now: now) == nil {
+                            if item.status == "ready" {
                                 Text("\(item.id) · \(ChiefInboxPresentation.status(item, now: now))")
                                     .font(.caption).foregroundStyle(Palette.needs)
                                 if let note = item.reviewNote { Text("Chief's review: \(note)").font(.caption) }
