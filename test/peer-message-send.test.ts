@@ -282,6 +282,17 @@ describe("answers", () => {
     const quiet = post({ replyTail: async () => ({ cursor: "c0", text: "earlier", midTurn: false }) });
     expect(await quiet.ask({ to: "lantern", wait: 5 })).toMatchObject({ waited: { timedOut: 5 } });
   });
+
+  test("--wait doesn't take a receiver still at work for done: what it said before a tool call isn't its turn's end", async () => {
+    // 2026-12-03, a live trial: a Codex worker said "I'll send the reply", and the wait gave up four seconds before its reply.
+    // Waiting when the message lands, at work from then on: its turn has begun and not ended.
+    let reads = 0;
+    const p = post({
+      sessions: () => [sessions[0]!, { ...sessions[1]!, status: reads === 0 ? "waiting" as const : "working" as const }],
+      replyTail: async () => (++reads === 1 ? { cursor: "c0", text: "earlier", midTurn: false } : { cursor: "c1", text: "I'll send the reply.", midTurn: false }),
+    });
+    expect(await p.ask({ to: "lantern", wait: 30 })).toMatchObject({ waited: { timedOut: 30 } });
+  });
 });
 
 describe("limits", () => {
