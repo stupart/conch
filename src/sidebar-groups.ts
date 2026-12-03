@@ -455,7 +455,7 @@ export function editSidebarGroups(
       if (!group) return noSuchGroup(layout, request.group);
       // The chief routes by a group's name and its lead together: a lead must not rename its way to another's work.
       if (group.lead && !(request.caller && options.isChief?.(request.caller))) {
-        return { ok: false, error: `${group.name} has a lead, so only conch's chief of staff renames it: ask the user to tell it` };
+        return { ok: false, error: `${group.name} has a lead, so only conch's chief of staff renames it` };
       }
       const name = request.name.trim();
       const problem = nameProblem(name, group.id);
@@ -493,7 +493,7 @@ export function editSidebarGroups(
       };
     }
     case "lead": {
-      if (!options.isChief?.(request.caller)) return { ok: false, error: "only conch's chief of staff sets a project team's lead, at the user's word: ask the user to tell it" };
+      if (!options.isChief?.(request.caller)) return { ok: false, error: "only conch's chief of staff sets a project team's lead" };
       const group = findGroup(next, request.group);
       if (!group) return noSuchGroup(layout, request.group);
       if (request.session === null) {
@@ -510,7 +510,7 @@ export function editSidebarGroups(
       return { ok: true, value: next, said: `${request.session} leads ${group.name}` };
     }
     case "folder": {
-      if (!options.isChief?.(request.caller)) return { ok: false, error: "only conch's chief of staff sets a project team's folder, at the user's word: ask the user to tell it" };
+      if (!options.isChief?.(request.caller)) return { ok: false, error: "only conch's chief of staff sets a project team's folder" };
       const group = findGroup(next, request.group);
       if (!group) return noSuchGroup(layout, request.group);
       let folder: string;

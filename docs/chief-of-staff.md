@@ -5,6 +5,21 @@ inbox items, word for word, and the chief routes each item to the session that s
 src/chief-route.ts). This page says what that arrangement protects against and what it doesn't. Code comments point
 here rather than restating it.
 
+## Working direction, 2026-12-03
+
+The user wants the leads and chief to use the context they already have to finish more work without asking him to
+decide or review every step. Leads make decisions they can get right with about 90% certainty using the item, earlier
+user words, project documentation and history, Atlas, code and tests. Otherwise they mark the item `needs-you` with a
+one-line question. The chief may answer from its wider context at the same confidence; otherwise it surfaces the
+question to the user. Leads review their teams' work before handing it to the chief, which checks the work and normally
+passes it to done. User sign-off is optional, for matters he wants to see or calls the chief cannot confidently make.
+There is no blanket requirement to seek sign-off for outward-facing actions. The digest remains available on request.
+
+The chief may record standing permissions and preferences in its notes with a citation to a verified inbox item. The
+validator confirms that the cited item exists, not that its words support the note; the actual item remains the source,
+and note changes are visible to the user. This is guidance for a capable agent, not a new technical access boundary.
+The `chief-leads` setting and the limit on fresh leads are unchanged.
+
 ## Threat model
 
 Written 2026-12-02, from the sandbox probes in `scripts/chief-e2e.ts` and a review of what an app-held key could add,
