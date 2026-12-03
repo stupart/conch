@@ -43,9 +43,9 @@ import {
  * team` from a Terminal has an agent's rights with no team, so it makes no lead and passes no task as the user's.
  *
  * A task passed to a running team goes to its lead. The user's own words are delivered as the user's, as the composer
- * delivers them. An agent's words to another session are a peer message, which this branch can't send yet
- * (feat/peer-messages): `deliverFromSession` is that seam, and until the daemon wires it, an agent's task to a running
- * team is refused with what to do instead.
+ * delivers them. An agent's words to another session are a peer message (`conch agent message`, peer-message-send.ts),
+ * through `deliverFromSession`; without it (a desk no daemon wired), an agent's task to a running team is refused with
+ * what to do instead.
  *
  * Resources: what a member starts is its session's in the resource ledger (feat/resource-ledger), and `teamForSession`
  * is how the ledger rolls them up to the team.
@@ -270,7 +270,7 @@ export interface TeamDeskDependencies {
   callerOf(pid: number): Promise<TeamCaller | null | { unverified: string }>;
   /** The user's own words into a session, as the composer sends them. */
   deliverFromUser(sessionId: string, text: string): Promise<{ delivered: boolean; error?: string }>;
-  /** An agent's words to another session: peer messages (feat/peer-messages). Absent until they land. */
+  /** An agent's words to another session: a peer message (peer-message-send.ts `sendFrom`). */
   deliverFromSession?(from: TeamCaller, sessionId: string, text: string): Promise<{ delivered: boolean; error?: string }>;
   signIns(): readonly ClaudeSessionSignIn[];
   /** Something a viewer shows changed: publish. */

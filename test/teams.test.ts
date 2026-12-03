@@ -140,9 +140,9 @@ describe("what a member is told", () => {
     expect(teamBrief(context(leadMember))).toContain("`conch team end build-review-1`");
   });
 
-  test("with peer messages members report by conch message; without them, by ending the turn", () => {
-    expect(teamBrief(context())).not.toContain("conch message");
-    expect(teamBrief(context(builderMember, true))).toContain("conch message");
+  test("with peer messages members report by conch agent message; without them, by ending the turn", () => {
+    expect(teamBrief(context())).not.toContain("conch agent message");
+    expect(teamBrief(context(builderMember, true))).toContain("conch agent message");
   });
 
   test("the first message is one valid start line carrying the task and where the whole brief is", () => {

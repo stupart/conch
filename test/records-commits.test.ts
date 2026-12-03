@@ -97,7 +97,9 @@ test("a watched root: a transcript written anywhere in it is read without waitin
   const path = join(claudeHome, "projects", "-somewhere", `${id(9)}.jsonl`);
   mkdirSync(join(path, ".."), { recursive: true });
   writeFileSync(path, message("written later"));
-  const deadline = Date.now() + 5_000;
+  // macOS reports the write when it gets to it: within a second on a quiet Mac, over five beside the gate's builds
+  // (2026-12-03, twice). The reconcile is 30 s away, so being read inside 20 s is still the watcher's doing.
+  const deadline = Date.now() + 20_000;
   while (Date.now() < deadline && store.counts().items < 1) await Bun.sleep(25);
   expect(store.counts().items).toBe(1);
-}, 10_000);
+}, 30_000);

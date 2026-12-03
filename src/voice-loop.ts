@@ -517,9 +517,10 @@ export interface VoiceLoopDeps {
    * A background agent Claude Code stopped while it waits on you (parked-jobs.ts) has nothing to type into until it is
    * attached. Called before words go to a session: the event re-routed to the window brought up for it when its row is
    * parked, the event as it was when not; throws, with a sentence the apps show, when it couldn't be brought back.
-   * Optional so a test that doesn't give it never attaches anything.
+   * Optional so a test that doesn't give it never attaches anything. `windowless`: a background job running with no
+   * window is given a hidden one too (another session's message, which has no composer to fall back on).
    */
-  bringBackParked?(event: TurnEvent): Promise<TurnEvent>;
+  bringBackParked?(event: TurnEvent, options?: { windowless?: boolean }): Promise<TurnEvent>;
   render(): void;
   // Property signatures, not methods, for these two: the exact-site guards count their calls by name and open paren.
   presentElsewhere: (holder: string, text: string, voice: string, label: string, localSessionKey: string) => void;
@@ -2357,6 +2358,17 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
    */
   async function deliverPeerMessage(event: TurnEvent): Promise<boolean | "staged" | inject.SendFailure> {
     const failure: inject.SendFailure = { delivered: false };
+    // Another session's message to a background job with nothing to type into (parked, or running with no window) has it
+    // attached out of sight first, as a reply of his to a parked one does (`reachParked`), quietly: nothing in a draft
+    // and nothing said, and a job that can't be brought back is the sender's to hear of.
+    if (event.peer && deps.bringBackParked) {
+      try {
+        event = await deps.bringBackParked(event, { windowless: true });
+      } catch (error) {
+        log(`message from another session into "${event.label}" not delivered: ${error instanceof Error ? error.message : String(error)}`);
+        return { delivered: false, reason: "parked-unreachable" };
+      }
+    }
     const delivered = await deliverToSession({ ...event, type: "turn-end" }, event.announce, undefined, undefined, failure);
     log(`${event.peer ? "message from another session" : event.chiefNotice ? "chief notification" : "routed item"} into "${event.label}" ${delivered === "staged" ? "staged" : delivered ? "delivered" : "not delivered"}${delivered === false && failure.reason ? ` (${failure.reason})` : ""}`);
     return delivered === false ? failure : delivered;
@@ -3124,8 +3136,9 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       if (failure && outcome === false) {
         failure.reason = receiptCode;
         if (onClipboard) failure.onClipboard = true;
-        // Said only to a route's sender (chief-route.ts), which never tries again what may have gone in.
-        if (uncertain && (event.sendOrigin === "route" || event.chiefNotice)) failure.uncertain = true;
+        // Said only to a route's sender (chief-route.ts) and another session's (peer-message-send.ts), which never try
+        // again what may have gone in.
+        if (uncertain && (event.peer || event.sendOrigin === "route" || event.chiefNotice)) failure.uncertain = true;
       }
       return outcome;
     } catch (error) {

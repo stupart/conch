@@ -1,6 +1,6 @@
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { CHIEF_NOTES_HEADING, CHIEF_NOTES_INITIAL, CHIEF_NOTES_LEGACY_HEADINGS, chiefSessionDir, conchWroteCore, ensureChiefSession, entryKind, moveAside, sha256 } from "./chief-session.ts";
+import { CHIEF_NOTES_HEADING, CHIEF_NOTES_INITIAL, chiefSessionDir, conchWroteCore, ensureChiefSession, entryKind, moveAside, sha256 } from "./chief-session.ts";
 import { CHIEF_NOTES_HISTORY_LIMIT, CHIEF_NOTES_NOTICE_MS, chiefNotesDiff, NOTES_REFUSALS, notesChangeSummary, validateChiefNotes } from "./chief-notes.ts";
 import { NOTICE_BODY_MAX } from "./notice-wire.ts";
 
@@ -299,8 +299,7 @@ export class ChiefNotesStore {
       // instructions come by file now, and it loads its folder's files as any session does, so conch's own copies go
       // lest they load twice. A CLAUDE.md conch never wrote is the chief's or the user's, and stays.
       if (conchWroteCore(read(join(this.#dir, "CLAUDE.md")), hint?.core)) rmSync(join(this.#dir, "CLAUDE.md"), { force: true });
-      const loaded = read(join(this.#dir, "NOTES.loaded.md"));
-      if (loaded && [CHIEF_NOTES_HEADING, ...CHIEF_NOTES_LEGACY_HEADINGS].some((heading) => loaded.startsWith(heading))) rmSync(join(this.#dir, "NOTES.loaded.md"), { force: true });
+      if (read(join(this.#dir, "NOTES.loaded.md"))?.startsWith(CHIEF_NOTES_HEADING)) rmSync(join(this.#dir, "NOTES.loaded.md"), { force: true });
       this.#saveState();
     } catch (error) {
       this.#fail(error);

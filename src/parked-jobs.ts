@@ -330,11 +330,17 @@ export class ParkedJobAttacher {
   /**
    * The event re-routed to the live window when its row is parked; the event as it was otherwise. Throws, with a
    * sentence an app can show (`ConchSendFailure.written`), when the job couldn't be brought back.
+   *
+   * `windowless`: a Claude background job running with no window attached (its row's pid is 0) is given a hidden one
+   * too, the same way, since nothing can be typed into it until something is attached. Asked by another session's
+   * message (voice-loop `deliverPeerMessage`); the apps' composer isn't offered for such a row, so his sends never are.
    */
-  async forDelivery(event: TurnEvent): Promise<TurnEvent> {
+  async forDelivery(event: TurnEvent, options: { windowless?: boolean } = {}): Promise<TurnEvent> {
     const session = this.#deps.row(event.sessionId);
-    if (!session?.parked || !session.jobId) return event;
-    const live = await this.bringBack(session);
+    if (!session?.jobId) return event;
+    const windowless = options.windowless === true && !session.parked && !session.pid && (session.backend ?? "claude") === "claude";
+    if (!session.parked && !windowless) return event;
+    const live = await this.bringBack(session, windowless);
     return {
       ...event,
       pid: live.pid,
@@ -343,15 +349,15 @@ export class ParkedJobAttacher {
     };
   }
 
-  bringBack(session: SessionInfo): Promise<SessionInfo> {
+  bringBack(session: SessionInfo, windowless = false): Promise<SessionInfo> {
     const pending = this.#pending.get(session.sessionId);
     if (pending) return pending;
-    const run = this.#bringBack(session).finally(() => this.#pending.delete(session.sessionId));
+    const run = this.#bringBack(session, windowless).finally(() => this.#pending.delete(session.sessionId));
     this.#pending.set(session.sessionId, run);
     return run;
   }
 
-  async #bringBack(session: SessionInfo): Promise<SessionInfo> {
+  async #bringBack(session: SessionInfo, windowless: boolean): Promise<SessionInfo> {
     const deps = this.#deps;
     const now = deps.now ?? Date.now;
     const sleep = deps.sleep ?? Bun.sleep;
@@ -367,7 +373,8 @@ export class ParkedJobAttacher {
     };
 
     const claudeDir = session.claudeConfigDir;
-    const running = claudeDir !== undefined
+    // A job running with no window is running, and still needs one: it is attached as a parked one is.
+    const running = !windowless && claudeDir !== undefined
       && (deps.jobLive ?? ((dir: string, id: string) => jobLiveness(dir, id).state === "live"))(claudeDir, jobId);
     let how = "already coming back";
     if (!running) {

@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
+import { copyFileSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstat, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { AudioControl } from "./audio-holder.ts";
 import { audioTimeoutMs } from "./audio-watchdog.ts";
 import { loadConfig, type Config } from "./config.ts";
@@ -45,6 +45,7 @@ import { checkBugReport, requestBugReport, bugRecord, BUG_REPORT_KIND, BUG_REPOR
 import { decodeFocusGroupsRequest, requestFocusGroups, type FocusGroupsRequest } from "./sidebar-groups.ts";
 import { decodeAgentSessionsRequest, requestAgentSessions, type AgentSessionsRequest } from "./agent-close.ts";
 import { decodeChiefInboxRequest, requestChiefInbox, type ChiefInboxRequest } from "./chief-inbox.ts";
+import { decodePeerMessageRequest, PEER_MESSAGE_MAX_CHARS, requestPeerMessage, type PeerMessageReply, type PeerMessageRequest } from "./peer-message-send.ts";
 import { readChiefHint } from "./chief-session.ts";
 import { parseWindowKey } from "./window-key.ts";
 import { appendConchError } from "./app-errors.ts";
@@ -140,7 +141,8 @@ import {
   type BrowserSend,
   type BrowserTarget,
 } from "./browser-workbench.ts";
-import { compactRead, READ_SELECTOR_MAX, READ_WORDS_MAX, readView, ReadViewError } from "./browser-read.ts";
+import { compactRead, READ_OUT_MAX, READ_SELECTOR_MAX, READ_WORDS_MAX, readView, ReadViewError, wholeReadText, type ReadView } from "./browser-read.ts";
+import { tempFolders } from "./temp-folders.ts";
 import { hostedByAppServer } from "./codex-threads.ts";
 import { ATLAS_MARKDOWN_MAX_BYTES, ATLAS_PATH_MAX, atlasCopiesFolder, atlasFiling, atlasPagePath, writeAtlasCopy } from "./atlas-copies.ts";
 import {
@@ -773,11 +775,17 @@ export function buildMcpToolDefinitions(text: AgentInstructions = AGENT_INSTRUCT
         // 2026-11-11: one page of the words by default (browser-read.ts says why); these ask for another part, or all.
         properties: {
           tab: BROWSER_TAB_SCHEMA,
-          page: { type: "integer", minimum: 1, description: "Optional. That page of the words; the answer's page says how many." },
+          page: { type: "integer", minimum: 1, description: "Optional. That page of the words (or of a find or a list); the answer's page says how many." },
           find: { type: "string", minLength: 1, maxLength: READ_WORDS_MAX, description: "Optional. Only the lines and elements that say these words." },
           section: { type: "string", minLength: 1, maxLength: READ_WORDS_MAX, description: "Optional. The words under the heading that says this." },
           selector: { type: "string", minLength: 1, maxLength: READ_SELECTOR_MAX, description: "Optional. A CSS selector: read only that part of the page." },
-          full: { type: "boolean", description: "Optional. The whole read: every word, link, button and field." },
+          full: { type: "boolean", description: "Optional. The whole read: every word, link, button, field and image (in a file when long)." },
+          links: { type: "boolean", description: "Optional. Every link, a page at a time." },
+          buttons: { type: "boolean", description: "Optional. Every button, a page at a time." },
+          fields: { type: "boolean", description: "Optional. Every field, a page at a time." },
+          images: { type: "boolean", description: "Optional. Every image: its address, words and size, a page at a time." },
+          scroll: { type: "boolean", description: "Optional. Scroll the page to its bottom first, so what it loads as it scrolls is read." },
+          out: { type: "string", minLength: 1, maxLength: READ_OUT_MAX, description: "Optional. Write the whole read to this file." },
         },
         additionalProperties: false,
       },
@@ -1032,7 +1040,13 @@ export type McpToolHandler = (argumentsValue: unknown, meta?: unknown) => Promis
 export type McpToolHandlers = Record<McpToolName, McpToolHandler>;
 
 /** Commands that are `conch agent`'s alone (`AGENT_COMMANDS`), reached from a shell or `conch_run`, never as MCP tools. */
-export const AGENT_ONLY_HANDLERS = ["conch_bug", "conch_whoami", "conch_focus_groups", "conch_started", "conch_close", "conch_inbox", "conch_roster", "conch_route"] as const;
+export const AGENT_ONLY_HANDLERS = ["conch_bug", "conch_whoami", "conch_focus_groups", "conch_started", "conch_close", "conch_inbox", "conch_roster", "conch_route", "conch_message"] as const;
+
+/**
+ * The longest `message --wait` through `conch_run`: an MCP client gives up on a call after its own timeout (Codex's is 60
+ * seconds), and a wait cut off there would hand back nothing, the answer included.
+ */
+export const MCP_MESSAGE_WAIT_MAX_S = 50;
 export type AgentHandlerName = McpToolName | (typeof AGENT_ONLY_HANDLERS)[number];
 export type AgentHandlers = Record<AgentHandlerName, McpToolHandler>;
 
@@ -1117,6 +1131,8 @@ export interface McpDependencies {
   chiefSessionId?(): string | null;
   /** `conch agent inbox`, sent to the daemon, which holds the chief of staff's inbox (`requestChiefInbox`). */
   chiefInbox?(socketPath: string, request: ChiefInboxRequest, timeoutMs?: number): ReturnType<typeof requestChiefInbox>;
+  /** `conch agent message`, sent to the daemon, which carries messages between sessions (`requestPeerMessage`). */
+  peerMessage?(socketPath: string, request: PeerMessageRequest, timeoutMs: number): ReturnType<typeof requestPeerMessage>;
   /** A report written straight to the records, when the daemon isn't running to file it (`appendConchError`). */
   recordBugOffline?(record: ReturnType<typeof bugRecord>): void;
   /** Which agent this server serves, as its `initialize` said: the backend a bug report names. */
@@ -1828,6 +1844,36 @@ export function createMcpToolHandlers(
     return sent.reply;
   }
 
+  /**
+   * Where `browser read --out` may write the whole read: a file (new, or a plain one to replace) in a folder that exists,
+   * under the session's folders or a temp folder, never hidden. `conch_run` runs this outside any sandbox the session
+   * is in, so a page's words can't be written anywhere the session itself couldn't put them (its shell profile, say).
+   * Relative to the shell's folder (the CLI made it absolute) or, through conch_run, to where this server started.
+   */
+  async function readOutPath(given: string, meta: unknown): Promise<string> {
+    if (given.length > READ_OUT_MAX) throw new ToolInputError(`out must be a file's path, 1 to ${READ_OUT_MAX} characters on one line`);
+    const path = resolve(process.cwd(), given.replace(/^~(?=\/|$)/, homedir()));
+    const folder = await realpath(dirname(path)).catch(() => null);
+    if (!folder) throw new ToolInputError(`out's folder ${dirname(path)} doesn't exist`);
+    const real = join(folder, basename(path));
+    const binding = await callerBinding(config, dependencies, meta);
+    const session = binding.status === "verified" ? binding.session : undefined;
+    const transcriptPath = session ? dependencies.findTranscript(config.claudeDir, session.sessionId) : undefined;
+    const scope = await reviewLinkScope({
+      now: await transcriptFolder(transcriptPath) ?? process.cwd(),
+      started: session?.cwd ?? process.cwd(),
+      workDirs: session?.workDirs,
+    }, process.cwd());
+    const allowed = await Promise.all([...scope.roots, ...tempFolders()].map((root) => realpath(root).catch(() => null)));
+    if (!allowed.some((root) => root !== null && real.startsWith(root.endsWith("/") ? root : `${root}/`))) {
+      throw new ToolInputError(`out must be under this session's folders or a temp folder (${tempFolders().join(", ")}), not ${real}`);
+    }
+    if (real.split("/").some((part) => part.startsWith(".") && part !== ".worktrees")) throw new ToolInputError(`out can't be a hidden file or in a hidden folder: ${real}`);
+    const existing = await lstat(real).catch(() => null);
+    if (existing && (!existing.isFile() || (existing.mode & 0o111) !== 0)) throw new ToolInputError(`out names something that isn't a plain file: ${real}`);
+    return real;
+  }
+
   async function readHistory(request: HistoryRequest, meta: unknown): Promise<HistoryResponse> {
     if (request.session === "self") {
       const binding = await callerBinding(config, dependencies, meta);
@@ -2069,6 +2115,40 @@ export function createMcpToolHandlers(
       });
       if (!checked || "error" in checked) throw new ToolInputError(checked?.error ?? "not an inbox request");
       return askChief(checked);
+    },
+
+    // One session's message to another, a list of the caller's messages, or one in full (peer-message-send.ts). Who is
+    // sending is the daemon's to find, from the process on its connection; the caller this server or shell takes itself
+    // to be goes with it only to say which of a Codex app-server's threads is asking.
+    async conch_message(argumentsValue, meta) {
+      const args = toolArguments(argumentsValue);
+      allowOnly(args, ["to", "replyTo", "text", "wait", "list", "show"], { session: "to", message: "text", reply: "replyTo" });
+      const binding = await callerBinding(config, dependencies, meta).catch(() => undefined);
+      const claimed = binding?.status === "verified" ? { caller: binding.session.sessionId } : {};
+      let request: Record<string, unknown>;
+      let capped: number | undefined;
+      if (args.list === true) request = { kind: "peer-message", action: "list", ...claimed };
+      else if (args.show !== undefined) request = { kind: "peer-message", action: "show", msgId: args.show, ...claimed };
+      else {
+        if (typeof args.text === "string" && args.text.length > PEER_MESSAGE_MAX_CHARS) {
+          throw new ToolInputError(`the message is ${args.text.length} characters; the most is ${PEER_MESSAGE_MAX_CHARS}: put the rest in a file and name it`);
+        }
+        let wait = args.wait;
+        if (typeof wait === "number" && !dependencies.shellCaller && wait > MCP_MESSAGE_WAIT_MAX_S) wait = capped = MCP_MESSAGE_WAIT_MAX_S;
+        request = { kind: "peer-message", action: "send", to: args.to, replyTo: args.replyTo, text: args.text, ...(wait !== undefined ? { wait } : {}), ...claimed };
+      }
+      const checked = decodePeerMessageRequest(request);
+      if (!checked || "error" in checked) throw new ToolInputError(checked?.error ?? "not a message");
+      // A send waits for its first try (20 s) and any --wait; past both, the daemon is not answering.
+      const timeoutMs = 45_000 + (checked.action === "send" ? (checked.wait ?? 0) * 1_000 : 0);
+      const sent = await (dependencies.peerMessage ?? requestPeerMessage)(config.socketPath, checked, timeoutMs);
+      if (!sent.ok && sent.reason === "daemon-down") throw new Error("failed: conch daemon is not running, and it carries messages between sessions");
+      if (!sent.ok && sent.reason === "older") throw new Error("failed: conch's daemon is older than this command; once conch is updated and restarted, try again");
+      if (!sent.ok) throw new Error(`failed: conch's daemon didn't answer${sent.diagnostic ? ` (${sent.diagnostic})` : ""}; conch agent messages shows whether it went`);
+      const reply = sent.reply as PeerMessageReply;
+      if (reply.kind === "peer-message-refused") throw reply.code === "invalid" ? new ToolInputError(reply.error) : refusal(`refused: ${reply.error}`);
+      const { kind: _kind, ...answer } = reply;
+      return capped !== undefined ? { ...answer, waitCapped: capped } : answer;
     },
 
     // What the chief of staff routes from (chief-route.ts `buildRoster`): anyone may read it.
@@ -3023,20 +3103,47 @@ export function createMcpToolHandlers(
       };
     },
 
-    // 2026-11-11: compact unless asked for all of it (browser-read.ts); `full` is the answer as it was.
+    // 2026-11-11: compact unless asked for all of it (browser-read.ts). 2026-12-03: the daemon reads the whole page and
+    // answers the view (browser-workbench.ts `readWhole`); a file of the whole read is moved to `out` here, by the
+    // caller's own process, never written by the daemon.
     async browser_read(argumentsValue, meta) {
-      let view: Exclude<ReturnType<typeof readView>, { error: string }> = {};
-      const reply = await browserCommand("browser_read", argumentsValue, meta, ["tab", "page", "find", "section", "selector", "full"], (args) => {
+      const given = isRecord(argumentsValue) ? argumentsValue.out : undefined;
+      const out = typeof given === "string" && given.trim() ? await readOutPath(given.trim(), meta) : undefined;
+      let view: ReadView = {};
+      const reply = await browserCommand("browser_read", argumentsValue, meta, ["tab", "page", "find", "section", "selector", "full", "links", "buttons", "fields", "images", "scroll", "out"], (args) => {
         const asked = readView(args);
         if ("error" in asked) throw new ToolInputError(asked.error);
         view = asked;
-        return { op: "read", ...(asked.selector ? { target: { selector: asked.selector } } : {}) };
+        const { selector, out: _out, ...rest } = asked;
+        return { op: "read", view: rest, ...(selector ? { target: { selector } } : {}) };
       });
-      try {
-        return compactRead({ tab: reply.tab?.id, ...reply.result }, view);
-      } catch (error) {
-        throw error instanceof ReadViewError ? new ToolInputError(error.message) : error;
+      const result: Record<string, unknown> = reply.result ?? {};
+      if (result.viewed !== true) {
+        // A daemon from before reads the page cut short, and answers it as it came: made compact here, as it was.
+        const read = { tab: reply.tab?.id, ...result };
+        const older = "conch's daemon is older than reading whole pages, so this read stops at about 12,000 characters and 150 links; once conch restarts it reads them to their end";
+        let answer: Record<string, unknown>;
+        try {
+          answer = compactRead(read, view);
+        } catch (error) {
+          throw error instanceof ReadViewError ? new ToolInputError(error.message) : error;
+        }
+        answer = { ...answer, note: [answer.note, older].filter(Boolean).join("; ") };
+        if (!out) return answer;
+        writeFileSync(out, wholeReadText(read), { mode: 0o600 });
+        return { tab: read.tab, url: answer.url, title: answer.title, file: { path: out }, note: answer.note };
       }
+      const { viewed: _viewed, ...answer } = result;
+      const file = isRecord(answer.file) && typeof answer.file.path === "string" ? answer.file : undefined;
+      if (!out || !file) return answer;
+      const written = String(file.path);
+      try {
+        copyFileSync(written, out);
+        unlinkSync(written);
+      } catch (error) {
+        throw new Error(`failed: conch couldn't write ${out} (${errorMessage(error)}); the whole read is at ${written}`);
+      }
+      return { ...answer, file: { ...file, path: out } };
     },
 
     async browser_click(argumentsValue, meta) {

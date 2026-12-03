@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import {
   chmod,
@@ -2743,48 +2743,78 @@ describe("the browser tools", () => {
   const tab = { id: "tab-1a2b3c4d", url: "https://acme.dev/pricing", title: "Pricing", profile: "default", profileName: "Default", current: true as const, openedBy: "agent" as const };
   const ok = (op: string, extra: Record<string, unknown> = {}): BrowserSend => ({ ok: true, reply: { kind: "browser-result", op: op as never, tab, ...extra } });
 
-  // 2026-11-11: one page of the words unless asked (browser-read.ts); `full` is the answer from before.
-  test("browser_read is one page unless asked: a selector goes to the app, full is the read as it came, and a view the page lacks is the agent's to fix", async () => {
-    const text = Array.from({ length: 120 }, (_, i) => `Line ${i} of the page, long enough to fill one.`).join("\n");
-    const result = { url: tab.url, title: tab.title, text, links: [{ ref: "e1", text: "Line 3 of the page, long enough to fill one.", href: "https://acme.dev/plans" }], buttons: [], fields: [] };
-    const { handlers, sent } = browserHarness((message) => ok("read", { result: { ...result, ...((message as { target?: unknown }).target ? { scope: "main" } : {}) } }));
+  // 2026-11-11: one page of the words unless asked (browser-read.ts). 2026-12-03: the daemon reads the whole page and
+  // answers the view the tool names; a daemon from before answers the read as it came, cut short, made compact here.
+  test("browser_read asks the daemon for the view it names and answers with it; an older daemon's read is made compact here, saying it was cut", async () => {
+    const view = { tab: tab.id, url: tab.url, title: tab.title, text: "Line 40", page: { at: 2, of: 7 }, links: [], buttons: [], fields: [], more: "page: 3 for page 3 of 7", viewed: true };
+    const { handlers, sent } = browserHarness(() => ok("read", { result: view }));
     const call = async (args: Record<string, unknown>) => callTool(handlers, "browser_read", args);
-    const first = JSON.parse(toolText(await call({})));
-    expect(first.page).toMatchObject({ at: 1 });
-    expect(first.page.of).toBeGreaterThan(1);
-    expect(first.links).toEqual([{ ref: "e1", text: "Line 3 of the page, long enough to fill one.", href: "/plans" }]);
-    expect(first.more).toContain("page: 2 for page 2 of");
-    expect(JSON.parse(toolText(await call({ full: true })))).toEqual({ tab: tab.id, ...result });
-    const part = JSON.parse(toolText(await call({ selector: "main", page: 2 })));
-    expect(part).toMatchObject({ scope: "main", page: { at: 2 } });
-    expect(part.links).toEqual([]);
-    const past = await call({ page: 99 });
-    expect(rpcResult(past)).toMatchObject({ isError: true });
-    expect(toolText(past)).toContain("page 99 is past the end: this page has");
+    const { viewed: _viewed, ...answered } = view;
+    expect(JSON.parse(toolText(await call({ selector: " main ", page: 2 })))).toEqual(answered);
+    await call({ images: true, find: "floor plan", scroll: true });
     expect(sent).toEqual([
-      { kind: "browser-command", sessionId: "session-123", op: "read" },
-      { kind: "browser-command", sessionId: "session-123", op: "read" },
-      { kind: "browser-command", sessionId: "session-123", op: "read", target: { selector: "main" } },
-      { kind: "browser-command", sessionId: "session-123", op: "read" },
+      { kind: "browser-command", sessionId: "session-123", op: "read", view: { page: 2 }, target: { selector: "main" } },
+      { kind: "browser-command", sessionId: "session-123", op: "read", view: { list: "images", find: "floor plan", scroll: true } },
     ]);
     // Arguments that mean nothing are refused before anything is asked of the app.
     for (const [args, said] of [
       [{ find: "x", section: "y" }, "pass one of find or section"],
       [{ page: 0 }, "page must be a whole number from 1"],
       [{ full: true, find: "x" }, "full is the whole read"],
-      [{ scroll: true }, "scroll"],
+      [{ links: true, images: true }, "pass one of links, buttons, fields, images"],
+      [{ file: true }, 'unknown argument "file"'],
     ] as const) {
       const response = await call(args);
       expect(rpcResult(response), JSON.stringify(args)).toMatchObject({ isError: true });
       expect(toolText(response), JSON.stringify(args)).toContain(said);
     }
-    expect(sent).toHaveLength(4);
+    expect(sent).toHaveLength(2);
+
+    const text = Array.from({ length: 120 }, (_, i) => `Line ${i} of the page, long enough to fill one.`).join("\n");
+    const result = { url: tab.url, title: tab.title, text, links: [{ ref: "e1", text: "Line 3 of the page, long enough to fill one.", href: "https://acme.dev/plans" }], buttons: [], fields: [], truncated: true };
+    const older = browserHarness(() => ok("read", { result }));
+    const first = JSON.parse(toolText(await callTool(older.handlers, "browser_read", {})));
+    expect(first).toMatchObject({ page: { at: 1 }, links: [{ ref: "e1", text: "Line 3 of the page, long enough to fill one.", href: "/plans" }], truncated: true });
+    expect(first.note).toContain("conch's daemon is older than reading whole pages");
+    const past = await callTool(older.handlers, "browser_read", { page: 99 });
+    expect(rpcResult(past)).toMatchObject({ isError: true });
+    expect(toolText(past)).toContain("page 99 is past the end: this page has");
+  });
+
+  // 2026-12-03: the daemon writes a long whole read in a file of its own; `out` is moved there by this process, the
+  // caller's, and only to where the session itself could put it (conch_run runs this outside any sandbox).
+  test("out: the whole read's file is moved where the agent asked, and never anywhere the session couldn't write", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "conch-read-out-"));
+    try {
+      const written = join(dir, "daemon-read.txt");
+      writeFileSync(written, "tab tab-1a2b3c4d: Pricing\n\nThe whole read.\n", { mode: 0o600 });
+      const { handlers, sent } = browserHarness(() => ok("read", { result: { tab: tab.id, url: tab.url, title: tab.title, file: { path: written, bytes: 44 }, holds: "15 characters of words", viewed: true } }));
+      const out = join(dir, "page.txt");
+      const answer = JSON.parse(toolText(await callTool(handlers, "browser_read", { out })));
+      expect(answer.file).toEqual({ path: join(realpathSync(dir), "page.txt"), bytes: 44 });
+      expect(readFileSync(out, "utf8")).toBe("tab tab-1a2b3c4d: Pricing\n\nThe whole read.\n");
+      expect(existsSync(written)).toBe(false);
+      expect(sent).toEqual([{ kind: "browser-command", sessionId: "session-123", op: "read", view: { full: true, file: true } }]);
+      for (const [where, said] of [
+        ["/etc/conch-page.txt", "out must be under this session's folders or a temp folder"],
+        [join(dir, ".zshrc"), "out can't be a hidden file"],
+        [join(dir, "missing", "page.txt"), "doesn't exist"],
+      ] as const) {
+        const refused = await callTool(handlers, "browser_read", { out: where });
+        expect(rpcResult(refused), where).toMatchObject({ isError: true });
+        expect(toolText(refused), where).toContain(said);
+      }
+      expect(sent).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("each tool sends one command for the verified caller's session, in the daemon's shape", async () => {
     const { handlers, sent } = browserHarness((message) => {
       const op = (message as { op: string }).op;
       if (op === "tabs") return { ok: true, reply: { kind: "browser-result", op: "tabs", tabs: [tab] } };
+      if (op === "read") return ok(op, { result: { tab: tab.id, url: tab.url, title: tab.title, text: "", links: [], buttons: [], fields: [], viewed: true } });
       if (op === "close") return { ok: true, reply: { kind: "browser-result", op: "close", result: { closed: tab.id } } };
       if (op === "ask") return ok(op, { result: { asked: (message as { reason: string }).reason, answersOnSignIn: "mobbin.com" } });
       return ok(op, { result: op === "screenshot" ? { path: "/caps/x.png", width: 10, height: 10, url: tab.url, title: tab.title } : { url: tab.url, title: tab.title } });
@@ -2803,7 +2833,7 @@ describe("the browser tools", () => {
     expect(await call("browser_close", { tab: tab.id })).toEqual({ closed: tab.id });
     expect(sent).toEqual([
       { kind: "browser-command", sessionId: "session-123", op: "open", url: "https://acme.dev/pricing", profile: "Work" },
-      { kind: "browser-command", sessionId: "session-123", op: "read" },
+      { kind: "browser-command", sessionId: "session-123", op: "read", view: {} },
       { kind: "browser-command", sessionId: "session-123", op: "click", target: { auto: "Sign in" }, tab: tab.id },
       { kind: "browser-command", sessionId: "session-123", op: "click", target: { ref: "e4" } },
       { kind: "browser-command", sessionId: "session-123", op: "type", target: { selector: "#email" }, text: "agent@example.com", submit: true },

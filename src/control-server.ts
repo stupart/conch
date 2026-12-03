@@ -1552,8 +1552,12 @@ export interface ControlServerOptions {
    * request is answered as unavailable.
    */
   failureTickets?: Pick<FailureDesk, "list" | "act">;
-  /** `conch message` (peer-message-send.ts): one session's message into another's prompt. Absent: refused. */
-  peerMessages?: { send(request: PeerMessageRequest): Promise<PeerMessageReply> };
+  /**
+   * `conch agent message` (peer-message-send.ts): one session's message to another, a list of a session's messages, or
+   * one shown. `peerPid` asks the kernel which process opened this connection: the sender is the session it runs under,
+   * never one the request names. Absent: refused.
+   */
+  peerMessages?: { handle(request: PeerMessageRequest, peerPid: () => number | null): Promise<PeerMessageReply> };
   /**
    * Notices (notify-user.ts): an agent's `conch_notify`, Settings › Phone app's push key and test, and the Mac app's
    * word that it showed one. Absent: the request is answered as unavailable.
@@ -1885,16 +1889,21 @@ export function createControlServer(options: ControlServerOptions): ControlServe
           sock.end(encodeControlFrame(JSON.stringify(reply)));
           return;
         }
-        // `conch message` (peer-message-send.ts) names its own target and sender, so it is read before session
-        // resolution, and answered once the message is delivered or refused. The CLI's alone: a phone's is refused
-        // (phone-bridge.ts `MAC_APP_ONLY_KINDS`), since it would claim a session's process it isn't.
+        // `conch agent message` (peer-message-send.ts) names its own target, and its sender is the process on this
+        // connection, so it is read before session resolution, and answered once the message is delivered, held or
+        // refused (or, with a wait, answered). The CLI's alone: a phone's is refused (phone-bridge.ts
+        // `MAC_APP_ONLY_DECODERS`), since it would claim a session's process it isn't.
         const peerRequest = decodePeerMessageRequest(body);
         if (peerRequest) {
-          const reply: PeerMessageReply = "error" in peerRequest
-            ? { kind: "peer-message-refused", code: "invalid", error: peerRequest.error }
-            : options.peerMessages
-              ? await options.peerMessages.send(peerRequest)
-              : { kind: "peer-message-refused", code: "unsupported", error: "This conch can't deliver messages between sessions." };
+          const peer = asking();
+          let reply: PeerMessageReply;
+          if ("error" in peerRequest) reply = { kind: "peer-message-refused", code: "invalid", error: peerRequest.error };
+          else if (!options.peerMessages) reply = { kind: "peer-message-refused", code: "unsupported", error: "This conch can't deliver messages between sessions." };
+          else if (peer && "changed" in peer) reply = { kind: "peer-message-refused", code: "unverified-caller", error: peer.changed };
+          else {
+            try { reply = await options.peerMessages.handle(peerRequest, askingPid); }
+            catch (error) { reply = { kind: "peer-message-refused", code: "unsupported", error: error instanceof Error ? error.message : String(error) }; }
+          }
           sock.end(encodeControlFrame(JSON.stringify(reply)));
           return;
         }

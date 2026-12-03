@@ -27,6 +27,7 @@ import {
   requestBrowser,
   runBrowserCli,
   withBrowserState,
+  writeReadFile,
   type BrowserMessage,
   type BrowserSend,
   type BrowserTab,
@@ -255,7 +256,7 @@ describe("which session ran a process: walked up to the agent, as the MCP server
 });
 
 /** A control server with the Workbench behind it, as the daemon wires it, and a pretend Mac app reading the sessions file. */
-async function served(options: { appRunning?: () => boolean; ackMs?: number; timeoutMs?: number; binding?: CallerBinding; store?: string; live?: string[]; signIns?: () => Map<string, BrowserProfileSignIns>; tell?: (sessionId: string, text: string) => void; now?: () => number } = {}) {
+async function served(options: { appRunning?: () => boolean; ackMs?: number; timeoutMs?: number; binding?: CallerBinding; store?: string; live?: string[]; signIns?: () => Map<string, BrowserProfileSignIns>; tell?: (sessionId: string, text: string) => void; now?: () => number; readFiles?: string } = {}) {
   const dir = mkdtempSync("/tmp/conch-wb-");
   const socketPath = join(dir, "s.sock");
   const folder = captureFolder(join(dir, "captures"));
@@ -290,6 +291,7 @@ async function served(options: { appRunning?: () => boolean; ackMs?: number; tim
     ...(options.live ? { liveSession: (id: string) => options.live!.includes(id) } : {}),
     ...(options.signIns ? { signIns: options.signIns } : {}),
     ...(options.tell ? { tell: options.tell } : {}),
+    ...(options.readFiles ? { writeRead: (read: Record<string, unknown>, tab: string) => writeReadFile(read, tab, options.readFiles) } : {}),
   });
   const server = createControlServer({
     socketPath,
@@ -322,8 +324,21 @@ async function served(options: { appRunning?: () => boolean; ackMs?: number; tim
   };
   const command = (message: Omit<Extract<BrowserMessage, { kind: "browser-command" }>, "kind">) =>
     requestBrowser(socketPath, { kind: "browser-command", ...message } as BrowserMessage, 8_000);
+  /** An agent's read of the current tab in the view it names, the app reading `page` whole into the file the daemon asked for. */
+  const read = async (page: Record<string, unknown>, view: Record<string, unknown>) => {
+    const [reply] = await Promise.all([
+      command({ sessionId: "session-1", op: "read", view }),
+      app((request) => {
+        const path = join(request.folder, `${request.id}.read.json`);
+        writeFileSync(path, JSON.stringify(page), { mode: 0o600 });
+        return { result: { path, url: page.url, title: page.title } };
+      }),
+    ]);
+    if (!reply.ok || reply.reply.kind !== "browser-result") throw new Error(JSON.stringify(reply));
+    return reply.reply.result as Record<string, any>;
+  };
   return {
-    socketPath, folder, workbench, service, exchange, app, command, sessionsFile, callers, profilesFile,
+    socketPath, folder, workbench, service, exchange, app, command, read, sessionsFile, callers, profilesFile,
     published: () => published,
     close: async () => { await server.close(); rmSync(dir, { recursive: true, force: true }); },
   };
@@ -596,6 +611,121 @@ describe("an agent's command, held open until the Mac app has run it", () => {
       expect(quiet.sessionsFile().browserRequests).toBeUndefined();
     } finally {
       await quiet.close();
+    }
+  });
+
+  /**
+   * 2026-12-03: an agent gave up on conch's browser for Chrome because "conch's reader cuts long pages short": the app's
+   * script and the daemon each kept 12,000 characters and 150 links, whatever page an agent asked for.
+   */
+  test("a page five times the old cut is read to its end: its last page, a find past the cut, the 400th link", async () => {
+    const h = await served();
+    try {
+      h.workbench.open("session-1", "https://acme.dev/long", "default");
+      const lines = Array.from({ length: 1_200 }, (_, i) => `Line ${i} of the long page goes on about nothing much.`);
+      lines[900] = "Here is the hidden treasure map.";
+      lines.push("The very last words of the document.");
+      const links = Array.from({ length: 400 }, (_, i) => ({ ref: `e${i + 1}`, text: `Result ${i}`, href: `https://acme.dev/r/${i}` }));
+      const whole = { url: "https://acme.dev/long", title: "Long", text: lines.join("\n"), links, buttons: [], fields: [] };
+      expect(whole.text.length).toBeGreaterThan(5 * 12_000);
+      // The app: the whole page in a file when the daemon asks for it whole, else what it has always sent, cut to fit.
+      const app = () => h.app((request) => {
+        if (!request.whole) return { result: { ...whole, text: whole.text.slice(0, 12_000), links: links.slice(0, 150), truncated: true } };
+        const path = join(request.folder, `${request.id}.read.json`);
+        writeFileSync(path, JSON.stringify(whole), { mode: 0o600 });
+        return { result: { path, url: whole.url, title: whole.title } };
+      });
+      const read = async (view: Record<string, unknown>) => {
+        const [reply] = await Promise.all([h.command({ sessionId: "session-1", op: "read", view } as never), app()]);
+        if (!reply.ok || reply.reply.kind !== "browser-result") throw new Error(JSON.stringify(reply));
+        return reply.reply.result as Record<string, any>;
+      };
+      const first = await read({});
+      const pages = first.page.of as number;
+      expect(pages).toBeGreaterThan(25);
+      const last = await read({ page: pages });
+      expect(last.page).toEqual({ at: pages, of: pages });
+      expect(last.text).toEndWith("The very last words of the document.");
+      expect((await read({ find: "treasure map" })).text).toBe("Here is the hidden treasure map.");
+      expect((await read({ find: "Result 399" })).links).toEqual([{ ref: "e400", text: "Result 399", href: "/r/399" }]);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("a page that changes between pages says so; the page asked for is of the page as it is now", async () => {
+    const h = await served();
+    try {
+      h.workbench.open("session-1", "https://acme.dev/feed", "default");
+      const page = (word: string) => ({
+        url: "https://acme.dev/feed", title: "Feed", links: [], buttons: [], fields: [],
+        text: Array.from({ length: 300 }, (_, i) => `${word} line ${i} goes on for a while here.`).join("\n"),
+      });
+      expect((await h.read(page("Old"), {})).note).toBeUndefined();
+      expect((await h.read(page("Old"), { page: 2 })).note).toBeUndefined();
+      const moved = await h.read(page("New"), { page: 3 });
+      expect(moved.note).toContain("the page changed since your last read of it");
+      expect(moved.text).toStartWith("New line");
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("images lists each picture by its whole address, words and size, a page at a time; a data: one by its kind and length alone", async () => {
+    const h = await served();
+    try {
+      h.workbench.open("session-1", "https://acme.dev/listing", "default");
+      const signed = `https://cdn.acme.dev/plan.jpg?X-Amz-Expires=300&X-Amz-Signature=${"a1".repeat(600)}`;
+      const page = {
+        url: "https://acme.dev/listing", title: "Listing", text: "Floor plans", links: [], buttons: [], fields: [],
+        images: [
+          { ref: "e1", src: signed, alt: "Floor plan", width: 1200, height: 800 },
+          { ref: "e2", src: `data:image/png;base64,${"QUJD".repeat(5_000)}`, alt: "Logo", width: 64, height: 64 },
+          { ref: "e3", src: "https://acme.dev/hero.webp", width: 1600, height: 900, kind: "background" },
+          ...Array.from({ length: 30 }, (_, i) => ({ ref: `e${4 + i}`, src: `https://acme.dev/photo/${i}.jpg`, alt: `Photo ${i}`, width: 300, height: 200, shown: false })),
+        ],
+      };
+      const listed = await h.read(page, { list: "images" });
+      expect(listed.total).toBe(33);
+      expect(listed.page).toEqual({ at: 1, of: 2 });
+      expect(listed.images.slice(0, 3)).toEqual([
+        { ref: "e1", src: signed, alt: "Floor plan", width: 1200, height: 800 },
+        { ref: "e2", src: "data:image/png;base64", dataChars: 20_022, alt: "Logo", width: 64, height: 64 },
+        { ref: "e3", src: "https://acme.dev/hero.webp", width: 1600, height: 900, kind: "background" },
+      ]);
+      expect(JSON.stringify(listed)).not.toContain("QUJD");
+      expect((await h.read(page, { list: "images", page: 2 })).images.at(-1)).toEqual({ ref: "e33", src: "https://acme.dev/photo/29.jpg", alt: "Photo 29", width: 300, height: 200, shown: false });
+      expect((await h.read(page, { list: "images", find: "floor" })).images.map((image: { ref: string }) => image.ref)).toEqual(["e1"]);
+      // Pictures aren't in the words: the first page says how many there are, and the way to them.
+      expect((await h.read(page, {})).more).toContain("images: true for its 33 images");
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("the whole read of a long page goes to a file, its path and size in the answer; a short one is answered whole unless a file is asked for", async () => {
+    const files = fresh("reads");
+    const h = await served({ readFiles: files });
+    try {
+      h.workbench.open("session-1", "https://acme.dev/long", "default");
+      const long = {
+        url: "https://acme.dev/long", title: "Long", buttons: [], fields: [],
+        text: [...Array.from({ length: 4_000 }, (_, i) => `Line ${i} of a long page.`), "The end."].join("\n"),
+        links: Array.from({ length: 400 }, (_, i) => ({ ref: `e${i + 1}`, text: `Result ${i}`, href: `https://acme.dev/r/${i}` })),
+      };
+      const filed = await h.read(long, { full: true });
+      expect(filed.file.path.startsWith(`${files}/`)).toBe(true);
+      expect(filed.file.bytes).toBe(statSync(filed.file.path).size);
+      expect(statSync(filed.file.path).mode & 0o777).toBe(0o600);
+      expect(filed).not.toHaveProperty("text");
+      const written = readFileSync(filed.file.path, "utf8");
+      expect(written).toContain("Line 3999 of a long page.\nThe end.");
+      expect(written).toContain('link e400 "Result 399" https://acme.dev/r/399');
+      const short = { url: "https://acme.dev/short", title: "Short", text: "Just this.", links: [], buttons: [], fields: [] };
+      expect(await h.read(short, { full: true })).toMatchObject({ whole: true, text: "Just this." });
+      expect((await h.read(short, { full: true, file: true })).file.path.startsWith(`${files}/`)).toBe(true);
+    } finally {
+      await h.close();
     }
   });
 

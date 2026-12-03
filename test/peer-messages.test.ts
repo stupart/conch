@@ -157,7 +157,7 @@ describe("conch's framing", () => {
   test("reads back as the message it carries, from the session that sent it", () => {
     const framed = conchPeerFraming({ fromSession: "s-1", fromName: "say \"hi\" <now>", msgId: "abc123def456", replyTo: "000111222333", text: "  Two lines\nof words  " });
     expect(framed).toStartWith("<cross-session-message from=\"conch:s-1\" from-name=\"say &quot;hi&quot; &lt;now&gt;\" via=\"conch\" msg-id=\"abc123def456\" reply-to=\"000111222333\">\nTwo lines\nof words\n</cross-session-message>");
-    expect(framed).toContain("conch message --reply abc123def456");
+    expect(framed).toContain("conch agent message --reply abc123def456");
     expect(receivedPeerMessage(framed)).toEqual({
       body: "Two lines\nof words",
       peer: { direction: "received", name: "say \"hi\" <now>", via: "conch", session: "s-1", msgId: "abc123def456", replyTo: "000111222333" },

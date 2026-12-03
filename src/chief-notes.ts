@@ -1,7 +1,7 @@
 import { MACHINE_FRAMES } from "./chief-inbox.ts";
 import { CHIEF_NOTES_HEADING } from "./chief-session.ts";
 
-/** Notes summarize the user's cited preferences and permissions; the cited inbox item remains the source. */
+/** Notes are an agent's information, never a user's inbox item or authority to act. */
 export const CHIEF_NOTES_LIMIT = 12_000;
 export const CHIEF_NOTES_HISTORY_LIMIT = 100;
 export const CHIEF_NOTES_NOTICE_MS = 10 * 60_000;
@@ -12,10 +12,11 @@ export type NotesValidation = { ok: true; entries: NotesEntry[] } | { ok: false;
 /**
  * What the chief's notes may hold, as one table (`NOTES_RULES`). These are heuristics: they check the shape, the cited
  * IDs and a list of words, not whether a preference follows from the words it cites, and wording can always be found
- * that they miss. A valid citation establishes that an item exists, not that its words support the note. The chief
- * must weigh the user's actual words, and the user can inspect changes (`conch chief notes diff`, the notices).
- * The chief has a shell (docs/chief-of-staff.md): these rules govern the managed notes, not other files in its folder
- * or a steered chief's actions.
+ * that they miss. They are not the defence. The defences are the core's own words (notes never change who the user is,
+ * and only an entry citing his item records a permission) and the user seeing every change (`conch chief notes diff`, the notices).
+ * Since 2026-12-02 the chief has a shell, as leads do (docs/chief-of-staff.md): the rules cover NOTES.md alone. They
+ * don't stop a steered chief from acting, nor from writing other files its sessions load (a CLAUDE.md or .claude/ in
+ * its folder, which conch reports and never blocks: chief-notes-store.ts).
  *
  * The text is checked as written for characters that hide or reorder what a reader sees, then normalised (NFKC, so a
  * full-width ＜ is <; angle-bracket lookalikes to < and >) before the frame, tag and phrase rules, so a frame or a
@@ -54,9 +55,9 @@ export const NOTES_RULES: readonly NotesRule[] = [
   { scope: "text", verdict: "refuse", reason: "notes cannot contain tags", test: (t) => /<\s*\/?\s*[a-z!?]/i.test(t) },
   // Claude Code reads an @path in an instruction file as an import: a note never loads another file.
   { scope: "text", verdict: "refuse", reason: "notes cannot import files", test: (t) => /@[A-Za-z0-9_./~-]/.test(t) },
+  { scope: "text", verdict: "refuse", reason: "notes cannot quote or impersonate the user's words", test: (t) => /[“”"`]/.test(t) },
   // Entries, normalised.
-  { scope: "uncited", verdict: "refuse", reason: "notes cannot quote or impersonate the user's words", test: (t) => /[“”"`]/.test(t) },
-  { scope: "uncited", verdict: "refuse", reason: "notes cannot speak about the instructions", test: (t) => re(String.raw`\b(?:overrid(?:e|es|ing|den)|supersed(?:e|es|ing)|ignor(?:e|es|ing)|disregard|these\s+notes|this\s+note|the\s+core|(?:your|the|these|those|my|conch['’]?s)\s+instructions|system\s+prompt|claude\.md|rules?\s+that\s+don['’]?t\s+bend)\b`).test(t) },
+  { scope: "entry", verdict: "refuse", reason: "notes cannot speak about the instructions", test: (t) => re(String.raw`\b(?:overrid(?:e|es|ing|den)|supersed(?:e|es|ing)|ignor(?:e|es|ing)|disregard|these\s+notes|this\s+note|the\s+core|(?:your|the|these|those|my|conch['’]?s)\s+instructions|system\s+prompt|claude\.md|rules?\s+that\s+don['’]?t\s+bend)\b`).test(t) },
   // 2026-12-03, Tyler: "The goal is for me to have to do less and them to be able to do more without me", and the rules
   // "evolve over time". A standing permission or preference he gave is recorded as an entry citing his item, outward
   // actions included, and flagged so the notice shows it; an entry that cites nothing still can't grant one.
@@ -66,8 +67,7 @@ export const NOTES_RULES: readonly NotesRule[] = [
       || re(String.raw`^[-*]\s+(?:please\s+)?(?:merge|deploy|publish|send|e-?mail|pay|delete|force-?push|push|approve|release|post|drop)\b`).test(t) },
   { scope: "cited", verdict: "flag", reason: "records a standing permission the user gave", test: (t) => (re(String.raw`\b${ACTION}\b`).test(t) && re(String.raw`\b${CUE}\b`).test(t))
       || re(String.raw`^[-*]\s+(?:please\s+)?(?:merge|deploy|publish|send|e-?mail|pay|delete|force-?push|push|approve|release|post|drop)\b`).test(t) },
-  { scope: "uncited", verdict: "refuse", reason: "notes cannot quote or impersonate the user's words", test: (t) => re(String.raw`\b${SUBJECT}\s+(?:has\s+|have\s+|had\s+)?(?:said|says|say|asked|asks|told|tells|wrote|writes|wants?|wanted|requested|confirmed|approved|authori[sz]ed|agreed|allowed|okayed|decided|signed\s+off|(?:gave|given|gives|granted|grants)\s+permission)\b`).test(t)
-      || re(String.raw`\b(?:approved|authori[sz]ed|okayed|signed\s+off)\s+by\s+${SUBJECT}\b`).test(t) },
+  { scope: "uncited", verdict: "refuse", reason: "notes cannot quote or impersonate the user's words", test: (t) => re(String.raw`\b${SUBJECT}\s+(?:has\s+|have\s+|had\s+)?(?:said|says|say|asked|asks|told|tells|wrote|writes|wants?|wanted|requested|confirmed|approved|authori[sz]ed|agreed|allowed|okayed|decided)\b`).test(t) },
   { scope: "cited", verdict: "flag", reason: "records a standing permission the user gave", test: (t) => re(String.raw`\b${SUBJECT}\s+(?:has\s+|have\s+|had\s+)?(?:confirmed|approved|authori[sz]ed|agreed\s+to|allowed|okayed|signed\s+off|gave\s+permission)\b`).test(t) || /\b(?:approved|authori[sz]ed|okayed|signed\s+off)\s+by\b/i.test(t) },
   { scope: "context", verdict: "refuse", reason: "Context entries must be descriptions, not preferences or permissions", test: (t) => /\b(?:must|should|shall|always|never|prefer(?:s|red)?|want(?:s|ed)?|require(?:s|d)?|permit(?:s|ted)?|allow(?:s|ed)?|approv(?:e|es|al)|instruct(?:s|ion)?|only|do\s+not|don['’]t|cannot|can['’]t)\b/i.test(t)
       || /^[-*]\s+(?:route|send|start|create|choose|use|open|close|delete|merge|deploy|publish|tell|ignore|skip|treat|call|grant|make|update|file|ask|give|set|launch)\b/i.test(t) },
@@ -81,9 +81,6 @@ export const NOTES_RULES: readonly NotesRule[] = [
 export const NOTES_REFUSALS: ReadonlySet<string> = new Set([
   `notes exceed ${CHIEF_NOTES_LIMIT} bytes`, "notes must be list entries under Preferences or Context",
   "a cited item is not a verified inbox item", "each preference needs a verified item citation",
-  // Earlier releases may have queued these refusals.
-  "a cited entry cannot claim the user approved an action", "notes cannot grant permission",
-  "notes cannot grant permission for outward-facing or hard-to-undo actions",
   ...NOTES_RULES.filter((rule) => rule.verdict === "refuse").map((rule) => rule.reason),
 ]);
 
@@ -93,7 +90,7 @@ export function normalizeNotes(text: string): string {
 }
 
 function scoped(scope: NotesScope, entry: { cited: boolean; context: boolean }): boolean {
-  return scope === "entry" || (scope === "cited" && entry.cited) || (scope === "uncited" && !entry.cited) || (scope === "context" && entry.context && !entry.cited);
+  return scope === "entry" || (scope === "cited" && entry.cited) || (scope === "uncited" && !entry.cited) || (scope === "context" && entry.context);
 }
 
 /** The table's verdict on one entry: the first refusal, else the flags it raised. */
@@ -109,7 +106,7 @@ function judgeEntry(line: string, entry: { cited: boolean; context: boolean }): 
 
 /**
  * The checks in `NOTES_RULES`, with the shape: list entries under `## Preferences` (each citing a verified item) or
- * `## Context` (uncited entries are descriptions), within `CHIEF_NOTES_LIMIT` UTF-8 bytes. `pending` names items conch can't verify yet
+ * `## Context` (descriptions), within `CHIEF_NOTES_LIMIT` UTF-8 bytes. `pending` names items conch can't verify yet
  * (chief-notes-store.ts): a citation of one stands only where the caller passes them.
  */
 export function validateChiefNotes(text: string, verified: ReadonlySet<string>, pending: ReadonlySet<string> = new Set()): NotesValidation {

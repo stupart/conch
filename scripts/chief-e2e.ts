@@ -452,6 +452,24 @@ async function main(): Promise<void> {
   const afterPeer = await agent(chief, "inbox", "--all");
   check(!afterPeer.items.some((item: any) => item.text.includes("A synthetic peer message")), "the peer message is not filed as the user's words", afterPeer);
 
+  // One session asks another through `conch agent message` and waits. A stand-in ends its turn at once, without the
+  // --reply a real agent sends within it, so the wait gives that turn's last words; the --reply then sent goes back into
+  // the asker's prompt, framed as from the target and naming the question it answers. Both show in each one's messages.
+  const outsiderBeforeAsk = received(outsider).length;
+  const asking = command(outsider, ["agent", "message", target, "A synthetic question: which port?", "--wait", "40"]);
+  const question = await until("the question typed into the target", () => received(target).find((text) => text.includes("A synthetic question")), 20_000);
+  const askedId = /msg-id="([0-9a-f]{12})"/.exec(question)?.[1] ?? "";
+  const asked = await asking;
+  const answered = await command(target, ["agent", "message", "--reply", askedId, "Port 5173."]);
+  const answer = await until("the answer typed into the asker", () => received(outsider).slice(outsiderBeforeAsk).find((text) => text.includes("Port 5173.")), 20_000);
+  const asksLog = await agent(outsider, "messages");
+  check(asked.code === 0 && /: delivered\./.test(asked.stdout) && asked.stdout.includes("ended its turn without a --reply") && asked.stdout.includes(mark)
+    && question.includes(`conch agent message --reply ${askedId}`) && answered.code === 0
+    && answer.includes(`reply-to="${askedId}"`) && answer.includes(`from="conch:${target}"`)
+    && asksLog.sent?.some((one: any) => one.msgId === askedId && one.state === "answered"),
+    "an agent's question reaches another session with how to answer, its wait gives what came back, and the --reply reaches the asker",
+    { asked, answered, question: question.slice(0, 300), answer: answer.slice(0, 300), asksLog });
+
   // One line shaped as the Mac composer's send, written to the socket by another session's own process: typed into the
   // chief as before, but the sandbox has no signed app, so it is never filed as his, only noted unfiled
   // (control-server.ts `socketSendOrigin`).
