@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { appendFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { answerChiefDigest, answerChiefInbox, captureVerdict, ChiefCapture, chiefRunning, chiefStartRefusal, decodeChiefInboxRequest, fileItem, InboxFile, itemFor, listFor, noteSend, voiceUnconfirmed, type ChiefInbox, type InboxFileIo, type LiveRow, type SendOrigin } from "../src/chief-inbox.ts";
+import { answerChiefDigest, answerChiefInbox, captureVerdict, ChiefCapture, chiefRunning, chiefStartRefusal, decodeChiefInboxRequest, decodeInbox, fileItem, InboxFile, itemFor, listFor, noteSend, voiceUnconfirmed, type ChiefInbox, type InboxFileIo, type LiveRow, type SendOrigin } from "../src/chief-inbox.ts";
 import { AppPeers } from "../src/app-peer.ts";
 import { createControlServer, socketSendOrigin, phoneStamped, validateSocketTurnEvent } from "../src/control-server.ts";
 import { promptDigest } from "../src/delivery-evidence.ts";
@@ -20,6 +20,19 @@ const verdict = (text: string, sends = typed(), at = 10_000) => {
   const { sends: _left, ...said } = captureVerdict({ text, at, sends });
   return said;
 };
+
+test("an old inbox reads unchanged and a future status stays visible and open", () => {
+  const old: ChiefInbox = { v: 1, chief: { sessionId: "chief", since: 1 }, items: [
+    { id: "i-old", text: "An old request", at: 2, source: "terminal", status: "working", links: [], deliveries: [] },
+    { id: "i-future", text: "A future request", at: 3, source: "terminal", status: "future-state", links: [], deliveries: [] },
+  ] };
+  const decoded = decodeInbox(old, 10)!;
+  expect(decoded).toEqual(old);
+  const result = answerChiefInbox(decoded, { kind: "chief-inbox", action: "list", caller: "chief" }, () => undefined);
+  expect(result.items).toMatchObject([{ id: "i-old", status: "working" }, { id: "i-future", status: "future-state" }]);
+  expect(answerChiefDigest(decoded, { kind: "chief-inbox", action: "digest", caller: "chief" }, 10))
+    .toMatchObject({ digest: { counts: { working: 1, "future-state": 1, done: 0 } } });
+});
 
 test("the recorded chief is live only after a complete session read finds its session", () => {
   expect(chiefRunning("chief", null)).toBeUndefined();
@@ -166,23 +179,27 @@ test("the chief's digest counts current states and dates completions without mes
   const inbox: ChiefInbox = { v: 1, chief: { sessionId: "chief", since: 1 }, items: [
     { id: "i-1", text: "12345678901234567890123456789012345678901234567890123456789\u{1F680}SECRET", at: 100, source: "terminal", status: "new", unconfirmed: true, links: [], deliveries: [] },
     { id: "i-2", text: "Please choose", at: 200, source: "terminal", status: "needs-you", owner: { sessionId: "lead" }, links: [], deliveries: [] },
-    { id: "i-3", text: "completed private words", at: 300, source: "terminal", status: "done", statusAt: 99_000_000, links: [{ kind: "pr", ref: "https://example.com/pr/1" }], deliveries: [] },
+    { id: "i-3", text: "completed private words", at: 300, source: "terminal", status: "done", statusAt: 99_000_000, reviewedBy: "chief", signedOffBy: "user", links: [{ kind: "pr", ref: "https://example.com/pr/1" }], deliveries: [] },
     { id: "i-4", text: "old private words", at: 400, source: "terminal", status: "done", statusAt: 1, links: [], deliveries: [] },
     { id: "i-5", text: "undated private words", at: 500, source: "terminal", status: "done", links: [{ kind: "url", ref: "https://example.com" }], deliveries: [] },
     { id: "i-6", text: "dropped", at: 600, source: "terminal", status: "dropped", links: [], deliveries: [] },
+    { id: "i-7", text: "In review", at: 700, source: "terminal", status: "review", links: [], deliveries: [] },
+    { id: "i-8", text: "Ready for sign-off", at: 800, source: "terminal", status: "ready", links: [], deliveries: [] },
   ] };
   const request = { kind: "chief-inbox", action: "digest", caller: "chief" } as const;
   expect(answerChiefDigest(inbox, request, 100_000_000, (id) => id === "lead" ? "Lead" : undefined)).toEqual({
     kind: "chief-inbox", digest: {
       since: 13_600_000, until: 100_000_000,
-      counts: { new: 1, routing: 0, routed: 0, working: 0, "needs-you": 1, done: 3, dropped: 1 },
+      counts: { new: 1, routing: 0, routed: 0, working: 0, "needs-you": 1, review: 1, ready: 1, done: 3, dropped: 1 },
       routes: { proposed: 0, sent: 0, cancelled: 0, takenBack: 0, stood: 0, shareStood: null },
-      finished: [{ id: "i-3", at: 99_000_000, links: [{ kind: "pr", ref: "https://example.com/pr/1" }] }],
-      finishedUnknown: [{ id: "i-5", links: [{ kind: "url", ref: "https://example.com" }] }],
-      waiting: [{ id: "i-2", status: "needs-you", at: 200, owner: "lead", ownerLabel: "Lead" }],
+      finished: [{ id: "i-3", at: 99_000_000, links: [{ kind: "pr", ref: "https://example.com/pr/1" }], reviewed: true, signedOff: true }],
+      finishedUnknown: [{ id: "i-5", links: [{ kind: "url", ref: "https://example.com" }], reviewed: false, signedOff: false }],
+      waiting: [{ id: "i-2", status: "needs-you", at: 200, owner: "lead", ownerLabel: "Lead" }, { id: "i-8", status: "ready", at: 800 }],
       longestOpen: [
         { id: "i-1", status: "new", at: 100, unconfirmed: true },
         { id: "i-2", status: "needs-you", at: 200, owner: "lead", ownerLabel: "Lead" },
+        { id: "i-7", status: "review", at: 700 },
+        { id: "i-8", status: "ready", at: 800 },
       ],
     },
   });

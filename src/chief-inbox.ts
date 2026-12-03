@@ -39,13 +39,17 @@ import { parseWindowKey } from "./window-key.ts";
 
 /** Where Tyler's words came in. */
 export type ItemSource = "voice" | "composer" | "phone" | "terminal";
-export type ItemStatus = "new" | "routed" | "working" | "needs-you" | "done" | "dropped";
+/** Unknown future statuses stay visible and open; only done and dropped are closed. */
+export type ItemStatus = "new" | "routed" | "working" | "needs-you" | "review" | "ready" | "done" | "dropped" | (string & {});
 
 /** One delivery of an item to a session: the journal the apps draw "from Tyler" from. Never the words. */
 export interface ItemDelivery { to: string; at: number; digest: string; takenBack?: number; takenBackBy?: "user" }
 
 /** What an agent wrote on an item (`conch agent inbox update --note`): an agent's words, never his, and never in `text`. */
 export interface ItemNote { at: number; by: string; text: string }
+
+/** A concrete filing or PR head checked by the chief, tied to the link that named it. */
+export interface ReviewedVersion { kind: "pr" | "deliverable"; ref: string; version: string; artifact?: string }
 
 /** One proposed route and what happened to it; why is the chief's, never the user's words. */
 export interface ItemRouteHistory {
@@ -80,6 +84,12 @@ export interface InboxItem {
   routeHistory?: ItemRouteHistory[];
   /** Agents' notes on how it is going, oldest first (`INBOX_LIMITS.notes`). */
   notes?: ItemNote[];
+  reviewedBy?: string;
+  reviewNote?: ItemNote;
+  /** Changes on each pass, so an old screen cannot approve a newer review. */
+  reviewId?: string;
+  reviewedVersions?: ReviewedVersion[];
+  signedOffBy?: "user";
   /**
    * The last route that couldn't be typed into its session, and why: the chief's to tell him, and to route again.
    * `uncertain`: it may have gone in (conch couldn't see it land or fail), so the session is checked before it goes again.
@@ -151,7 +161,6 @@ export const INBOX_LIMITS = { items: 2_000, text: 32_000, id: 200, why: 600, lin
 export const LINK_KINDS = ["pr", "atlas", "deliverable", "session", "url"] as const;
 export type LinkKind = (typeof LINK_KINDS)[number];
 const SOURCES: ReadonlySet<string> = new Set(["voice", "composer", "phone", "terminal"]);
-const STATUSES: ReadonlySet<string> = new Set(["new", "routed", "working", "needs-you", "done", "dropped"]);
 const KINDS: ReadonlySet<string> = new Set(LINK_KINDS);
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
@@ -166,7 +175,7 @@ export function chiefInboxPath(env: NodeJS.ProcessEnv = process.env): string {
 
 function checkItem(raw: unknown, now: number): InboxItem | null {
   if (!object(raw) || !key(raw.id) || typeof raw.text !== "string" || !raw.text || raw.text.length > INBOX_LIMITS.text) return null;
-  if (!time(raw.at) || !SOURCES.has(raw.source as string) || !STATUSES.has(raw.status as string)) return null;
+  if (!time(raw.at) || !SOURCES.has(raw.source as string) || !key(raw.status)) return null;
   const stamp = (value: number) => Math.min(value, now);
   const owner = object(raw.owner) && key(raw.owner.sessionId)
     ? { sessionId: raw.owner.sessionId, ...(key(raw.owner.group) ? { group: raw.owner.group } : {}) } : undefined;
@@ -181,6 +190,14 @@ function checkItem(raw: unknown, now: number): InboxItem | null {
   const notes = (Array.isArray(raw.notes) ? raw.notes : []).filter((one): one is ItemNote =>
     object(one) && time(one.at) && key(one.by) && typeof one.text === "string" && one.text.length > 0 && one.text.length <= INBOX_LIMITS.note)
     .map((one) => ({ at: stamp(one.at), by: one.by, text: one.text })).slice(-INBOX_LIMITS.notes);
+  const reviewNote = object(raw.reviewNote) && time(raw.reviewNote.at) && key(raw.reviewNote.by)
+    && typeof raw.reviewNote.text === "string" && oneLine(raw.reviewNote.text, INBOX_LIMITS.note)
+    ? { at: stamp(raw.reviewNote.at), by: raw.reviewNote.by, text: raw.reviewNote.text } : undefined;
+  const reviewedVersions = (Array.isArray(raw.reviewedVersions) ? raw.reviewedVersions : []).filter((one): one is ReviewedVersion =>
+    object(one) && (one.kind === "pr" || one.kind === "deliverable") && typeof one.ref === "string"
+    && oneLine(one.ref, INBOX_LIMITS.link) && typeof one.version === "string" && oneLine(one.version, INBOX_LIMITS.link)
+    && (one.artifact === undefined || (typeof one.artifact === "string" && /^[0-9a-f]{16}$/.test(one.artifact))))
+    .slice(0, INBOX_LIMITS.links);
   const held = object(raw.held) && key(raw.held.to) && typeof raw.held.why === "string" && raw.held.why.length <= INBOX_LIMITS.why && time(raw.held.at)
     ? { to: raw.held.to, why: raw.held.why, at: stamp(raw.held.at), ...(count(raw.held.tries) ? { tries: raw.held.tries } : {}), ...(raw.held.uncertain === true ? { uncertain: true as const } : {}),
       ...(typeof raw.held.routeWhy === "string" && raw.held.routeWhy.length <= INBOX_LIMITS.why ? { routeWhy: raw.held.routeWhy } : {}) } : undefined;
@@ -207,10 +224,13 @@ function checkItem(raw: unknown, now: number): InboxItem | null {
   // deleted line away from gone, and nothing has acted on the item that would be undone.
   const unconfirmed = raw.unconfirmed === true || (raw.source === "voice" && deliveries.length === 0);
   return {
-    id: raw.id, text: raw.text, at: stamp(raw.at), source: raw.source as ItemSource, status: raw.status as ItemStatus,
+    id: raw.id, text: raw.text, at: stamp(raw.at), source: raw.source as ItemSource, status: raw.status,
     ...(time(raw.statusAt) ? { statusAt: stamp(raw.statusAt) } : {}),
     ...(owner ? { owner } : {}), ...(route ? { route } : {}), links, deliveries,
     ...(notes.length ? { notes } : {}), ...(routeHistory.length ? { routeHistory } : {}), ...(held ? { held } : {}), ...(notTold ? { notTold } : {}),
+    ...(key(raw.reviewedBy) ? { reviewedBy: raw.reviewedBy } : {}), ...(reviewNote ? { reviewNote } : {}),
+    ...(typeof raw.reviewId === "string" && /^[0-9a-f-]{36}$/.test(raw.reviewId) ? { reviewId: raw.reviewId } : {}),
+    ...(Array.isArray(raw.reviewedVersions) ? { reviewedVersions } : {}), ...(raw.signedOffBy === "user" ? { signedOffBy: "user" as const } : {}),
     ...(unconfirmed ? { unconfirmed: true as const } : {}),
     ...(object(raw.evidence) && key(raw.evidence.session) && key(raw.evidence.record) ? { evidence: { session: raw.evidence.session, record: raw.evidence.record } } : {}),
   };
@@ -518,6 +538,10 @@ export interface ShownItem {
   links: InboxItem["links"];
   /** Agents' words about it, kept apart from his (`ItemNote`). */
   notes?: ItemNote[];
+  reviewedBy?: string;
+  reviewNote?: ItemNote;
+  reviewedVersions?: ReviewedVersion[];
+  signedOffBy?: "user";
   held?: Omit<NonNullable<InboxItem["held"]>, "routeWhy">;
   notTold?: InboxItem["notTold"];
   unconfirmed?: true;
@@ -536,6 +560,8 @@ export function showItem(item: InboxItem, caller: string): ShownItem {
     id: item.id, text: item.text, at: item.at, source: item.source, status: item.status,
     ...(item.owner ? { owner: item.owner } : {}), ...(item.route ? { why: item.route.why } : {}), links: item.links,
     ...(item.notes?.length ? { notes: item.notes } : {}), ...(held ? { held } : {}), ...(item.notTold ? { notTold: item.notTold } : {}),
+    ...(item.reviewedBy ? { reviewedBy: item.reviewedBy } : {}), ...(item.reviewNote ? { reviewNote: item.reviewNote } : {}),
+    ...(item.reviewedVersions ? { reviewedVersions: item.reviewedVersions } : {}), ...(item.signedOffBy ? { signedOffBy: item.signedOffBy } : {}),
     ...(item.unconfirmed ? { unconfirmed: true as const } : {}),
     routedToYou,
     // An unconfirmed one is nobody's to act on until he says it was him.
@@ -976,7 +1002,7 @@ export class ChiefCapture {
 }
 
 /** What an item's owner, or the chief, may say it now is. */
-export const UPDATE_STATUSES = ["working", "needs-you", "done", "dropped"] as const;
+export const UPDATE_STATUSES = ["working", "needs-you", "review", "done", "dropped"] as const;
 export type UpdateStatus = (typeof UPDATE_STATUSES)[number];
 
 /**
@@ -991,12 +1017,13 @@ export type ChiefInboxRequest =
   | { kind: "chief-inbox"; action: "digest"; caller: string; since?: string }
   | { kind: "chief-inbox"; action: "show"; caller: string; id: string }
   | { kind: "chief-inbox"; action: "update"; caller: string; id: string; status: UpdateStatus; note?: string; links?: InboxItem["links"] }
+  | { kind: "chief-inbox"; action: "review"; caller: string; id: string; verdict: "pass" | "back"; forUser?: true; note?: string; links?: InboxItem["links"] }
   | { kind: "chief-inbox"; action: "route"; caller: string; id: string; to: string; why: string; confidence?: number }
   | { kind: "chief-inbox"; action: "cancel"; caller: string; id: string }
   | { kind: "chief-inbox"; action: "take-back"; caller: string; id: string; why?: string }
   | { kind: "chief-inbox"; action: "roster" };
 
-const ACTIONS = "list, digest, show, update, route, cancel, take-back or roster";
+const ACTIONS = "list, digest, show, update, review, route, cancel, take-back or roster";
 // A session's id as conch keys it (a shared one's window adds `#pid`); a filing's id is the journal's
 // (records-receipts.ts `reviewIdentity`) and an artifact's the 16 hex digits deliverables.ts `artifactIdentity` makes.
 const SESSION_REF = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}(?:#[1-9][0-9]{0,9})?$/;
@@ -1056,7 +1083,7 @@ export function decodeChiefInboxRequest(body: unknown): ChiefInboxRequest | { er
     }
     return { kind: "chief-inbox", action: "digest", caller, ...(body.since !== undefined ? { since: body.since as string } : {}) };
   }
-  if (typeof body.action !== "string" || !["show", "update", "route", "cancel", "take-back"].includes(body.action)) return { error: `action is ${ACTIONS}` };
+  if (typeof body.action !== "string" || !["show", "update", "review", "route", "cancel", "take-back"].includes(body.action)) return { error: `action is ${ACTIONS}` };
   if (!key(body.id)) return { error: "id is the item's id" };
   const id = body.id;
   switch (body.action) {
@@ -1071,7 +1098,12 @@ export function decodeChiefInboxRequest(body: unknown): ChiefInboxRequest | { er
       if (body.confidence !== undefined && (typeof body.confidence !== "number" || !(body.confidence >= 0 && body.confidence <= 1))) return { error: "confidence is a number from 0 to 1" };
       return { kind: "chief-inbox", action: "route", caller, id, to: body.to, why: body.why, ...(body.confidence !== undefined ? { confidence: body.confidence as number } : {}) };
   }
-  if (!(UPDATE_STATUSES as readonly unknown[]).includes(body.status)) return { error: `status is ${UPDATE_STATUSES.join(", ")}` };
+  if (body.action === "update" && !(UPDATE_STATUSES as readonly unknown[]).includes(body.status)) return { error: `status is ${UPDATE_STATUSES.join(", ")}` };
+  if (body.action === "review") {
+    if (body.verdict !== "pass" && body.verdict !== "back") return { error: "review is pass or back" };
+    if (body.forUser !== undefined && body.forUser !== true) return { error: "forUser is true when present" };
+    if (body.verdict === "back" && (!body.note || body.forUser || (Array.isArray(body.links) && body.links.length))) return { error: "review back needs a note, and takes no links or --for-user" };
+  }
   // One line, as a why is: a note is shown under his words, and lines of its own could pass for more of them.
   if (body.note !== undefined && !visibleLine(body.note, INBOX_LIMITS.note)) return { error: `a note is one visible line of at most ${INBOX_LIMITS.note} characters` };
   const links = body.links;
@@ -1083,10 +1115,15 @@ export function decodeChiefInboxRequest(body: unknown): ChiefInboxRequest | { er
     const refusal = inboxLinkRefusal(one.kind, one.ref.trim());
     if (refusal) return { error: `--link ${one.kind} ${one.ref.trim()}: ${refusal}` };
   }
+  const checkedLinks = links?.length ? { links: (links as Array<{ kind: LinkKind; ref: string }>).map((one) => ({ kind: one.kind, ref: one.ref.trim() })) } : {};
+  if (body.action === "review") return {
+    kind: "chief-inbox", action: "review", caller, id, verdict: body.verdict as "pass" | "back",
+    ...(body.forUser ? { forUser: true as const } : {}), ...(body.note !== undefined ? { note: body.note as string } : {}), ...checkedLinks,
+  };
   return {
     kind: "chief-inbox", action: "update", caller, id, status: body.status as UpdateStatus,
     ...(body.note !== undefined ? { note: body.note as string } : {}),
-    ...(links?.length ? { links: (links as Array<{ kind: LinkKind; ref: string }>).map((one) => ({ kind: one.kind, ref: one.ref.trim() })) } : {}),
+    ...checkedLinks,
   };
 }
 
@@ -1108,18 +1145,22 @@ export function answerChiefDigest(
   if (inbox.chief?.sessionId !== parseWindowKey(request.caller).sessionId) return { kind: "chief-inbox-error", error: "only the chief of staff reads the digest" };
   const since = parseSince(request.since ?? "24h", now);
   if (since === null || !Number.isFinite(since) || since > now) return { kind: "chief-inbox-error", error: "since must be a span or date in the past" };
-  const counts: Record<ItemStatus | "routing", number> = { new: 0, routing: 0, routed: 0, working: 0, "needs-you": 0, done: 0, dropped: 0 };
+  const counts: Record<ItemStatus | "routing", number> = { new: 0, routing: 0, routed: 0, working: 0, "needs-you": 0, review: 0, ready: 0, done: 0, dropped: 0 };
   const status = (item: InboxItem) => pendingOf(item.id) ? "routing" as const : item.status;
-  for (const item of inbox.items) counts[status(item)] += 1;
+  for (const item of inbox.items) {
+    const state = status(item);
+    if (!Object.hasOwn(counts, state)) Object.defineProperty(counts, state, { value: 0, writable: true, enumerable: true, configurable: true });
+    counts[state]! += 1;
+  }
   const open = inbox.items.filter((item) => item.status !== "done" && item.status !== "dropped").sort((a, b) => a.at - b.at);
   // A digest is counts and item metadata, never the user's message text.
   const summary = (item: InboxItem) => ({ id: item.id, status: status(item), at: item.at,
     ...(item.unconfirmed ? { unconfirmed: true as const } : {}),
     ...(item.owner ? { owner: item.owner.sessionId, ...(labelOf(item.owner.sessionId) ? { ownerLabel: labelOf(item.owner.sessionId) } : {}) } : {}) });
   const finished = inbox.items.filter((item) => item.status === "done" && item.statusAt !== undefined && item.statusAt >= since && item.statusAt <= now)
-    .sort((a, b) => b.statusAt! - a.statusAt!).map((item) => ({ id: item.id, at: item.statusAt, links: item.links }));
+    .sort((a, b) => b.statusAt! - a.statusAt!).map((item) => ({ id: item.id, at: item.statusAt, links: item.links, reviewed: !!item.reviewedBy, signedOff: item.signedOffBy === "user" }));
   const finishedUnknown = inbox.items.filter((item) => item.status === "done" && item.statusAt === undefined)
-    .map((item) => ({ id: item.id, links: item.links }));
+    .map((item) => ({ id: item.id, links: item.links, reviewed: !!item.reviewedBy, signedOff: item.signedOffBy === "user" }));
   // Socket replies have a 64 KiB ceiling. Keep complete entries and say how many did not fit; never silently cut a link.
   const limit = <T>(items: T[], bytes: number) => {
     const kept: T[] = [];
@@ -1132,7 +1173,7 @@ export function answerChiefDigest(
   };
   const recent = limit(finished, 12_000);
   const undated = limit(finishedUnknown, 12_000);
-  const waiting = limit(open.filter((item) => status(item) === "needs-you").map(summary), 12_000);
+  const waiting = limit(open.filter((item) => status(item) === "needs-you" || status(item) === "ready").map(summary), 12_000);
   const longest = limit(open.slice(0, 10).map(summary), 8_000);
   const omitted = { finished: recent.omitted, finishedUnknown: undated.omitted, waiting: waiting.omitted, longestOpen: longest.omitted };
   // A send is in the cohort by when it landed, and stands if that delivery has not since been taken back. Older
@@ -1176,6 +1217,7 @@ export function answerChiefInbox(
     const pending = mine ? pendingOf(item.id) : undefined;
     // Each note says whose it is; the chief's says so plainly, as it is the one a lead might take for an instruction.
     const notes = item.notes?.map((note) => ({ ...note, ...(labelOf(note.by) ? { byLabel: labelOf(note.by) } : {}),
+      ...(note.by === "conch" ? { byConch: true as const } : {}),
       ...(inbox.chief && parseWindowKey(note.by).sessionId === inbox.chief.sessionId ? { byChief: true as const } : {}) }));
     // On its way, it is routing, not new: a hold from an earlier try is the route's waiting now.
     const { held: _held, ...rest } = item;

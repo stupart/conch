@@ -26,7 +26,7 @@ import { parseWindowKey } from "./window-key.ts";
  * and the rest counted into the next.
  */
 
-export type ChiefEventKind = "route-held" | "route-gave-up" | "route-resumed" | "route-cancelled-user" | "route-taken-back-user" | "not-told" | "needs-you" | "working" | "done" | "owner-closed";
+export type ChiefEventKind = "route-held" | "route-gave-up" | "route-resumed" | "route-cancelled-user" | "route-taken-back-user" | "not-told" | "owner-not-told" | "needs-you" | "working" | "review" | "ready" | "done" | "approved" | "owner-closed";
 /** These carry ids and conch's own descriptions, never a prompt or an agent's note. */
 export interface ChiefEvent {
   id: string;
@@ -34,7 +34,7 @@ export interface ChiefEvent {
   /** The session it is with, or was going to: quoted in Tyler's notice, never in the chief's. */
   label?: string;
   /** Who set the status: the chief's own changes are no news to it. */
-  by?: "chief" | "owner";
+  by?: "chief" | "owner" | "user";
   /** When the item's current delivery was made: a needs-you is said to Tyler once per delivery. */
   delivery?: number;
   /** The route may have gone in. */
@@ -79,7 +79,7 @@ export function closedOwnerEvents(before: ReadonlySet<string>, after: ReadonlySe
 const WORDS: Record<ChiefEventKind, string> = {
   "route-held": "route waiting", "route-gave-up": "route held", "route-resumed": "route resumed after conch restarted",
   "route-cancelled-user": "cancelled by the user", "route-taken-back-user": "taken back by the user",
-  "not-told": "take-back not told", "needs-you": "needs you", working: "working", done: "done", "owner-closed": "owner closed",
+  "not-told": "take-back not told", "owner-not-told": "owner notice unconfirmed", "needs-you": "needs you", working: "working", review: "in review", ready: "ready for you", done: "done", approved: "approved by the user", "owner-closed": "owner closed",
 };
 const INTERVAL_MS = 60_000;
 /** The most changes a notice names; older ones are counted. */
@@ -151,6 +151,7 @@ export class ChiefWake {
       if (this.#toldNeedsYou.size > 2_000) this.#toldNeedsYou.delete(this.#toldNeedsYou.keys().next().value!);
       this.#tellUser("Chief of staff: something needs you", `Item ${event.id}${where} needs your attention.`);
     }
+    if (event.kind === "ready") this.#tellUser("Chief of staff: ready for you", `Item ${event.id} is ready for your sign-off.`);
     if (event.kind === "route-gave-up") {
       this.#tellUser("Chief of staff: a route needs a look",
         event.uncertain

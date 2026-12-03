@@ -480,6 +480,7 @@ export interface PublishedState {
     /** `session-start` takes `help: true` (Help with conch, from a client that can't name the folder). */
     helpSession?: 1;
     chiefRouteCancel?: 1;
+    chiefItemApprove?: 1;
   };
   /** Stable identity of the daemon installation that owns every local session key. */
   ownerDeviceId: string;
@@ -603,8 +604,8 @@ export interface PublishedState {
    * the items held for it to see to. `live` is absent until the first complete session read; otherwise it says whether
    * the recorded session is running. Ids only. Absent when there is no chief, and from older daemons.
    */
-  chief?: { sessionId: string; live?: boolean; pending: Array<{ item: string; to: string; at: number }>; waiting: string[]; held: string[] };
-  /** A bounded, text-free inbox projection. Never contains an item or note's words. */
+  chief?: { sessionId: string; live?: boolean; pending: Array<{ item: string; to: string; at: number }>; waiting: string[]; held: string[]; needsYou?: string[] };
+  /** A bounded inbox projection: no user words, only the chief's review note. */
   chiefInbox?: PublishedChiefInbox;
 }
 
@@ -782,7 +783,7 @@ export function buildPublishedState(
     // 2: deliverables carry `artifact`, `version` and `kind`, and a session command removes them.
     // 3: a deliverable's scene carries the agent's `marks` (agent ink).
     // 4: a deliverable the phone can't draw carries a snapshot of it from the Mac (`preview`).
-    features: { deliverables: 4, viewedState: 1, sessionHosts: 1, helpSession: 1, chiefRouteCancel: 1, ...(options.settingsForSessionId ? { sessionSettings: 1 as const } : {}) },
+    features: { deliverables: 4, viewedState: 1, sessionHosts: 1, helpSession: 1, chiefRouteCancel: 1, chiefItemApprove: 1, ...(options.settingsForSessionId ? { sessionSettings: 1 as const } : {}) },
     ownerDeviceId,
     execution: deviceExecutionCatalog(ownerDeviceId, options.runtimeLabel ?? ownerDeviceId,
       // A row on a sign-in reads as the sign-in, but its profile is Default: never named after the sign-in here.

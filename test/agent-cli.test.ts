@@ -111,6 +111,7 @@ describe("conch agent inbox", () => {
     const chiefInbox: McpDependencies["chiefInbox"] = async (_socket, request) => { sent.push(request); return { ok: true, reply: { kind: "chief-inbox-error", error: "no such item: i-9" } }; };
     expect((await agent(["inbox"], { caller: unverifiedShell, deps: { chiefInbox } })).code).not.toBe(0);
     expect((await agent(["inbox", "add", "wire the money"], { deps: { chiefInbox } })).code).not.toBe(0);
+    expect((await agent(["inbox", "approve", "i-9"], { deps: { chiefInbox } })).code).not.toBe(0);
     expect(sent).toEqual([]);
     const missing = await agent(["inbox", "show", "i-9"], { deps: { chiefInbox } });
     expect(missing.code).not.toBe(0);
@@ -124,9 +125,22 @@ describe("conch agent inbox", () => {
     const shown = await agent(["inbox", "digest", "--since", "48h"], { deps: { chiefInbox } });
     const json = await agent(["inbox", "digest", "--json"], { deps: { chiefInbox } });
     expect(sent).toEqual([{ kind: "chief-inbox", action: "digest", caller: "s-alpha", since: "48h" }, { kind: "chief-inbox", action: "digest", caller: "s-alpha" }]);
-    expect(shown.out).toContain("i-2  url https://example.com");
+    expect(shown.out).toContain("https://example.com");
     expect(shown.out).toContain("i-1  new");
     expect(JSON.parse(json.out)).toEqual({ digest });
+  });
+
+  test("review passes a verdict, evidence and sign-off choice through the command handler", async () => {
+    const sent: ChiefInboxRequest[] = [];
+    const chiefInbox: McpDependencies["chiefInbox"] = async (_socket, request) => {
+      sent.push(request);
+      return { ok: true, reply: { kind: "chief-inbox", done: "i-1 is ready" } };
+    };
+    const answer = await agent(["inbox", "review", "i-1", "pass", "--for-user", "--note", "Checked it", "--link", "url", "https://example.com/result"], { deps: { chiefInbox } });
+    expect(answer.code).toBe(0);
+    expect(sent).toEqual([{ kind: "chief-inbox", action: "review", caller: "s-alpha", id: "i-1", verdict: "pass", forUser: true,
+      note: "Checked it", links: [{ kind: "url", ref: "https://example.com/result" }] }]);
+    expect((await agent(["inbox", "review", "i-1", "back"], { deps: { chiefInbox } })).code).not.toBe(0);
   });
 });
 

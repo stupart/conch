@@ -41,8 +41,8 @@ chief, edit team templates, use the Workbench, manage single-session sign-ins, r
 notices. These restrictions do not prevent a shell from editing files and restarting the daemon: `conch set` refusing
 is a courtesy, since a shell can write `settings.json` itself, or set a setting's environment variable, and either
 takes effect when conch next starts (the daemon never reloads the file while it runs).
-The user's own route cancel and take-back (src/chief-route-control.ts) are the phone's too, so a shell that reads those
-files can stop or pull back a route as he can. Over the socket alone it can't: they need the Mac app's signature, or
+The user's own route cancel, take-back and item approval (src/chief-route-control.ts) are the phone's too, so a shell that reads those
+files can stop or pull back a route or approve an item as he can. Over the socket alone it can't: they need the Mac app's signature, or
 the phone forwarder's stamp on a connection the daemon itself opened. So is the phone's composer: a shell with those
 files can send words to the chief that are filed as typed on the phone.
 

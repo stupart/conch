@@ -1,7 +1,7 @@
 import { inboxLinkRefusal, type ChiefInbox, type InboxItem, type ItemSource, type ItemStatus, type LinkKind } from "./chief-inbox.ts";
 import type { SidebarGroups } from "./sidebar-groups.ts";
 
-/** Only information the apps may read without proving which process asked. Never an item or note's text. */
+/** Only information the apps may read without proving which process asked: no user words, plus the chief's verdict. */
 export interface PublishedChiefInboxItem {
   id: string;
   at: number;
@@ -17,6 +17,11 @@ export interface PublishedChiefInboxItem {
   /** `openable: false`: stored before links were checked, and not in the shape its kind opens (`inboxLinkRefusal`). */
   links: Array<{ kind: LinkKind; ref: string; openable?: false }>;
   noteCount: number;
+  /** Only the chief's verdict, never an item's user words. */
+  reviewNote?: string;
+  reviewId?: string;
+  reviewed?: true;
+  signedOff?: true;
   notTold?: { to: string; why: string };
 }
 
@@ -52,7 +57,7 @@ export function publishedChiefInbox(
   const isOpen = (item: InboxItem) => item.status !== "done" && item.status !== "dropped";
   const open = inbox.items.filter(isOpen).map((item) => ({ item, pending: pendingOf(item.id) }));
   const priority = ({ item, pending }: typeof open[number]) =>
-    item.status === "needs-you" || (item.held && !pending) ? 0 : 1;
+    item.status === "needs-you" || item.status === "ready" || (item.held && !pending) ? 0 : 1;
   open.sort((a, b) => priority(a) - priority(b) || b.item.at - a.item.at || a.item.id.localeCompare(b.item.id));
   const closed = inbox.items.filter((item) => !isOpen(item))
     .sort((a, b) => (b.statusAt ?? b.at) - (a.statusAt ?? a.at) || a.id.localeCompare(b.id))
@@ -84,6 +89,9 @@ export function publishedChiefInbox(
       ...(routeWhy ? { routeWhy } : {}),
       links: item.links.map(({ kind, ref }) => ({ kind, ref, ...(inboxLinkRefusal(kind, ref) ? { openable: false as const } : {}) })),
       noteCount: item.notes?.length ?? 0,
+      ...(item.reviewNote ? { reviewNote: item.reviewNote.text } : {}),
+      ...(item.status === "ready" && item.reviewId ? { reviewId: item.reviewId } : {}),
+      ...(item.reviewedBy ? { reviewed: true as const } : {}), ...(item.signedOffBy === "user" ? { signedOff: true as const } : {}),
       ...(item.notTold ? { notTold: { to: item.notTold.to, why: item.notTold.why } } : {}),
     };
     const size = Buffer.byteLength(JSON.stringify(summary)) + 1;

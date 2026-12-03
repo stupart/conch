@@ -328,6 +328,7 @@ import { helpSessionDir } from "./help-session.ts";
 import { CHIEF_SESSION_LABEL, chiefConfigDir, chiefSessionDir, isChiefFolder, syncChiefHint, teamFolderRefusal, writeChiefInstructions } from "./chief-session.ts";
 import { answerChiefDigest, answerChiefInbox, ChiefCapture, chiefInboxPath, chiefRunning, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
 import { publishedChiefInbox } from "./chief-inbox-summary.ts";
+import { reviewVersions } from "./chief-review-versions.ts";
 import { userRouteControl } from "./chief-route-control.ts";
 import { ChiefNotesStore, chiefNotesHistoryDir } from "./chief-notes-store.ts";
 import { chiefInstructions } from "./chief-notes.ts";
@@ -1975,6 +1976,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
             void checking?.then((found) => discardCapture(found.snapshot?.path, captureFolderPath()));
             return verdict;
           }
+          chiefRouterReady?.deliverablePublished(verdict.filing);
           // Its announcement, in its turn: the voice loop knows this one is filed already (`filePublication`).
           void eventQueue.submit(incoming);
           const { audio, ...filed } = verdict;
@@ -3690,7 +3692,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       const chiefId = chief.inbox.chief?.sessionId;
       if (chiefId) {
         const live = chiefRunning(chiefId, sessionsRead ? [...panelSessions.values()] : null);
-        lastPublishedPanelState.chief = { sessionId: chiefId, ...(live === undefined ? {} : { live }), ...(chiefRouterReady?.journal(chief.readable()) ?? { pending: [], waiting: [], held: [] }) };
+        lastPublishedPanelState.chief = { sessionId: chiefId, ...(live === undefined ? {} : { live }), ...(chiefRouterReady?.journal(chief.readable()) ?? { pending: [], waiting: [], held: [] }),
+          needsYou: chief.readable().items.filter((item) => item.status === "needs-you" || item.status === "ready").map((item) => item.id) };
         lastPublishedPanelState.chiefInbox = {
           ...publishedChiefInbox(chief.readable(), sidebarLayout, (id) => chiefRouterReady?.pendingForApps(id)),
           ...(chiefNotes?.events.length ? { notesChanges: [...chiefNotes.events] } : {}),
@@ -4511,15 +4514,23 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   let chiefStarting = false;
   /**
    * Are conch's hooks firing in the chief conch just started? What the user says there is filed from its
-   * UserPromptSubmit hook, so its SessionStart hook must reach conch within a minute. One whose doesn't is no longer the
+   * UserPromptSubmit hook, so its SessionStart hook must reach conch within three minutes. One whose doesn't is no longer the
    * chief (`dropChief`). Which session is the chief is conch's own record of what it started (`startChief`, chief-inbox.ts
    * `tend`), never anything the process says; how it runs is the user's settings', as any session's.
    */
   async function checkChiefHooks(sessionId: string): Promise<void> {
     const id = parseWindowKey(sessionId).sessionId;
-    for (const until = Date.now() + 60_000; ;) {
+    const started = Date.now();
+    let warned = false;
+    for (;;) {
       if (hookStarted.has(id) || chief.inbox.chief?.sessionId !== id) return;
-      if (Date.now() > until) return dropChief(sessionId);
+      if (Date.now() - started >= 180_000) return dropChief(sessionId);
+      if (!warned && Date.now() - started >= 60_000) {
+        warned = true;
+        void notifier.notify({ title: "The chief of staff started slowly", source: "conch",
+          body: "The chief started slowly, and conch is still waiting for its hooks. It will wait another two minutes; if they never arrive, run conch install." })
+          .catch((error: unknown) => log(`chief hooks notice: ${error}`));
+      }
       await Bun.sleep(2_000);
     }
   }
@@ -5565,7 +5576,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     }];
   }));
   const isHelpSession = (session: RouteSession) => session.cwd !== undefined && canonicalFolder(session.cwd) === canonicalFolder(helpSessionDir());
-  const deliverChiefMessage = async (target: RouteSession, text: string, origin: "route" | "conch") => {
+  const deliverChiefMessage = async (target: RouteSession, text: string, origin: "route" | "conch", toChief = true) => {
     const session = panelSessions.get(target.id);
     if (!session || dismissedSessionIds.has(target.id)) return { delivered: false as const, why: "its session is no longer here", reason: "target-gone" };
     if (!cfg.autoSubmit) return { delivered: false as const, why: "auto-submit is off, so conch types nothing into a session on its own", reason: "auto-submit-off" };
@@ -5574,7 +5585,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         sessionId: session.sessionId, cwd: session.cwd, pid: session.pid,
         transcriptPath: session.transcriptPath ?? findTranscript(cfg.claudeDir, session.sessionId),
       }, target.label, text),
-      sendOrigin: origin, ...(origin === "conch" ? { chiefNotice: true as const } : {}),
+      sendOrigin: origin, ...(origin === "conch" ? (toChief ? { chiefNotice: true as const } : { peer: true as const }) : {}),
     });
     if (outcome === true) return { delivered: true as const };
     if (outcome === "staged") return { delivered: false as const, why: `it was typed into "${target.label}" but conch never saw it submitted`, reason: "staged-not-submitted", uncertain: true as const };
@@ -5655,7 +5666,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     resumed: (ids) => chiefWakeReady?.resumed(ids),
     // Through the inject `deliverFromUser` takes, as a route's (voice-loop: delivered quietly, exactly as framed).
     deliver: (target, text) => deliverChiefMessage(target, text, "route"),
+    notifyOwner: (target, text) => deliverChiefMessage(target, text, "conch", false),
     event: (event) => chiefWakeReady?.event(event),
+    versions: (item) => reviewVersions(item, ledger.sessionStates),
     log,
     changed: () => void renderSessionPanel(),
   });
@@ -5990,7 +6003,14 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     // The chief of staff's inbox, its routes and the roster it routes from (chief-inbox.ts, chief-route.ts).
     chiefInbox: async (request, peerPid) => {
       if (request.action === "list" || request.action === "show") {
-        return answerChiefInbox(chief.readable(), request, (sessionId) => panelSessions.has(sessionId) ? labelForSessionId(sessionId) : undefined, (id) => chiefRouter.pendingFor(id), (id) => chiefRouter.tellingFor(id));
+        let check: "current" | "changed" | "unavailable" = "current";
+        if (request.action === "show" && chief.met(request.caller)) {
+          const proven = await provenCaller(request.caller, peerPid(), { chiefOnly: true, isChief: (id) => chief.met(id),
+            walk: (pid) => sessionForCallerPid(pid, { infos: [...panelSessions.values()], claudeDir: cfg.claudeDir }) });
+          if (!("error" in proven)) check = await chiefRouter.checkReviewed(request.id);
+        }
+        return { ...answerChiefInbox(chief.readable(), request, (sessionId) => panelSessions.has(sessionId) ? labelForSessionId(sessionId) : undefined, (id) => chiefRouter.pendingFor(id), (id) => chiefRouter.tellingFor(id)),
+          ...(check === "unavailable" ? { versionCheck: "The reviewed versions could not be checked." } : {}) };
       }
       if (request.action === "roster") {
         return { kind: "chief-inbox", ...buildRoster({

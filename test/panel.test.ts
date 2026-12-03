@@ -207,7 +207,7 @@ describe("buildPublishedState — external session snapshot", () => {
     expect(row.reviews?.[0]?.seen).toBeUndefined();
     // An app that finds no `features` is talking to a daemon from before this, and must not
     // present its own guesses as shared truth.
-    expect(published.features).toEqual({ deliverables: 4, viewedState: 1, sessionHosts: 1, helpSession: 1, chiefRouteCancel: 1 });
+    expect(published.features).toEqual({ deliverables: 4, viewedState: 1, sessionHosts: 1, helpSession: 1, chiefRouteCancel: 1, chiefItemApprove: 1 });
   });
 
   test("a session holding several deliverables publishes them all, with the newest as `review`", () => {

@@ -15,7 +15,7 @@ export type NotesValidation = { ok: true; entries: NotesEntry[] } | { ok: false;
  * that they miss. They are not the defence. The defences are the core's own words (notes never override it, widen what
  * the chief may do or change who the user is) and the user seeing every change (`conch chief notes diff`, the notices).
  * Since 2026-12-02 the chief has a shell, as leads do (docs/chief-of-staff.md): the rules keep a note's text from
- * reaching its instructions, not a steered chief from acting.
+ * reaching the managed notes, not other files in its folder or a steered chief's actions.
  *
  * The text is checked as written for characters that hide or reorder what a reader sees, then normalised (NFKC, so a
  * full-width ＜ is <; angle-bracket lookalikes to < and >) before the frame, tag and phrase rules, so a frame or a

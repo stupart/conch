@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chiefNotesDiff, loadedChiefNotes, notesChangeSummary, notesFlags, validateChiefNotes } from "../src/chief-notes.ts";
@@ -125,6 +125,29 @@ function notesWorld(env: { CONCH_CONFIG_DIR: string } = { CONCH_CONFIG_DIR: scra
   const edit = (text: string) => { writeFileSync(chiefNotesPath(env), text); world.time++; store.check(); };
   return { env, world, store, edit };
 }
+
+test("additional chief folder instructions are reported once per appearance and never blocked", () => {
+  const w = notesWorld();
+  const dir = ensureChiefSession(w.env);
+  writeFileSync(join(dir, "CLAUDE.md"), "additional instructions");
+  mkdirSync(join(dir, ".claude"));
+  w.store.check();
+  w.store.check();
+  expect(w.world.notices.filter((notice) => notice.info.kind === "foreign").map((notice) => notice.info))
+    .toEqual([{ kind: "foreign", names: ["CLAUDE.md", ".claude/"] }]);
+  expect(readFileSync(join(dir, "CLAUDE.md"), "utf8")).toBe("additional instructions");
+  expect(w.store.launchBlocker()).toBeUndefined();
+  w.store.stop();
+  const restarted = notesWorld(w.env);
+  expect(restarted.world.notices.filter((notice) => notice.info.kind === "foreign")).toEqual([]);
+  rmSync(join(dir, ".claude"), { recursive: true });
+  restarted.store.check();
+  mkdirSync(join(dir, ".claude"));
+  restarted.store.check();
+  expect(restarted.world.notices.filter((notice) => notice.info.kind === "foreign").map((notice) => notice.info))
+    .toEqual([{ kind: "foreign", names: [".claude/"] }]);
+  restarted.store.stop();
+});
 
 test("a change keeps the prior private snapshot; refused notes never become the loaded copy", () => {
   const w = notesWorld();
@@ -304,7 +327,7 @@ test("a notice leaves room for its review command even with many citations", () 
   w.store.stop();
 });
 
-import { chmodSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync } from "node:fs";
 
 test("a folder where the notes' state file should be is moved aside, kept, and the file put back; nothing throws", () => {
   const w = notesWorld();
@@ -371,7 +394,7 @@ test("notes and diff print text: no escape gets through, invisible characters sh
   w.store.stop();
 });
 
-test("conch takes its own old core and loaded copy out of the chief's folder; the chief's own files there stay, and nothing is said", () => {
+test("conch removes its old core but leaves and reports the chief's own files", () => {
   const w = notesWorld();
   w.store.stop();
   const dir = join(w.env.CONCH_CONFIG_DIR, "chief");
@@ -393,7 +416,8 @@ test("conch takes its own old core and loaded copy out of the chief's folder; th
   upgraded.stop();
   new ChiefNotesStore(options).stop();
   expect([existsSync(join(dir, "NOTES.loaded.md")), readFileSync(join(dir, "CLAUDE.md"), "utf8"), existsSync(join(dir, ".claude", "settings.local.json")),
-    existsSync(join(dir, "CLAUDE.local.md")), w.world.notices]).toEqual([false, "# The chief's own\n", true, true, []]);
+    existsSync(join(dir, "CLAUDE.local.md")), w.world.notices.map((notice) => notice.info)]).toEqual([false, "# The chief's own\n", true, true,
+      [{ kind: "foreign", names: [".claude/"] }, { kind: "foreign", names: ["CLAUDE.md"] }]]);
 });
 
 test("notes citing an item conch can't verify yet stay loaded across restarts, and no start calls conch's own copy altered", () => {
