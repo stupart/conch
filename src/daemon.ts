@@ -2599,7 +2599,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   const voice = createVoiceLoop({
     cfg,
     log,
-    bringBackParked: (event) => parkedJobs.forDelivery(event),
+    bringBackParked: (event, options) => parkedJobs.forDelivery(event, options),
     // A window key names its session's hook reports: the hook knows the session, not the window.
     promptSubmitted: (sessionId, since, words, pid) => promptSubmissions.submitted(parseWindowKey(sessionId).sessionId, since, words, pid),
     // What conch types into the chief of staff, and whose it was (chief-inbox.ts).

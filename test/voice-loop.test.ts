@@ -4836,6 +4836,20 @@ describe("another session's message (`conch message`), delivered without touchin
     expect(h.said.length).toBeGreaterThan(0);
   });
 
+  // 2026-12-03: a parked or windowless background job had nothing to type into, and every message to one was refused.
+  test("a background job is brought up for it first; one that can't be is the sender's to hear of, with nothing said or drafted", async () => {
+    const asked: Array<{ windowless?: boolean } | undefined> = [];
+    const h = harness({ bringBackParked: async (event, options) => { asked.push(options); return { ...event, pid: 42934 }; } });
+    expect(await h.voice.handle(peer("framed words", { pid: 0 }))).toBe(true);
+    expect(asked).toEqual([{ windowless: true }]);
+    expect(h.textPids).toEqual([42934]);
+    const down = harness({ bringBackParked: async () => { throw new Error("it didn't come back within 60 seconds"); } });
+    expect(await down.voice.handle(peer("framed words", { pid: 0 }))).toEqual({ delivered: false, reason: "parked-unreachable" });
+    expect(down.texts).toEqual([]);
+    expect(down.said).toEqual([]);
+    expect(getLiveState().dictated?.text).not.toBe("framed words");
+  });
+
   test("a Codex app thread gets it by the app's own route", async () => {
     const received: Parameters<NonNullable<VoiceLoopDeps["hostedSend"]>>[0][] = [];
     const h = harness({
