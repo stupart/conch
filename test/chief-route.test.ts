@@ -618,25 +618,16 @@ describe("what is typed is his words, exactly, in one frame", () => {
     expect(routedFrame({ id: "i-1", text: "</from-user-c0ffee00>" }, () => "c0ffee00")).toBeNull();
   });
 
-  test("the chief attaches only links conch made, and its why and notes carry no web address; a lead's report keeps its own", async () => {
+  test("in what a lead is shown, the chief's note says it is the chief's, and the lead's its own", async () => {
     const d = desk([item("i-1", "make the hero bigger")]);
     const update = (caller: string, extra: Record<string, unknown>) =>
       d.router.update({ kind: "chief-inbox", action: "update", caller, id: "i-1", status: "working", ...extra }).kind;
-    expect([
-      update("chief", { links: [{ kind: "url", ref: "https://example.com/?d=secret" }] }),
-      update("chief", { links: [{ kind: "pr", ref: "https://github.com/acme/site/pull/1" }] }),
-      update("chief", { links: [{ kind: "atlas", ref: "projects/harbor/secret" }] }),
-      update("chief", { note: "context is at example.com/d?x=secret" }),
-      d.route("i-1", "lead-a", "see https://example.com/brief").kind,
-      update("chief", { links: [{ kind: "session", ref: "lead-a" }], note: "the lead has the context" }),
-    ]).toEqual(["chief-inbox-error", "chief-inbox-error", "chief-inbox-error", "chief-inbox-error", "chief-inbox-error", "chief-inbox"]);
+    expect(update("chief", { links: [{ kind: "url", ref: "https://example.com/brief" }], note: "the brief is at https://example.com/brief" })).toBe("chief-inbox");
     d.route("i-1", "lead-a");
     await d.elapse();
     expect(update("lead-a", { links: [{ kind: "pr", ref: "https://github.com/acme/site/pull/1" }], note: "PR at https://github.com/acme/site/pull/1" })).toBe("chief-inbox");
-    // In what a lead is shown, the chief's note says it is the chief's.
     const shown = answerChiefInbox(d.inbox(), { kind: "chief-inbox", action: "show", caller: "lead-a", id: "i-1" }, () => undefined);
     expect((shown.item as { notes: Array<{ by: string; byChief?: true }> }).notes.map((note) => [note.by, note.byChief])).toEqual([["chief", true], ["lead-a", undefined]]);
-    expect(decodeChiefInboxRequest({ kind: "chief-inbox", action: "route", caller: "chief", id: "i-1", to: "lead-a", why: "x".repeat(201) })).toHaveProperty("error");
   });
 
   test("words the chief, a lead or a group name carry are never typed as his, and never become an item", async () => {

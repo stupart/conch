@@ -27,7 +27,7 @@ import {
   type SessionBackend,
 } from "./agent-adapter.ts";
 import { ensureHelpSession, helpSessionDir } from "./help-session.ts";
-import { chiefLaunchArgs, chiefLaunchPaths, chiefSessionDir, ensureChiefSession, isChiefFolder } from "./chief-session.ts";
+import { CHIEF_LAUNCH_FLAGS, chiefInstructionsPath, chiefLaunchArgs, chiefSessionDir, ensureChiefSession, isChiefFolder } from "./chief-session.ts";
 import type { SessionInfo } from "./sessions.ts";
 import { acceptBackgroundTrust, managedBackgroundSession, startBackgroundProcess, type BackgroundTrustOutcome } from "./background-sessions.ts";
 import { probeCommand } from "./probe.ts";
@@ -393,18 +393,16 @@ export function terminalSessionCommand(request: StartSessionRequest): string {
     ? (request.fork && adapter.forkArgs ? adapter.forkArgs(shellQuote(resume)) : adapter.resumeArgs(shellQuote(resume)))
     : "";
   // The chief of staff's folder, however the launch came (its start, a restart, a resume from the sheet, a fork): its
-  // own profile, and never a bypass or a permission mode someone chose (chief-session.ts `chiefLaunchArgs`). Claude Code
-  // refuses to start without the files the profile names, so a launch the daemon didn't prepare doesn't run.
+  // instructions, by file (chief-session.ts `chiefLaunchArgs`); everything else as any launch. Claude Code refuses to
+  // start without the file, which the daemon writes just before.
   const chief = request.backend === "claude" && isChiefFolder(cwd);
   // Before the subcommand's own arguments, not after: `codex resume <id>` takes
   // the id as a positional, and a global flag trailing it reads as a second one.
   // The request's own toggle, when it carries one, beats the persisted default.
-  const bypass = !chief && (request.options?.[BYPASS_OPTION] ?? request.bypassPermissions)
+  const bypass = (request.options?.[BYPASS_OPTION] ?? request.bypassPermissions)
     ? ` ${adapter.bypassPermissionsFlag}`
     : "";
-  const chiefProfile = chief ? ` ${chiefLaunchArgs(chiefLaunchPaths()).map((arg) => /^--[a-z-]+$/.test(arg) ? arg : shellQuote(arg)).join(" ")}` : "";
-  const { "permission-mode": _mode, ...unmoded } = request.options ?? {};
-  const options = chief ? unmoded : request.options;
+  const chiefFlags = chief ? ` ${chiefLaunchArgs(chiefInstructionsPath()).map((arg) => /^--[a-z-]+$/.test(arg) ? arg : shellQuote(arg)).join(" ")}` : "";
   const trust = !request.trustFolder ? ""
     : adapter.trustFolderArgs(cwd) + (request.trustedWorktree && request.trustedWorktree !== cwd ? adapter.trustFolderArgs(request.trustedWorktree) : "");
   const hookTrust = request.hookTrust && adapter.hookTrustArgs ? adapter.hookTrustArgs(request.hookTrust) : "";
@@ -419,8 +417,8 @@ export function terminalSessionCommand(request: StartSessionRequest): string {
   // The token is read by the shell, after `cd` and before `exec`, and handed over on a descriptor at the end: never in
   // this text, tmux's arguments, a process's argv or Claude Code's environment.
   const token = signIn ? signInShellPrefix(signIn) : "";
-  return `cd -- ${shellQuote(cwd)} && ${token}exec ${environment}${adapter.executable}${hostFlags}${bypass}${chiefProfile}${trust}${hookTrust}${args}`
-    + renderStartOptions(adapter, options)
+  return `cd -- ${shellQuote(cwd)} && ${token}exec ${environment}${adapter.executable}${hostFlags}${bypass}${chiefFlags}${trust}${hookTrust}${args}`
+    + renderStartOptions(adapter, request.options)
     + (request.claudeHandoff ? ` --session-id ${shellQuote(request.claudeHandoff.sessionId)}` : "")
     // Last, after every flag: both agents take their first message as the one positional argument.
     + (request.prompt ? ` ${shellQuote(request.prompt.trim())}` : "")
@@ -458,12 +456,6 @@ const LAUNCH_SWITCHES: Record<SessionBackend, ReadonlySet<string>> = {
   codex: new Set(["--no-daemon"]),
 };
 
-/** The flags of the chief's profile (chief-session.ts `chiefLaunchArgs`), by whether each takes a value. */
-const CHIEF_PROFILE_FLAGS: Readonly<Record<string, boolean>> = {
-  "--setting-sources": true, "--settings": true, "--strict-mcp-config": false, "--mcp-config": true, "--tools": true,
-  "--append-system-prompt-file": true, "--permission-mode": true,
-};
-
 /**
  * How to bring back a session whose process is already gone (`registryProcessAlive`): its conversation, folder and
  * account, and the options a start from the sheet gets, persisted defaults included, since there is no command line
@@ -496,13 +488,15 @@ export function restartRequest(
   const backend = session.backend ?? "claude";
   const adapter = adapterFor(backend);
   const resumeSessionId = session.agentSessionId ?? session.sessionId;
+  // The chief's launch flags are conch's to put on each launch in its folder (`terminalSessionCommand`), never carried
+  // over, and so are its permissions: conch's bypass setting, as the daemon gives it then (daemon.ts `prepareChiefLaunch`).
+  const chief = backend === "claude" && isChiefFolder(session.cwd);
+  const profileFlags: Readonly<Record<string, boolean>> = chief ? { ...CHIEF_LAUNCH_FLAGS, [adapter.bypassPermissionsFlag]: false } : {};
   // Explicitly off unless the command line had it: the persisted default must
   // not switch permissions on (or off) for a session that ran the other way.
-  const options: Record<string, string | boolean> = { [BYPASS_OPTION]: false };
+  const options: Record<string, string | boolean> = chief ? {} : { [BYPASS_OPTION]: false };
   const notCarriedOver: string[] = [];
   const selectors = CONVERSATION_SELECTORS[backend];
-  // The chief's profile is conch's to put on each launch in its folder (`terminalSessionCommand`), never carried over.
-  const profileFlags = backend === "claude" && isChiefFolder(session.cwd) ? CHIEF_PROFILE_FLAGS : {};
   for (let index = 0; index < args.length; index += 1) {
     const token = args[index]!;
     if (!token.startsWith("-")) continue;
