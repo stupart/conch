@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { InboxItem, ReviewedVersion } from "./chief-inbox.ts";
 import type { SessionReview } from "./panel.ts";
 import { parseWindowKey } from "./window-key.ts";
@@ -73,7 +74,7 @@ export function createPullRequestReader(run: (args: string[]) => Promise<any> = 
 export const readPullRequest = createPullRequestReader();
 
 /** The most of a file read to fingerprint its bytes; past it, its size and modification time stand in. */
-const FINGERPRINT_READ_MAX = 32 * 1024 * 1024;
+const FINGERPRINT_READ_MAX = 16 * 1024 * 1024;
 
 /**
  * What conch can see of a filing's content, so a filing that says the same thing again is not a new version: a local
@@ -82,7 +83,7 @@ const FINGERPRINT_READ_MAX = 32 * 1024 * 1024;
  */
 export function deliverableFingerprint(review: Pick<SessionReview, "summary" | "link" | "focus">): string {
   const link = review.link;
-  const path = link === undefined ? undefined : link.startsWith("file://") ? (() => { try { return new URL(link).pathname; } catch { return undefined; } })()
+  const path = link === undefined ? undefined : link.startsWith("file:") ? (() => { try { return fileURLToPath(link); } catch { return undefined; } })()
     : isAbsolute(link) ? link : undefined;
   try {
     const stat = path ? statSync(path, { throwIfNoEntry: false }) : undefined;
