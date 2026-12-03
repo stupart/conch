@@ -1,8 +1,7 @@
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
-import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
-import { CHIEF_NOTES_HEADING, CHIEF_NOTES_INITIAL, chiefParentInstructions, chiefSessionDir, conchWroteCore, ensureChiefSession, entryKind, moveAside, sha256, sweepChiefFolder } from "./chief-session.ts";
-import { CHIEF_NOTES_HISTORY_LIMIT, CHIEF_NOTES_NOTICE_MS, chiefNotesDiff, loadedChiefNotes, NOTES_REFUSALS, notesChangeSummary, validateChiefNotes } from "./chief-notes.ts";
+import { dirname, join } from "node:path";
+import { CHIEF_NOTES_HEADING, CHIEF_NOTES_INITIAL, chiefSessionDir, conchWroteCore, ensureChiefSession, entryKind, moveAside, sha256 } from "./chief-session.ts";
+import { CHIEF_NOTES_HISTORY_LIMIT, CHIEF_NOTES_NOTICE_MS, chiefNotesDiff, NOTES_REFUSALS, notesChangeSummary, validateChiefNotes } from "./chief-notes.ts";
 import { NOTICE_BODY_MAX } from "./notice-wire.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -22,8 +21,7 @@ export type ChiefNotesNoticeInfo =
   | { kind: "loaded"; version: string; refused: boolean; differs: boolean; flagged: boolean; reason?: string }
   | { kind: "repair"; repair: string }
   | { kind: "batch"; count: number; flagged: number; refused: number; repairs: number }
-  | { kind: "failure"; reason: string }
-  | { kind: "parent"; path: string };
+  | { kind: "failure"; reason: string };
 
 function noticeInfo(notice: NotesNotice): ChiefNotesNoticeInfo {
   if (notice.repair) return { kind: "repair", repair: notice.repair };
@@ -46,8 +44,8 @@ function batchInfo(notices: readonly NotesNotice[]): Extract<ChiefNotesNoticeInf
 interface StoredState {
   v: 1; observed: string; accepted: string; events: NotesEvent[]; queue: NotesNotice[]; lastNotice?: number;
   urgentSent?: number[]; noticed?: Array<{ version: string; at: number }>;
-  /** sha256 of the core and of the loaded copy conch last wrote, so what it wrote itself is never reported as altered. */
-  core?: string; loadedSha?: string;
+  /** sha256 of the core conch last wrote into the chief's folder, before 2026-12-02: that CLAUDE.md is conch's to take away. */
+  core?: string;
 }
 /** Urgent notices (a flagged change, a refusal, a repair) sent at once, this many a minute; more are told as one. */
 const URGENT_PER_MINUTE = 3;
@@ -58,7 +56,8 @@ const read = (path: string): string | null => { try { return lstatSync(path).isF
 const lineCount = (text: string): number => text ? text.replace(/\n$/, "").split("\n").length : 0;
 
 const REFUSALS = NOTES_REFUSALS;
-const REPAIRS = new Set(["managed instructions", "loaded notes", "notes history", "notes state", "chief hint", "chief launch files", "foreign files", "chief folder"]);
+/** What a notice can say conch restored: these three now, and the rest as notices queued before 2026-12-02 say. */
+const REPAIRS = new Set(["notes history", "notes state", "chief hint", "managed instructions", "loaded notes", "chief launch files", "foreign files", "chief folder"]);
 
 /** Reserve room for the review command even when many preferences were added at once. */
 export function formatChiefNotesNotice(notice: NotesNotice): string {
@@ -131,9 +130,9 @@ function readState(text: string | null, now: number): StoredState | undefined {
     const noticed = Array.isArray(raw.noticed) ? raw.noticed.flatMap((one) => record(one) && typeof one.version === "string" && VERSION.test(one.version) && time(one.at)
       ? [{ version: one.version, at: one.at }] : []).slice(-CHIEF_NOTES_HISTORY_LIMIT) : [];
     const hash = (value: unknown) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value) ? value : undefined;
-    const core = hash(raw.core), loadedSha = hash(raw.loadedSha);
+    const core = hash(raw.core);
     return { v: 1, observed: raw.observed, accepted: raw.accepted, events, queue, ...(lastNotice !== undefined ? { lastNotice } : {}),
-      ...(urgentSent.length ? { urgentSent } : {}), ...(noticed.length ? { noticed } : {}), ...(core ? { core } : {}), ...(loadedSha ? { loadedSha } : {}) };
+      ...(urgentSent.length ? { urgentSent } : {}), ...(noticed.length ? { noticed } : {}), ...(core ? { core } : {}) };
   } catch { return undefined; }
 }
 
@@ -238,8 +237,12 @@ export interface ChiefNotesStoreOptions {
  * coalesce, so one observed change is the transition between two reads.
  *
  * It fails closed. Nothing it meets on disk (a folder or a link where a file should be, a file it can't write) escapes
- * to the daemon: whatever isn't a regular file at a path it guards is moved aside, kept, and reported, and a check that
- * still can't do its job is a `failure`, said to the user once, under which conch starts no chief (`launchBlocker`).
+ * to the daemon: whatever isn't a regular file where the history or its state should be is moved aside, kept, and
+ * reported, and a check that still can't do its job is a `failure`, said to the user once, under which conch starts no
+ * chief (`launchBlocker`).
+ *
+ * The chief's folder itself is the chief's: since 2026-12-02 it runs as any session does (docs/chief-of-staff.md), and
+ * conch watches only its NOTES.md there. The notes reach it through its instructions file (daemon.ts), from `loaded`.
  *
  * Every text conch accepts is a version in the history (outside the chief's folder), so the newest is what it last
  * loaded. On a start, NOTES.md goes through the accept path against that version, never against the state file (which
@@ -262,12 +265,11 @@ export class ChiefNotesStore {
   #reference: string | undefined;
   /** Until the first check has looked at NOTES.md after this store was built. */
   #startup = true;
-  /** What the guarded paths were at the last full check (each one's inode, size, times and mode), and when that was. */
+  /** What the watched paths were at the last full check (each one's inode, size, times and mode), and when that was. */
   #print: string | undefined;
   #printedAt = 0;
   /** Why the last check couldn't do its job, while it can't. */
   #failure: string | undefined;
-  readonly #said = new Set<string>();
 
   constructor(options: ChiefNotesStoreOptions) {
     this.#options = options;
@@ -277,29 +279,22 @@ export class ChiefNotesStore {
     this.#statePath = join(this.#history, STATE);
     try {
       this.#realHistory();
-      // What ensureChiefSession would move aside, said here: the daemon hears its own reports only once this is built.
-      const folder = entryKind(this.#dir);
-      if (folder !== "dir" && folder !== "none") { moveAside(this.#dir, this.#env, this.#now()); this.#repairNotice("chief folder"); }
-      if (folder === "dir" && sweepChiefFolder(this.#env, this.#now()).length) this.#repairNotice("foreign files");
-      const oldCore = read(join(this.#dir, "CLAUDE.md"));
       ensureChiefSession(this.#env);
       for (const v of chiefNotesVersions(this.#env)) {
         const text = read(join(this.#history, `${v.version}.md`));
         if (text !== null) this.#expected.set(v.version, text);
       }
       const hint = readState(read(this.#statePath), this.#now());
-      // The notices, what was told and what conch wrote come back from the state; what was loaded never does.
+      // The notices and what was told come back from the state; what was loaded never does.
       if (hint) this.#state = { ...hint, observed: CHIEF_NOTES_INITIAL, accepted: "" };
       this.#reference = [...this.#expected.keys()].filter((version) => !version.endsWith(".refused")).sort().at(-1);
       if (this.#reference) this.#state.observed = this.#expected.get(this.#reference)!;
       this.#stateText = read(this.#statePath) ?? "";
-      // Only what conch never wrote is reported: an older core of conch's (a release changed it) is put right silently.
-      if (oldCore !== null && !conchWroteCore(oldCore, hint?.core)) this.#repairNotice("managed instructions");
-      this.#state.core = sha256(CHIEF_OF_STAFF.claudeMd);
-      // Compared with the copy conch last wrote, not with what it would write now: notes it couldn't load then aren't a change.
-      const oldLoaded = read(join(this.#dir, "NOTES.loaded.md"));
-      if (hint?.loadedSha && (oldLoaded === null || sha256(oldLoaded) !== hint.loadedSha)) this.#repairNotice("loaded notes");
-      this.#writeLoaded();
+      // Until 2026-12-02 conch wrote the core into the chief's folder as CLAUDE.md, importing NOTES.loaded.md. Its
+      // instructions come by file now, and it loads its folder's files as any session does, so conch's own copies go
+      // lest they load twice. A CLAUDE.md conch never wrote is the chief's or the user's, and stays.
+      if (conchWroteCore(read(join(this.#dir, "CLAUDE.md")), hint?.core)) rmSync(join(this.#dir, "CLAUDE.md"), { force: true });
+      if (read(join(this.#dir, "NOTES.loaded.md"))?.startsWith(CHIEF_NOTES_HEADING)) rmSync(join(this.#dir, "NOTES.loaded.md"), { force: true });
       this.#saveState();
     } catch (error) {
       this.#fail(error);
@@ -312,14 +307,9 @@ export class ChiefNotesStore {
   /** Why conch can't check the chief's files now, or undefined. */
   get failure(): string | undefined { return this.#failure; }
 
-  /**
-   * Why conch won't launch the chief now, in words for the user, or undefined: its files couldn't be checked, or an
-   * instruction file sits in a folder above its own (chief-session.ts `chiefParentInstructions`).
-   */
+  /** Why conch won't launch the chief now, in words for the user, or undefined: its notes' files couldn't be checked. */
   launchBlocker(): string | undefined {
     if (this.#failure) return `conch couldn't check the chief of staff's files (${this.#failure}), so it won't start the chief until it can.`;
-    const parent = chiefParentInstructions(this.#env)[0];
-    if (parent) return `There is a ${basename(parent)} in ${dirname(parent)}, which Claude Code can load into a session in the chief of staff's folder. conch won't start the chief while it is there: move it elsewhere (conch didn't write it), then start the chief again.`;
   }
 
   #now(): number { return (this.#options.now ?? Date.now)(); }
@@ -329,7 +319,7 @@ export class ChiefNotesStore {
     if (kind !== "dir" && kind !== "none") renameSync(this.#history, `${this.#history}.moved-${this.#now()}`);
     mkdirSync(this.#history, { recursive: true, mode: 0o700 });
   }
-  /** Writes a file conch guards, first moving aside anything at its path that isn't a regular file; callers report it. */
+  /** Writes a file of conch's (the history, its state), first moving aside anything at its path that isn't a regular file. */
   #write(path: string, text: string): void {
     const kind = entryKind(path);
     if (kind === "dir" || kind === "other") {
@@ -337,12 +327,6 @@ export class ChiefNotesStore {
       this.#options.log(`chief: conch moved what was at ${path} (not a file) to ${kept}`);
     }
     privateWrite(path, text);
-  }
-  /** The loaded copy as this store holds it, and its hash in the state. */
-  #writeLoaded(): void {
-    const text = loadedChiefNotes(this.#loaded);
-    this.#write(join(this.#dir, "NOTES.loaded.md"), text);
-    this.#state.loadedSha = sha256(text);
   }
   /** Items not verified yet, of those the accepted notes (or history's newest) cite: theirs may wait; no other may. */
   #pending(): ReadonlySet<string> {
@@ -355,13 +339,6 @@ export class ChiefNotesStore {
     if (this.#stateText === next && read(this.#statePath) === next) return;
     this.#write(this.#statePath, next);
     this.#stateText = next;
-  }
-  #guardCopy(name: string, expected: string, label: string, startup = false): void {
-    const path = join(this.#dir, name);
-    const actual = read(path);
-    if (actual === expected) return;
-    this.#write(path, expected);
-    if (!startup || (actual !== null && actual !== CHIEF_NOTES_HEADING)) this.#repairNotice(label);
   }
   #repairNotice(label: string): void {
     this.#options.log(`chief: conch restored altered ${label}`);
@@ -403,8 +380,8 @@ export class ChiefNotesStore {
   }
 
   /**
-   * What the guarded paths are, by `lstat` alone: the chief's folder and the history (each entry), and the instruction
-   * files above the chief's folder. A check reads files only when this changed, or a minute has passed.
+   * What the watched paths are, by `lstat` alone: the chief's folder and the history (each entry). A check reads files
+   * only when this changed, or a minute has passed.
    */
   #fingerprint(): string {
     const stamp = (path: string) => { try { const s = lstatSync(path); return `${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}:${s.mode}`; } catch { return "-"; } };
@@ -414,8 +391,6 @@ export class ChiefNotesStore {
       try { names = readdirSync(dir).sort(); } catch {}
       parts.push(`${dir}=${stamp(dir)}`, ...names.map((name) => `${name}=${stamp(join(dir, name))}`));
     }
-    const config = dirname(this.#dir);
-    for (const folder of [config, dirname(config)]) for (const name of ["CLAUDE.md", "CLAUDE.local.md"]) parts.push(stamp(join(folder, name)));
     return parts.join("\n");
   }
 
@@ -440,31 +415,11 @@ export class ChiefNotesStore {
 
   /** A citation conch can't verify yet keeps the notes loaded until it can (`pending`); one it refutes unloads them. */
   #revalidate(): void {
-    const usable = validateChiefNotes(this.#state.accepted, this.#options.verified(), this.#pending()).ok ? this.#state.accepted : "";
-    if (usable !== this.#loaded) {
-      this.#loaded = usable;
-      this.#writeLoaded();
-    }
+    this.#loaded = validateChiefNotes(this.#state.accepted, this.#options.verified(), this.#pending()).ok ? this.#state.accepted : "";
   }
 
   #check(): void {
     this.#realHistory();
-    // What Claude Code would load from the chief's folder besides conch's files, and anything not a file where conch's are.
-    const moved = sweepChiefFolder(this.#env, this.#now());
-    if (moved.length) {
-      this.#options.log(`chief: conch moved ${moved.join(", ")} out of the chief's folder`);
-      this.#repairNotice("foreign files");
-    }
-    // Instruction files above the chief's folder: the user's, so said, not moved; the chief isn't started while there.
-    const parents = chiefParentInstructions(this.#env);
-    for (const path of parents) {
-      if (this.#said.has(path)) continue;
-      this.#said.add(path);
-      this.#options.notify("An instruction file sits above the chief's folder",
-        `${path} could be loaded into the chief of staff. conch won't start the chief while it is there; move it elsewhere.`.slice(0, NOTICE_BODY_MAX),
-        { kind: "parent", path });
-    }
-    for (const path of this.#said) if (!parents.includes(path)) this.#said.delete(path);
     const candidate = read(chiefNotesPath(this.#env));
     // `revert` is conch too: it snapshots the current editable text before replacing it. Only that one matching new
     // file is accepted; arbitrary files and modifications to older versions are never taken up.
@@ -491,8 +446,6 @@ export class ChiefNotesStore {
       this.#repairNotice("notes history");
     }
     if (read(this.#statePath) !== this.#stateText) { this.#saveState(); this.#repairNotice("notes state"); }
-    this.#guardCopy("CLAUDE.md", CHIEF_OF_STAFF.claudeMd, "managed instructions");
-    this.#guardCopy("NOTES.loaded.md", loadedChiefNotes(this.#loaded), "loaded notes");
     this.#revalidate();
     const startup = this.#startup && candidate !== null;
     if (startup) this.#startup = false;
@@ -515,7 +468,7 @@ export class ChiefNotesStore {
     const checked = validateChiefNotes(candidate, this.#options.verified(), this.#pending());
     // A first run: conch's own initial notes and nothing recorded yet. Nothing to tell.
     if (startup && !differs && this.#reference === undefined) {
-      if (checked.ok) { this.#state.accepted = candidate; this.#loaded = candidate; this.#writeLoaded(); }
+      if (checked.ok) { this.#state.accepted = candidate; this.#loaded = candidate; }
       return;
     }
     // The version this starts from: history's own copy (conch recorded it), else saved now.
@@ -537,7 +490,6 @@ export class ChiefNotesStore {
     this.#state.queue.push({ ...event, ...summary, ...(startup ? { start: true as const, differs, flagged: summary.flagged || differs } : {}),
       ...(!checked.ok ? { reason: checked.reason } : {}) });
     this.#options.log(`chief notes: ${startup ? "at start, " : ""}${new Date(at).toISOString()} ${Buffer.byteLength(before)} → ${Buffer.byteLength(candidate)} bytes${checked.ok ? "" : " (refused)"}`);
-    this.#writeLoaded();
     this.#prune();
     this.#options.changed?.();
   }
@@ -587,7 +539,7 @@ export class ChiefNotesStore {
     this.#cancel = schedule(wait, () => { this.#sendOrSchedule(); this.#saveState(); });
   }
 
-  reportTampering(label: "chief hint" | "managed instructions" | "chief launch files" | "foreign files" | "chief folder"): void {
+  reportTampering(label: "chief hint"): void {
     this.#repairNotice(label);
     this.#saveState();
     this.#sendOrSchedule();

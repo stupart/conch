@@ -40,12 +40,7 @@ export interface SidebarGroups {
    * stop while it waited, the only ones a resume starts. `pausedCount`, `pausePending` (a pause underway or partial) and
    * `pausedRunning` (how many of its members still run then) are published, never saved.
    */
-  /**
-   * `folderSetBy`: who set `folder`. The user's own start of a team (project-teams.ts `planProjectTeam`) is "user", the
-   * chief's `teams folder` is "chief"; a folder without it (an older file) counts as the chief's. Only a user's folder is
-   * one the chief reads without asking (chief-launch.ts `chiefReadFolders`).
-   */
-  groups: Array<{ id: string; name: string; priority?: FocusPriority; lead?: string; previousLead?: string; folder?: string; folderSetBy?: "user" | "chief"; goal?: string; template?: string; startedBy?: string; paused?: true; pausedMembers?: string[]; pausedClosed?: string[]; pausedCount?: number; pausePending?: true; pausedRunning?: number }>;
+  groups: Array<{ id: string; name: string; priority?: FocusPriority; lead?: string; previousLead?: string; folder?: string; goal?: string; template?: string; startedBy?: string; paused?: true; pausedMembers?: string[]; pausedClosed?: string[]; pausedCount?: number; pausePending?: true; pausedRunning?: number }>;
   /** Which group each session was put in, by session id. A session in none is under its folder. */
   placements: Record<string, string>;
   /** Each section's sessions in the order he dragged them, by section: a group's id or a folder's path. */
@@ -130,7 +125,7 @@ export function validateSidebarGroups(value: unknown, options: { templateExists?
     const pausedClosed = sessionList(group.pausedClosed).filter((id) => pausedMembers.includes(id));
     kept.push({ id: group.id, name, ...(priority ? { priority } : {}), ...(group.lead !== undefined ? { lead: group.lead as string } : {}),
       ...(typeof group.previousLead === "string" ? { previousLead: group.previousLead } : {}),
-      ...(folder ? { folder } : {}), ...(folder && (group.folderSetBy === "user" || group.folderSetBy === "chief") ? { folderSetBy: group.folderSetBy } : {}),
+      ...(folder ? { folder } : {}),
       ...(typeof group.goal === "string" ? { goal: group.goal } : {}), ...(typeof group.template === "string" ? { template: group.template } : {}),
       ...(typeof group.startedBy === "string" ? { startedBy: group.startedBy } : {}), ...(group.paused === true ? { paused: true as const } : {}),
       ...(pausedMembers.length ? { pausedMembers } : {}), ...(pausedClosed.length ? { pausedClosed } : {}) });
@@ -228,10 +223,9 @@ export function writeSidebarGroups(layout: SidebarGroups, path = sidebarGroupsPa
  * one a save names, from whatever wrote it, is not taken.
  */
 export function keepLeads(saved: SidebarGroups, held: SidebarGroups): SidebarGroups {
-  const groups = saved.groups.map(({ lead: _named, previousLead: _previous, folder: _folder, folderSetBy: _setBy, goal: _goal, template: _template, startedBy: _by, paused: _paused, pausedMembers: _members, pausedClosed: _closed, pausedCount: _count, pausePending: _pending, pausedRunning: _running, ...group }) => {
+  const groups = saved.groups.map(({ lead: _named, previousLead: _previous, folder: _folder, goal: _goal, template: _template, startedBy: _by, paused: _paused, pausedMembers: _members, pausedClosed: _closed, pausedCount: _count, pausePending: _pending, pausedRunning: _running, ...group }) => {
     const existing = held.groups.find((one) => one.id === group.id);
     return { ...group, ...(existing?.lead ? { lead: existing.lead } : {}), ...(existing?.previousLead ? { previousLead: existing.previousLead } : {}), ...(existing?.folder ? { folder: existing.folder } : {}),
-      ...(existing?.folderSetBy ? { folderSetBy: existing.folderSetBy } : {}),
       ...(existing?.goal ? { goal: existing.goal } : {}), ...(existing?.template ? { template: existing.template } : {}), ...(existing?.startedBy ? { startedBy: existing.startedBy } : {}),
       ...(existing?.paused ? { paused: true as const } : {}), ...(existing?.pausedMembers ? { pausedMembers: existing.pausedMembers } : {}),
       ...(existing?.pausedClosed ? { pausedClosed: existing.pausedClosed } : {}) };
@@ -525,7 +519,6 @@ export function editSidebarGroups(
       const refused = options.folderRefusal ? options.folderRefusal(group.id, folder) : "conch can't check that folder now";
       if (refused) return { ok: false, error: refused };
       group.folder = folder;
-      group.folderSetBy = "chief";
       return { ok: true, value: next, said: `${group.name}'s folder is ${folder}` };
     }
   }
