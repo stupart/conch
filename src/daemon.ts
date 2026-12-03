@@ -170,7 +170,7 @@ import {
   withPeerSessions,
 } from "./conversation.ts";
 import { peerDirectory } from "./peer-messages.ts";
-import { createPeerMessenger, fileJournal, replyCursorOf } from "./peer-message-send.ts";
+import { createPeerMessenger, fileJournal, placePeerCaller, replyTailOf } from "./peer-message-send.ts";
 import { SUBAGENT_ROW_PREFIX } from "./agent-activity.ts";
 import type { PendingApproval } from "./approval.ts";
 import { awaitForkStart, FORK_ADOPT_WITHIN_MS, forkRequest, inheritedState, pendingForkFor, type PendingFork } from "./session-fork.ts";
@@ -184,7 +184,7 @@ import { forkTeamWorktree, hasGitFile, memberWorktree, removeTeamWorktree, teamW
 import { teamAgentChoices } from "./teams.ts";
 import { APP_UNAVAILABLE, AppPeers, appSigningTeams } from "./app-peer.ts";
 import { tellOfUnreviewedBuild } from "./build-provenance.ts";
-import { verifyPeerProof } from "./socket-ownership.ts";
+import { peerProofText, peerProofUnavailable, verifyPeerProof } from "./socket-ownership.ts";
 import { authorizeProjectEdit, FreshLeads, NotLaunched, type LeadStart } from "./chief-leads.ts";
 import { lastTabLines, tabAgentState, terminalTabCommands } from "./agent-alive.ts";
 import { MCP_TOOL_NAMES } from "./mcp-toolset.ts";
@@ -5929,7 +5929,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     },
     // `conch message`: the messenger is made below the server, and delivers through the same turn dispatch as `turn`
     // above.
-    peerMessages: { send: (request) => peerMessenger.send(request) },
+    peerMessages: { handle: (request, peerPid) => peerMessenger.handle(request, peerPid()) },
     onDelivery: rememberDelivery,
     // The Mac app heard from (its health check every 5 s, a screen report): `surfaces.mac` for a publication.
     onMacApp: () => macApp.seen(Date.now()),
@@ -6031,16 +6031,23 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     browser,
     setup,
   });
-  // `conch message` (peer-message-send.ts): from a session the caller's process belongs to, to one it names among
-  // the rows conch publishes, through the inject a send from the apps takes, scoped to that row as the socket scopes it.
+  // `conch agent message` (peer-message-send.ts): from the session the process on the connection runs under, to one it
+  // names among the rows conch publishes, through the inject a send from the apps takes, scoped to that row as the socket
+  // scopes it; held and tried again (`tick`, below) while the receiver can't be typed into.
   const peerMessenger = createPeerMessenger({
-    caller: (pid) => sessionForCallerPid(pid, { infos: [...panelSessions.values()], claudeDir: cfg.claudeDir }),
+    caller: (peerPid, claimed) => placePeerCaller(peerPid, claimed, {
+      infos: [...panelSessions.values()], claudeDir: cfg.claudeDir,
+      ...(peerProofUnavailable() !== undefined ? { proofUnavailable: peerProofText() } : {}),
+    }),
     sessions: () => (lastPublishedPanelState?.rows ?? []).flatMap((row) => {
       const session = panelSessions.get(row.id);
       if (!session) return [];
       return [{
         sessionId: session.sessionId,
         label: row.label,
+        status: row.status,
+        // A Codex thread nothing holds open, or one on Codex's shared server with no window conch can tell: never typeable.
+        ...(!session.pid && !session.jobId && session.messageRoute !== "codex-app" && session.noTerminal ? { unreachable: session.noTerminal } : {}),
         ...(session.agentSessionId ? { agentSessionId: session.agentSessionId } : {}),
         ...(session.name ? { name: session.name } : {}),
         ...(session.cwd ? { cwd: session.cwd } : {}),
@@ -6059,14 +6066,17 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         ? dispatchSocketTurnEvent(scoped.value, socketTurnCallbacks)
         : { delivered: false, reason: "session-not-routable" };
     },
-    replyCursor: async (session) => {
+    replyTail: async (session) => {
       const path = session.transcriptPath ?? findTranscript(cfg.claudeDir, session.sessionId);
-      return path ? { transcriptPath: path, cursor: await replyCursorOf(path, session.sessionId, panelSessions.get(session.sessionId)) } : undefined;
+      return path ? replyTailOf(path, session.sessionId, panelSessions.get(session.sessionId)) : undefined;
     },
     autoSubmit: () => cfg.autoSubmit,
     journal: fileJournal(),
     log,
   });
+  // What is held is tried again on its own schedule (15 s, 30 s, then every minute), and expires after 30 minutes.
+  const peerMessageTimer = setInterval(() => peerMessenger.tick(), 5_000);
+  peerMessageTimer.unref?.();
 
   let shutdownStarted = false;
   const shutdown = async (): Promise<void> => {

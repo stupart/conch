@@ -19,6 +19,8 @@ import type { BugReportRequest } from "../src/bug-report.ts";
 import type { FocusGroupsRequest } from "../src/sidebar-groups.ts";
 import type { AgentSessionsRequest } from "../src/agent-close.ts";
 import type { ChiefInboxRequest } from "../src/chief-inbox.ts";
+import type { PeerMessageRequest } from "../src/peer-message-send.ts";
+import { conchMessageDelivery } from "../src/peer-messages.ts";
 import type { RegistrySnapshot, SessionInfo } from "../src/sessions.ts";
 
 /**
@@ -127,6 +129,51 @@ describe("conch agent inbox", () => {
     expect(shown.out).toContain("i-2  url https://example.com");
     expect(shown.out).toContain("i-1  new");
     expect(JSON.parse(json.out)).toEqual({ digest });
+  });
+});
+
+// 2026-12-03, Tyler: "the ability for agents to message eachother through conch". The daemon places the sender; the
+// command carries only who the shell takes itself to be, and prints the outcome its own row reads back.
+describe("conch agent message", () => {
+  const sentReply = (state: string) => ({ ok: true as const, reply: { kind: "peer-message-sent", msgId: "1a2b3c4d5e6f", session: "s-beta", label: "Beta", state, ...(state === "waiting" ? { why: "\"Beta\" has a question or dialog open, which keys typed now would answer", until: 3_000 } : {}) } });
+
+  test("sends from the shell, says delivered or waiting in the words its row reads back, and lists and shows", async () => {
+    const sent: PeerMessageRequest[] = [];
+    let state = "delivered";
+    const peerMessage: McpDependencies["peerMessage"] = async (_socket, request) => {
+      sent.push(request);
+      if (request.action === "list") return { ok: true, reply: { kind: "peer-messages", you: { session: "s-alpha", label: "Alpha" }, received: [], sent: [] } };
+      return sentReply(state);
+    };
+    const delivered = await agent(["message", "Beta", "Is", "5173", "free?", "--wait"], { deps: { peerMessage } });
+    state = "waiting";
+    const waiting = await agent(["message", "--reply", "0a0b0c0d0e0f", "Yes."], { deps: { peerMessage } });
+    const listed = await agent(["messages"], { deps: { peerMessage } });
+    expect(sent).toEqual([
+      { kind: "peer-message", action: "send", to: "Beta", text: "Is 5173 free?", wait: 120, caller: "s-alpha" },
+      { kind: "peer-message", action: "send", replyTo: "0a0b0c0d0e0f", text: "Yes.", caller: "s-alpha" },
+      { kind: "peer-message", action: "list", caller: "s-alpha" },
+    ]);
+    expect([delivered.code, waiting.code, listed.code]).toEqual([0, 0, 0]);
+    expect(conchMessageDelivery(delivered.out, false)).toEqual({ msgId: "1a2b3c4d5e6f", delivery: "sent" });
+    expect(conchMessageDelivery(waiting.out, false)).toEqual({ msgId: "1a2b3c4d5e6f", delivery: "queued" });
+    expect(listed.out).toContain("you sent:");
+  });
+
+  test("a refusal exits 3 with why; through conch_run a wait is held under an MCP client's own timeout", async () => {
+    const sent: PeerMessageRequest[] = [];
+    const peerMessage: McpDependencies["peerMessage"] = async (_socket, request) => {
+      sent.push(request);
+      return request.action === "send" && request.to === "Gamma"
+        ? { ok: true, reply: { kind: "peer-message-refused", code: "rate-limited", error: "too many messages from \"Alpha\" to \"Gamma\" in 10 minutes" } }
+        : sentReply("delivered");
+    };
+    const refused = await agent(["message", "Gamma", "hi"], { deps: { peerMessage } });
+    expect(refused.code).toBe(AGENT_EXIT.refused);
+    expect(refused.err).toContain("too many messages");
+    const handlers = createMcpToolHandlers(CONFIG, dependencies({ parentPid: () => 500, peerMessage }));
+    await handlers.conch_run({ command: "message Beta hi --wait 300" });
+    expect(sent.at(-1)).toMatchObject({ to: "Beta", wait: 50, caller: "s-alpha" });
   });
 });
 
