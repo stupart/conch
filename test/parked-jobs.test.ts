@@ -359,6 +359,30 @@ describe("bringing a parked job back for a reply", () => {
     expect(w.reads()).toBe(21);
   });
 
+  // 2026-12-03: another session's message to a background job no window is attached to, which nothing could type into.
+  test("for another session's message, a job running with no window is given a hidden one the same way; a reply of his is not", async () => {
+    const windowlessRow: SessionInfo = { ...parkedRow, parked: undefined };
+    const w = world({ running: true });
+    let row = windowlessRow;
+    let reads = 0;
+    const opened: string[] = [];
+    const attacher = new ParkedJobAttacher({
+      row: () => row, refresh: async () => { if (++reads >= 2) row = liveRow; }, label: () => "Agent", log: () => {},
+      tmux: () => ["tmux", "-L", "conch-test"], tmuxFound: () => true, jobLive: () => true,
+      attachCommand: (jobId) => `claude attach ${jobId}`,
+      probe: async (argv) => {
+        w.calls.push(argv.slice(3));
+        if (argv[3] === "new-session") opened.push(argv[argv.indexOf("-s") + 1]!);
+        return argv[3] === "capture-pane" ? BOX : argv[3] === "list-sessions" ? opened.join("\n") : "";
+      },
+      sleep: async () => {}, waitMs: 10_000, intervalMs: 500,
+    });
+    expect(await attacher.forDelivery(reply)).toEqual(reply);
+    expect(w.calls).toEqual([]);
+    expect((await attacher.forDelivery(reply, { windowless: true })).pid).toBe(42934);
+    expect(w.calls.find((call) => call[0] === "new-session")).toContain("conch-attach-5e5e5e03");
+  });
+
   test("a live row whose screen never shows the box still takes the words once it has been live a while", async () => {
     const w = world({ upAfter: 1, boxAfter: 99 });
     const attacher = w.attacher;

@@ -543,10 +543,9 @@ export function memberLabel(role: Pick<TeamRole, "name">, number: number, task: 
 // MARK: what a member is told
 
 /**
- * How members reach each other. 2026-11-12: `conch message` (feat/peer-messages) is coming and isn't on this branch, so
- * a brief can't rely on it yet: a member reports by ending its turn with the report, and whoever it reports to reads it
- * with conch's transcript tools. When peer messages land, the daemon passes `peerMessages: true` and every brief says to
- * message instead; this is the one place that changes.
+ * How members reach each other. With peer messages (`conch agent message`, peer-message-send.ts), which the daemon
+ * wires (`peerMessages: true`), a member messages whoever it reports to. Without them (a desk no daemon wired), it
+ * reports by ending its turn with the report, and whoever it reports to reads it with conch's transcript tools.
  */
 export interface TeamMessaging {
   peerMessages: boolean;
@@ -558,7 +557,7 @@ function messagingLines(messaging: TeamMessaging, leads: boolean, top: boolean):
   if (messaging.peerMessages) {
     return [
       ...own,
-      `Reach a teammate with \`conch message <their session id> "<text>"\`; \`conch team members\` lists them.${top ? "" : " Report to whoever you report to that way."} Answer messages that way too.`,
+      `Reach a teammate with \`conch agent message <their session id> "<text>"\`; \`conch team members\` lists them.${top ? "" : " Report to whoever you report to that way."} Answer a message with the \`--reply\` it names.`,
     ];
   }
   return [

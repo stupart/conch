@@ -3,57 +3,80 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CallerBinding } from "../src/caller-session.ts";
+import { appServerNoTerminal } from "../src/codex-threads.ts";
 import { createControlServer, validateSocketTurnEvent, type ControlServer } from "../src/control-server.ts";
 import type { TurnEvent } from "../src/hook.ts";
 import { forwardToDaemonSocket, isMacAppOnlyRequest } from "../src/phone-bridge.ts";
 import {
-  PEER_PAIR_POLICY,
   createPeerMessenger,
   decodePeerMessageRequest,
   fileJournal,
   memoryJournal,
+  placePeerCaller,
   resolvePeerTarget,
+  type PeerJournal,
   type PeerMessageReply,
+  type PeerMessageRequest,
   type PeerMessageSession,
   type PeerMessengerDeps,
 } from "../src/peer-message-send.ts";
 import { receivedPeerMessage } from "../src/peer-messages.ts";
 import type { SessionInfo } from "../src/sessions.ts";
 
-// `conch message` (2026-11-12): one session's message into another's prompt, Codex included, through the inject path.
+// `conch agent message` (2026-11-12; first-class 2026-12-03): one session's message to another, Codex included.
 const sessions: PeerMessageSession[] = [
-  { sessionId: "s-harbor", label: "harbor", name: "harbor", cwd: "/Users/example/harbor", pid: 4242 },
-  { sessionId: "s-lantern", label: "lantern", cwd: "/Users/example/lamp", pid: 5151 },
+  { sessionId: "s-harbor", label: "harbor", name: "harbor", cwd: "/Users/example/harbor", pid: 4242, status: "waiting" },
+  { sessionId: "s-lantern", label: "lantern", cwd: "/Users/example/lamp", pid: 5151, status: "waiting" },
   { sessionId: "s-tide-1", label: "tidepool", cwd: "/Users/example/tide", pid: 6161 },
   { sessionId: "s-tide-2", label: "tidepool", cwd: "/Users/example/tide", pid: 6262 },
+  { sessionId: "s-reef", label: "reef", pid: 7171 },
+  { sessionId: "s-kelp", label: "kelp", pid: 8181 },
   { sessionId: "agent-a0123456789abcdef", label: "Flaky test hunt", parentSessionId: "s-harbor" },
+  { sessionId: "t-closed", label: "old thread", unreachable: "closed: no Codex process has this thread open" },
 ];
 const verified = (sessionId: string): CallerBinding => ({ status: "verified", session: { sessionId } as SessionInfo });
 
-function messenger(over: Partial<PeerMessengerDeps> & { callerIs?: string; outcome?: unknown } = {}) {
+type Over = Partial<PeerMessengerDeps> & { outcomes?: unknown[]; journal?: PeerJournal };
+
+/** A messenger over the sessions above: who asks is the "pid" given as a session id, and each try takes the next outcome. */
+function post(over: Over = {}) {
   const delivered: TurnEvent[] = [];
   const logs: string[] = [];
-  let clock = 1_800_000_000_000;
-  let ids = 0;
+  const outcomes = [...(over.outcomes ?? [])];
+  const state = { clock: 1_800_000_000_000, ids: 0 };
   const journal = over.journal ?? memoryJournal();
-  const send = createPeerMessenger({
-    caller: async () => verified(over.callerIs ?? "s-harbor"),
+  const messenger = createPeerMessenger({
+    caller: async (_pid, claimed) => verified(claimed ?? "s-harbor"),
     sessions: () => sessions,
-    deliver: async (event) => { delivered.push(event); return over.outcome ?? true; },
+    deliver: async (event) => {
+      const outcome = outcomes.length > 1 ? outcomes.shift() : outcomes[0] ?? true;
+      if (outcome === true) delivered.push(event);
+      return outcome;
+    },
     autoSubmit: () => true,
-    journal,
     log: (line) => void logs.push(line),
-    now: () => clock,
-    newId: () => `0000000000${String(++ids).padStart(2, "0")}`,
+    now: () => state.clock,
+    newId: () => `0000000000${String(++state.ids).padStart(2, "0")}`,
+    sleep: async (ms) => { state.clock += ms; await Bun.sleep(1); },
     ...over,
-  }).send;
-  return {
-    send: (request: Partial<Parameters<typeof send>[0]>) => send({ kind: "peer-message", callerPid: 999, text: "Is port 5173 free?", ...request }),
-    delivered, logs, journal, tick: (ms: number) => { clock += ms; },
+    journal,
+  });
+  /** A request from the session `as` (the stand-in caller reads its claim). */
+  const ask = (request: Partial<PeerMessageRequest> & { as?: string }): Promise<PeerMessageReply> => {
+    const { as = "s-harbor", ...rest } = request;
+    return messenger.handle({ kind: "peer-message", action: "send", text: "Is port 5173 free?", ...rest, caller: as } as PeerMessageRequest, 1234);
   };
+  /** The daemon's timer, `ms` later; what it starts is let run. */
+  const tick = async (ms: number) => {
+    state.clock += ms;
+    messenger.tick();
+    await Bun.sleep(2);
+  };
+  return { messenger, ask, delivered, logs, journal, tick };
 }
 
-const refusal = (reply: PeerMessageReply) => (reply.kind === "peer-message-refused" ? reply.code : "sent");
+const outcome = (reply: PeerMessageReply) => (reply.kind === "peer-message-refused" ? reply.code : reply.kind === "peer-message-sent" ? reply.state : reply.kind);
+const until = async (what: () => boolean) => { for (let i = 0; i < 200 && !what(); i += 1) await Bun.sleep(1); };
 
 describe("who a message may go to", () => {
   test("a session named exactly: its id, its label, its registry name, its folder", () => {
@@ -74,108 +97,243 @@ describe("who a message may go to", () => {
   });
 });
 
-describe("conch message, sent", () => {
-  test("framed with who it is from and how to answer, delivered as conch's own peer inject", async () => {
-    const m = messenger();
-    const reply = await m.send({ to: "lantern" });
-    expect(reply).toEqual({ kind: "peer-message-sent", msgId: "000000000001", session: "s-lantern", label: "lantern" });
-    expect(m.delivered).toHaveLength(1);
-    const event = m.delivered[0]!;
+/**
+ * Who is sending is found from the process on the connection, never taken from the request: a Claude Code session and
+ * a Codex TUI are their processes' ancestors; a Codex app-server's thread is the one its client names, among the threads
+ * that app-server hosts.
+ */
+describe("every pairing, placed by its own process", () => {
+  const infos: SessionInfo[] = [
+    { sessionId: "claude-a", pid: 100, backend: "claude" },
+    { sessionId: "codex-b", pid: 200, backend: "codex" },
+    { sessionId: "t-c", pid: 0, backend: "codex", noTerminal: appServerNoTerminal(300), messageRoute: "codex-app" },
+    { sessionId: "claude-d", pid: 400, backend: "claude" },
+  ];
+  // A shell under each session, a conch CLI under it; an MCP server under Codex's app-server; a process under none.
+  const parents = new Map([[101, 100], [102, 101], [201, 200], [202, 201], [301, 300], [401, 400], [402, 401], [501, 1]]);
+  const place = (pid: number | null, claimed?: string) =>
+    placePeerCaller(pid, claimed, { infos, claudeDir: "/virtual/claude", parents: async () => parents, read: async () => { throw new Error("no registry file"); } });
+  const placed = async (pid: number | null, claimed?: string) => {
+    const binding = await place(pid, claimed);
+    return binding.status === "verified" ? binding.session.sessionId : "unverified";
+  };
+
+  test("Claude to Codex, Codex to Claude, Codex to Codex and Claude to Claude each deliver, from the session that sent it", async () => {
+    const live: PeerMessageSession[] = infos.map((info) => ({ sessionId: info.sessionId, label: info.sessionId, ...(info.pid ? { pid: info.pid } : {}) }));
+    const delivered: TurnEvent[] = [];
+    const messenger = createPeerMessenger({
+      caller: (pid, claimed) => place(pid, claimed), sessions: () => live, autoSubmit: () => true, journal: memoryJournal(), log: () => {},
+      deliver: async (event) => { delivered.push(event); return true; },
+    });
+    const pairs: Array<[number, string | undefined, string, string]> = [
+      [102, undefined, "codex-b", "claude-a"], // Claude Code to a Codex TUI
+      [202, undefined, "claude-d", "codex-b"], // a Codex TUI to Claude Code
+      [301, "t-c", "codex-b", "t-c"], // a Codex app thread, through its MCP server, to a Codex TUI
+      [402, undefined, "claude-a", "claude-d"], // Claude Code to Claude Code
+    ];
+    for (const [pid, claimed, to] of pairs) {
+      const reply = await messenger.handle({ kind: "peer-message", action: "send", to, text: "hello", ...(claimed ? { caller: claimed } : {}) }, pid);
+      expect(outcome(reply)).toBe("delivered");
+    }
+    expect(delivered.map((event) => [event.sessionId, receivedPeerMessage(event.announce)?.peer.session])).toEqual([
+      ["codex-b", "claude-a"], ["claude-d", "codex-b"], ["codex-b", "t-c"], ["claude-a", "claude-d"],
+    ]);
+  });
+
+  test("a process conch can't place, an app-server thread it can't name, and a claim its tree contradicts are no one", async () => {
+    expect(await placed(501)).toBe("unverified");
+    expect(await placed(null)).toBe("unverified");
+    expect(await placed(301)).toBe("unverified");
+    expect(await placed(301, "t-elsewhere")).toBe("unverified");
+    expect(await placed(102, "codex-b")).toBe("unverified");
+    expect(await placePeerCaller(102, undefined, { infos, claudeDir: "/c", parents: async () => parents, proofUnavailable: "the kernel didn't answer" }))
+      .toEqual({ status: "unverified", reason: "the kernel didn't answer" });
+  });
+});
+
+describe("a message, sent", () => {
+  test("framed with who it is from and how to answer, delivered as conch's own peer inject, kept without its words", async () => {
+    const p = post();
+    expect(await p.ask({ to: "lantern" })).toEqual({ kind: "peer-message-sent", msgId: "000000000001", session: "s-lantern", label: "lantern", state: "delivered" });
+    const event = p.delivered[0]!;
     expect(event).toMatchObject({ type: "inject", sessionId: "s-lantern", label: "lantern", peer: true });
     expect(receivedPeerMessage(event.announce)).toEqual({
       body: "Is port 5173 free?",
       peer: { direction: "received", name: "harbor", via: "conch", session: "s-harbor", msgId: "000000000001" },
     });
-    expect(m.journal.find("000000000001")).toMatchObject({ from: "s-harbor", to: "s-lantern", fromLabel: "harbor", toLabel: "lantern" });
+    expect(event.announce).toContain("conch agent message --reply 000000000001");
+    expect(p.journal.find("000000000001")).toMatchObject({ from: "s-harbor", to: "s-lantern", chars: 18, state: "delivered" });
     // Who to whom, never the words.
-    expect(m.logs.join("\n")).not.toContain("5173");
+    expect(JSON.stringify(p.journal.all())).not.toContain("5173");
+    expect(p.logs.join("\n")).not.toContain("5173");
   });
 
-  test("a reply goes back to whoever sent the message it names; the sender may follow up its own", async () => {
-    const m = messenger();
-    await m.send({ to: "lantern" });
-    const back = messenger({ callerIs: "s-lantern", journal: m.journal });
-    expect(await back.send({ replyTo: "000000000001", text: "Free." })).toMatchObject({ kind: "peer-message-sent", session: "s-harbor" });
-    expect(receivedPeerMessage(back.delivered[0]!.announce)?.peer).toMatchObject({ name: "lantern", replyTo: "000000000001" });
-    expect(await m.send({ replyTo: "000000000001", text: "And 5174?" })).toMatchObject({ kind: "peer-message-sent", session: "s-lantern" });
+  test("a sender conch can't place, itself, a subagent, a thread nothing holds open, auto-submit off: refused, and nothing typed", async () => {
+    const unplaced = post({ caller: async () => ({ status: "unverified", reason: "no live session conch knows started pid 1234" }) });
+    expect(outcome(await unplaced.ask({ to: "lantern" }))).toBe("unverified-caller");
+    const stranger = post();
+    expect(outcome(await stranger.ask({ to: "lantern", as: "s-unknown" }))).toBe("unverified-caller");
+    expect(outcome(await stranger.ask({ to: "harbor" }))).toBe("self");
+    expect(outcome(await stranger.ask({ to: "agent-a0123456789abcdef" }))).toBe("not-addressable");
+    expect(outcome(await stranger.ask({ to: "old thread" }))).toBe("not-addressable");
+    expect(outcome(await stranger.ask({ to: "tidepool" }))).toBe("ambiguous");
+    const off = post({ autoSubmit: () => false });
+    expect(outcome(await off.ask({ to: "lantern" }))).toBe("auto-submit-off");
+    expect([...unplaced.delivered, ...stranger.delivered, ...off.delivered]).toEqual([]);
   });
 
-  test("a reply to a message between two other sessions, or one conch never delivered, is refused", async () => {
-    const m = messenger();
-    await m.send({ to: "lantern" });
-    const third = messenger({ callerIs: "s-tide-1", journal: m.journal });
-    expect(refusal(await third.send({ replyTo: "000000000001" }))).toBe("not-yours");
-    const unknown = await m.send({ replyTo: "ffffffffffff" });
-    expect(refusal(unknown)).toBe("unknown-message");
-    expect((unknown as { error: string }).error).toContain("SendMessage");
-    expect(third.delivered).toEqual([]);
-  });
-
-  test("with --wait, the target's reply cursor from before delivery comes back", async () => {
-    const m = messenger({ replyCursor: async () => ({ transcriptPath: "/t/lantern.jsonl", cursor: "t1.before" }) });
-    expect(await m.send({ to: "lantern", wait: true })).toMatchObject({ transcriptPath: "/t/lantern.jsonl", cursor: "t1.before" });
+  test("past 4,000 characters the rest is left for --show, which its receiver reads whole", async () => {
+    const p = post();
+    const long = `${"word ".repeat(1_100)}the end`;
+    await p.ask({ to: "lantern", text: long });
+    const typed = receivedPeerMessage(p.delivered[0]!.announce)!.body;
+    expect(typed.length).toBeLessThan(4_200);
+    expect(typed).toContain("conch agent message --show 000000000001");
+    const shown = await p.messenger.handle({ kind: "peer-message", action: "show", msgId: "000000000001", caller: "s-lantern" }, 1);
+    expect(shown).toMatchObject({ kind: "peer-message-shown", message: { text: long, from: "s-harbor" } });
+    expect(outcome(await p.messenger.handle({ kind: "peer-message", action: "show", msgId: "000000000001", caller: "s-reef" }, 1))).toBe("not-yours");
   });
 });
 
-describe("conch message, refused, and nothing typed", () => {
-  test("a caller conch can't name, itself, a subagent, auto-submit off", async () => {
-    const unverified = messenger({ caller: async () => ({ status: "unverified", reason: "no live session conch knows started pid 999" }) });
-    expect(refusal(await unverified.send({ to: "lantern" }))).toBe("unverified-caller");
-    const stranger = messenger({ callerIs: "s-unknown" });
-    expect(refusal(await stranger.send({ to: "lantern" }))).toBe("unverified-caller");
-    const m = messenger();
-    expect(refusal(await m.send({ to: "harbor" }))).toBe("self");
-    expect(refusal(await m.send({ to: "agent-a0123456789abcdef" }))).toBe("not-addressable");
-    expect(refusal(await m.send({ to: "tidepool" }))).toBe("ambiguous");
-    expect(refusal(await m.send({ to: "lant" }))).toBe("partial-name");
-    const off = messenger({ autoSubmit: () => false });
-    expect(refusal(await off.send({ to: "lantern" }))).toBe("auto-submit-off");
-    expect([...unverified.delivered, ...stranger.delivered, ...m.delivered, ...off.delivered]).toEqual([]);
+describe("held, not refused, while the receiver can't take it", () => {
+  test("a dialog open: the sender hears waiting; conch types it in once it can, in order, and the sender sees delivered", async () => {
+    const p = post({ outcomes: [{ delivered: false, reason: "session-awaiting-permission" }, { delivered: false, reason: "session-awaiting-permission" }, true] });
+    const first = await p.ask({ to: "lantern", text: "first" });
+    expect(first).toMatchObject({ state: "waiting", why: "\"lantern\" has a permission prompt open, which keys typed now would answer", until: 1_800_000_000_000 + 30 * 60_000 });
+    // A second message to it waits its turn behind the first.
+    expect(outcome(await p.ask({ to: "lantern", text: "second" }))).toBe("waiting");
+    const listed = await p.ask({ action: "list" } as Partial<PeerMessageRequest>);
+    expect(listed.kind === "peer-messages" && listed.sent.map((one) => one.state)).toEqual(["waiting", "waiting"]);
+    // Tried again after 15 s, 30 s, then every minute: here the second message's own try was the head's second.
+    await p.tick(20_000);
+    expect(p.delivered).toEqual([]);
+    await p.tick(15_000);
+    await until(() => p.delivered.length === 2);
+    expect(p.delivered.map((event) => receivedPeerMessage(event.announce)?.body)).toEqual(["first", "second"]);
+    const after = await p.ask({ action: "list" } as Partial<PeerMessageRequest>);
+    expect(after.kind === "peer-messages" && after.sent.map((one) => one.state)).toEqual(["delivered", "delivered"]);
   });
 
-  test("a dialog open, or a window it would have to raise: the inject path's reason, as a sentence", async () => {
-    const waiting = messenger({ outcome: { delivered: false, reason: "session-awaiting-permission" } });
-    const reply = await waiting.send({ to: "lantern" });
-    expect(reply).toMatchObject({ kind: "peer-message-refused", code: "not-delivered", reason: "session-awaiting-permission" });
-    expect((reply as { error: string }).error).toContain("permission prompt");
-    expect(waiting.journal.find("000000000001")).toBeUndefined();
-    const raise = await messenger({ outcome: { delivered: false, reason: "would-take-focus" } }).send({ to: "lantern" });
-    expect((raise as { error: string }).error).toContain("SendMessage");
+  test("never typed in within 30 minutes, it expires, and the sender is told on its next command, once", async () => {
+    const p = post({ outcomes: [{ delivered: false, reason: "would-take-focus" }] });
+    await p.ask({ to: "lantern" });
+    for (let minute = 1; minute <= 30; minute += 1) await p.tick(60_000);
+    const listed = await p.ask({ action: "list" } as Partial<PeerMessageRequest>);
+    expect(listed.kind === "peer-messages" && listed.sent[0]?.state).toBe("expired");
+    expect(listed.kind === "peer-messages" && listed.notices?.length).toBe(1);
+    const again = await p.ask({ action: "list" } as Partial<PeerMessageRequest>);
+    expect(again.kind === "peer-messages" && again.notices).toBeUndefined();
   });
 
-  test("two agents going back and forth stop at the pair's limit, then wait out a cool-down", async () => {
-    const m = messenger();
-    for (let index = 0; index < PEER_PAIR_POLICY.limit; index += 1) {
-      expect(refusal(await m.send({ to: "lantern" }))).toBe("sent");
-    }
-    const stopped = await m.send({ to: "lantern" });
+  test("one still held when conch restarts is lost, and said to be", async () => {
+    const journal = memoryJournal();
+    await post({ journal, outcomes: [{ delivered: false, reason: "session-awaiting-answer" }] }).ask({ to: "lantern" });
+    const restarted = post({ journal });
+    const listed = await restarted.ask({ action: "list" } as Partial<PeerMessageRequest>);
+    expect(listed.kind === "peer-messages" && listed.sent[0]).toMatchObject({ msgId: "000000000001", state: "expired", why: expect.stringContaining("conch restarted") });
+    await restarted.tick(60_000);
+    expect(restarted.delivered).toEqual([]);
+  });
+
+  test("typed in but not seen to go in, it is never typed again", async () => {
+    const p = post({ outcomes: [{ delivered: false, reason: "delivery-unconfirmed", uncertain: true }, true] });
+    expect(outcome(await p.ask({ to: "lantern" }))).toBe("uncertain");
+    await p.tick(120_000);
+    expect(p.delivered).toEqual([]);
+  });
+
+  test("read by its receiver with --show while held, it isn't typed in as well", async () => {
+    const p = post({ outcomes: [{ delivered: false, reason: "session-awaiting-answer" }, true] });
+    await p.ask({ to: "lantern" });
+    const pending = await p.ask({ action: "list", as: "s-lantern" } as Partial<PeerMessageRequest>);
+    expect(pending.kind === "peer-messages" && pending.received.map((one) => [one.msgId, one.state])).toEqual([["000000000001", "waiting"]]);
+    await p.messenger.handle({ kind: "peer-message", action: "show", msgId: "000000000001", caller: "s-lantern" }, 1);
+    await p.tick(60_000);
+    expect(p.delivered).toEqual([]);
+  });
+});
+
+describe("answers", () => {
+  test("a reply goes to whoever sent the message it names, and marks it answered; one between two others is refused", async () => {
+    const p = post();
+    await p.ask({ to: "lantern" });
+    expect(await p.ask({ replyTo: "000000000001", text: "Free.", as: "s-lantern" })).toMatchObject({ state: "delivered", session: "s-harbor" });
+    expect(receivedPeerMessage(p.delivered[1]!.announce)?.peer).toMatchObject({ name: "lantern", replyTo: "000000000001" });
+    const listed = await p.ask({ action: "list" } as Partial<PeerMessageRequest>);
+    expect(listed.kind === "peer-messages" && listed.sent[0]).toMatchObject({ state: "answered", answeredBy: "000000000002" });
+    expect(outcome(await p.ask({ replyTo: "000000000001", as: "s-reef" }))).toBe("not-yours");
+    expect(outcome(await p.ask({ to: "harbor", replyTo: "000000000001", as: "s-reef" }))).toBe("not-yours");
+    expect(outcome(await p.ask({ replyTo: "ffffffffffff" }))).toBe("unknown-message");
+  });
+
+  test("--wait returns the reply, which goes to the wait and not into the sender's prompt as well", async () => {
+    const p = post();
+    const asking = p.ask({ to: "lantern", wait: 30 });
+    await until(() => p.delivered.length === 1);
+    await p.ask({ replyTo: "000000000001", text: "Free, and 5174 too.", as: "s-lantern" });
+    expect(await asking).toMatchObject({ state: "delivered", waited: { answered: { msgId: "000000000002", text: "Free, and 5174 too." } } });
+    expect(p.delivered.map((event) => event.sessionId)).toEqual(["s-lantern"]);
+  });
+
+  test("--wait gives a receiver's turn that ended without a reply, or says none came", async () => {
+    let reads = 0;
+    const ended = post({ replyTail: async () => (++reads === 1 ? { cursor: "c0", text: "earlier", midTurn: false } : { cursor: "c1", text: "Two nits.", midTurn: false }) });
+    expect(await ended.ask({ to: "lantern", wait: 30 })).toMatchObject({ waited: { turnEnded: "Two nits." } });
+    const quiet = post({ replyTail: async () => ({ cursor: "c0", text: "earlier", midTurn: false }) });
+    expect(await quiet.ask({ to: "lantern", wait: 5 })).toMatchObject({ waited: { timedOut: 5 } });
+  });
+});
+
+describe("limits", () => {
+  test("12 to one session in ten minutes, then a cool-down; 40 from one sender in all", async () => {
+    const p = post();
+    for (let index = 0; index < 12; index += 1) expect(outcome(await p.ask({ to: "lantern" }))).toBe("delivered");
+    const stopped = await p.ask({ to: "lantern" });
     expect(stopped).toMatchObject({ kind: "peer-message-refused", code: "rate-limited" });
-    expect((stopped as { retryAt: number }).retryAt).toBeGreaterThan(0);
-    expect(m.delivered).toHaveLength(PEER_PAIR_POLICY.limit);
-    // Another session is still reachable; the same one is again after the cool-down.
-    const otherTarget = messenger({ journal: m.journal });
-    expect(refusal(await otherTarget.send({ to: "lamp" }))).toBe("sent");
-    m.tick(PEER_PAIR_POLICY.cooldownsMs[0]! + 1);
-    expect(refusal(await m.send({ to: "lantern" }))).toBe("sent");
+    for (const to of ["reef", "kelp"]) for (let index = 0; index < 12; index += 1) await p.ask({ to });
+    for (let index = 0; index < 4; index += 1) expect(outcome(await p.ask({ to: "s-tide-1" }))).toBe("delivered");
+    expect(outcome(await p.ask({ to: "s-tide-2" }))).toBe("rate-limited");
+    expect(p.delivered).toHaveLength(40);
+    // Another sender is untouched; this one sends again after the cool-down.
+    expect(outcome(await p.ask({ to: "lantern", as: "s-reef" }))).toBe("delivered");
+    await p.tick(10 * 60_000 + 1);
+    expect(outcome(await p.ask({ to: "s-tide-2" }))).toBe("delivered");
+  });
+
+  test("two agents answering each other forever stop at the pair's limit each way", async () => {
+    const p = post();
+    await p.ask({ to: "lantern", text: "hi" });
+    let last = "000000000001";
+    let sent = 1;
+    for (let turn = 0; turn < 40; turn += 1) {
+      const reply = await p.ask({ replyTo: last, text: "thanks!", as: turn % 2 ? "s-harbor" : "s-lantern" });
+      if (reply.kind !== "peer-message-sent") break;
+      last = reply.msgId;
+      sent += 1;
+    }
+    expect(sent).toBe(24);
   });
 });
 
 describe("the request, as the control server reads it", () => {
-  test("well formed, or said what is wrong", () => {
+  test("well formed, or said what is wrong; a client's pid is never what places it", () => {
     expect(decodePeerMessageRequest({ kind: "inject" })).toBeNull();
-    expect(decodePeerMessageRequest({ kind: "peer-message", callerPid: 1, to: "x", text: "hi" })).toEqual({ error: "callerPid must be the calling process's pid" });
-    expect(decodePeerMessageRequest({ kind: "peer-message", callerPid: 50, text: "hi" })).toEqual({ error: "name the session to message, or the message to reply to" });
-    expect(decodePeerMessageRequest({ kind: "peer-message", callerPid: 50, to: "x", text: "   " })).toEqual({ error: "the message is empty" });
-    expect(decodePeerMessageRequest({ kind: "peer-message", callerPid: 50, replyTo: "no spaces allowed", text: "hi" })).toEqual({ error: "replyTo is a message id" });
-    expect(decodePeerMessageRequest({ kind: "peer-message", callerPid: 50, to: "x", text: "a".repeat(16_001) })).toMatchObject({ error: expect.stringContaining("the most is 16000") });
+    expect(decodePeerMessageRequest({ kind: "peer-message", text: "hi" })).toEqual({ error: "name the session to message, or the message to reply to" });
+    expect(decodePeerMessageRequest({ kind: "peer-message", to: "x", text: "   " })).toEqual({ error: "the message is empty" });
+    expect(decodePeerMessageRequest({ kind: "peer-message", replyTo: "no spaces allowed", text: "hi" })).toEqual({ error: "replyTo is a message id" });
+    expect(decodePeerMessageRequest({ kind: "peer-message", to: "x", text: "a".repeat(16_001) })).toMatchObject({ error: expect.stringContaining("the most is 16000") });
+    expect(decodePeerMessageRequest({ kind: "peer-message", to: "x", text: "hi", wait: 601 })).toEqual({ error: "wait is 1 to 600 seconds" });
+    expect(decodePeerMessageRequest({ kind: "peer-message", action: "show", msgId: "a b" })).toEqual({ error: "msgId is a message id" });
+    // An older CLI's `callerPid` and `wait: true`, read as they were meant, the pid unread.
     expect(decodePeerMessageRequest({ kind: "peer-message", callerPid: 50, to: " x ", text: "hi", wait: true }))
-      .toEqual({ kind: "peer-message", callerPid: 50, to: "x", text: "hi", wait: true });
+      .toEqual({ kind: "peer-message", action: "send", to: "x", text: "hi", wait: 120 });
+    expect(decodePeerMessageRequest({ kind: "peer-message", action: "list", caller: "s-1" })).toEqual({ kind: "peer-message", action: "list", caller: "s-1" });
   });
 
   test("a socket's inject can't claim to be one, and a phone can't send one", () => {
     expect(validateSocketTurnEvent({ type: "inject", sessionId: "s", label: "l", announce: "hi", peer: true }))
       .toEqual({ ok: false, err: "peer is set by conch message, never by a client" });
-    expect(isMacAppOnlyRequest({ kind: "peer-message", callerPid: 50, to: "x", text: "hi" })).toBe(true);
+    expect(isMacAppOnlyRequest({ kind: "peer-message", to: "x", text: "hi" })).toBe(true);
   });
 });
 
@@ -210,32 +368,37 @@ describe("over the control socket", () => {
     return (body: unknown) => forwardToDaemonSocket(socketPath, JSON.stringify(body), 2_000).then((line) => JSON.parse(line));
   }
 
-  test("answered with the messenger's reply once it is delivered", async () => {
-    const m = messenger();
-    const request = await serve({ send: (message) => createPeerMessenger({
-      caller: async () => verified("s-harbor"), sessions: () => sessions, deliver: async (event) => { m.delivered.push(event); return true; },
-      autoSubmit: () => true, journal: memoryJournal(), log: () => {}, newId: () => "abcdefabcdef",
-    }).send(message) });
+  test("answered by the messenger, which is told the process that connected, not the pid the request claims", async () => {
+    const pids: Array<number | null> = [];
+    const request = await serve({ handle: async (message, peerPid) => {
+      pids.push(peerPid());
+      return createPeerMessenger({
+        caller: async () => verified("s-harbor"), sessions: () => sessions, deliver: async () => true,
+        autoSubmit: () => true, journal: memoryJournal(), log: () => {}, newId: () => "abcdefabcdef",
+      }).handle(message, peerPid());
+    } });
     expect(await request({ kind: "peer-message", callerPid: 999, to: "lantern", text: "hi" }))
-      .toEqual({ kind: "peer-message-sent", msgId: "abcdefabcdef", session: "s-lantern", label: "lantern" });
-    expect(m.delivered).toHaveLength(1);
+      .toEqual({ kind: "peer-message-sent", msgId: "abcdefabcdef", session: "s-lantern", label: "lantern", state: "delivered" });
+    expect(pids).toEqual([process.pid]);
   });
 
   test("a malformed request, and a conch without the messenger, say so", async () => {
     const request = await serve();
-    expect(await request({ kind: "peer-message", callerPid: 999, text: "hi" })).toMatchObject({ kind: "peer-message-refused", code: "invalid" });
-    expect(await request({ kind: "peer-message", callerPid: 999, to: "x", text: "hi" })).toMatchObject({ kind: "peer-message-refused", code: "unsupported" });
+    expect(await request({ kind: "peer-message", text: "hi" })).toMatchObject({ kind: "peer-message-refused", code: "invalid" });
+    expect(await request({ kind: "peer-message", to: "x", text: "hi" })).toMatchObject({ kind: "peer-message-refused", code: "unsupported" });
   });
 });
 
 describe("the journal", () => {
-  test("who sent which message to whom survives a restart, and never holds the words", () => {
+  test("who sent which message to whom, and where it got, survives a restart, the latest state counting; never the words", () => {
     const dir = mkdtempSync(join(tmpdir(), "conch-peer-journal-"));
     try {
       const path = join(dir, "peer-messages.jsonl");
-      fileJournal(path).add({ msgId: "m1", from: "a", fromLabel: "A", to: "b", toLabel: "B", at: 1 });
-      expect(fileJournal(path).find("m1")).toEqual({ msgId: "m1", from: "a", fromLabel: "A", to: "b", toLabel: "B", at: 1 });
-      expect(readFileSync(path, "utf8").trim().split("\n")).toHaveLength(1);
+      fileJournal(path).add({ msgId: "m1", from: "a", fromLabel: "A", to: "b", toLabel: "B", at: 1, chars: 12, state: "waiting" });
+      fileJournal(path).add({ msgId: "m1", from: "a", fromLabel: "A", to: "b", toLabel: "B", at: 1, chars: 12, state: "delivered", deliveredAt: 2 });
+      expect(fileJournal(path).find("m1")).toEqual({ msgId: "m1", from: "a", fromLabel: "A", to: "b", toLabel: "B", at: 1, chars: 12, state: "delivered", deliveredAt: 2 });
+      expect(fileJournal(path).all()).toHaveLength(1);
+      expect(readFileSync(path, "utf8").trim().split("\n")).toHaveLength(2);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

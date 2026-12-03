@@ -45,6 +45,7 @@ import { checkBugReport, requestBugReport, bugRecord, BUG_REPORT_KIND, BUG_REPOR
 import { decodeFocusGroupsRequest, requestFocusGroups, type FocusGroupsRequest } from "./sidebar-groups.ts";
 import { decodeAgentSessionsRequest, requestAgentSessions, type AgentSessionsRequest } from "./agent-close.ts";
 import { decodeChiefInboxRequest, requestChiefInbox, type ChiefInboxRequest } from "./chief-inbox.ts";
+import { decodePeerMessageRequest, PEER_MESSAGE_MAX_CHARS, requestPeerMessage, type PeerMessageReply, type PeerMessageRequest } from "./peer-message-send.ts";
 import { readChiefHint } from "./chief-session.ts";
 import { parseWindowKey } from "./window-key.ts";
 import { appendConchError } from "./app-errors.ts";
@@ -1039,7 +1040,13 @@ export type McpToolHandler = (argumentsValue: unknown, meta?: unknown) => Promis
 export type McpToolHandlers = Record<McpToolName, McpToolHandler>;
 
 /** Commands that are `conch agent`'s alone (`AGENT_COMMANDS`), reached from a shell or `conch_run`, never as MCP tools. */
-export const AGENT_ONLY_HANDLERS = ["conch_bug", "conch_whoami", "conch_focus_groups", "conch_started", "conch_close", "conch_inbox", "conch_roster", "conch_route"] as const;
+export const AGENT_ONLY_HANDLERS = ["conch_bug", "conch_whoami", "conch_focus_groups", "conch_started", "conch_close", "conch_inbox", "conch_roster", "conch_route", "conch_message"] as const;
+
+/**
+ * The longest `message --wait` through `conch_run`: an MCP client gives up on a call after its own timeout (Codex's is 60
+ * seconds), and a wait cut off there would hand back nothing, the answer included.
+ */
+export const MCP_MESSAGE_WAIT_MAX_S = 50;
 export type AgentHandlerName = McpToolName | (typeof AGENT_ONLY_HANDLERS)[number];
 export type AgentHandlers = Record<AgentHandlerName, McpToolHandler>;
 
@@ -1124,6 +1131,8 @@ export interface McpDependencies {
   chiefSessionId?(): string | null;
   /** `conch agent inbox`, sent to the daemon, which holds the chief of staff's inbox (`requestChiefInbox`). */
   chiefInbox?(socketPath: string, request: ChiefInboxRequest, timeoutMs?: number): ReturnType<typeof requestChiefInbox>;
+  /** `conch agent message`, sent to the daemon, which carries messages between sessions (`requestPeerMessage`). */
+  peerMessage?(socketPath: string, request: PeerMessageRequest, timeoutMs: number): ReturnType<typeof requestPeerMessage>;
   /** A report written straight to the records, when the daemon isn't running to file it (`appendConchError`). */
   recordBugOffline?(record: ReturnType<typeof bugRecord>): void;
   /** Which agent this server serves, as its `initialize` said: the backend a bug report names. */
@@ -2105,6 +2114,40 @@ export function createMcpToolHandlers(
       });
       if (!checked || "error" in checked) throw new ToolInputError(checked?.error ?? "not an inbox request");
       return askChief(checked);
+    },
+
+    // One session's message to another, a list of the caller's messages, or one in full (peer-message-send.ts). Who is
+    // sending is the daemon's to find, from the process on its connection; the caller this server or shell takes itself
+    // to be goes with it only to say which of a Codex app-server's threads is asking.
+    async conch_message(argumentsValue, meta) {
+      const args = toolArguments(argumentsValue);
+      allowOnly(args, ["to", "replyTo", "text", "wait", "list", "show"], { session: "to", message: "text", reply: "replyTo" });
+      const binding = await callerBinding(config, dependencies, meta).catch(() => undefined);
+      const claimed = binding?.status === "verified" ? { caller: binding.session.sessionId } : {};
+      let request: Record<string, unknown>;
+      let capped: number | undefined;
+      if (args.list === true) request = { kind: "peer-message", action: "list", ...claimed };
+      else if (args.show !== undefined) request = { kind: "peer-message", action: "show", msgId: args.show, ...claimed };
+      else {
+        if (typeof args.text === "string" && args.text.length > PEER_MESSAGE_MAX_CHARS) {
+          throw new ToolInputError(`the message is ${args.text.length} characters; the most is ${PEER_MESSAGE_MAX_CHARS}: put the rest in a file and name it`);
+        }
+        let wait = args.wait;
+        if (typeof wait === "number" && !dependencies.shellCaller && wait > MCP_MESSAGE_WAIT_MAX_S) wait = capped = MCP_MESSAGE_WAIT_MAX_S;
+        request = { kind: "peer-message", action: "send", to: args.to, replyTo: args.replyTo, text: args.text, ...(wait !== undefined ? { wait } : {}), ...claimed };
+      }
+      const checked = decodePeerMessageRequest(request);
+      if (!checked || "error" in checked) throw new ToolInputError(checked?.error ?? "not a message");
+      // A send waits for its first try (20 s) and any --wait; past both, the daemon is not answering.
+      const timeoutMs = 45_000 + (checked.action === "send" ? (checked.wait ?? 0) * 1_000 : 0);
+      const sent = await (dependencies.peerMessage ?? requestPeerMessage)(config.socketPath, checked, timeoutMs);
+      if (!sent.ok && sent.reason === "daemon-down") throw new Error("failed: conch daemon is not running, and it carries messages between sessions");
+      if (!sent.ok && sent.reason === "older") throw new Error("failed: conch's daemon is older than this command; once conch is updated and restarted, try again");
+      if (!sent.ok) throw new Error(`failed: conch's daemon didn't answer${sent.diagnostic ? ` (${sent.diagnostic})` : ""}; conch agent messages shows whether it went`);
+      const reply = sent.reply as PeerMessageReply;
+      if (reply.kind === "peer-message-refused") throw reply.code === "invalid" ? new ToolInputError(reply.error) : refusal(`refused: ${reply.error}`);
+      const { kind: _kind, ...answer } = reply;
+      return capped !== undefined ? { ...answer, waitCapped: capped } : answer;
     },
 
     // What the chief of staff routes from (chief-route.ts `buildRoster`): anyone may read it.

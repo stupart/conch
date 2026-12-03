@@ -466,7 +466,7 @@ describe("passing a team a task", () => {
       kind: "team-error", code: "refused", error: expect.stringContaining("conch team start build-review"),
     });
     expect(w.delivered).toEqual([]);
-    // Once peer messages land, the daemon wires them, and the same ask is delivered from the agent.
+    // With peer messages wired, as the daemon wires them, the same ask is delivered from the agent.
     const sent: Array<{ from: string; to: string; text: string }> = [];
     const peers = world({ deliverFromSession: async (from, to, text) => { sent.push({ from: from.label, to, text }); return { delivered: true }; } });
     await startBuildReview(peers);
@@ -475,7 +475,7 @@ describe("passing a team a task", () => {
     expect(sent).toEqual([{ from: "Chief of staff", to: "s-1", text: "New task for your team (build-review-1): Ship it" }]);
     // And every brief says to message rather than to end a turn with the report.
     expect(peers.starts[0]!.prompt).not.toContain("conch_transcript_tail");
-    expect(readFileSync(teamBriefPath(peers.dir, "build-review-1", "lead-1"), "utf8")).toContain("conch message");
+    expect(readFileSync(teamBriefPath(peers.dir, "build-review-1", "lead-1"), "utf8")).toContain("conch agent message");
   });
 
   test("a team type rather than a running team starts a new team of it on the task", async () => {
