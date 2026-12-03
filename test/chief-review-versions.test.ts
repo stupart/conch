@@ -50,7 +50,8 @@ test("an approval starts a fresh PR read even if an earlier read is still runnin
 
 test("a GitHub PR linked as a URL is versioned and requires sign-off when it targets the default branch", async () => {
   const sessions = new Map<string, { reviews: SessionReview[] }>();
-  const read = createPullRequestReader(async (args) => args[0] === "repo" ? { defaultBranchRef: { name: "main" } }
+  const read = createPullRequestReader(async (args) => !args.includes("github.com/acme/site") ? undefined
+    : args[0] === "repo" ? { defaultBranchRef: { name: "main" } }
     : { state: "OPEN", baseRefName: "main", headRefOid: "a".repeat(40) });
   for (const ref of ["https://github.com/acme/site/pull/12", "https://github.com/acme/site/pull/12/files?view=diff#file",
     "http://www.github.com./%61cme/site/pull/12.patch"]) {

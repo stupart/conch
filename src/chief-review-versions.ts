@@ -53,7 +53,8 @@ export function createPullRequestReader(run: (args: string[]) => Promise<any> = 
     const existing = fresh ? undefined : pending.get(ref);
     if (existing) return existing;
     const checking = (async () => {
-      const repository = `${pr.owner}/${pr.repo}`;
+      // Do not let GH_HOST or a nearby checkout redirect a github.com link to a different host.
+      const repository = `github.com/${pr.owner}/${pr.repo}`;
       const [found, repo] = await Promise.all([
         run(["pr", "view", String(pr.number), "--repo", repository, "--json", "state,baseRefName,headRefOid"]),
         run(["repo", "view", repository, "--json", "defaultBranchRef"]),
