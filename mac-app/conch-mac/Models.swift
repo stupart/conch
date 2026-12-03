@@ -19,13 +19,15 @@ struct PublishedState: Decodable, Equatable, Sendable {
         let sessionSettings: Int?
         let sessionHosts: Int?
         let chiefRouteCancel: Int?
+        let chiefItemApprove: Int?
 
-        init(deliverables: Int? = nil, viewedState: Int? = nil, sessionSettings: Int? = nil, sessionHosts: Int? = nil, chiefRouteCancel: Int? = nil) {
+        init(deliverables: Int? = nil, viewedState: Int? = nil, sessionSettings: Int? = nil, sessionHosts: Int? = nil, chiefRouteCancel: Int? = nil, chiefItemApprove: Int? = nil) {
             self.deliverables = deliverables
             self.viewedState = viewedState
             self.sessionSettings = sessionSettings
             self.sessionHosts = sessionHosts
             self.chiefRouteCancel = chiefRouteCancel
+            self.chiefItemApprove = chiefItemApprove
         }
     }
 

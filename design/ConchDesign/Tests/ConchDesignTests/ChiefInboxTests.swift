@@ -3,6 +3,23 @@ import XCTest
 @testable import ConchDesign
 
 final class ChiefInboxTests: XCTestCase {
+    func testReviewedRowsRemainOpenAndReadyComesFirst() throws {
+        let json = #"""
+        {"items":[{"id":"i-review","at":20,"source":"phone","status":"review","links":[],"noteCount":0},
+        {"id":"i-ready","at":10,"source":"phone","status":"ready","links":[],"noteCount":1,
+         "reviewNote":"Checked the page","reviewId":"01234567-89ab-4cde-8f01-23456789abcd","reviewed":true},
+        {"id":"i-future","at":30,"source":"phone","status":"future-state","links":[],"noteCount":0},
+        {"id":"i-done","at":40,"source":"phone","status":"done","links":[],"noteCount":0,"reviewed":true,"signedOff":true}],"more":0}
+        """#
+        let inbox = try JSONDecoder().decode(PublishedChiefInbox.self, from: Data(json.utf8))
+        XCTAssertEqual(ChiefInboxPresentation.sorted(inbox.items).map(\.id), ["i-ready", "i-future", "i-review", "i-done"])
+        XCTAssertEqual(inbox.items[1].reviewNote, "Checked the page")
+        XCTAssertEqual(ChiefInboxPresentation.statusKind(inbox.items[0], now: .now), .review)
+        XCTAssertEqual(ChiefInboxPresentation.statusKind(inbox.items[1], now: .now), .ready)
+        XCTAssertEqual(ChiefInboxPresentation.statusKind(inbox.items[2], now: .now), .other("future-state"))
+        XCTAssertEqual(inbox.items[3].signedOff, true)
+    }
+
     func testDecodingKeepsTheSummaryAndSkipsAnUnreadableItem() throws {
         let json = #"""
         {"items":[{"id":"i-1","at":1000,"source":"voice","unconfirmed":true,"status":"held",

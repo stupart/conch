@@ -95,13 +95,19 @@ public struct ChiefInboxItem: Decodable, Equatable, Sendable, Identifiable {
     public let links: [ItemLink]
     public let noteCount: Int
     public let notTold: NotTold?
+    public let reviewNote: String?
+    public let reviewId: String?
+    public let reviewed: Bool?
+    public let signedOff: Bool?
 
     public init(id: String, at: Double, statusAt: Double? = nil, source: String = "composer", unconfirmed: Bool? = nil,
                 status: String = "new", owner: Owner? = nil, pending: Pending? = nil, held: Held? = nil,
-                routeWhy: String? = nil, links: [ItemLink] = [], noteCount: Int = 0, notTold: NotTold? = nil) {
+                routeWhy: String? = nil, links: [ItemLink] = [], noteCount: Int = 0, notTold: NotTold? = nil,
+                reviewNote: String? = nil, reviewId: String? = nil, reviewed: Bool? = nil, signedOff: Bool? = nil) {
         self.id = id; self.at = at; self.statusAt = statusAt; self.source = source; self.unconfirmed = unconfirmed
         self.status = status; self.owner = owner; self.pending = pending; self.held = held
         self.routeWhy = routeWhy; self.links = links; self.noteCount = noteCount; self.notTold = notTold
+        self.reviewNote = reviewNote; self.reviewId = reviewId; self.reviewed = reviewed; self.signedOff = signedOff
     }
 }
 
@@ -131,7 +137,7 @@ public struct ChiefInboxDeliverable: Equatable, Sendable {
 /// Presentation is kept here so the gallery, the Mac and the tests agree about what a state means.
 public enum ChiefInboxPresentation {
     public enum Status: Equatable {
-        case new, pending(Int?), routing, waiting, routed, working, needsYou, done, dropped, held(uncertain: Bool), other(String)
+        case new, pending(Int?), routing, waiting, routed, working, needsYou, review, ready, done, dropped, held(uncertain: Bool), other(String)
     }
 
     public enum RouteControl: Equatable, Sendable {
@@ -167,7 +173,7 @@ public enum ChiefInboxPresentation {
     }
     public static func sorted(_ items: [ChiefInboxItem]) -> [ChiefInboxItem] {
         func rank(_ item: ChiefInboxItem) -> Int {
-            if item.status == "held" || item.status == "needs-you" { return 0 }
+            if item.status == "held" || item.status == "needs-you" || item.status == "ready" { return 0 }
             if item.status == "done" || item.status == "dropped" { return 2 }
             return 1
         }
@@ -191,6 +197,8 @@ public enum ChiefInboxPresentation {
         case "routed": return .routed
         case "working": return .working
         case "needs-you": return .needsYou
+        case "review": return .review
+        case "ready": return .ready
         case "done": return .done
         case "dropped": return .dropped
         case "held": return .held(uncertain: item.held?.uncertain == true)
@@ -207,6 +215,8 @@ public enum ChiefInboxPresentation {
         case .routed: return "Routed"
         case .working: return "Working"
         case .needsYou: return "Needs you"
+        case .review: return "In review"
+        case .ready: return "Ready for you"
         case .done: return "Done"
         case .dropped: return "Dropped"
         case let .held(uncertain): return uncertain ? "Held · may have been delivered" : "Held"
@@ -279,6 +289,31 @@ public struct ChiefRouteActionResult: Sendable {
     public let code: String?
     public let message: String?
     public init(code: String? = nil, message: String? = nil) { self.code = code; self.message = message }
+}
+
+/// Approval carries the item and review ids. The daemon rechecks the versions and the caller's authority.
+public struct ChiefItemApproveView: View {
+    private let item: ChiefInboxItem
+    private let action: (String, String) async -> ChiefRouteActionResult
+    @State private var busy = false
+    @State private var message: String?
+    public init(item: ChiefInboxItem, action: @escaping (String, String) async -> ChiefRouteActionResult) {
+        self.item = item; self.action = action
+    }
+    public var body: some View {
+        if item.status == "ready", let review = item.reviewId {
+            VStack(alignment: .leading, spacing: 4) {
+                Button("Approve") {
+                    busy = true; message = nil
+                    Task { @MainActor in
+                        let result = await action(item.id, review)
+                        message = result.message; busy = false
+                    }
+                }.disabled(busy)
+                if let message { Text(message).font(ConchType.meta).foregroundStyle(ConchColor.textSecondary) }
+            }
+        }
+    }
 }
 
 /// Shared by the inbox, the pinned chief and the phone's chief conversation.
@@ -375,6 +410,7 @@ public struct ChiefInboxPane: View {
     private let onLink: (ChiefInboxLinkTarget) -> Void
     private let onClose: () -> Void
     private let onRouteAction: ((String, String, String) async -> ChiefRouteActionResult)?
+    private let onApprove: ((String, String) async -> ChiefRouteActionResult)?
 
     /// `linkTarget` is what a link opens (`ChiefInboxPresentation.linkTarget` over the app's sessions); a link it has
     /// none for is drawn, but isn't a button.
@@ -383,10 +419,12 @@ public struct ChiefInboxPane: View {
                 linkTarget: @escaping (ChiefInboxItem, ChiefInboxItem.ItemLink) -> ChiefInboxLinkTarget?,
                 onLink: @escaping (ChiefInboxLinkTarget) -> Void,
                 onClose: @escaping () -> Void,
-                onRouteAction: ((String, String, String) async -> ChiefRouteActionResult)? = nil) {
+                onRouteAction: ((String, String, String) async -> ChiefRouteActionResult)? = nil,
+                onApprove: ((String, String) async -> ChiefRouteActionResult)? = nil) {
         self.inbox = inbox; self.labels = labels; self.now = now
         self.onConversation = onConversation; self.linkTarget = linkTarget; self.onLink = onLink; self.onClose = onClose
         self.onRouteAction = onRouteAction
+        self.onApprove = onApprove
     }
 
     private func label(_ id: String) -> String {
@@ -482,6 +520,14 @@ public struct ChiefInboxPane: View {
                         Text("Chief's reason: \(why)").font(ConchType.secondary).foregroundStyle(ConchColor.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    if let note = item.reviewNote, !note.isEmpty {
+                        Text("Chief's review: \(note)").font(ConchType.secondary).foregroundStyle(ConchColor.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if item.status == "done", item.reviewed == true {
+                        Text(item.signedOff == true ? "Chief reviewed · You approved" : "Chief reviewed")
+                            .font(ConchType.meta).foregroundStyle(ConchColor.textSecondary)
+                    }
                     if let notTold = item.notTold {
                         Text("\(label(notTold.to)) wasn't told it was taken back: \(notTold.why)")
                             .font(ConchType.secondary).foregroundStyle(ConchColor.textSecondary)
@@ -500,6 +546,7 @@ public struct ChiefInboxPane: View {
             if let onRouteAction {
                 ChiefRouteActionView(item: item, now: now, action: onRouteAction)
             }
+            if let onApprove { ChiefItemApproveView(item: item, action: onApprove) }
             if !item.links.isEmpty {
                 // A vertical stack keeps long or numerous links reachable in a narrow pane.
                 VStack(alignment: .leading, spacing: 6) {

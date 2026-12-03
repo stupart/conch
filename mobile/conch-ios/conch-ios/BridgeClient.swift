@@ -1327,6 +1327,14 @@ final class BridgeClient: ObservableObject {
         return .init(code: reply["code"] as? String, message: reply["error"] as? String ?? "The route could not be changed.")
     }
 
+    func approveChiefItem(_ item: String, review: String) async -> ChiefRouteActionResult {
+        guard let reply = await postControlRaw(["kind": "chief-item-approve", "item": item, "review": review]) else {
+            return .init(message: "Could not reach your Mac. Check the item before trying again.")
+        }
+        if reply["kind"] as? String == "chief-route-ok" { return .init(message: reply["notTold"] as? String) }
+        return .init(code: reply["code"] as? String, message: reply["error"] as? String ?? "The item could not be approved.")
+    }
+
     private func postControlRaw(_ message: [String: Any], within limit: Duration = .seconds(30)) async -> [String: Any]? {
         guard let body = try? JSONSerialization.data(withJSONObject: message),
               let response = try? await perform(authorizedRequest(

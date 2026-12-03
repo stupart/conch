@@ -59,6 +59,7 @@ struct PublishedState: Decodable, Equatable {
         /// `session-start` takes `help: true`: Help with conch, which the phone can't name a folder for.
         var helpSession: Int?
         var chiefRouteCancel: Int?
+        var chiefItemApprove: Int?
     }
 
     struct Delivery: Decodable, Equatable {
