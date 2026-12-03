@@ -30,29 +30,34 @@ async function ghJson(args: string[]): Promise<any> {
   finally { if (timer) clearTimeout(timer); }
 }
 
-/** Share only concurrent reads: approval and a later look always get a fresh PR head. */
-const pending = new Map<string, Promise<PullRequestState | undefined>>();
-export function readPullRequest(ref: string): Promise<PullRequestState | undefined> {
-  const pr = pullRequest(ref);
-  if (!pr) return Promise.resolve(undefined);
-  const existing = pending.get(ref);
-  if (existing) return existing;
-  const checking = (async () => {
-    const repository = `${pr.owner}/${pr.repo}`;
-    const [found, repo] = await Promise.all([
-      ghJson(["pr", "view", String(pr.number), "--repo", repository, "--json", "state,baseRefName,headRefOid"]),
-      ghJson(["repo", "view", repository, "--json", "defaultBranchRef"]),
-    ]);
-    const defaultBranch = repo?.defaultBranchRef?.name;
-    if (!found || typeof defaultBranch !== "string" || typeof found.baseRefName !== "string"
-      || !["OPEN", "CLOSED", "MERGED"].includes(found.state) || typeof found.headRefOid !== "string"
-      || !/^[a-f0-9]{40,64}$/i.test(found.headRefOid)) return undefined;
-    return { head: found.headRefOid.toLowerCase(), needsUser: found.state === "OPEN" && found.baseRefName === defaultBranch };
-  })();
-  pending.set(ref, checking);
-  void checking.finally(() => { if (pending.get(ref) === checking) pending.delete(ref); });
-  return checking;
+/** Share concurrent ordinary reads, but start a new check on approval or the chief's next look. */
+export function createPullRequestReader(run: (args: string[]) => Promise<any> = ghJson) {
+  const pending = new Map<string, Promise<PullRequestState | undefined>>();
+  return function read(ref: string, fresh = false): Promise<PullRequestState | undefined> {
+    const pr = pullRequest(ref);
+    if (!pr) return Promise.resolve(undefined);
+    const existing = fresh ? undefined : pending.get(ref);
+    if (existing) return existing;
+    const checking = (async () => {
+      const repository = `${pr.owner}/${pr.repo}`;
+      const [found, repo] = await Promise.all([
+        run(["pr", "view", String(pr.number), "--repo", repository, "--json", "state,baseRefName,headRefOid"]),
+        run(["repo", "view", repository, "--json", "defaultBranchRef"]),
+      ]);
+      const defaultBranch = repo?.defaultBranchRef?.name;
+      if (!found || typeof defaultBranch !== "string" || typeof found.baseRefName !== "string"
+        || !["OPEN", "CLOSED", "MERGED"].includes(found.state) || typeof found.headRefOid !== "string"
+        || !/^[a-f0-9]{40,64}$/i.test(found.headRefOid)) return undefined;
+      return { head: found.headRefOid.toLowerCase(), needsUser: found.state === "OPEN" && found.baseRefName === defaultBranch };
+    })().catch(() => undefined);
+    if (!fresh) {
+      pending.set(ref, checking);
+      void checking.finally(() => { if (pending.get(ref) === checking) pending.delete(ref); });
+    }
+    return checking;
+  };
 }
+export const readPullRequest = createPullRequestReader();
 
 /** Resolve the exact filing the inbox opens, preferring the owner's newest when an artifact id was linked. */
 export function deliverableVersion(item: InboxItem, ref: string, sessions: ReadonlyMap<string, { review?: SessionReview; reviews?: SessionReview[] }>): ReviewedVersion | undefined {

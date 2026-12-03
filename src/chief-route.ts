@@ -184,7 +184,7 @@ export interface ChiefRouterDeps {
   changed?(): void;
   event?(event: ChiefEvent): void;
   /** Current, independently resolved versions of linked PRs and deliverables. */
-  versions?(item: InboxItem): Promise<VersionCheck>;
+  versions?(item: InboxItem, fresh?: boolean): Promise<VersionCheck>;
   now?(): number;
   /** Runs `run` after `ms`; the function it returns cancels it. */
   schedule?(ms: number, run: () => void): () => void;
@@ -986,7 +986,7 @@ export class ChiefRouter {
     const item = this.#deps.readable().items.find((one) => one.id === id);
     if (!item || (item.status !== "ready" && item.status !== "done") || !item.reviewedVersions) return "current";
     const epoch = this.#versionEpoch;
-    const checked = this.#deps.versions ? await this.#deps.versions(item) : item.links.some((link) => link.kind === "pr" || link.kind === "deliverable")
+    const checked = this.#deps.versions ? await this.#deps.versions(item, true) : item.links.some((link) => link.kind === "pr" || link.kind === "deliverable")
       ? { error: "versions unavailable" } : { versions: [], needsUser: false };
     if ("error" in checked) return "unavailable";
     if (this.#deps.file.inbox.items.find((one) => one.id === id) !== item) return "changed";

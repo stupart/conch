@@ -328,7 +328,7 @@ import { helpSessionDir } from "./help-session.ts";
 import { CHIEF_SESSION_LABEL, chiefConfigDir, chiefSessionDir, isChiefFolder, syncChiefHint, teamFolderRefusal, writeChiefInstructions } from "./chief-session.ts";
 import { answerChiefDigest, answerChiefInbox, ChiefCapture, chiefInboxPath, chiefRunning, chiefStartRefusal, InboxFile } from "./chief-inbox.ts";
 import { publishedChiefInbox } from "./chief-inbox-summary.ts";
-import { reviewVersions } from "./chief-review-versions.ts";
+import { readPullRequest, reviewVersions } from "./chief-review-versions.ts";
 import { userRouteControl } from "./chief-route-control.ts";
 import { ChiefNotesStore, chiefNotesHistoryDir } from "./chief-notes-store.ts";
 import { chiefInstructions } from "./chief-notes.ts";
@@ -5668,7 +5668,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     deliver: (target, text) => deliverChiefMessage(target, text, "route"),
     notifyOwner: (target, text) => deliverChiefMessage(target, text, "conch", false),
     event: (event) => chiefWakeReady?.event(event),
-    versions: (item) => reviewVersions(item, ledger.sessionStates),
+    versions: (item, fresh) => reviewVersions(item, ledger.sessionStates, (ref) => readPullRequest(ref, fresh)),
     log,
     changed: () => void renderSessionPanel(),
   });

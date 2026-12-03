@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { InboxItem } from "../src/chief-inbox.ts";
 import type { SessionReview } from "../src/panel.ts";
-import { deliverableVersion, readPullRequest, reviewVersions } from "../src/chief-review-versions.ts";
+import { createPullRequestReader, deliverableVersion, readPullRequest, reviewVersions } from "../src/chief-review-versions.ts";
 
 const artifact = "0123456789abcdef";
 const filing = (id: string, at: number): SessionReview => ({ id, at, summary: "Synthetic result", artifact });
@@ -31,4 +31,19 @@ test("local versions are resolved after slow PR checks finish", async () => {
   expect(await checked).toEqual({ needsUser: true, versions: [
     { kind: "deliverable", ref: artifact, version: "v2", artifact }, { kind: "pr", ref: pr, version: "a".repeat(40) },
   ] });
+});
+
+test("an approval starts a fresh PR read even if an earlier read is still running", async () => {
+  const heads: Array<(result: unknown) => void> = [];
+  const reader = createPullRequestReader(async (args) => args[0] === "repo" ? { defaultBranchRef: { name: "main" } }
+    : new Promise((resolve) => { heads.push(resolve); }));
+  const ref = "https://github.com/acme/site/pull/12";
+  const original = reader(ref);
+  const shared = reader(ref);
+  const approval = reader(ref, true);
+  heads[0]!({ state: "OPEN", baseRefName: "main", headRefOid: "a".repeat(40) });
+  heads[1]!({ state: "OPEN", baseRefName: "staging", headRefOid: "b".repeat(40) });
+  expect(await original).toEqual({ head: "a".repeat(40), needsUser: true });
+  expect(await shared).toEqual({ head: "a".repeat(40), needsUser: true });
+  expect(await approval).toEqual({ head: "b".repeat(40), needsUser: false });
 });

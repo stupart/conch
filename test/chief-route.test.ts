@@ -1116,10 +1116,11 @@ test("a lead hands up linked work; only the chief passes it or returns it with a
 test("a changed PR or deliverable invalidates a pinned review and user sign-off", async () => {
   const pr = "https://github.com/acme/site/pull/12";
   let head = "a".repeat(40);
+  let cachedHead = head;
   let needsUser = true;
   const d = desk([item("i-pr", "request", { status: "review", owner: { sessionId: "lead-a" },
     links: [{ kind: "pr", ref: pr }], deliveries: [{ to: "lead-a", at: 2, digest: "d" }] })], {
-    versions: async () => ({ versions: [{ kind: "pr", ref: pr, version: head }], needsUser }),
+    versions: async (_item, fresh) => ({ versions: [{ kind: "pr", ref: pr, version: fresh ? head : cachedHead }], needsUser }),
   });
   const pass = { kind: "chief-inbox", action: "review", id: "i-pr", caller: "chief", verdict: "pass" } as const;
   expect(await d.router.handle(pass)).toMatchObject({ kind: "chief-inbox-error" });
@@ -1130,6 +1131,7 @@ test("a changed PR or deliverable invalidates a pinned review and user sign-off"
   expect(await d.router.userApprove("i-pr", oldReview)).toMatchObject({ kind: "chief-inbox-error" });
   expect(d.held("i-pr")).toMatchObject({ status: "review", notes: [{ by: "conch", text: "changed after review" }] });
   needsUser = false;
+  cachedHead = head;
   await d.router.handle({ ...pass, forUser: true });
   const currentReview = d.held("i-pr").reviewId!;
   expect(await d.router.userApprove("i-pr", oldReview)).toMatchObject({ kind: "chief-inbox-error" });
