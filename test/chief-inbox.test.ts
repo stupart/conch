@@ -34,6 +34,17 @@ test("an old inbox reads unchanged and a future status stays visible and open", 
     .toMatchObject({ digest: { counts: { working: 1, "future-state": 1, done: 0 } } });
 });
 
+test("an item in review or ready is stored as open work a daemon from before review keeps, and read back as it was", () => {
+  let disk: string | null = null;
+  const io: InboxFileIo = { read: () => disk, write: (_path, text) => { disk = text; }, log: () => {} };
+  const file = new InboxFile("/virtual/chief-inbox.json", io);
+  const one = (id: string, status: string) => ({ id, text: `Request ${id}`, at: 2, source: "terminal" as const, status, links: [], deliveries: [] });
+  file.save({ v: 1, chief: { sessionId: "chief", since: 1 }, items: [one("i-1", "review"), one("i-2", "ready"), one("i-3", "done")] });
+  expect(JSON.parse(disk!).items.map((item: { status: string; stage?: string }) => [item.status, item.stage]))
+    .toEqual([["working", "review"], ["working", "ready"], ["done", undefined]]);
+  expect(new InboxFile("/virtual/chief-inbox.json", io).inbox.items.map((item) => item.status)).toEqual(["review", "ready", "done"]);
+});
+
 test("the recorded chief is live only after a complete session read finds its session", () => {
   expect(chiefRunning("chief", null)).toBeUndefined();
   expect(chiefRunning("chief", [])).toBe(false);

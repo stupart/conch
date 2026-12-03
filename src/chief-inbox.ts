@@ -48,8 +48,11 @@ export interface ItemDelivery { to: string; at: number; digest: string; takenBac
 /** What an agent wrote on an item (`conch agent inbox update --note`): an agent's words, never his, and never in `text`. */
 export interface ItemNote { at: number; by: string; text: string }
 
-/** A concrete filing or PR head checked by the chief, tied to the link that named it. */
-export interface ReviewedVersion { kind: "pr" | "deliverable"; ref: string; version: string; artifact?: string }
+/**
+ * A concrete filing or PR head checked by the chief, tied to the link that named it. A deliverable's `fingerprint` is
+ * what conch could see of its content then (chief-review-versions.ts `deliverableFingerprint`).
+ */
+export interface ReviewedVersion { kind: "pr" | "deliverable"; ref: string; version: string; artifact?: string; fingerprint?: string }
 
 /** One proposed route and what happened to it; why is the chief's, never the user's words. */
 export interface ItemRouteHistory {
@@ -197,6 +200,8 @@ function checkItem(raw: unknown, now: number): InboxItem | null {
     object(one) && (one.kind === "pr" || one.kind === "deliverable") && typeof one.ref === "string"
     && oneLine(one.ref, INBOX_LIMITS.link) && typeof one.version === "string" && oneLine(one.version, INBOX_LIMITS.link)
     && (one.artifact === undefined || (typeof one.artifact === "string" && /^[0-9a-f]{16}$/.test(one.artifact))))
+    .map((one) => ({ kind: one.kind, ref: one.ref, version: one.version, ...(one.artifact !== undefined ? { artifact: one.artifact } : {}),
+      ...(typeof one.fingerprint === "string" && /^(?:sha256|link):[0-9a-f]{64}$|^stat:[0-9]+:[0-9]+$/.test(one.fingerprint) ? { fingerprint: one.fingerprint } : {}) }))
     .slice(0, INBOX_LIMITS.links);
   const held = object(raw.held) && key(raw.held.to) && typeof raw.held.why === "string" && raw.held.why.length <= INBOX_LIMITS.why && time(raw.held.at)
     ? { to: raw.held.to, why: raw.held.why, at: stamp(raw.held.at), ...(count(raw.held.tries) ? { tries: raw.held.tries } : {}), ...(raw.held.uncertain === true ? { uncertain: true as const } : {}),
@@ -224,7 +229,8 @@ function checkItem(raw: unknown, now: number): InboxItem | null {
   // deleted line away from gone, and nothing has acted on the item that would be undone.
   const unconfirmed = raw.unconfirmed === true || (raw.source === "voice" && deliveries.length === 0);
   return {
-    id: raw.id, text: raw.text, at: stamp(raw.at), source: raw.source as ItemSource, status: raw.status,
+    id: raw.id, text: raw.text, at: stamp(raw.at), source: raw.source as ItemSource,
+    status: raw.status === "working" && (raw.stage === "review" || raw.stage === "ready") ? raw.stage : raw.status,
     ...(time(raw.statusAt) ? { statusAt: stamp(raw.statusAt) } : {}),
     ...(owner ? { owner } : {}), ...(route ? { route } : {}), links, deliveries,
     ...(notes.length ? { notes } : {}), ...(routeHistory.length ? { routeHistory } : {}), ...(held ? { held } : {}), ...(notTold ? { notTold } : {}),
@@ -333,6 +339,18 @@ const sha = (text: string) => createHash("sha256").update(text).digest("hex");
  * change is written through. A file someone else changed in between (the chief has its permissions bypassed, and a
  * page it read may tell it to) is said in the log and written over: it is never read back.
  */
+/**
+ * The statuses a daemon from before review (2026-12-03) reads. It drops an item whose status is any other, and its next
+ * save loses the item; so an item in review or ready is stored as `working` with its `stage`, which such a daemon reads
+ * as open work and forgets, and this one reads back as it was (`checkItem`).
+ */
+const OLDER_STATUSES: ReadonlySet<string> = new Set(["new", "routed", "working", "needs-you", "done", "dropped"]);
+function storedInbox(inbox: ChiefInbox): ChiefInbox {
+  if (inbox.items.every((item) => OLDER_STATUSES.has(item.status))) return inbox;
+  return { ...inbox, items: inbox.items.map((item) => item.status === "review" || item.status === "ready"
+    ? { ...item, status: "working", stage: item.status } as InboxItem : item) };
+}
+
 export class InboxFile {
   #inbox: ChiefInbox;
   #written: string | null;
@@ -372,7 +390,7 @@ export class InboxFile {
   save(next: ChiefInbox): boolean {
     this.changedByAnother();
     this.#inbox = next;
-    const text = JSON.stringify(next, null, 2) + "\n";
+    const text = JSON.stringify(storedInbox(next), null, 2) + "\n";
     try {
       this.#io.write(this.#path, text);
       this.#written = sha(text);
