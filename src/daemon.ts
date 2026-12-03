@@ -5222,7 +5222,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    * spin up or pass tasks to team types." A member starts as `conch_start` starts a session (#601): this daemon's own
    * `session-start` with `wait`, checked as any socket's is, its folder's trust asked as the sheet asks it, and answered
    * once conch sees it running. The user's task for a running team reaches its lead as the composer sends the user's
-   * words; an agent's would be a peer message, which this daemon can't send yet (`deliverFromSession` stays unwired).
+   * words; an agent's is a message from that agent (`conch agent message`, peer-message-send.ts).
    */
   const teamDesk = new TeamDesk({
     ...teamDeskPaths(),
@@ -5302,6 +5302,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       const reason = typeof outcome === "object" && outcome && "reason" in outcome ? String(outcome.reason ?? "") : "";
       return { delivered: false, ...(reason ? { error: reason } : {}) };
     },
+    // An agent's task for a running team: a message from that agent to the lead (peer-message-send.ts), framed as one.
+    deliverFromSession: (from, sessionId, text) => peerMessenger.sendFrom(from.sessionId, sessionId, text),
     signIns: () => readSessionSignInsQuietly() ?? [],
     changed: () => void renderSessionPanel(),
   });
