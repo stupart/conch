@@ -204,7 +204,7 @@ import { isWindowKey, parseWindowKey } from "./window-key.ts";
 import { contextUsageFromLines, readTranscriptTailLines, type SessionContextUsage } from "./context-meter.ts";
 import { FileMemo } from "./file-version.ts";
 import { LiveActivity, withLiveActivity, type ActivitySource } from "./live-activity.ts";
-import { sessionUsageLimitFromLines } from "./session-usage-limit.ts";
+import { sessionUsageLimitStopFromLines } from "./session-usage-limit.ts";
 import {
   AGENT_SESSION_SETTINGS,
   driveSessionSettings,
@@ -888,7 +888,7 @@ const PUBLISHED_CONVERSATION_WINDOW = 30;
 /** What a session's transcript tail says: how full its context is, a usage limit it stopped at, its model and effort. */
 interface TranscriptTailFacts {
   context: SessionContextUsage | null;
-  usageLimit: string | undefined;
+  usageLimit: { text: string; at?: number } | undefined;
   settings: SessionSettingsSample | null;
 }
 
@@ -1261,6 +1261,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   });
   /** The sessions whose transcript last ended at a usage limit, as the last render read them (limit-recovery.ts). */
   let latestUsageLimits: ReadonlyMap<string, string> = new Map();
+  /** When each of those was said, by its transcript (limit-recovery.ts tells a stop with no menu from an old one by it). */
+  let latestUsageLimitAts: ReadonlyMap<string, number> = new Map();
   /**
    * Which sign-in each session runs on, as its hook said (claude-session-sign-ins.ts): its row reads as that account,
    * and a restart, fork or recovery relaunches on it.
@@ -3468,6 +3470,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     // model and effort it runs. Read again only when the transcript moved (`TranscriptTailFacts`).
     const sessionContexts = new Map<string, SessionContextUsage>();
     const sessionUsageLimits = new Map<string, string>();
+    const sessionUsageLimitAts = new Map<string, number>();
     await Promise.all(live.map(async (session) => {
       const path = session.transcriptPath
         ?? findTranscript(cfg.claudeDir, session.sessionId);
@@ -3479,18 +3482,20 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         return tail && format
           ? {
             context: contextUsageFromLines(tail, format),
-            usageLimit: sessionUsageLimitFromLines(tail, format, session),
+            usageLimit: sessionUsageLimitStopFromLines(tail, format, session),
             settings: sessionSettingsFromLines(tail, format),
           }
           : null;
       });
       // Copies: what a render publishes is never the object the next one is handed.
       if (facts?.context) sessionContexts.set(session.sessionId, { ...facts.context });
-      if (facts?.usageLimit) sessionUsageLimits.set(session.sessionId, facts.usageLimit);
+      if (facts?.usageLimit) sessionUsageLimits.set(session.sessionId, facts.usageLimit.text);
+      if (facts?.usageLimit?.at !== undefined) sessionUsageLimitAts.set(session.sessionId, facts.usageLimit.at);
       noteSessionSettings(session, facts?.settings ? { ...facts.settings } : null);
     }));
     transcriptTailFacts.retain(new Set(live.map((session) => session.sessionId)));
     latestUsageLimits = sessionUsageLimits;
+    latestUsageLimitAts = sessionUsageLimitAts;
     if (snap?.complete) {
       const liveIds = new Set(registryLive.map((session) => session.sessionId));
       for (const ids of [sessionSettingsSamples, sessionSettingsChanges, sessionSettingsAsked]) {
@@ -3872,6 +3877,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         // only for a Claude session (limit-recovery.ts looks for Claude Code's menu alone).
         rotation: (session.claudeAccountId ?? "default") === "default" && !session.claudeSignInId,
         ...(usageLimit ? { usageLimit } : {}),
+        ...(usageLimit && latestUsageLimitAts.has(session.sessionId) ? { usageLimitAt: latestUsageLimitAts.get(session.sessionId)! } : {}),
       }];
     }),
     readScreen: (session) => readSessionScreen(session.pid),
