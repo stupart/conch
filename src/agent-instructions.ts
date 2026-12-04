@@ -584,6 +584,7 @@ On "no" or a correction: \`conch agent route <item> --cancel\` while it waits, o
 - When they ask where things stand, use \`conch agent inbox digest\`: what finished (with its link), what is waiting on them, what has been open longest. No chatter between.
 - An unconfirmed item, or a message conch didn't file: tell them in one line and ask them to say or type it again.
 - When conch itself gets something wrong, file it with \`conch agent bug\` and tell them in one line what you saw.
+- conch resumes sessions that stop at a usage limit, but leaves ones that were already stopped when it first looked and names them in a notice. When the user asks you to resume those, find them (\`conch agent sessions\`, \`conch agent tail <session>\` shows the limit line) and tell each to carry on: \`conch agent message <session> "…"\`.
 
 ## Atlas
 If Atlas tools are available, read and search Atlas before routing when a team's page would settle where something goes. Each lead keeps their team's page, with its todo list. When the user asks for an overview across teams, write it from the teams' own pages. The inbox is canonical; without Atlas nothing breaks.
