@@ -23,6 +23,8 @@ export interface DaemonState {
   paused: boolean;
   /** The unreviewed conch.app commits told about, oldest first, or `unstamped` (build-provenance.ts). */
   unreviewedBuildsTold?: string[];
+  /** Sessions stopped at a usage limit with no menu, as conch first saw each (limit-recovery.ts `LimitStop`). */
+  limitStops?: Array<{ session: string; at: number; seen: number; kind: "ours" | "old" }>;
 }
 
 /** Legacy quiet state upgrades to the only lossless mode before runtime sees it. */
@@ -30,11 +32,20 @@ export function daemonStateFromUnknown(value: unknown): DaemonState {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return { paused: false };
   }
-  const state = value as { paused?: unknown; muted?: unknown; unreviewedBuildsTold?: unknown };
+  const state = value as { paused?: unknown; muted?: unknown; unreviewedBuildsTold?: unknown; limitStops?: unknown };
+  const stops = (Array.isArray(state.limitStops) ? state.limitStops : []).flatMap((one: unknown) => {
+    const stop = one as { session?: unknown; at?: unknown; seen?: unknown; kind?: unknown } | null;
+    return stop && typeof stop.session === "string" && stop.session.length > 0 && stop.session.length <= 200
+      && Number.isFinite(stop.at) && Number.isFinite(stop.seen) && (stop.kind === "ours" || stop.kind === "old")
+      ? [{ session: stop.session, at: stop.at as number, seen: stop.seen as number, kind: stop.kind as "ours" | "old" }] : [];
+  }).slice(-100);
   const told = Array.isArray(state.unreviewedBuildsTold)
     ? state.unreviewedBuildsTold.filter((one): one is string => typeof one === "string" && one.length > 0)
     : [];
-  return { paused: state.paused === true || state.muted === true, ...(told.length ? { unreviewedBuildsTold: told } : {}) };
+  return {
+    paused: state.paused === true || state.muted === true, ...(told.length ? { unreviewedBuildsTold: told } : {}),
+    ...(stops.length ? { limitStops: stops } : {}),
+  };
 }
 
 export function readState(): DaemonState {

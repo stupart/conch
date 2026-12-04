@@ -3881,6 +3881,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       }];
     }),
     readScreen: (session) => readSessionScreen(session.pid),
+    stops: { load: () => readState().limitStops ?? [], save: (stops) => updateState({ limitStops: stops }) },
     inPane: async (session) => session.pid !== undefined && await findTmuxPane(session.pid) !== null,
     idleSeconds,
     pressKey: async (session, key) => {
