@@ -422,9 +422,26 @@ final class WorkbenchStore: ObservableObject {
             if let known = stores[uuid] { return known }
             let store = WKWebsiteDataStore(forIdentifier: uuid)
             stores[uuid] = store
+            Self.copyOursMark(into: store)
             return store
         case nil:
             return nil
+        }
+    }
+
+    /// Blueprint's mark, from Default's cookies into a profile's store the first time it is opened while the app runs,
+    /// when the profile has no good one of its own (`OursMark`): a new profile and one made before this alike. The page
+    /// starts loading meanwhile, and the copy, three quick round trips to WebKit's cookie stores, is normally in before
+    /// its first request reaches a server. Nothing else is copied, nothing is logged, and a failure only leaves the
+    /// profile without it.
+    private static func copyOursMark(into store: WKWebsiteDataStore) {
+        let from = WKWebsiteDataStore.default().httpCookieStore
+        let into = store.httpCookieStore
+        from.getAllCookies { defaults in
+            into.getAllCookies { existing in
+                guard let mark = OursMark.toCopy(from: defaults, into: existing) else { return }
+                into.setCookie(mark)
+            }
         }
     }
 
