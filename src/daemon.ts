@@ -3252,6 +3252,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       const rows = registryLive.filter((s) => !s.parentSessionId).map((s) => ({
         sessionId: s.sessionId, label: s.sessionId, ended: sessionProcessEnded(s),
         ...(s.startedBySessionId ? { startedBy: s.startedBySessionId } : {}), ...(s.startedAt ? { startedAt: s.startedAt } : {}),
+        ...(s.pid ? { pid: s.pid } : {}),
       }));
       // A closed session's row that waited for its last reply to be heard goes once it has (agent-close.ts `heardSinceClose`).
       if (waitingToBeHeard.size) {
@@ -3269,7 +3270,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       }
       // Who started what, against what runs now: kept for one started from an agent's shell once it has ended, dropped for
       // one someone else ran again since it ended (agent-close.ts `reconcileStarters`).
-      const kept = reconcileStarters(startedSessions, rows.map(({ ended, ...row }) => (ended ? { ...row, ended: true as const } : row)), Date.now());
+      const kept = reconcileStarters(startedSessions, rows.map(({ ended, ...row }) => (ended ? { ...row, ended: true as const } : row)), Date.now(),
+        (record) => log(`"${labelForSessionId(record.sessionId)}" (${record.sessionId}) read ended ${Math.round((Date.now() - (record.endedAt ?? Date.now())) / 60_000)} min ago and runs again as another process, not under "${labelForSessionId(record.by)}": no longer that session's to close`));
       if (kept !== startedSessions) {
         startedSessions = kept;
         try { writeStartedSessions(kept); } catch (error) { log(`couldn't save who started a session: ${(error as Error).message}`); }
