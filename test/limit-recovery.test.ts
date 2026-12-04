@@ -7,7 +7,7 @@ import { liveRunSessionSlots, type SwapUsageAccount } from "../src/claude-swap.t
 import { PASTE_OVER_CHARS, TMUX_PASTE_OVER_CHARS } from "../src/inject.ts";
 import {
   accountRoom, answerLimitMenu, LimitRecovery, pickRoomyAccount, resumeMessage, SWITCH_SETTLE_MS,
-  type LimitNotice, type LimitRecoveryDeps, type LimitSession, type TypeBlocker,
+  type LimitNotice, type LimitRecoveryDeps, type LimitSession, type LimitStop, type TypeBlocker,
 } from "../src/limit-recovery.ts";
 import { shellQuote } from "../src/agent-adapter.ts";
 import { startBackgroundProcess } from "../src/background-sessions.ts";
@@ -45,8 +45,8 @@ function draw(screen: Screen): string {
 }
 
 /** Sessions on the menu, claude-swap's list, the app's switch and conch's delivery, all stood in for. */
-function night(options: { active?: number; accounts?: SwapUsageAccount[]; liveRun?: number[]; prefill?: string } = {}) {
-  let clock = NIGHT;
+function night(options: { active?: number; accounts?: SwapUsageAccount[]; liveRun?: number[]; prefill?: string; kept?: { stops: LimitStop[] }; at?: number } = {}) {
+  let clock = options.at ?? NIGHT;
   let accounts = (options.accounts ?? [account(1, 100), account(2, 100), account(3, 14)])
     .map((one) => ({ ...one, defaultLogin: one.number === (options.active ?? 1) }));
   const liveRun = new Set(options.liveRun ?? []);
@@ -100,6 +100,7 @@ function night(options: { active?: number; accounts?: SwapUsageAccount[]; liveRu
       return true;
     },
     notify: (notice) => notices.push(notice),
+    ...(options.kept ? { stops: { load: () => options.kept!.stops, save: (stops: LimitStop[]) => { options.kept!.stops = stops; } } } : {}),
     log: (line) => lines.push(line),
     now: () => clock,
     menu: { intervalMs: 1, settleMs: 1, waitMs: 2_000 },
@@ -415,7 +416,7 @@ describe("sessions stopped at the limit, put back to work", () => {
  * menu: each session's turn ended with "You've hit your Fable limit · resets 6am" and it sat at an empty prompt.
  */
 describe("a session stopped at a limit with no menu", () => {
-  const fable = (number: number, week: number, fablePct: number) => account(number, week, { windows: [{ name: "7 day", pct: week }, { name: "Fable", pct: fablePct }] });
+  const fable = (number: number, week: number, fablePct: number, readAt?: number) => account(number, week, { windows: [{ name: "7 day", pct: week }, { name: "Fable", pct: fablePct }] }, readAt);
   /** Stopped as it was that day: the limit line above an idle prompt, said a minute ago by its transcript. */
   const plain = (world: ReturnType<typeof night>, label: string, saidAgoMs = 60_000) => {
     const session = world.stopped(label, { usageLimit: "You've hit your Fable limit · resets 6am (America/New_York)", usageLimitAt: world.now - saidAgoMs });
@@ -472,14 +473,41 @@ describe("a session stopped at a limit with no menu", () => {
     expect(world.switches).toEqual([3, 2]);
   });
 
-  test("a stop from more than a day ago is left alone", async () => {
-    const world = night({ accounts: [fable(1, 84, 100), fable(2, 31, 0)] });
-    plain(world, "parked", 30 * 60 * 60_000);
+  test("one already sitting there when conch first looks is said once and never typed into, across restarts too", async () => {
+    const kept = { stops: [] as LimitStop[] };
+    const world = night({ accounts: [fable(1, 84, 100), fable(2, 31, 0)], kept });
+    plain(world, "parked", 3 * 60 * 60_000);
     await world.look();
     await world.look(SWITCH_SETTLE_MS);
     expect(world.switches).toEqual([]);
     expect(world.typed).toEqual([]);
-    expect(world.notices).toEqual([]);
+    expect(world.notices.map((notice) => notice.text)).toEqual(["Already stopped at a usage limit when conch first looked, so left alone: parked. Tell it to carry on if you want it to."]);
+    // The daemon restarts: the same stop, three hours and some old, is not said again.
+    const again = night({ accounts: [fable(1, 84, 100), fable(2, 31, 0)], kept, at: world.now });
+    plain(again, "parked", 3 * 60 * 60_000 + 15_000 + SWITCH_SETTLE_MS);
+    await again.look();
+    expect(again.typed).toEqual([]);
+    expect(again.notices).toEqual([]);
+  });
+
+  test("one conch saw arise is resumed when room appears, days and a restart later", async () => {
+    const kept = { stops: [] as LimitStop[] };
+    const none = [fable(1, 84, 100), fable(2, 95, 100)];
+    const world = night({ accounts: none, kept });
+    const said = world.now - 60_000;
+    plain(world, "supabase lead");
+    await world.look();
+    expect(world.switches).toEqual([]);
+    // Three days on, in a daemon started since, account 2's limits have reset.
+    const then = world.now + 3 * 24 * 60 * 60_000;
+    const later = night({ accounts: [fable(1, 84, 100, then), fable(2, 5, 0, then)], kept, at: then });
+    const session = later.stopped("supabase lead", { usageLimit: "You've hit your Fable limit · resets 6am (America/New_York)", usageLimitAt: said });
+    later.screens.get(session.sessionId)!.menu = undefined;
+    await later.look();
+    expect(later.switches).toEqual([2]);
+    await later.look(SWITCH_SETTLE_MS);
+    await later.look();
+    expect(later.typed.map(([label]) => label)).toEqual(["supabase lead"]);
   });
 });
 

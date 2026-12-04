@@ -31,10 +31,12 @@ import {
  *
  * 2026-12-04: account 1 hit its Fable limit and conch did nothing. Claude Code no longer shows the menu for that limit:
  * the turn ends with one line ("You've hit your Fable limit · resets 6am") and the session sits at an empty prompt.
- * Such a session is noticed too (claude-limit-menu.ts `readClaudeLimitLine`), by its transcript ending at a limit it
- * hit in the last `PLAIN_STOP_MAX_AGE_MS` and its screen showing the line above the prompt; with no menu to answer, it
- * goes straight to its message. A stop older than that is left: it was there before anyone could have resumed it, and
- * a session parked at an old limit shouldn't wake with every other one.
+ * Such a session is noticed too (claude-limit-menu.ts `readClaudeLimitLine`), by its transcript ending at a limit and
+ * its screen showing the line above the prompt; with no menu to answer, it goes straight to its message. conch resumes
+ * the stops it saw arise (first seen within `PLAIN_STOP_SEEN_MS` of the agent saying so), however long room takes to
+ * appear: a week's limit lasts days, so they are remembered across restarts (`LimitRecoveryDeps.stops`). One that was
+ * already sitting there when conch first looked (an install, a long time down) is not typed into: it is said once,
+ * in a notice with the rest, and left for you.
  *
  * Every step is a line in the daemon's log as it happens.
  */
@@ -55,8 +57,15 @@ export const LIMIT_LOOK_MS = 15_000;
 export const WINDOW_IDLE_SECS = 60;
 /** How long a session out of the menu waits for its message (the mic in use, conch speaking) before conch lets it go. */
 export const OWED_MESSAGE_MS = 30 * 60_000;
-/** A stop with no menu is conch's to resume only this long after the agent said it (its transcript's own timestamp). */
-export const PLAIN_STOP_MAX_AGE_MS = 24 * 60 * 60_000;
+/** A stop with no menu first seen within this of the agent saying it (its transcript's own timestamp) is one conch saw
+ * arise, and resumes; first seen later, it was already there, and is left. */
+export const PLAIN_STOP_SEEN_MS = 60 * 60_000;
+/** Remembered stops are forgotten after this, and at most this many are kept. */
+const STOP_KEPT_MS = 14 * 24 * 60 * 60_000;
+const STOPS_KEPT = 100;
+
+/** A stop with no menu, as conch first saw it: `ours` to resume when room appears, or `old`, already there and left. */
+export interface LimitStop { session: string; at: number; seen: number; kind: "ours" | "old" }
 /** conch switches by itself at most this often, so a reading it can't trust never sends it round the accounts. */
 export const CONCH_SWITCH_GAP_MS = 10 * 60_000;
 /** A notice waits this long at most for sessions still being resumed; the rest go in the next. */
@@ -109,6 +118,8 @@ export interface LimitRecoveryDeps {
   /** The message, through conch's own delivery: true once it went in, else why not. */
   type(session: LimitSession, text: string): Promise<true | string>;
   notify(notice: LimitNotice): void;
+  /** The stops with no menu conch has seen, kept across restarts. Without it they last as long as the daemon does. */
+  stops?: { load(): LimitStop[]; save(stops: LimitStop[]): void };
   log(line: string): void;
   now?(): number;
   /** The menu's pace (`answerLimitMenu`), for tests. */
@@ -213,6 +224,8 @@ interface Episode {
   /** Still stopped at the limit, and why. */
   stuck: Map<string, string>;
   codex: string[];
+  /** Already stopped at a limit when conch first looked, and left. */
+  old: string[];
   noRoom?: string;
   switchFailed?: string;
   failures: string[];
@@ -222,7 +235,7 @@ const plural = (count: number, word: string): string => `${count} ${word}${count
 const listed = (reasons: ReadonlyMap<string, string>): string => [...reasons].map(([label, why]) => `${label} (${why})`).join(", ");
 
 /** The one notice for what happened: "Account 1 ran out; switched to account 3 and resumed 4 sessions." */
-export function limitNoticeText(episode: Omit<Episode, "startedAt" | "failures">): string {
+export function limitNoticeText(episode: Omit<Episode, "startedAt" | "failures" | "old"> & { old?: string[] }): string {
   const ran = episode.ranOut !== undefined ? `Account ${episode.ranOut} ran out` : "Claude's account ran out";
   let lead: string | undefined;
   if (episode.switchedTo !== undefined) lead = `${ran}; switched to account ${episode.switchedTo}`;
@@ -235,6 +248,9 @@ export function limitNoticeText(episode: Omit<Episode, "startedAt" | "failures">
   const parts = lead ? [`${lead}.`] : [];
   if (episode.left.size) parts.push(`Past the limit but not told to carry on: ${listed(episode.left)}.`);
   if (episode.stuck.size) parts.push(`Still stopped at the limit: ${listed(episode.stuck)}.`);
+  if (episode.old?.length) {
+    parts.push(`Already stopped at a usage limit when conch first looked, so left alone: ${episode.old.join(", ")}. Tell ${episode.old.length === 1 ? "it" : "each"} to carry on if you want ${episode.old.length === 1 ? "it" : "them"} to.`);
+  }
   if (episode.codex.length) {
     parts.push(`Codex: ${episode.codex.join(", ")} ${episode.codex.length === 1 ? "has" : "have"} hit usage limits (/goal resume); Codex's limits are its own, so conch leaves ${episode.codex.length === 1 ? "it" : "them"} alone.`);
   }
@@ -254,8 +270,8 @@ export class LimitRecovery {
   /** The account each session was last taken out of the menu onto, how that went, and when conch first saw it stopped
    * there again: one limit event, one go. */
   #done = new Map<string, { account: number; outcome: "answered" | "still asking"; againAt?: number; at: number }>();
-  /** A stop with no menu that conch leaves for being old, said once. */
-  #oldTold = new Set<string>();
+  /** The stops with no menu conch has seen, by session (`LimitRecoveryDeps.stops`). */
+  #stops: Map<string, LimitStop> | undefined;
   /** Out of the menu, owed its message. */
   #owed = new Map<string, { account: number; since: number }>();
   /** What a stopped session was last said to be waiting on, so it is said once. */
@@ -293,7 +309,45 @@ export class LimitRecovery {
   }
 
   #open(now: number): Episode {
-    return this.#episode ??= { startedAt: now, resumed: [], left: new Map(), stuck: new Map(), codex: [], failures: [] };
+    return this.#episode ??= { startedAt: now, resumed: [], left: new Map(), stuck: new Map(), codex: [], old: [], failures: [] };
+  }
+
+  /**
+   * Whose a stop with no menu is: conch's, when it was first seen soon after the agent said it; else already there.
+   * Decided once for each stop and remembered, so a restart or days without room change nothing.
+   */
+  #seen(session: LimitSession, line: string, now: number): "ours" | "old" {
+    const stops = this.#stops ??= new Map((this.deps.stops?.load() ?? []).map((stop) => [stop.session, stop]));
+    const known = stops.get(session.sessionId);
+    if (known && known.at === session.usageLimitAt) return known.kind;
+    const kind = now - session.usageLimitAt! <= PLAIN_STOP_SEEN_MS ? "ours" : "old";
+    stops.set(session.sessionId, { session: session.sessionId, at: session.usageLimitAt!, seen: now, kind });
+    this.#saveStops();
+    if (kind === "old") {
+      this.deps.log(`usage limit: "${session.label}" was already stopped at a limit when conch first looked (${Math.round((now - session.usageLimitAt!) / 3_600_000)} h ago: "${line}"); left alone`);
+      this.#open(now).old.push(session.label);
+    } else {
+      this.deps.log(`usage limit: "${session.label}" stopped at a limit with no menu ("${line}")`);
+    }
+    return kind;
+  }
+
+  /** A remembered stop goes once its session is past it (its transcript no longer ends at that limit), or after two weeks. */
+  #forgetStops(sessions: readonly LimitSession[], now: number): void {
+    const stops = this.#stops;
+    if (!stops?.size) return;
+    const before = stops.size;
+    const byId = new Map(sessions.map((session) => [session.sessionId, session]));
+    for (const [id, stop] of stops) {
+      const session = byId.get(id);
+      if (now - stop.seen > STOP_KEPT_MS || (session && session.usageLimitAt !== stop.at)) stops.delete(id);
+    }
+    if (stops.size !== before) this.#saveStops();
+  }
+
+  #saveStops(): void {
+    const stops = [...(this.#stops?.values() ?? [])].sort((a, b) => a.seen - b.seen).slice(-STOPS_KEPT);
+    try { this.deps.stops?.save(stops); } catch (error) { this.deps.log(`usage limit: couldn't remember the stops: ${error}`); }
   }
 
   /** A stopped session, said once per reason; `waiting` is one conch will get to by itself. */
@@ -308,13 +362,13 @@ export class LimitRecovery {
     const deps = this.deps;
     const now = this.#now();
     if (!deps.enabled()) {
-      this.#done.clear(); this.#owed.clear(); this.#told.clear(); this.#codexTold.clear(); this.#oldTold.clear(); this.#episode = undefined;
+      this.#done.clear(); this.#owed.clear(); this.#told.clear(); this.#codexTold.clear(); this.#episode = undefined;
       return;
     }
     const sessions = deps.sessions();
     const live = new Set(sessions.map((session) => session.sessionId));
     for (const ids of [this.#done, this.#owed, this.#told, this.#codexLookedAt]) for (const id of ids.keys()) if (!live.has(id)) ids.delete(id);
-    for (const ids of [this.#codexTold, this.#oldTold]) for (const id of ids) if (!live.has(id)) ids.delete(id);
+    for (const id of this.#codexTold) if (!live.has(id)) this.#codexTold.delete(id);
 
     // 1. Claude sessions stopped at a limit: the transcript and the registry say where to look; only the screen says
     // it's there, as the menu or, with no menu, as the line the turn ended on above an idle prompt.
@@ -331,14 +385,11 @@ export class LimitRecovery {
       const done = this.#done.get(session.sessionId);
       const line = session.usageLimitAt !== undefined && !(done && session.usageLimitAt <= done.at) ? readClaudeLimitLine(screen) : undefined;
       if (line === undefined) { this.#told.delete(session.sessionId); continue; }
-      if (now - session.usageLimitAt! > PLAIN_STOP_MAX_AGE_MS) {
-        if (!this.#oldTold.has(session.sessionId)) deps.log(`usage limit: "${session.label}" stopped at a limit ${Math.round((now - session.usageLimitAt!) / 3_600_000)} h ago ("${line}"); too long ago for conch to resume it by itself`);
-        this.#oldTold.add(session.sessionId);
-        continue;
-      }
+      if (this.#seen(session, line, now) === "old") continue;
       stuck.push(session);
       plain.add(session.sessionId);
     }
+    this.#forgetStops(sessions, now);
     for (const session of stuck) {
       if (!session.rotation) this.#tell(session, "it's on a sign-in of its own, which rotation doesn't switch", now);
     }
@@ -397,7 +448,6 @@ export class LimitRecovery {
       }
       if (plain.has(session.sessionId)) {
         // No menu to answer: it is at its prompt already, and owed its message.
-        deps.log(`usage limit: "${session.label}" stopped at the limit with no menu; it is at its prompt`);
         this.#done.set(session.sessionId, { account: active.number, outcome: "answered", at: now });
         this.#owed.set(session.sessionId, { account: active.number, since: now });
         this.#told.delete(session.sessionId);
@@ -520,7 +570,7 @@ export class LimitRecovery {
     const episode = this.#episode;
     if (!episode) return;
     const said = episode.switchedTo !== undefined || episode.switchFailed !== undefined || episode.noRoom !== undefined
-      || episode.resumed.length > 0 || episode.left.size > 0 || episode.stuck.size > 0 || episode.codex.length > 0;
+      || episode.resumed.length > 0 || episode.left.size > 0 || episode.stuck.size > 0 || episode.codex.length > 0 || episode.old.length > 0;
     if (!said) {
       if (!inFlight) this.#episode = undefined;
       return;
@@ -529,7 +579,7 @@ export class LimitRecovery {
     this.#episode = undefined;
     const text = limitNoticeText(episode);
     const needsYou = episode.noRoom !== undefined || episode.switchFailed !== undefined || episode.left.size > 0
-      || episode.stuck.size > 0 || episode.codex.length > 0;
+      || episode.stuck.size > 0 || episode.codex.length > 0 || episode.old.length > 0;
     this.deps.notify({ text, needsYou, failures: episode.failures });
   }
 }
