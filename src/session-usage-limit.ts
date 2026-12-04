@@ -3,6 +3,7 @@ import { isWindowKey } from "./window-key.ts";
 
 const limitCodes = new Set(["rate_limit", "rate_limit_error", "usage_limit_reached", "usage_limit_exceeded", "insufficient_quota"]);
 const limitWords = /(?:hit|reached|exceeded)[\s\S]{0,100}\blimit\b|\b(?:usage|weekly|monthly|daily|spend|plan) limit\b|\b(?:out of|insufficient|exhausted) (?:credits|quota)\b/i;
+const stop = (text: string, at: number): { text: string; at?: number } => Number.isFinite(at) ? { text, at } : { text };
 const message = (value: unknown): string | undefined => typeof value === "string"
   ? value.replace(/\s+/g, " ").trim().slice(0, 500) || undefined : undefined;
 
@@ -14,6 +15,15 @@ export function sessionUsageLimitFromLines(
   format: ConversationFormat,
   window?: WindowIdentity & { sessionId: string },
 ): string | undefined {
+  return sessionUsageLimitStopFromLines(lines, format, window)?.text;
+}
+
+/** The same, with when the agent said it (the entry's own timestamp), where the transcript gives one. */
+export function sessionUsageLimitStopFromLines(
+  lines: readonly string[],
+  format: ConversationFormat,
+  window?: WindowIdentity & { sessionId: string },
+): { text: string; at?: number } | undefined {
   if (format === "claude" && window && isWindowKey(window.sessionId)) {
     const branch = selectWindowBranch(lines, window);
     if (branch.shared) return;
@@ -31,7 +41,7 @@ export function sessionUsageLimitFromLines(
         : entry.message?.content);
       if (entry.isApiErrorMessage === true || typeof entry.error === "string") {
         return limitCodes.has(entry.error) || (text && limitWords.test(text))
-          ? text ?? "Usage limit reached" : undefined;
+          ? stop(text ?? "Usage limit reached", at) : undefined;
       }
       // Local synthetic notices aren't a successful model response.
       if (entry.message?.model && entry.message.model !== "<synthetic>") return;
@@ -41,7 +51,7 @@ export function sessionUsageLimitFromLines(
       if (entry.type === "event_msg" && payload?.type === "task_complete") {
         const text = message(payload.error?.message);
         return limitCodes.has(payload.error?.codex_error_info) || (text && limitWords.test(text))
-          ? text ?? "Usage limit reached" : undefined;
+          ? stop(text ?? "Usage limit reached", at) : undefined;
       }
       if (entry.type === "event_msg" && payload?.type === "agent_message") return;
       if (entry.type === "response_item" && payload?.type === "message" && payload.role === "assistant") return;

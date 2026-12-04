@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, realpathSync } from "node:fs";
 import {
   CLAUDE_LIMIT_LINE, CLAUDE_LIMIT_STOP, CODEX_GOAL_LIMIT,
-  claudePromptReady, codexGoalLimited, limitMenuKey, readClaudeLimitMenu,
+  claudePromptReady, codexGoalLimited, limitMenuKey, readClaudeLimitLine, readClaudeLimitMenu,
 } from "../src/claude-limit-menu.ts";
 
 /**
@@ -88,6 +88,23 @@ describe("Claude Code's usage-limit menu, word for word", () => {
     expect(claudePromptReady([...conversation, rule, "❯ continue", rule].join("\n"))).toBe("empty");
     expect(claudePromptReady([...conversation, rule, "❯ actually wait", rule].join("\n"))).toBe("holds words");
     expect(claudePromptReady(menu(TYLERS))).toBe("not shown");
+  });
+
+  test("a turn that ended at a limit with no menu: the line, above an idle prompt", () => {
+    // 2026-12-04, the lines two sessions stopped on when account 1 hit its Fable limit and no menu was shown.
+    const stopped = (line: string, prompt = "") => ["❯ keep going on the importer", "", `  ⎿  ${line}`, "", rule, `❯ ${prompt}`, rule, "  ? for shortcuts"].join("\n");
+    expect(readClaudeLimitLine(stopped("You've hit your Fable limit · resets 6am (America/New_York)"))).toBe("You've hit your Fable limit · resets 6am (America/New_York)");
+    expect(readClaudeLimitLine(stopped("You've reached your Fable limit. Run /usage-credits to continue or switch models with /model.")))
+      .toBe("You've reached your Fable limit. Run /usage-credits to continue or switch models with /model.");
+    expect(readClaudeLimitLine(stopped("You're out of usage credits. Run /usage-credits to keep using Fable 5.2 or /model to switch models.")))
+      .toBe("You're out of usage credits. Run /usage-credits to keep using Fable 5.2 or /model to switch models.");
+    expect(readClaudeLimitLine(stopped("You've hit your weekly limit · resets Nov 14 at 10pm"))).toBe("You've hit your weekly limit · resets Nov 14 at 10pm");
+    // The menu is the menu's; a screen with no prompt, or with no such line near the prompt, is neither.
+    expect(readClaudeLimitLine(menu(TYLERS))).toBeUndefined();
+    expect(readClaudeLimitLine(["  ⎿  You've hit your Fable limit · resets 6am", "", "⏺ Working…"].join("\n"))).toBeUndefined();
+    expect(readClaudeLimitLine(stopped("Done: the importer passes its tests."))).toBeUndefined();
+    const longAgo = ["  ⎿  You've hit your Fable limit · resets 6am", ...Array.from({ length: 20 }, (_, index) => `⏺ and then line ${index}`), rule, "❯ ", rule].join("\n");
+    expect(readClaudeLimitLine(longAgo)).toBeUndefined();
   });
 
   test("Codex's goal stopped on its limits", () => {

@@ -268,7 +268,7 @@ describe("sessions stopped at the limit, put back to work", () => {
     await world.look(SWITCH_SETTLE_MS);
     expect(world.screens.get(quiet.sessionId)!.chose).toEqual([CLAUDE_LIMIT_STOP]);
     expect(world.typed.map(([label]) => label)).toEqual(["dashboard"]);
-    expect(world.notices[0]!.text).toBe("Account 1 ran out; Claude is on account 3 now and resumed 1 session. Out of the limit menu but not told to carry on: notes (manual mode).");
+    expect(world.notices[0]!.text).toBe("Account 1 ran out; Claude is on account 3 now and resumed 1 session. Past the limit but not told to carry on: notes (manual mode).");
     expect(world.notices[0]!.needsYou).toBe(true);
   });
 
@@ -332,7 +332,7 @@ describe("sessions stopped at the limit, put back to work", () => {
     await world.look();
     expect(world.presses).toEqual(["dashboard:Enter"]);
     expect(world.typed).toHaveLength(1);
-    expect(world.notices.at(-1)!.text).toBe("Still on the limit menu: dashboard (it stopped at the limit again on account 3).");
+    expect(world.notices.at(-1)!.text).toBe("Still stopped at the limit: dashboard (it stopped at the limit again on account 3).");
     const told = world.notices.length;
     for (let i = 0; i < 3; i++) await world.look();
     expect(world.notices).toHaveLength(told);
@@ -359,7 +359,7 @@ describe("sessions stopped at the limit, put back to work", () => {
     expect(codexScreens).toEqual(["Codex review"]);
     expect(world.notices).toHaveLength(1);
     expect(world.notices[0]!.text).toBe("Account 1 ran out; Claude is on account 3 now and resumed 1 session. "
-      + "Still on the limit menu: billing (it's on a sign-in of its own, which rotation doesn't switch). "
+      + "Still stopped at the limit: billing (it's on a sign-in of its own, which rotation doesn't switch). "
       + "Codex: Codex review has hit usage limits (/goal resume); Codex's limits are its own, so conch leaves it alone.");
   });
 
@@ -406,6 +406,79 @@ describe("sessions stopped at the limit, put back to work", () => {
     world.stopped("importer", { status: "busy" });
     await world.look(SWITCH_SETTLE_MS);
     expect(world.presses).toEqual([]);
+    expect(world.notices).toEqual([]);
+  });
+});
+
+/**
+ * 2026-12-04: account 1 hit its Fable limit (84% of its week, 100% of Fable) and conch did nothing. Claude Code showed no
+ * menu: each session's turn ended with "You've hit your Fable limit · resets 6am" and it sat at an empty prompt.
+ */
+describe("a session stopped at a limit with no menu", () => {
+  const fable = (number: number, week: number, fablePct: number) => account(number, week, { windows: [{ name: "7 day", pct: week }, { name: "Fable", pct: fablePct }] });
+  /** Stopped as it was that day: the limit line above an idle prompt, said a minute ago by its transcript. */
+  const plain = (world: ReturnType<typeof night>, label: string, saidAgoMs = 60_000) => {
+    const session = world.stopped(label, { usageLimit: "You've hit your Fable limit · resets 6am (America/New_York)", usageLimitAt: world.now - saidAgoMs });
+    world.screens.get(session.sessionId)!.menu = undefined;
+    return session;
+  };
+
+  test("an account at its Fable limit is out, whatever is left of its week", () => {
+    expect(accountRoom(fable(1, 84, 100), NIGHT)).toEqual({ room: false, why: "100% of its Fable limit used" });
+    expect(pickRoomyAccount([fable(1, 84, 100), fable(2, 31, 0), fable(4, 60, 100)], 1, new Set(), NIGHT)).toMatchObject({
+      target: { number: 2 }, passedOver: ["account 4: 100% of its Fable limit used"],
+    });
+  });
+
+  test("conch switches to an account with room and tells the session to carry on, with no key pressed", async () => {
+    const world = night({ accounts: [fable(1, 84, 100), fable(2, 31, 0)] });
+    plain(world, "supabase lead");
+    await world.look();
+    expect(world.switches).toEqual([2]);
+    await world.look(SWITCH_SETTLE_MS);
+    await world.look();
+    expect(world.presses).toEqual([]);
+    expect(world.typed).toEqual([["supabase lead", "From conch: your Claude account hit its usage limit, so conch switched you to account 2, which has room. Carry on where you left off, and restart any background agents that stopped on the limit."]]);
+    expect(world.notices.map((notice) => notice.text)).toEqual(["Account 1 ran out; switched to account 2 and resumed 1 session."]);
+  });
+
+  test("after its message, the same line still on screen isn't a second stop", async () => {
+    const world = night({ accounts: [fable(1, 84, 100), fable(2, 31, 0)] });
+    const session = plain(world, "supabase lead");
+    await world.look();
+    await world.look(SWITCH_SETTLE_MS);
+    await world.look();
+    // The message is in, the agent hasn't answered yet, and the registry says waiting again for a moment.
+    session.status = "waiting";
+    session.usageLimit = "You've hit your Fable limit · resets 6am (America/New_York)";
+    await world.look();
+    await world.look();
+    expect(world.switches).toEqual([2]);
+    expect(world.typed).toHaveLength(1);
+  });
+
+  test("a stop it says anew after the message counts: the account it was resumed onto is out", async () => {
+    const world = night({ accounts: [fable(1, 84, 100), fable(2, 31, 0), fable(3, 20, 0)] });
+    const session = plain(world, "supabase lead");
+    await world.look();
+    await world.look(SWITCH_SETTLE_MS);
+    await world.look();
+    expect(world.typed).toHaveLength(1);
+    session.status = "waiting";
+    session.usageLimit = "You've hit your Fable limit · resets 6am (America/New_York)";
+    session.usageLimitAt = world.now + 5_000;
+    await world.look(11 * 60_000);
+    // Account 3 had the most room, so it went there first; stopped there again, it goes on to account 2.
+    expect(world.switches).toEqual([3, 2]);
+  });
+
+  test("a stop from more than a day ago is left alone", async () => {
+    const world = night({ accounts: [fable(1, 84, 100), fable(2, 31, 0)] });
+    plain(world, "parked", 30 * 60 * 60_000);
+    await world.look();
+    await world.look(SWITCH_SETTLE_MS);
+    expect(world.switches).toEqual([]);
+    expect(world.typed).toEqual([]);
     expect(world.notices).toEqual([]);
   });
 });

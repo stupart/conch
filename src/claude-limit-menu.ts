@@ -95,6 +95,39 @@ export function readClaudeLimitMenu(screen: string): ClaudeLimitMenu | null {
 }
 
 /**
+ * Claude Code's other way of stopping at a limit (2.1.33x, seen 2026-12-04 for the Fable limit): no menu, just the
+ * turn ended with one line and the prompt back, empty. The lines, from two sessions' screens and transcripts that day:
+ *
+ *     You've hit your Fable limit · resets 6am (America/New_York)
+ *     You've reached your Fable limit. Run /usage-credits to continue or switch models with /model.
+ *     You're out of usage credits. Run /usage-credits to keep using Fable 5.2 or /model to switch models.
+ */
+export const CLAUDE_LIMIT_PLAIN_LINES = [CLAUDE_LIMIT_LINE, /You['’]re out of usage credits\b/, /Run \/usage-credits to (?:continue|keep using)\b/] as const;
+
+/** How far above the prompt the line may sit: the line, a hint or two, blank rows. A reply long since scrolled past isn't it. */
+const PLAIN_LINE_ROWS = 12;
+
+/**
+ * The limit line a session stopped on with no menu: the prompt is shown, and one of Claude Code's limit lines is among
+ * the last rows above it. Undefined for the menu (`readClaudeLimitMenu`), a screen with no prompt, or any other. The
+ * screen alone can't tell a reply that quotes the line: the caller also needs the transcript to end at a limit.
+ */
+export function readClaudeLimitLine(screen: string): string | undefined {
+  if (readClaudeLimitMenu(screen)) return undefined;
+  const lines = screen.split("\n");
+  let box = -1;
+  for (let index = lines.length - 1; index > 0 && box < 0; index -= 1) {
+    if (/^\s*❯/.test(lines[index]!) && /^\s*─{3,}/.test(lines[index - 1]!)) box = index - 1;
+  }
+  if (box < 0) return undefined;
+  const above = lines.slice(0, box).filter((line) => line.trim() !== "").slice(-PLAIN_LINE_ROWS);
+  for (let index = above.length - 1; index >= 0; index -= 1) {
+    if (CLAUDE_LIMIT_PLAIN_LINES.some((pattern) => pattern.test(above[index]!))) return above[index]!.replace(/^[\s⎿│●⏺]+/u, "").trim().slice(0, 200);
+  }
+  return undefined;
+}
+
+/**
  * The one key that moves the menu toward "Stop and wait": Up or Down to reach it, then Enter, and Enter only once the
  * stop row has been highlighted on `stopLooks` looks running (two), so a Down that lands late can't turn it into
  * another row's Enter. Undefined: look again first. Never a number key, which would choose a row outright.

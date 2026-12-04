@@ -1,7 +1,7 @@
 import type { CommandOutcome } from "./claude-rotation.ts";
 import type { SwapDashboard, SwapUsageAccount } from "./claude-swap.ts";
 import {
-  claudePromptReady, CLAUDE_LIMIT_STOP, codexGoalLimited, CODEX_GOAL_LIMIT, limitMenuKey, readClaudeLimitMenu,
+  claudePromptReady, CLAUDE_LIMIT_STOP, codexGoalLimited, CODEX_GOAL_LIMIT, limitMenuKey, readClaudeLimitLine, readClaudeLimitMenu,
 } from "./claude-limit-menu.ts";
 
 /**
@@ -29,6 +29,13 @@ import {
  *     per limit event: a session resumed onto an account that stops there again is told, and the account counts as out.
  *  4. Say what it did, once: "Account 1 ran out; switched to account 3 and resumed 4 sessions."
  *
+ * 2026-12-04: account 1 hit its Fable limit and conch did nothing. Claude Code no longer shows the menu for that limit:
+ * the turn ends with one line ("You've hit your Fable limit · resets 6am") and the session sits at an empty prompt.
+ * Such a session is noticed too (claude-limit-menu.ts `readClaudeLimitLine`), by its transcript ending at a limit it
+ * hit in the last `PLAIN_STOP_MAX_AGE_MS` and its screen showing the line above the prompt; with no menu to answer, it
+ * goes straight to its message. A stop older than that is left: it was there before anyone could have resumed it, and
+ * a session parked at an old limit shouldn't wake with every other one.
+ *
  * Every step is a line in the daemon's log as it happens.
  */
 
@@ -48,6 +55,8 @@ export const LIMIT_LOOK_MS = 15_000;
 export const WINDOW_IDLE_SECS = 60;
 /** How long a session out of the menu waits for its message (the mic in use, conch speaking) before conch lets it go. */
 export const OWED_MESSAGE_MS = 30 * 60_000;
+/** A stop with no menu is conch's to resume only this long after the agent said it (its transcript's own timestamp). */
+export const PLAIN_STOP_MAX_AGE_MS = 24 * 60 * 60_000;
 /** conch switches by itself at most this often, so a reading it can't trust never sends it round the accounts. */
 export const CONCH_SWITCH_GAP_MS = 10 * 60_000;
 /** A notice waits this long at most for sessions still being resumed; the rest go in the next. */
@@ -69,6 +78,8 @@ export interface LimitSession {
   rotation: boolean;
   /** Its transcript's last outcome was a usage limit (session-usage-limit.ts). */
   usageLimit?: string;
+  /** When the agent said so, by the transcript; a stop with no menu is told from an old one by it. */
+  usageLimitAt?: number;
 }
 
 /** Why a message can't go into a session now. Manual mode is kept to; the other two pass. */
@@ -199,7 +210,7 @@ interface Episode {
   resumed: string[];
   /** Out of the menu, not told to carry on, and why. */
   left: Map<string, string>;
-  /** Still on the menu, and why. */
+  /** Still stopped at the limit, and why. */
   stuck: Map<string, string>;
   codex: string[];
   noRoom?: string;
@@ -222,8 +233,8 @@ export function limitNoticeText(episode: Omit<Episode, "startedAt" | "failures">
   }
   if (episode.resumed.length) lead = lead ? `${lead} and resumed ${plural(episode.resumed.length, "session")}` : `Resumed ${plural(episode.resumed.length, "session")}`;
   const parts = lead ? [`${lead}.`] : [];
-  if (episode.left.size) parts.push(`Out of the limit menu but not told to carry on: ${listed(episode.left)}.`);
-  if (episode.stuck.size) parts.push(`Still on the limit menu: ${listed(episode.stuck)}.`);
+  if (episode.left.size) parts.push(`Past the limit but not told to carry on: ${listed(episode.left)}.`);
+  if (episode.stuck.size) parts.push(`Still stopped at the limit: ${listed(episode.stuck)}.`);
   if (episode.codex.length) {
     parts.push(`Codex: ${episode.codex.join(", ")} ${episode.codex.length === 1 ? "has" : "have"} hit usage limits (/goal resume); Codex's limits are its own, so conch leaves ${episode.codex.length === 1 ? "it" : "them"} alone.`);
   }
@@ -242,7 +253,9 @@ export class LimitRecovery {
   #outOn = new Map<number, number>();
   /** The account each session was last taken out of the menu onto, how that went, and when conch first saw it stopped
    * there again: one limit event, one go. */
-  #done = new Map<string, { account: number; outcome: "answered" | "still asking"; againAt?: number }>();
+  #done = new Map<string, { account: number; outcome: "answered" | "still asking"; againAt?: number; at: number }>();
+  /** A stop with no menu that conch leaves for being old, said once. */
+  #oldTold = new Set<string>();
   /** Out of the menu, owed its message. */
   #owed = new Map<string, { account: number; since: number }>();
   /** What a stopped session was last said to be waiting on, so it is said once. */
@@ -287,7 +300,7 @@ export class LimitRecovery {
   #tell(session: LimitSession, why: string, now: number): void {
     if (this.#told.get(session.sessionId) === why) return;
     this.#told.set(session.sessionId, why);
-    this.deps.log(`usage limit: "${session.label}" is still on the limit menu: ${why}`);
+    this.deps.log(`usage limit: "${session.label}" is still stopped at the limit: ${why}`);
     this.#open(now).stuck.set(session.label, why);
   }
 
@@ -295,22 +308,36 @@ export class LimitRecovery {
     const deps = this.deps;
     const now = this.#now();
     if (!deps.enabled()) {
-      this.#done.clear(); this.#owed.clear(); this.#told.clear(); this.#codexTold.clear(); this.#episode = undefined;
+      this.#done.clear(); this.#owed.clear(); this.#told.clear(); this.#codexTold.clear(); this.#oldTold.clear(); this.#episode = undefined;
       return;
     }
     const sessions = deps.sessions();
     const live = new Set(sessions.map((session) => session.sessionId));
     for (const ids of [this.#done, this.#owed, this.#told, this.#codexLookedAt]) for (const id of ids.keys()) if (!live.has(id)) ids.delete(id);
-    for (const id of this.#codexTold) if (!live.has(id)) this.#codexTold.delete(id);
+    for (const ids of [this.#codexTold, this.#oldTold]) for (const id of ids) if (!live.has(id)) ids.delete(id);
 
-    // 1. Claude sessions on the menu: the transcript and the registry say where to look; only the screen says it's there.
+    // 1. Claude sessions stopped at a limit: the transcript and the registry say where to look; only the screen says
+    // it's there, as the menu or, with no menu, as the line the turn ended on above an idle prompt.
     const stuck: LimitSession[] = [];
+    const plain = new Set<string>();
     for (const session of sessions) {
       if (session.backend !== "claude" || !session.pid || session.status !== "waiting" || !session.usageLimit) continue;
       if (this.#owed.has(session.sessionId)) continue;
       const screen = await deps.readScreen(session);
-      if (screen !== null && readClaudeLimitMenu(screen)) stuck.push(session);
-      else if (screen !== null) this.#told.delete(session.sessionId);
+      if (screen === null) continue;
+      if (readClaudeLimitMenu(screen)) { stuck.push(session); continue; }
+      // With no menu the screen looks the same after conch's message as before it, until the agent answers: the stop
+      // is one conch hasn't dealt with only when the agent said it after conch last did.
+      const done = this.#done.get(session.sessionId);
+      const line = session.usageLimitAt !== undefined && !(done && session.usageLimitAt <= done.at) ? readClaudeLimitLine(screen) : undefined;
+      if (line === undefined) { this.#told.delete(session.sessionId); continue; }
+      if (now - session.usageLimitAt! > PLAIN_STOP_MAX_AGE_MS) {
+        if (!this.#oldTold.has(session.sessionId)) deps.log(`usage limit: "${session.label}" stopped at a limit ${Math.round((now - session.usageLimitAt!) / 3_600_000)} h ago ("${line}"); too long ago for conch to resume it by itself`);
+        this.#oldTold.add(session.sessionId);
+        continue;
+      }
+      stuck.push(session);
+      plain.add(session.sessionId);
     }
     for (const session of stuck) {
       if (!session.rotation) this.#tell(session, "it's on a sign-in of its own, which rotation doesn't switch", now);
@@ -368,6 +395,15 @@ export class LimitRecovery {
         this.#tell(session, done.outcome === "answered" ? `it stopped at the limit again on account ${active.number}` : "its menu didn't take conch's keys", now);
         continue;
       }
+      if (plain.has(session.sessionId)) {
+        // No menu to answer: it is at its prompt already, and owed its message.
+        deps.log(`usage limit: "${session.label}" stopped at the limit with no menu; it is at its prompt`);
+        this.#done.set(session.sessionId, { account: active.number, outcome: "answered", at: now });
+        this.#owed.set(session.sessionId, { account: active.number, since: now });
+        this.#told.delete(session.sessionId);
+        episode.stuck.delete(session.label);
+        continue;
+      }
       if (!(await leftAlone(session))) {
         deferred += 1;
         this.#tell(session, "it's in a Terminal window, which conch raises only once the Mac has been left alone for a minute", now);
@@ -380,12 +416,12 @@ export class LimitRecovery {
       }, deps.menu);
       deps.log(`usage limit: "${session.label}": ${outcome === "answered" ? `chose "${CLAUDE_LIMIT_STOP}"` : outcome}`);
       if (outcome === "answered") {
-        this.#done.set(session.sessionId, { account: active.number, outcome });
+        this.#done.set(session.sessionId, { account: active.number, outcome, at: now });
         this.#owed.set(session.sessionId, { account: active.number, since: now });
         this.#told.delete(session.sessionId);
         episode.stuck.delete(session.label);
       } else if (outcome === "still asking") {
-        this.#done.set(session.sessionId, { account: active.number, outcome });
+        this.#done.set(session.sessionId, { account: active.number, outcome, at: now });
         episode.failures.push(`The usage-limit menu in "${session.label}" didn't take conch's keys, so it is still waiting on it: choose "${CLAUDE_LIMIT_STOP}" in its terminal.`);
         this.#tell(session, "its menu didn't take conch's keys", now);
       }
@@ -399,7 +435,7 @@ export class LimitRecovery {
       const leave = (why: string): void => {
         this.#owed.delete(id);
         episode.left.set(session.label, why);
-        deps.log(`usage limit: "${session.label}" is out of the menu, not told to carry on: ${why}`);
+        deps.log(`usage limit: "${session.label}" is past the limit, not told to carry on: ${why}`);
       };
       if (now - owed.since > OWED_MESSAGE_MS) { leave("conch waited half an hour for it to be free"); continue; }
       const blocker = deps.typeBlocker(session);
@@ -412,6 +448,9 @@ export class LimitRecovery {
       const typed = await deps.type(session, resumeMessage(active.number, conchSwitched));
       if (typed === true) {
         this.#owed.delete(id);
+        // From here a stop is a new one only if the agent says it after this message.
+        const done = this.#done.get(id);
+        if (done) done.at = now;
         episode.resumed.push(session.label);
         deps.log(`usage limit: told "${session.label}" to carry on on account ${active.number}`);
       } else if (typed === "session-awaiting-answer" || typed === "session-awaiting-permission") {
