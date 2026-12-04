@@ -189,6 +189,27 @@ describe("an agent closes the sessions it started", () => {
     expect(startedUnder("lead", running, missed).map((one) => one.sessionId)).toEqual(["worker"]);
   });
 
+  // 2026-12-03: a lead started six helpers, and by the next day it could close none of them ("not started by you"):
+  // their records had gone while the helpers ran on.
+  test("a session a listing misses, or misreads as ended, across a restart of the daemon, is still its starter's while it runs as the same process", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "conch-started-")), "started-sessions.json");
+    const helper: LiveSession = { sessionId: "codex-helper", label: "Codex helper", status: "waiting", pid: 4242 };
+    let store = recordStarted({ v: 1, started: [] }, { sessionId: "codex-helper", by: "lead", at: 1_000 });
+    store = reconcileStarters(store, [lead, helper], 2_000);
+    // The last listing before the daemon stops misses it; the daemon is three minutes coming back (an install).
+    writeStartedSessions(reconcileStarters(store, [lead], 3_000), file);
+    store = reconcileStarters(readStartedSessions(file), [lead, helper], 3_000 + 3 * minute);
+    expect(startedUnder("lead", [lead, helper], store).map((one) => one.sessionId)).toEqual(["codex-helper"]);
+    // Codex's server restarts and the thread reads closed for five minutes, with its process running all the while.
+    writeStartedSessions(reconcileStarters(store, [lead, { sessionId: "codex-helper", label: "Codex helper", ended: true }], 10 * minute), file);
+    store = reconcileStarters(readStartedSessions(file), [lead, helper], 15 * minute);
+    expect(checkAgentClose("lead", ["codex-helper"], [lead, helper], store, true).ok).toBe(true);
+    // Read closed again, and this time run again as another process, by someone else: no longer the lead's.
+    store = reconcileStarters(store, [lead, { sessionId: "codex-helper", label: "Codex helper", ended: true }], 20 * minute);
+    const resumed: LiveSession[] = [lead, { ...helper, pid: 5151 }];
+    expect(startedUnder("lead", resumed, reconcileStarters(store, resumed, 25 * minute))).toEqual([]);
+  });
+
   // Review, 2026-12-01: after a restart a dead row's pid can be a Terminal tab's `login`, and the user's new session
   // under it read as started by that row, and so by the agent that had started the row.
   test("a row whose process has ended starts nothing, so a session under its old pid isn't its starter's", () => {

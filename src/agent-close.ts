@@ -25,7 +25,11 @@ import type { SessionBackend } from "./agent-adapter.ts";
  * it started stays under whoever is above. `endedAt`: when its session was first seen ended, or missing from a listing,
  * since; a run of it seen long after that is its starter's only if the process tree says so.
  */
-export interface StartedRecord { sessionId: string; by: string; at: number; endedAt?: number }
+export interface StartedRecord {
+  sessionId: string; by: string; at: number; endedAt?: number;
+  /** The process it was last seen running as: seen running as the same one after reading ended, it never ended. */
+  pid?: number;
+}
 export interface StartedSessions { v: 1; started: StartedRecord[] }
 
 export const EMPTY_STARTED_SESSIONS: StartedSessions = { v: 1, started: [] };
@@ -49,7 +53,10 @@ export function readStartedSessions(path = startedSessionsPath()): StartedSessio
     if (!object(raw) || raw.v !== 1 || !Array.isArray(raw.started)) return EMPTY_STARTED_SESSIONS;
     const started = raw.started.filter((one): one is StartedRecord =>
       object(one) && sessionKey(one.sessionId) && sessionKey(one.by) && typeof one.at === "number" && Number.isFinite(one.at))
-      .map(({ sessionId, by, at, endedAt }) => ({ sessionId, by, at, ...(typeof endedAt === "number" && Number.isFinite(endedAt) ? { endedAt } : {}) }));
+      .map(({ sessionId, by, at, endedAt, pid }) => ({
+        sessionId, by, at, ...(typeof endedAt === "number" && Number.isFinite(endedAt) ? { endedAt } : {}),
+        ...(typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 ? { pid } : {}),
+      }));
     return { v: 1, started: started.slice(-STARTED_SESSIONS_MAX) };
   } catch {
     return EMPTY_STARTED_SESSIONS;
@@ -113,30 +120,46 @@ export const STARTED_ENDED_GRACE_MS = 90_000;
 
 /**
  * The records against every session a complete registry read lists (`listed`), at `now`:
- * - a record's session listed ended, or not listed at all, is stamped `endedAt`, which outlasts a restart of the daemon;
- *   one seen running again within `STARTED_ENDED_GRACE_MS` was never gone, and its stamp is cleared;
- * - one seen running later than that is its starter's only if the process tree puts that starter above it. Run again by
+ * - a record's session listed ended is stamped `endedAt`, which outlasts a restart of the daemon; one seen running
+ *   again within `STARTED_ENDED_GRACE_MS` was never gone, and its stamp is cleared. One merely missing from a listing is
+ *   not stamped: a listing can miss a session that runs (a daemon just started, Codex's server restarting), and on
+ *   2026-12-03 a lead lost six helpers' records that way and could no longer close them;
+ * - one seen running later than that is its starter's if the process tree puts that starter above it, or if it runs as
+ *   the very process it was last seen running as (`pid`): then it never ended, and the listing that said so was wrong.
+ *   Otherwise it was run again by
  *   anyone else (the user's own `codex resume` in their Terminal), it is theirs: a Codex row has no start time for
  *   `startedUnder`'s check of the run to go by. A relaunch conch makes of it (a restart, a recovery) stamps its record
  *   afresh, ahead of now (`at`), and nothing is read into a record before that time.
  * - the process tree's starters are kept as records: once a session started from an agent's shell has ended, the tree
  *   no longer says whose it was, and its row stays shown (a closed Codex thread, for hours).
  */
-export function reconcileStarters(store: StartedSessions, listed: readonly LiveSession[], now: number): StartedSessions {
+export function reconcileStarters(
+  store: StartedSessions, listed: readonly LiveSession[], now: number,
+  dropped?: (record: StartedRecord, session: LiveSession) => void,
+): StartedSessions {
   const sessions = new Map(listed.map((one) => [one.sessionId, one]));
   let changed = false;
   const started = store.started.flatMap((record): StartedRecord[] => {
     if (record.at > now) return [record];
     const session = sessions.get(record.sessionId);
-    if (!session || session.ended) {
+    if (!session) return [record];
+    if (session.ended) {
       if (record.endedAt !== undefined) return [record];
       changed = true;
       return [{ ...record, endedAt: now }];
     }
-    if (record.endedAt === undefined) return [record];
+    if (record.endedAt === undefined) {
+      // Running: the process it runs as is noted, for telling this run from a later one.
+      if (session.pid === undefined || session.pid === record.pid) return [record];
+      changed = true;
+      return [{ ...record, pid: session.pid }];
+    }
     changed = true;
     const { endedAt, ...kept } = record;
-    return now - endedAt <= STARTED_ENDED_GRACE_MS || treeStarter(session, listed) === record.by ? [kept] : [];
+    const same = now - endedAt <= STARTED_ENDED_GRACE_MS || treeStarter(session, listed) === record.by
+      || (record.pid !== undefined && session.pid === record.pid);
+    if (!same) { dropped?.(record, session); return []; }
+    return [session.pid !== undefined ? { ...kept, pid: session.pid } : kept];
   });
   let next: StartedSessions = changed ? { v: 1, started } : store;
   for (const one of listed) {
@@ -171,6 +194,8 @@ export interface LiveSession {
   startedBy?: string;
   /** When its process started. A record of a start older than this was of an earlier run of the conversation. */
   startedAt?: number;
+  /** The process it runs as, when the listing knows. */
+  pid?: number;
   /** It has agents or tasks running in the background, or Claude Code is already asking whether to stop them. */
   backgroundWork?: true;
   /** conch's own session (its help session, the chief of staff): no agent closes it, forced or not. */
