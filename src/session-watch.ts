@@ -9,10 +9,10 @@ import { breadcrumb } from "./loop-watchdog.ts";
  * transcript is watched exactly the way a liveness directory is.
  *
  * The session panel used to refresh only on a 20-second timer, so quitting an
- * agent left a dead row on screen for up to that long — Tyler: "as i turn
- * session off and close them it doesn't update in conch quickly either ...
- * there seems to be some general issues in knowing which sessions are on and
- * which ones are off and its slow to react."
+ * agent left a dead row on screen for up to that long. The user reported that
+ * conch was slow to update as he turned sessions off and closed them, and that
+ * it seemed to have general trouble knowing which sessions were on and which
+ * were off.
  *
  * Both backends already publish liveness in a directory, and both keep it
  * honest: Claude Code writes `~/.claude/sessions/<pid>.json` and removes it on
@@ -110,18 +110,19 @@ export function watchSessionSources(
  * Changed one path at a time, one watcher per turn of the event loop. It used to
  * re-arm wholesale — close every watcher and open them all again — on the theory
  * that a handful of watchers cost nothing to replace. They don't: Bun's `watch()`
- * and `close()` run on the calling thread, and on Tyler's Mac (fseventsd at 96%
- * CPU after 56 days up) each took anywhere from nothing to 2 s. Re-arming 18 idle
- * files measured 1.9–9.4 s, and re-arming the 18 live transcripts on a changed
- * set 6–17 s. The set changes whenever a session or a background sub-agent starts
- * or finishes, and any path not there yet (a sub-agent's meta file lands before
- * its transcript) left the arm incomplete, so every render re-armed the lot until
- * it appeared. That was the daemon's 5–13 s freeze from 10-19 on (70 of the 75
- * stalls in the log by 10-23), named "records: handing the indexer its
- * priorities" only because that breadcrumb is set just before this runs. Now a
- * session opening costs one `watch()`, one closing costs one `close()`, a missing
- * path costs an `existsSync` until it appears, and none of them shares a turn
- * with the render or with each other, so the heartbeat gets in between.
+ * and `close()` run on the calling thread, and on the user's Mac (fseventsd at
+ * 96% CPU after 56 days up) each took anywhere from nothing to 2 s. Re-arming 18
+ * idle files measured 1.9–9.4 s, and re-arming the 18 live transcripts on a
+ * changed set 6–17 s. The set changes whenever a session or a background
+ * sub-agent starts or finishes, and any path not there yet (a sub-agent's meta
+ * file lands before its transcript) left the arm incomplete, so every render
+ * re-armed the lot until it appeared. That was the daemon's 5–13 s freeze from
+ * 10-19 on (70 of the 75 stalls in the log by 10-23), named "records: handing the
+ * indexer its priorities" only because that breadcrumb is set just before this
+ * runs. Now a session opening costs one `watch()`, one closing costs one
+ * `close()`, a missing path costs an `existsSync` until it appears, and none of
+ * them shares a turn with the render or with each other, so the heartbeat gets in
+ * between.
  */
 export function watchChangingPaths(
   onChange: () => void,

@@ -5,15 +5,16 @@ import {
 } from "./claude-limit-menu.ts";
 
 /**
- * Sessions stopped at a usage limit, put back to work (2026-11-12, Tyler: "it didn't autoswitch cause it got stuck on a
- * terminal message", then "resume all").
+ * Sessions stopped at a usage limit, put back to work (2026-11-12: the user reported that the account switch never
+ * happened because sessions were stuck on a terminal message, then asked for all of them to be resumed).
  *
  * What happened that night: at 00:29 claude-swap's switcher moved Default from account 2, at its limit, to account 1,
  * itself at 90% or more of its week; the one account with room, 3, had a `cswap run` session on it, which the switcher
  * skips without a word (claude-swap.ts `liveRunSessionSlots`). By 00:45 account 1 had run out too: every Default
  * session, and every background agent inside them, stopped on "You've hit your weekly limit", the sessions on Claude
  * Code's menu (claude-limit-menu.ts). The switcher had nowhere to go and said so only to itself. A switch to 3 by hand
- * at 00:53 didn't move them either: a session on that menu waits for a person, so Tyler went round them from his phone.
+ * at 00:53 didn't move them either: a session on that menu waits for a person, so the user went round them from his
+ * phone.
  *
  * So, while `claude-rotation` and `limit-auto-resume` are on, every `LIMIT_LOOK_MS`:
  *  1. Notice it: a Claude session on Default's login whose transcript ends at a usage limit, waiting on a dialog, and

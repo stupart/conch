@@ -4,10 +4,10 @@ import type { SessionInfo } from "./sessions.ts";
 import type { TabAgentState } from "./agent-alive.ts";
 
 /**
- * Forking a session from conch (2026-10-09, Tyler: "we should make it easier to fork sessions in app and have them bring
- * over a snapshot of the current conch plugin review / deliverables that the last session had when u fork. (just did a
- * bunch of forks but had to do it through terminal)"). The daemon starts the fork (`forkLiveSession`) and adopts it when
- * Claude Code has given it an id (`adoptForks`); these are the decisions it makes, kept here to be tested.
+ * Forking a session from conch (2026-10-09: the user asked for forking to be easier in the app, with a fork bringing
+ * over the review and deliverables the original session had in conch, having just made a run of forks through the
+ * terminal). The daemon starts the fork (`forkLiveSession`) and adopts it when Claude Code has given it an id
+ * (`adoptForks`); these are the decisions it makes, kept here to be tested.
  */
 
 /** A fork conch started and has not yet seen appear. */

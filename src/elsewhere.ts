@@ -12,12 +12,12 @@ import type { StartSessionRequest } from "./session-lifecycle.ts";
 /**
  * Agents running on this Mac that conch has no row for: the sidebar's "Not in conch" (2026-11-12).
  *
- * Tyler: "what's the status of some agents missing from conch and how do we attach them? is there a way to see ones
- * that are active but not in conch and then move them in? maybe new section at bottom of left sidebar that's usually
- * collapsed?" A session started with `cswap run 3 -- claude --continue` ran in conch's own tmux for hours and was never
- * a row: claude-swap gives it a CLAUDE_CONFIG_DIR of its own, Claude Code writes its registry entry there, and conch
- * read only Default's and its profiles'. claude-swap's folders are now read with the rest (claude-swap-runs.ts); this
- * finds what is still left over, says why, and names the one thing that would bring each in.
+ * The user asked about agents missing from conch and how to attach them: whether the active ones not in conch could
+ * be shown and moved in, perhaps in a new section at the bottom of the left sidebar, usually collapsed. A session
+ * started with `cswap run 3 -- claude --continue` ran in conch's own tmux for hours and was never a row: claude-swap
+ * gives it a CLAUDE_CONFIG_DIR of its own, Claude Code writes its registry entry there, and conch read only Default's
+ * and its profiles'. claude-swap's folders are now read with the rest (claude-swap-runs.ts); this finds what is still
+ * left over, says why, and names the one thing that would bring each in.
  *
  * What counts: a `claude` or `codex` process of this user's, with a terminal, that no row carries and that no other
  * agent started. A headless one (`claude -p`, `codex exec`, anything with no terminal) comes and goes and is no session

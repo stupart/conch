@@ -579,7 +579,7 @@ export async function resolveAgentBinaries(
  *
  * That matters more than it sounds. A session started from conch is then not
  * the same program as one started by hand — different features, different
- * bugs, different prompts — and nothing anywhere says so. Tyler noticed only
+ * bugs, different prompts — and nothing anywhere says so. The user noticed only
  * because one of them asked to be updated.
  *
  * Advisory, like the other probes: conch does not get to decide which install

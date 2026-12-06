@@ -1,13 +1,13 @@
 /**
  * Finding the Terminal tab a session runs in, in two Apple events however many windows and tabs there are.
  *
- * 2026-10-11, Tyler: "the recipe app and backend session won't let me send a message or open the terminal". That
- * session runs in a plain Terminal tab, so conch reaches it through Terminal's AppleScript, and every script that did
- * walked Terminal's windows and tabs asking each tab for its tty: one Apple event per tab, about 25 with eleven windows
- * open. With the Mac's load average past 250, Terminal took 5 to 90 seconds to answer that walk, conch gave up after
- * four, and said a dialog was open and the window couldn't be found when neither was true. Asking for every window's id
- * and every tab's tty at once is two events, which measured 14 s against the walk's 63 s, and 2.3 s against 15.7 s, on
- * the same Mac a moment apart.
+ * 2026-10-11: the user reported that the recipe app and backend session wouldn't take a message or open its terminal.
+ * That session runs in a plain Terminal tab, so conch reaches it through Terminal's AppleScript, and every script that
+ * did walked Terminal's windows and tabs asking each tab for its tty: one Apple event per tab, about 25 with eleven
+ * windows open. With the Mac's load average past 250, Terminal took 5 to 90 seconds to answer that walk, conch gave up
+ * after four, and said a dialog was open and the window couldn't be found when neither was true. Asking for every
+ * window's id and every tab's tty at once is two events, which measured 14 s against the walk's 63 s, and 2.3 s against
+ * 15.7 s, on the same Mac a moment apart.
  *
  * The lines below go at the top level of a script, outside any `tell`: they leave `conchWindow` (a window id) and
  * `conchTab` (the tab's index in it), with `conchTab` 0 when no tab is on that tty, for the script to say so its own way.

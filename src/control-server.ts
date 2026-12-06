@@ -538,9 +538,9 @@ export async function trustedWorktreeTop(
  * Whether a start in `folder` is trusted: the agent's own answer (`folderTrusted`), or, for Codex in a linked git
  * worktree of a checkout Codex already trusts, yes, for this launch only: launched in the folder's canonical path, with
  * the same per-launch override a yes to the trust question gives, for that path and the worktree's top-level folder
- * (`trustedWorktree`). Nothing is written to Codex's config. 2026-12-01, Tyler, of agents refused a start in their
- * worktree: "Yes, trust them". Every start asks this: the Start sheet's and a resume's (`session-start`), an agent's,
- * and a team's members and the team before them.
+ * (`trustedWorktree`). Nothing is written to Codex's config. 2026-12-01: the user, told of agents refused a start in
+ * their worktree, said to trust them. Every start asks this: the Start sheet's and a resume's (`session-start`), an
+ * agent's, and a team's members and the team before them.
  */
 export async function startFolderTrust(
   options: Pick<RuntimeControlDispatchOptions, "folderTrusted" | "worktreeProbe">,
@@ -630,8 +630,8 @@ export async function applyRuntimeControlMessage(
       //
       // About the folder it WILL run in, named or not (`sessionFolder`), and a yes is for that folder. This asked
       // only when a start named one, and the phone names none when its field is blank: such a start ran in home
-      // with nothing to answer Claude's prompt (2026-10-05, Tyler: "trying to start a new session (background
-      // session with claude account) and it didn't start … and the modal didn't close").
+      // with nothing to answer Claude's prompt (2026-10-05: the user reported that a new background session on a
+      // Claude account never started, and the start sheet didn't close).
       const folder = sessionFolder(message);
       const accountId = message.claudeAccountId ?? message.codexAccountId;
       const trust = message.trustFolder === true ? undefined : await startFolderTrust(options, message.backend, folder, accountId);
@@ -1907,8 +1907,8 @@ export function createControlServer(options: ControlServerOptions): ControlServe
           sock.end(encodeControlFrame(JSON.stringify(reply)));
           return;
         }
-        // The resource ledger (resource-ledger.ts) names no session: what sessions left running, and Tyler's word on one.
-        // A stop waits for the stop. The Mac app's and the CLI's alone, never a phone's (phone-bridge.ts
+        // The resource ledger (resource-ledger.ts) names no session: what sessions left running, and the user's word on
+        // one. A stop waits for the stop. The Mac app's and the CLI's alone, never a phone's (phone-bridge.ts
         // `MAC_APP_ONLY_DECODERS`): stopping something is for someone at the Mac to decide.
         const resourceRequest = decodeResourceRequest(body);
         if (resourceRequest) {

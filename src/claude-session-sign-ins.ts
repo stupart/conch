@@ -7,7 +7,8 @@ import { profileKeychainService } from "./claude-rotation.ts";
 import { conchHome } from "./home.ts";
 
 /**
- * Sign-ins for single sessions (2026-11-01, Tyler: "one profile, choose which account a new session signs in as").
+ * Sign-ins for single sessions (2026-11-01: the user asked for one profile, choosing which account each new session
+ * signs in as).
  *
  * Default's own login is shared by every Default session and moves between your Max accounts (claude-rotation.ts), so
  * until now the only way to keep one session on one account was a second profile, a CLAUDE_CONFIG_DIR of its own, which
@@ -316,8 +317,8 @@ export function claudeSignInForLaunch(
 
 /**
  * The sign-in a person or an agent names, by its id or by its label in any case: `conch start --sign-in` and
- * `conch_start`'s `signIn` (2026-11-10, Tyler, choosing which account a session runs on: "one session [uses] another
- * account to create a fable agent using conch for me since [this one is] out of credits"). One that isn't in the list
+ * `conch_start`'s `signIn` (2026-11-10: the user wanted one session to start an agent through conch on another account,
+ * since its own was out of credits). One that isn't in the list
  * is refused with the sign-ins there are, so the next try can name one; it never falls back to the rotating login.
  */
 export function resolveSessionSignIn(query: string, signIns: readonly ClaudeSessionSignIn[]): ClaudeSessionSignIn {

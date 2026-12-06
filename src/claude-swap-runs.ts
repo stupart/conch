@@ -9,7 +9,7 @@ import { conchHome } from "./home.ts";
  * `cswap run 3 -- claude …` gives that one process `CLAUDE_CONFIG_DIR=~/.claude-swap-backup/sessions/<n>-<account>/`,
  * and Claude Code writes the session's registry entry there. conch read only Default's and its profiles', so a session
  * started that way ran in conch's own tmux for hours as no row at all: nothing announced, nothing typed in, no history
- * (Tyler: "what's the status of some agents missing from conch and how do we attach them?"). conch already runs
+ * (the user asked why some agents were missing from conch and how to attach them). conch already runs
  * claude-swap for rotation (claude-rotation.ts), so its folders are read without asking, as long as a session in one is
  * alive. A row from one names its account by claude-swap's number or alias, never by the email the folder is named for.
  */

@@ -7,11 +7,11 @@ import type { ClaudeAccount } from "./claude-accounts.ts";
 import type { StartSessionRequest } from "./session-lifecycle.ts";
 
 /**
- * One Claude profile for all of conch (2026-10-28, Tyler: "we should have one account for all of conch I thought? (at
- * least for mine)"). With rotation on, Default's sign-in already moves between every subscription, so a second profile
- * signed in to one of them only splits sessions, settings and memory in two. Retiring it (`retireClaudeAccount`) stops
- * conch launching anything in it: a start, restart, fork or resume that names it runs in Default instead, and a
- * conversation it holds is brought across first, so `claude --resume <id>` finds it there.
+ * One Claude profile for all of conch (2026-10-28: the user said he thought conch was meant to use one account for
+ * everything, at least for him). With rotation on, Default's sign-in already moves between every subscription, so a
+ * second profile signed in to one of them only splits sessions, settings and memory in two. Retiring it
+ * (`retireClaudeAccount`) stops conch launching anything in it: a start, restart, fork or resume that names it runs in
+ * Default instead, and a conversation it holds is brought across first, so `claude --resume <id>` finds it there.
  *
  * Brought across, not moved: the retired folder keeps every file. A conversation keeps its id, which is what conch's
  * records key it by (device, provider, native id), so its history stays one session; the records store already takes a

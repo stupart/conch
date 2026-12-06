@@ -71,8 +71,8 @@ function keep<K>(held: Map<K, Submission[]>, key: K, submission: Submission): vo
  * that starts a new conversation keeps its terminal and its pid while its id changes, so the hook reports
  * the words under the new id, and a send watching only the id it typed at saw nothing and called a
  * delivered message lost. On 2026-10-05 a send was reported unconfirmed and put on the clipboard while
- * its words were already in a conversation conch was not watching. Tyler: "just had a message say it
- * failed to send but it worked".
+ * its words were already in a conversation conch was not watching. The user reported a message that
+ * conch said had failed to send, although it had been sent.
  */
 export class PromptSubmissions {
   readonly #bySession = new Map<string, Submission[]>();
@@ -144,8 +144,8 @@ export async function claudeTranscriptSince(path: string | undefined, since: num
   if (!opening) return none;
   // Only a prompt that opens with these words is this send's. Any prompt at all used to count: on
   // 2026-10-05 a 3,580-character send was recorded as its last 514 characters, and a check that took any
-  // prompt would have called that delivered. Tyler: "part of my message sent somehow and i had to go to
-  // the terminal and send the full one".
+  // prompt would have called that delivered. The user reported that only part of his message was sent and
+  // he had to go to the terminal and send the whole of it.
   const opensWithWords = (recorded: string): boolean => sentWords(recorded).startsWith(opening);
   const result = { ...none };
   for (const line of text.split("\n")) {

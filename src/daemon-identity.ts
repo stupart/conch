@@ -7,8 +7,8 @@ import { CONCH_VERSION } from "./version.ts";
  * Who the running daemon is, so the app can stop guessing.
  *
  * The Mac app treats a socket that answers as proof the daemon belongs to
- * someone else, permanently. That single assumption produces three failures
- * Tyler hit in one evening: quitting the app left a daemon running, killing a
+ * someone else, permanently. That single assumption produces three failures the
+ * user hit in one evening: quitting the app left a daemon running, killing a
  * daemon left the app connected to nothing with the start toggle HIDDEN, and a
  * deploy silently adopted the OLD daemon so new app code talked to old daemon
  * code — twice reporting work as shipped when it was not.

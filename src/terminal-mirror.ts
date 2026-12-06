@@ -457,8 +457,8 @@ export function createTerminalMirror(deps: TerminalMirrorDeps = defaultTerminalM
         if (!ok(result) && /-1743|not allowed|not authori[sz]ed/i.test(result.stderr)) {
           return refused("conch isn't allowed to control Terminal: allow conch in Automation.");
         }
-        // Terminal that didn't answer in time is busy, not missing: saying the window can't be found sent Tyler looking
-        // for a problem that wasn't there (2026-10-11).
+        // Terminal that didn't answer in time is busy, not missing: saying the window can't be found sent the user
+        // looking for a problem that wasn't there (2026-10-11).
         if (result.timedOut) return refused(TERMINAL_BUSY);
         return refused(host.kind === "tmux"
           ? "tmux is attached in a terminal conch can't bring forward: only Terminal is."

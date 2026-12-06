@@ -1,9 +1,9 @@
 import { claudeInputBoxText } from "./agent-adapter.ts";
 
 /**
- * What an agent shows when its account runs out, word for word, in one place (2026-11-12, Tyler: "it didn't autoswitch
- * cause it got stuck on a terminal message"). Claude Code may reword any of it; test/claude-limit-menu.test.ts holds
- * the screens these are read from, so a change shows up there first.
+ * What an agent shows when its account runs out, word for word, in one place (2026-11-12: the user reported that the
+ * account didn't switch because a message in the terminal held it). Claude Code may reword any of it;
+ * test/claude-limit-menu.test.ts holds the screens these are read from, so a change shows up there first.
  *
  * Claude Code 2.1.322's usage-limit menu (`rate_limit_options_menu`), read from its bundle, as it stopped every Default
  * session on 2026-11-12:

@@ -15,7 +15,7 @@ import { conchTmux, resolveTmux } from "./tmux-binary.ts";
  * A background agent (`claude --bg`, listed by `claude agents`) that stops to ask you something is `blocked` in its
  * job record, `<claude config>/jobs/<shortId>/state.json`, and Claude Code then stops its process. conch listed only
  * sessions with a live process, so an agent dropped out of every conch surface the moment it asked: on 2026-10-24
- * Tyler found two that had been waiting on him since Oct 21 ("Agent - Settings page a…" and "Copy edits -
+ * the user found two that had been waiting on him since Oct 21 ("Agent - Settings page a…" and "Copy edits -
  * Settings page a…"), with nothing anywhere showing them. `claude attach <shortId>` brings one back —
  * Claude Code respawns its process and the agent is an ordinary live background job again — and that is how they were
  * found: in a hidden `tmux -L conch` window, each was a live, waiting row within ~12 s, with nothing sent to it.
@@ -42,7 +42,7 @@ export const PARKED_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 /** How long a reply waits for a parked job to come back before saying it couldn't. A resumed conversation can be slow. */
 export const PARKED_ATTACH_WAIT_MS = 60_000;
 
-/** The hidden window a reply attaches a parked job in, on conch's own tmux server. The name Tyler's own fix used. */
+/** The hidden window a reply attaches a parked job in, on conch's own tmux server. The name the user's own fix used. */
 export const PARKED_ATTACH_PREFIX = "conch-attach-";
 
 /** A job's short id as Claude Code prints it, the same rule `claude attach` is given (session-lifecycle.ts). */
@@ -315,9 +315,9 @@ export interface ParkedJobAttacherDeps {
  * reaches nothing (dead-target.ts), so its pane is started again with a fresh attach rather than trusted. A job its
  * roster already lists (a Terminal window opened from the app, say) is only waited for.
  *
- * The window stays after the reply, as Tyler's own did: it is the job's viewer from then on, what conch types the next
- * reply into, and it leaves with the job. Not one of conch's background sessions (`BACKGROUND_NAME` doesn't match it),
- * so background recovery never resumes it.
+ * The window stays after the reply, as the user's own did: it is the job's viewer from then on, what conch types the
+ * next reply into, and it leaves with the job. Not one of conch's background sessions (`BACKGROUND_NAME` doesn't match
+ * it), so background recovery never resumes it.
  */
 export class ParkedJobAttacher {
   readonly #deps: ParkedJobAttacherDeps;

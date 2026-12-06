@@ -10,9 +10,9 @@ import { readConversationTail, startsTurn } from "./conversation.ts";
  * COMPLETED turn and deliberately nothing while a tool call is outstanding —
  * correct for speech, which must never announce half a turn. But the phone is
  * not speaking, it is showing, and mid-turn it fell back to the short spoken
- * announce of an EARLIER turn. Tyler, watching both screens: "the mac app is
- * steadily adding what you say to the transcript but the phone app just has
- * one random sentence idk where from."
+ * announce of an EARLIER turn. The user, watching both screens, reported the
+ * Mac app steadily adding the reply to the transcript while the phone app
+ * showed one stray sentence from who knows where.
  *
  * This mirrors `lastClaudeReply` in the Mac app: scan backward, collect every
  * assistant text block, and stop only at a genuine human turn.
@@ -92,7 +92,7 @@ async function codexTurnText(transcriptPath: string, maxBytes: number | undefine
     const collected: string[] = [];
     for (let index = conversation.order.length - 1; index >= 0; index -= 1) {
       const item = conversation.items[conversation.order[index]!];
-      // The reply starts after this: what Tyler said, or what another session sent (peer-messages.ts).
+      // The reply starts after this: what the user said, or what another session sent (peer-messages.ts).
       if (startsTurn(item)) break;
       const chunk = item?.kind === "assistant" ? item.text.trim() : "";
       if (chunk) collected.push(chunk);

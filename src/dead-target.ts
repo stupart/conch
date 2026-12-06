@@ -15,7 +15,7 @@ import { attachedJobId } from "./sessions.ts";
  *    whatever is typed there reaches no conversation. Until the next registry read, and
  *    for as long as the job's registry entry outlives it, the row still names that window.
  *    On 2026-09-26 a send to the "conch" row was typed at its attach window (pid 10231),
- *    never landed, and went to the clipboard; Tyler then stopped the job and resumed the
+ *    never landed, and went to the clipboard; the user then stopped the job and resumed the
  *    conversation in a new terminal.
  *  - A registry entry outlives a process that did not clean up after itself, and its pid
  *    is dead, or already some other process's.

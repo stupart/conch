@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { CLAUDE_ACCOUNT_ENV_REMOVE, type ClaudeAccount } from "./claude-accounts.ts";
 
 /**
- * Claude's sign-in, inside conch rather than your browser (2026-10-09). Tyler's Default profile ended up signed in as
- * his other account because Claude's sign-in page uses whichever claude.ai login the browser already has; he asked for
- * "popup ui for me too in the deliverables area and i can login there".
+ * Claude's sign-in, inside conch rather than your browser (2026-10-09). The user's Default profile ended up signed in
+ * as their other account because Claude's sign-in page uses whichever claude.ai login the browser already has; they
+ * asked for a sign-in popup in the deliverables area instead.
  *
  * `claude auth login` is Anthropic's own flow, unchanged: it opens its authorize URL with `open`, and listens on
  * `http://localhost:<port>/callback` for the code. Here `open` is a shim that hands the URL to conch instead, the Mac shows

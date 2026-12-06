@@ -3,8 +3,8 @@ import { basename, join } from "node:path";
 import { profile } from "bun:jsc";
 
 /**
- * Where the daemon's own CPU goes, measured on the running daemon (2026-11-02, Tyler: "why is the conch daemon using so
- * much? can we get more detail on exactly what that breakdown is?"). A macOS `sample` only says it waits and names no
+ * Where the daemon's own CPU goes, measured on the running daemon (2026-11-02: the user asked why the daemon used so
+ * much CPU, and for a detailed breakdown of where it went). A macOS `sample` only says it waits and names no
  * JavaScript, and Bun's --cpu-prof has to be on from launch, which the app owns. JavaScriptCore's sampling profiler
  * (`bun:jsc` `profile`) can be run from inside for a set time and then stops, so `kill -USR2 <pid>` (or `conch profile`)
  * has the daemon profile itself and write what it found to `profiles/` in conch's config folder.

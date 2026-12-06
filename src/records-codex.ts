@@ -16,7 +16,7 @@ type ObjectValue = Record<string, unknown>;
 
 /**
  * Codex's own context, which it files as `role: "user"` in the raw stream: 230 of the 715
- * Codex "user" messages this index held were these (2026-09-23), shown as things Tyler said.
+ * Codex "user" messages this index held were these (2026-09-23), shown as things the user said.
  * His words never open with them. His image and in-app-browser messages open with other tags,
  * and a `codex exec` prompt or a fork's history reaches this index only through this stream.
  */
@@ -124,18 +124,18 @@ function ensureTurn(out: NormalizedRecords, context: RecordNormalizerContext, st
  * delay, maybe from a different device) by filing a fresh `role: "user"`
  * item that quotes the WHOLE question back first, verbatim: `"> " + the
  * question + "\n\n" + whichever option was picked`. The quoted half is the
- * agent's own prior words, not anything Tyler typed — recording it whole put
- * an agent's paragraph in Tyler's mouth (the "Asset Generator" session,
+ * agent's own prior words, not anything the user typed — recording it whole
+ * put an agent's paragraph in the user's mouth (the "Asset Generator" session,
  * 2026-09-21: a Blueprint OAuth explanation recorded as his for one word of
  * actual reply, "Signed in to Morrow").
  *
  * The record carries no field naming this as an echo — Codex files it as
- * ordinary `role: "user"` text, same as anything typed by hand, and Tyler
- * himself blockquotes things constantly. A leading "> " is not enough to
+ * ordinary `role: "user"` text, same as anything typed by hand, and the
+ * user himself blockquotes things constantly. A leading "> " is not enough to
  * tell the two apart on its own, so this does not act on shape alone: it
  * only strips when the text AFTER the blank line exactly matches one of the
  * option labels `request_user_input_async` actually offered earlier in this
- * same session (tracked in `questionOptions`, below). A genuine Tyler quote
+ * same session (tracked in `questionOptions`, below). A genuine user quote
  * never collides with those labels, so it always survives whole. Duplicated
  * in `conversation.ts` rather than imported — this module is deliberately
  * independent of the clipped conversation renderer (see the module comment
@@ -203,7 +203,7 @@ function message(
     state.mirrors.push({ turnId, role, hash, id, nativeId, carriers: [carrier], hasAttachments: !!attachments.length });
     if (state.mirrors.length > MAX_MIRRORS) state.mirrors.splice(0, state.mirrors.length - MAX_MIRRORS);
   }
-  // What `conch message` typed into this session is another session speaking, not Tyler (peer-messages.ts).
+  // What `conch message` typed into this session is another session speaking, not the user (peer-messages.ts).
   const received = role === "user" && text !== undefined ? receivedPeerMessage(text) : null;
   out.items.push({
     id, turnId, nativeId, at,
@@ -265,7 +265,7 @@ function tool(
     if (typeof raw === "string") { try { args = JSON.parse(raw); } catch { /* Plain source is a valid argument. */ } }
     const value = recordValue(args);
     // Remembered so a much-later echoed answer (see `stripEchoedQuestion`)
-    // can be told apart from a genuine quote of Tyler's own.
+    // can be told apart from a genuine quote of the user's own.
     rememberQuestionOptions(state, codexAsyncQuestionOptions(name, args));
     out.items.push({ id: recordId, nativeId, turnId, kind: "tool_call", role: "assistant", content: value, at });
     out.tools.push({ id, nativeId, callItemId: recordId, name, arguments: value, status: "running", files: filesForCall(name, args) });

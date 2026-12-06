@@ -147,10 +147,10 @@ export function normalizeClaudeRecord(value: unknown, context: RecordNormalizerC
   const compact = entry.type === "summary" || entry.isCompactSummary === true
     || (entry.type === "system" && entry.subtype === "compact_boundary");
   // Another session's message is kept although Claude Code files it as a meta turn or a queue attachment: as
-  // `inter_agent`, never as a message of Tyler's, in the tag the apps read a sender from (peerRecordText).
+  // `inter_agent`, never as a message of the user's, in the tag the apps read a sender from (peerRecordText).
   const peer = compact ? null : claudePeerRecord(entry, message);
-  // A background agent's notification was stored as a message of Tyler's, tags and all, so history above the live
-  // window showed "<task-notification>…" in his bubble where the live window shows what became of the agent
+  // A background agent's notification was stored as a message of the user's, tags and all, so history above the
+  // live window showed "<task-notification>…" in his bubble where the live window shows what became of the agent
   // (2026-11-12). Stored as that line instead, and it starts no turn of his.
   const task = compact || peer ? null : claudeTaskNotice(entry, message);
   // Omitted bodies may still provide a UUID needed to follow a later visible branch.
@@ -206,7 +206,7 @@ export function normalizeClaudeRecord(value: unknown, context: RecordNormalizerC
       content: compactContent,
     });
   } else {
-    // A peer message starts a turn as Tyler's words do: the session answers it. One queued mid-turn joins that turn.
+    // A peer message starts a turn as the user's words do: the session answers it. One queued mid-turn joins that turn.
     const humanInput = (peer !== null && !peer.peer.queued) || (task === null && entry.type === "user" && parts.some((part) =>
       (part.type === "text" && typeof part.text === "string")
       || part.type === "image" || part.type === "document"));

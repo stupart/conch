@@ -3,7 +3,7 @@
  *
  * Such a row has no pid: its holder is the server, which hosts other threads too, so nothing is typed at it or
  * signalled (`codexThreadRoute`). Close threw the row's reason, and the conversation stayed in the list with no way to
- * be rid of it (Tyler, 2026-11-29, a thread on Codex's shared daemon).
+ * be rid of it (the user, 2026-11-29, a thread on Codex's shared daemon).
  *
  * What the protocol offers (codex-cli 0.172.0, `codex app-server generate-ts`, and
  * `app-server/src/request_processors/thread_processor.rs` at `rust-v0.172.0`):

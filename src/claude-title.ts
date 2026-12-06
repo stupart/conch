@@ -15,9 +15,9 @@ export interface ClaudeTitles {
  * The name Claude Code itself shows you, from the END of the transcript.
  *
  * conch was labelling rows with the first thing you ever said in a session, so
- * the resume list did not match `/resume` — Tyler: "The resume names i see in
- * conch are weird - they don't match what i see when i run /resume in the
- * apps".
+ * the resume list did not match `/resume`: the user reported that the resume
+ * names in conch looked wrong and didn't match what `/resume` showed in the
+ * apps.
  *
  * Claude Code writes `custom-title` when you rename a session and `ai-title`
  * for the one it generates, and rewrites both as they change — roughly two

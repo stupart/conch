@@ -912,7 +912,7 @@ function samePath(a: string, b: string): boolean {
  * Why this conch must not run a real installer, or a login shell: it runs with a stand-in home (its tests, an e2e,
  * `CONCH_HOME`), and neither can be pointed at one. A login shell reads the Mac's own /etc/zprofile, whose path_helper
  * puts the real Homebrew first whatever PATH says, and Homebrew, npm and the install scripts change the real Mac: an e2e
- * run once did a real `brew install --cask codex` on Tyler's Mac this way. Null when the home is the account's own,
+ * run once did a real `brew install --cask codex` on the user's Mac this way. Null when the home is the account's own,
  * as it is for the app's daemon and a terminal's.
  */
 export function installerSandboxRefusal(
