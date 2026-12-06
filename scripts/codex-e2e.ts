@@ -107,7 +107,7 @@ wire_api = "responses"
 env_key = "E2E_MODEL_KEY"
 `;
   writeFileSync(join(codexHome, "config.toml"), config);
-  // Manual mode, as Tyler runs it: a finished turn is held, never followed by a mic window this sandbox can't open.
+  // Manual mode, as the user runs it: a finished turn is held, never followed by a mic window this sandbox can't open.
   mkdirSync(join(home, ".config", "conch"), { recursive: true });
   writeFileSync(join(home, ".config", "conch", "state.json"), JSON.stringify({ paused: true }) + "\n");
   // A newer Codex "out", so the update prompt would come up if the launch asked for it.

@@ -7,7 +7,7 @@ import { deflateSync } from "node:zlib";
 /**
  * conch_capture's drawing, end to end, without conch.app: the Mac app's own capturer (mac-app/conch-mac/PageCapturer.swift)
  * compiled with ConchDesign's sources and a small harness (test/fixtures/page-capture-main.swift), drawing pages this
- * test serves in a real offscreen web view. The fixture page is the one Tyler's agents fought (2026-10-02, item 2): the
+ * test serves in a real offscreen web view. The fixture page is the one the user's agents fought (2026-10-02, item 2): the
  * target far down it, a lazy image above it with no height reserved that arrives slowly and pushes it down, and a banner
  * the page's script puts in above it a moment after that, when it also gives the target its colour. The capture must
  * wait all of that out and box the target where it ends up: the colour at the middle of the box is the target's (grey

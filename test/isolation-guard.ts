@@ -1,5 +1,5 @@
 /**
- * The tripwire that keeps `bun test` off Tyler's live configuration.
+ * The tripwire that keeps `bun test` off the user's live configuration.
  *
  * Agents run this suite dozens of times a day from throwaway worktrees. One
  * default resolving to a real path would rewrite the hooks in

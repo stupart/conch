@@ -17,9 +17,8 @@ import {
   type TeamType,
 } from "../src/teams.ts";
 
-// 2026-11-12, Tyler: "would be nice to add 'teams' to conch settings to where we can set up team structures with
-// specialized agents, rules for how they'll work together, and a hierarchy and then i can spin up or pass tasks to team
-// types." The model: a team type's roles, hierarchy and rules, checked as Settings › Teams saves them, and the words a
+// 2026-11-12: the user asked for teams in conch's settings: team structures of specialised agents, with rules for how
+// they work together and a hierarchy, which he can start or pass tasks to by type. The model: a team type's roles, hierarchy and rules, checked as Settings › Teams saves them, and the words a
 // member is started with.
 
 const lead = { id: "lead", name: "Lead", backend: "claude", prompt: "Plan it.", skills: [], workspace: "shared" } as const;

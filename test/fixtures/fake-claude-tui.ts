@@ -13,7 +13,7 @@ import { promptDigest } from "../../src/delivery-evidence.ts";
  * Pastes as 2.1.280 takes them: it turns bracketed paste on (`ESC [?2004h`) as it starts, and everything between
  * `ESC [200~` and `ESC [201~` is ONE paste, however many reads it arrives in, with its newlines kept as newlines.
  * A paste over 800 characters, or of more than two lines, shows in the box as `[Pasted text #1]` and is written
- * down wrapped in `<pasted_content>` tags, as Tyler's own 2.1.280 transcripts write it (an install signed in to no
+ * down wrapped in `<pasted_content>` tags, as the user's own 2.1.280 transcripts write it (an install signed in to no
  * account wrote the same paste plain, 2026-10-05; conch reads both).
  *
  * A submitted prompt is reported as the conch hook reports it: its fingerprint, with the time, and here the

@@ -224,7 +224,7 @@ describe("a ticket's status", () => {
     expect(ticket).toMatchObject({ status: "open", unseen: true, reopened: 1, note: "Came back after #9 was merged." });
   });
 
-  test("one Tyler marked fixed opens again on the next failure after he did", async () => {
+  test("one the user marked fixed opens again on the next failure after he did", async () => {
     const h = harness();
     appendFileSync(h.errors, errorLine({ at: NOW - 2 * HOUR, operation: "inject", message: "Typed, but the session never took it." }));
     const desk = h.desk();
@@ -291,7 +291,7 @@ describe("Fix", () => {
     expect(prompt).toContain("The repository is PUBLIC. Nothing from the evidence above goes into a commit, the PR");
     expect(prompt).toContain("never run bare tmux");
     expect(prompt).toContain("no GitHub issue");
-    // Its own failures aren't Tyler's to hear about twice: a second press says it is under way.
+    // Its own failures aren't the user's to hear about twice: a second press says it is under way.
     expect(await desk.act(ticket!.id, "fix")).toEqual({ kind: "failure-ticket-error", error: "#1 is already being fixed." });
   });
 

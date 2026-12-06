@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { buildConversation } from "../src/conversation.ts";
 
-/** Tool output as current Codex rollouts write it, measured on Tyler's 2026-09-23 threads. */
+/** Tool output as current Codex rollouts write it, measured on the user's 2026-09-23 threads. */
 const line = (value: unknown) => JSON.stringify(value);
 const call = (id: string) => line({ type: "response_item", payload: { type: "custom_tool_call", call_id: id, name: "exec", input: "await tools.exec_command({cmd: 'git status'})" } });
 const out = (id: string, output: unknown) => line({ type: "response_item", payload: { type: "custom_tool_call_output", call_id: id, output } });
@@ -27,7 +27,7 @@ describe("a Codex tool row says what the tool returned", () => {
     expect(result.result).toBe("Script completed\nOutput:\n[image]");
   });
 
-  test("a script that failed, or that Tyler aborted, is an error", () => {
+  test("a script that failed, or that the user aborted, is an error", () => {
     expect(tool([call("c1"), out("c1", [{ type: "input_text", text: "Script failed\nError: exit 1" }])]).status).toBe("error");
     expect(tool([call("c1"), out("c1", "aborted by user after 24.5s")]).status).toBe("error");
     expect(tool([call("c1"), out("c1", { content: "fine", success: false })]).status).toBe("error");

@@ -50,7 +50,7 @@ describe("what a session's hook said it took", () => {
     expect(seen.submitted("s1", 0, "later")).toBe(true);
   });
 
-  // 2026-10-05, Tyler: "just had a message say it failed to send but it worked". A process that starts a new
+  // 2026-10-05: the user had a message reported as failed to send though it had gone through. A process that starts a new
   // conversation reports the words under the new id, from the same pid the words were typed at.
   test("by process: these words from another session in the process typed at confirm, from another process they don't", () => {
     const seen = new PromptSubmissions();

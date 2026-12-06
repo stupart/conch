@@ -52,8 +52,8 @@ describe("teleport Terminal launch", () => {
   test("builds the exact teleport command, quoting an apostrophe in the folder", () => {
     expect(terminalSessionCommand(teleport))
       .toBe("cd -- '/tmp/project' && exec claude --teleport 'session_01AbC-123'");
-    expect(terminalSessionCommand({ ...teleport, cwd: "/tmp/Tyler's project" }))
-      .toBe("cd -- '/tmp/Tyler'\\''s project' && exec claude --teleport 'session_01AbC-123'");
+    expect(terminalSessionCommand({ ...teleport, cwd: "/tmp/Sam's project" }))
+      .toBe("cd -- '/tmp/Sam'\\''s project' && exec claude --teleport 'session_01AbC-123'");
   });
 
   test("direct launches also reject unsupported, conflicting or missing inputs", () => {

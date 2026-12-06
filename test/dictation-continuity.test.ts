@@ -4,7 +4,7 @@ import type { CapturedAudio } from "../src/dictation-controller.ts";
 import { createDictationSession, endpointQuietSecs, type DictationRuntime } from "../src/listen.ts";
 import { SpeechEndpointer } from "../src/speech-endpoint.ts";
 
-// 2026-11-11, Tyler: "fixing voice so it doesn't end and start transcribing."
+// 2026-11-11: the user asked that dictation stop ending and restarting its transcription partway through.
 // Every fixture here is synthesized: tones shaped like speech, no one's voice.
 
 const RATE = 16_000;

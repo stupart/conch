@@ -41,7 +41,7 @@ import { resolveTmux } from "../src/tmux-binary.ts";
 import { validateControlMessage, validateControlResponse } from "../src/settings.ts";
 import type { SessionInfo } from "../src/sessions.ts";
 
-// 2026-11-01, Tyler: "one profile, choose which account a new session signs in as". A sign-in is a long-lived token from
+// 2026-11-01: the user wants one profile, choosing which account each new session signs in as. A sign-in is a long-lived token from
 // `claude setup-token`, kept in the Keychain and read by the launched shell. Nothing here reads, prints or keeps a real
 // token, and nothing touches a real Keychain: the runner is injected and asserted on, and the launched shell's lookup is
 // a stand-in script (`CONCH_SIGN_IN_SECURITY`).
@@ -575,8 +575,8 @@ describe("restart, fork and resume keep it", () => {
   });
 });
 
-// 2026-11-10, Tyler, choosing which account a session runs on: "one session [uses] another account to create a fable
-// agent using conch for me since [this one is] out of credits". The Mac's sheet could pick a sign-in; now the CLI can too.
+// 2026-11-10: the user wanted a session that was out of credits to have conch start a Fable agent for him on another
+// account. The Mac's sheet could pick a sign-in; now the CLI can too.
 describe("conch start --sign-in", () => {
   const listed = [
     { id: "abc-1", label: "Work Max", addedAt: 1 },

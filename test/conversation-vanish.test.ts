@@ -9,8 +9,8 @@ import { recordKey, type RecordSession } from "../src/records-types.ts";
 import type { SessionInfo } from "../src/sessions.ts";
 
 /**
- * Tyler, 2026-09-28: "conversations have been disappearing from the Mac app sometimes and it says
- * there's nothing even when there's an entire convo in the terminal."
+ * 2026-09-28: the user reported conversations sometimes vanishing from the Mac app, which showed nothing though the
+ * whole conversation was in the terminal.
  *
  * The Mac drew a session's conversation only when the daemon had published a live window for it,
  * and the daemon published eight — the first eight in registry order, Claude's pid files and then

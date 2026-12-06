@@ -9,7 +9,7 @@ import { resumeAccountFor, type ResumeLookup } from "../src/resume-account.ts";
 import { terminalSessionCommand } from "../src/session-lifecycle.ts";
 
 /**
- * 2026-10-28, Tyler: "we should have one account for all of conch I thought? (at least for mine)". His Blueprint profile
+ * 2026-10-28: the user expected one account for all of conch, at least for his own use. His Blueprint profile
  * was signed in to the same subscription rotation already covers as Default's first account. Retiring it keeps its
  * folder and its sessions seen, and launches everything in Default, bringing each conversation across as it goes.
  */

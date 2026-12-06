@@ -24,9 +24,9 @@ import { conchMessageDelivery } from "../src/peer-messages.ts";
 import type { RegistrySnapshot, SessionInfo } from "../src/sessions.ts";
 
 /**
- * `conch agent` from an agent's shell (agent-cli.ts), and the MCP that is left (mcp.ts). 2026-11-11, Tyler: "I would
- * also like to add a cli cause I think it might be better to put all our stuff in for agents to use without killing
- * context and then the mcp can be more minimal? Also tool for them to submit bugs if possible."
+ * `conch agent` from an agent's shell (agent-cli.ts), and the MCP that is left (mcp.ts). 2026-11-11: the user
+ * asked for a CLI that carries everything agents use, so it costs them no context and the MCP can stay minimal, and
+ * for a way for agents to file bugs.
  */
 
 const CONFIG = { claudeDir: "/virtual/claude", socketPath: "/virtual/conch.sock", sessionsPath: "/virtual/sessions.json" };
@@ -87,7 +87,7 @@ async function agent(argv: string[], options: { caller?: () => Promise<ShellCall
   return { code, out: out.join("\n"), err: err.join("\n"), logged };
 }
 
-// 2026-11-29, Tyler: "routes my exact messages to the right team lead". An agent reads the inbox; it never writes it.
+// 2026-11-29: the user wants his own messages routed, word for word, to the right team lead. An agent reads the inbox; it never writes it.
 describe("conch agent inbox", () => {
   const items = [
     { id: "i-1", text: "make the hero bigger\nand bolder", at: 1, source: "voice", status: "routed", owner: { sessionId: "s-beta" }, ownerLabel: "Beta", links: [], routedToYou: false, yoursToActOn: false },
@@ -146,7 +146,7 @@ describe("conch agent inbox", () => {
   });
 });
 
-// 2026-12-03, Tyler: "the ability for agents to message eachother through conch". The daemon places the sender; the
+// 2026-12-03: the user asked that agents can message each other through conch. The daemon places the sender; the
 // command carries only who the shell takes itself to be, and prints the outcome its own row reads back.
 describe("conch agent message", () => {
   const sentReply = (state: string) => ({ ok: true as const, reply: { kind: "peer-message-sent", msgId: "1a2b3c4d5e6f", session: "s-beta", label: "Beta", state, ...(state === "waiting" ? { why: "\"Beta\" has a question or dialog open, which keys typed now would answer", until: 3_000 } : {}) } });
@@ -203,7 +203,7 @@ describe("conch agent wake", () => {
   });
 });
 
-// 2026-11-24, Tyler: "the add is tools for agents to close sessions they've started ect".
+// 2026-11-24: the user asked for tools that let agents close the sessions they started.
 describe("conch agent close", () => {
   test("a session named by its label reaches the daemon as its id, from the verified caller, and the answer says what closed", async () => {
     const sent: AgentSessionsRequest[] = [];
@@ -239,7 +239,7 @@ describe("conch agent close", () => {
   });
 });
 
-// 2026-11-23, Tyler: "in the future the agent can manage these groups and their priorities". His focus groups, which the
+// 2026-11-23: the user wants agents, in time, to manage these groups and their priorities. His focus groups, which the
 // daemon holds and changes; the command names sessions as rename does.
 describe("conch agent teams", () => {
   test("a session named by its label reaches the daemon as its id, and the groups print a line each", async () => {

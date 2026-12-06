@@ -134,8 +134,8 @@ test("live and resumable sessions keep account identity and ambiguous transcript
 
 // 2026-10-05: the first message to a new session on a second account. Its row named the account's own folder, and
 // the daemon handed that folder to the account-aware lookup as the DEFAULT one, which read the account list, found
-// the folder twice, and threw after the words were typed. Tyler: "part of my message sent somehow and i had to go
-// to the terminal and send the full one".
+// the folder twice, and threw after the words were typed. The user found only part of his message sent and had to
+// send the whole of it again from the terminal.
 test("a session's transcript is looked for in its own account's folder, and the look never throws", () => {
   const work = addClaudeAccount("Work");
   const home = readClaudeAccounts()[0]!.configDir;
@@ -155,7 +155,7 @@ test("a session's transcript is looked for in its own account's folder, and the 
   expect(sessionTranscript(home, id)).toBeUndefined();
 });
 
-// 2026-10-28: Tyler tapped Allow on a Bash prompt in a session on his Blueprint account, and nothing was pressed. The
+// 2026-10-28: the user tapped Allow on a Bash prompt in a session on his Blueprint account, and nothing was pressed. The
 // daemon read whether the dialog was up by handing that account's folder to the account-aware registry read as the
 // DEFAULT one, 2026-10-05's trap again, and it threw for every Allow and Deny on a second account from 2026-10-11 on.
 test("a second account's session is read, dialog and all, from the default folder's snapshot", async () => {

@@ -132,7 +132,7 @@ describe("every question in a call", () => {
     expect(latestAnswerableQuestions(conversation).map(({ header }) => header)).toEqual(["Alpha", "Beta"]);
   });
 
-  test("the pending question carries its row's id, and stops being pending once Tyler says anything after it", () => {
+  test("the pending question carries its row's id, and stops being pending once the user says anything after it", () => {
     const ask = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu_ask", name: "AskUserQuestion", input }] } });
     expect(pendingQuestion(buildConversation("s1", [ask], "claude"))?.id).toBe("tool:tu_ask");
     // No tool_result: dismissed in the terminal, or its turn aborted. Still "running" on disk.
@@ -163,11 +163,11 @@ describe("words sent to a session that is waiting on a question", () => {
   });
 
   test("a multi-select question takes its options, comma-separated, or words of your own", () => {
-    // Claude Code's picker offers "Type something" here too. Refusing words is how Tyler's typed
+    // Claude Code's picker offers "Type something" here too. Refusing words is how the user's typed
     // answer to "Ship tonight" failed twice from the phone (2026-09-28).
     expect(textQuestionAnswers([gamma], "G3, g1")).toEqual([{ choices: [2, 0] }]);
     expect(textQuestionAnswers([gamma], "G3 and my own idea")).toEqual([{ text: "G3 and my own idea" }]);
-    expect(textQuestionAnswers([gamma], "Lets review everything,\nthen audit")).toEqual([{ text: "Lets review everything, then audit" }]);
+    expect(textQuestionAnswers([gamma], "Lets test everything,\nthen deploy")).toEqual([{ text: "Lets test everything, then deploy" }]);
     expect(textQuestionAnswers([gamma], "G1, and more")).toEqual([{ text: "G1, and more" }]);
   });
 

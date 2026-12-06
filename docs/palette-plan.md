@@ -209,7 +209,7 @@ the selected host's effective-config API. Passive results must continue to say
 
 ## Measured cost
 
-Measured on Tyler's current Mac on 2026-08-19 with Bun 1.3.3 and cwd
+Measured on the user's current Mac on 2026-08-19 with Bun 1.3.3 and cwd
 `~/conch`. Disk numbers are 100 iterations after a first call
 and include parsing, manifest/frontmatter joins, policy evaluation and sorting;
 serialization is separate. They are filesystem-cache-warm measurements, not a

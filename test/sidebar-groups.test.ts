@@ -10,7 +10,7 @@ import {
   keepLeads, layoutForSave, listFocusGroups, readSidebarGroups, validateSidebarGroups, writeSidebarGroups, type SidebarGroups,
 } from "../src/sidebar-groups.ts";
 
-// 2026-11-12, Tyler: "would also love to drag and drop for organization." His groups, which session is in which, and the
+// 2026-11-12: the user asked for drag and drop to organise the sidebar. His groups, which session is in which, and the
 // order he dragged things into, owned by the daemon and published so the phone shows the same list.
 
 let root: string;
@@ -129,8 +129,8 @@ test("an empty layout isn't published; the request carries the whole layout", ()
   expect(decodeSidebarGroupsRequest({ kind: "elsewhere" })).toBeNull();
 });
 
-// 2026-11-23, Tyler: "i can have certain ones have different priorities like "top" "working" "shelf" and in that case it
-// would always return me to any top ones first and then working if all top is busy". His groups are focus groups now.
+// 2026-11-23: the user wants groups to carry priorities (top, working, shelf), so conch brings him to a top session first
+// and to a working one only when every top one is busy. His groups are focus groups now.
 
 test("a focus group's priority is kept unless it is working, the default; one this daemon doesn't know reads as working", () => {
   const checked = validateSidebarGroups({

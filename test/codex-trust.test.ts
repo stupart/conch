@@ -13,7 +13,7 @@ function configWith(body: string): string {
 }
 
 test("a folder Codex has never been told about will stop and ask", () => {
-  // The prompt Tyler hit: "Do you trust the contents of this directory?" with
+  // The prompt the user hit: "Do you trust the contents of this directory?" with
   // "1. Yes, continue / 2. No, quit". A session held there never starts and
   // never registers, so from outside it is indistinguishable from a failure.
   const path = configWith('[projects."/work/known"]\ntrust_level = "trusted"\n');

@@ -17,8 +17,8 @@ import { validateControlMessage, validateControlResponse, type ControlResult, ty
 import type { ClaudeSessionSignIn } from "../src/claude-session-sign-ins.ts";
 import type { SessionInfo } from "../src/sessions.ts";
 
-// 2026-11-10, Tyler, choosing which account a session runs on: "one session [uses] another account to create a fable
-// agent using conch for me since [this one is] out of credits". `conch_start` starts a session through the daemon, on a
+// 2026-11-10: the user wanted a session that was out of credits to have conch start a Fable agent for him on another
+// account. `conch_start` starts a session through the daemon, on a
 // sign-in when asked, and answers once conch sees it running; the asking agent then waits on its reply.
 
 const CONFIG = { claudeDir: "/virtual/claude", socketPath: "/virtual/conch.sock", sessionsPath: "/virtual/sessions.json" };

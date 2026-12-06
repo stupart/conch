@@ -144,7 +144,7 @@ describe("the control messages, checked field by field, and the phone's to send 
       .toEqual({ kind: "browser-tab-event", tab: "tab-1a2b3c4d", url: "https://acme.dev/", title: "Acme", closed: true });
     expect(decodeBrowserMessage({ kind: "page-capture" })).toBeNull();
     expect(decodeBrowserMessage("browser-open")).toBeNull();
-    // Tyler's own: a tab he opens, blank or at an address, and his hand on one (paused, or a blank one's profile).
+    // The user's own: a tab he opens, blank or at an address, and his hand on one (paused, or a blank one's profile).
     expect(decodeBrowserMessage({ kind: "browser-tab-open", sessionId: "s1", profile: "default", extra: 1 }))
       .toEqual({ kind: "browser-tab-open", sessionId: "s1", profile: "default" });
     expect(decodeBrowserMessage({ kind: "browser-tab-open", sessionId: "s1", url: "" })).toEqual({ kind: "browser-tab-open", sessionId: "s1" });
@@ -152,7 +152,7 @@ describe("the control messages, checked field by field, and the phone's to send 
       .toEqual({ kind: "browser-tab-open", sessionId: "s1", url: "https://acme.dev/" });
     expect(decodeBrowserMessage({ kind: "browser-tab-event", tab: "tab-1a2b3c4d", paused: false, profile: WORK }))
       .toEqual({ kind: "browser-tab-event", tab: "tab-1a2b3c4d", paused: false, profile: WORK });
-    // An agent's ask, its reason trimmed; and Tyler's Done on it.
+    // An agent's ask, its reason trimmed; and the user's Done on it.
     expect(decodeBrowserMessage({ kind: "browser-command", sessionId: "s1", op: "ask", tab: "tab-1a2b3c4d", reason: " Sign in to Mobbin " }))
       .toEqual({ kind: "browser-command", sessionId: "s1", op: "ask", tab: "tab-1a2b3c4d", reason: "Sign in to Mobbin" });
     expect(decodeBrowserMessage({ kind: "browser-tab-event", tab: "tab-1a2b3c4d", askDone: true }))
@@ -729,7 +729,7 @@ describe("an agent's command, held open until the Mac app has run it", () => {
     }
   });
 
-  test("Tyler's own hand: a tab he navigates follows, one he closes goes", async () => {
+  test("the user's own hand: a tab he navigates follows, one he closes goes", async () => {
     const h = await served();
     try {
       const opened = h.workbench.open("session-1", "https://acme.dev/", "default");
@@ -745,7 +745,7 @@ describe("an agent's command, held open until the Mac app has run it", () => {
   });
 });
 
-describe("Tyler's own tabs: opened from the Workdesk, shared with the session's agents, his to pause", () => {
+describe("the user's own tabs: opened from the Workdesk, shared with the session's agents, his to pause", () => {
   test("the +: a blank tab of his in the session in view, which its agents see and act in", async () => {
     const h = await served({ live: ["session-1"] });
     try {
@@ -1091,8 +1091,8 @@ describe("the tabs themselves", () => {
 });
 
 /**
- * An agent asking the user to act in a tab (`browser_ask`). Tyler, 2026-10-18, after an agent asked him in words to sign
- * in to Mobbin: "the tab didn't get any sort of emphasis and it was all the way on the left so i missed it". The ask is
+ * An agent asking the user to act in a tab (`browser_ask`). 2026-10-18: an agent asked the user in words
+ * to sign in to Mobbin, and he missed the tab, which had no emphasis and sat at the far left. The ask is
  * the tab's own, on the sessions file while it waits (the Mac app's Needs you); Done, or a sign-in conch sees, answers it
  * and the agent is told; the agent's own click or type withdraws it; the tab closing takes it.
  */

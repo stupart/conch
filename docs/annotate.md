@@ -1,7 +1,7 @@
 # Annotate a deliverable
 
-Tyler, 2026-10-28: "let's add annotate on the deliverables plane like u can do in codex — make sure the feature makes
-sense and test the user journey for design and engineering end to end."
+The user, 2026-10-28: he asked for annotation on the deliverables pane, like Codex has, with the feature thought through
+and the user journey tested end to end for both design and engineering.
 
 ## What Codex does
 
@@ -28,8 +28,8 @@ comparison below is kept for why Annotate is anchored the way it is.
 - **Agent ink** is the marks an agent publishes on its deliverable (`scene.marks`). They are anchored to what the
   deliverable *is*: `{selector}` or `{quote}` in a page, `{image}` plus a rect on a picture, or `{canvas}`.
 
-Annotate is the third side of the triangle: **Tyler's notes on a deliverable, anchored the way agent ink is.** It only
-works in the deliverables pane, where conch draws the deliverable itself, so it can name what Tyler pointed at in the
+Annotate is the third side of the triangle: **the user's notes on a deliverable, anchored the way agent ink is.** It only
+works in the deliverables pane, where conch draws the deliverable itself, so it can name what the user pointed at in the
 agent's own terms. A note on a button arrives as `{selector: "section.hero > a.cta"}`, and the agent can answer by
 publishing its next version with a mark on that same selector, which conch draws in the same place. The two directions use
 one set of anchors.
@@ -58,7 +58,7 @@ one set of anchors.
 5. The tray at the bottom of the pane counts the notes, lists them, and has **Send to *session*** (⌘↩). Esc or the button
    ends annotating; the notes stay until they are sent or cleared.
 6. Send delivers one message to the session that published the deliverable, through the same path the composer uses. It
-   appears in the conversation as Tyler's message. The pins clear and the tray says "Sent to *session*". If delivery fails,
+   appears in the conversation as the user's message. The pins clear and the tray says "Sent to *session*". If delivery fails,
    the notes come back and the tray says why.
 
 ## What is anchored, and what is pictured

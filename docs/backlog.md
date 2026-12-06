@@ -1,6 +1,6 @@
 # conch backlog
 
-Tyler says it; it lands here the same turn. Nothing moves to **done** without evidence
+The user says it; it lands here the same turn. Nothing moves to **done** without evidence
 beside it — a commit, a measurement, or a picture. "Should be fixed" is not evidence.
 
 Status: **open** · **doing** · **done** (with proof) · **won't** (with the reason)
@@ -9,21 +9,20 @@ Status: **open** · **doing** · **done** (with proof) · **won't** (with the re
 
 ## Direction — the deconstructed UI
 
-Tyler, 2026-09-19. Longer-term shape rather than discrete bugs; recorded whole because the
+The user, 2026-09-19. Longer-term shape rather than discrete bugs; recorded whole because the
 pieces only make sense together.
 
 **2026-11-11:** what this grew into on the Mac (the conversation panel and its reply line, the
 canvas and Show, the control bar and its Ready pill, the tour) went with #613, and one floating
 pill took their place. This section and the plan below are kept as the record of what was tried.
 
-**The conversation panel IS the input box, taken with you.** "bring your favorite parts of the ui
-with you". One input box visible at a time. Drag it off the conch window and toss it, and it
+**The conversation panel IS the input box, taken with you.** The parts of the UI you like most
+come with you. One input box visible at a time. Drag it off the conch window and toss it, and it
 becomes the overlay; the app keeps the rest. The overlay is not a second UI, it is the same input
 box relocated.
 
 **The overlay has to say which conversation it is.** And a way to cycle. Best case it INFERS the
-session from what you are looking at — "would be so great if it knew just based on what you were
-looking at what convo it was". A small local model could do that.
+session from what you are looking at, which the user would love. A small local model could do that.
 
 **Annotate the screen as a prompt.** A mode where you record, click, draw, leave comments and
 annotate, and all of it goes as the prompt along with anything you say. A button on the
@@ -33,7 +32,7 @@ conversation panel, or over the deliverable pane.
 the conch window. Instead it should open the thing where it actually lives — the same idea as the
 existing "Open in browser", but for the deliverable — and bring the conversation panel with it.
 Chat and panel stay the in-app toggles; full screen becomes the deconstructed mode. Panel mode
-still covers "fill the app".
+still covers filling the app.
 
 **Agents get real control of their panes.** Live web pages inside a deliverable pane, watching an
 agent drive one, and the user able to reach in and interact — the way the Codex app does it.
@@ -42,7 +41,7 @@ agent drive one, and the user able to reach in and interact — the way the Code
 
 ## Plan — the deconstructed UI, approved 2026-09-25
 
-Tyler: "I like the current Mac app - keep it - this is just the deconstructed ui stuff". This
+The user likes the current Mac app and wants it kept; this is only the deconstructed UI. This
 extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is not a new mode.
 
 - **Wave 1**, shipped 2026-09-25
@@ -50,8 +49,8 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
     remove (`review-remove`, agent `review_remove`, Remove on the Mac tab), daemon-side link
     checks. Remove only appeared once #411 stopped the Mac dropping `features`.
   - Screen context (#403): observers → ordered resolvers → `showing`; `conch_on_screen`; a local
-    screen log. Tyler: "modular so we could potentially add a light local (or cloud) vision
-    model", and the raw log is for a knowledge base and time tracking later.
+    screen log. The user wants it modular, so a light local (or cloud) vision model could
+    be added, and the raw log is for a knowledge base and time tracking later.
   - The panel (#404): header, session switcher, Previous/Next over every held deliverable, no
     content → full-screen transcript, optional reply line.
   - Phone (#402): every held deliverable, HTML with its folder's assets, markdown images.
@@ -67,29 +66,28 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   - Figma in the review pane (#407).
   - **won't** (2026-11-11, #613): the motion pass. The panel it was for went with the overlays.
 - **Wave 3**, shipped 2026-09-25
-  - Recognising what Tyler opened himself (#409): the front window (Accessibility, never
+  - Recognising what the user opened himself (#409): the front window (Accessibility, never
     prompted), and a localhost page → the session that started its server.
   - The phone (#414, #416): relay throughput, dev servers through conch (`conch-dev://`), agent
     marks, Remove, and Mac-only work (an app window, the Simulator, a document) as a snapshot.
   - Phone → Mac video, **done** (#418, 2026-09-25): a recording from the phone reaches the session as
     a contact sheet and a timed transcript (`src/video-transcript.ts`, `src/phone-uploads.ts`).
-- **Then** (Tyler, 2026-09-25): connect it to the Mac app "so its fluid back adn forth", and a
-  clean onboarding — "download or connetc your agents, get a walking thorough of everything, make
-  sure permissions are rrec and so on".
+- **Then** (the user, 2026-09-25): connect it to the Mac app so moving between the two is fluid, and
+  a clean onboarding that downloads or connects your agents, walks you through everything and makes
+  sure permissions are right.
 
 ## Open
 
 ### UI / UX
 - **done** (#388) — A long message shows twice in the conversation (2026-09-23, the brand identity
-  session). Tyler: "Im seeing messages twice in the conch ui". Claude Code records text that
+  session). The user saw messages twice in conch's UI. Claude Code records text that
   conch pasted (anything over `PASTE_OVER_CHARS`) as `\n\n<pasted_content id="6a36">…</pasted_content
   id="6a36">`, so the row showed the raw tags and the app's own "Sent" bubble never matched it. The
   wrapper is now stripped wherever conch reads a Claude user record. The first such message in that
   transcript really was sent twice (two prompts nine minutes apart), so that part was not a bug.
 - **done** (#390, #392, 2026-09-23) — Background agents as a small group under their session, each
-  one selectable, the way Claude Code's own agent view is. Tyler (2026-09-23): "have the agents show
-  under smaller as like a group and you can select on them as well just like is possible in the
-  Claude Code ui". The daemon built the published model from `live`, so C4's nested rows never left
+  one selectable, the way Claude Code's own agent view is. The user (2026-09-23) asked for the agents
+  shown smaller, as a group under the session, each selectable as in Claude Code's UI. The daemon built the published model from `live`, so C4's nested rows never left
   it; it now uses `visible`, agents get their own four published conversations, and both apps draw
   them as a compact group under the parent. #392 dropped the "3 agents · 2 running" line on the Mac
   the same day, so the agent rows sit straight under their session.
@@ -105,9 +103,8 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
 - **done** (#342, 2026-09-21; #399, 2026-09-24) — The composer still cuts a blank band in the PANEL
   view. The conversation arm layers it in a `ZStack` and hands the stack its measured height as
   `bottomInset` (`af61d67`, `992d843`), but that is the only call site: the side-by-side arm keeps
-  `floatingComposer` as a plain sibling in the VStack, so it takes layout space and clips. Tyler:
-  "the input panel is still crating that cutoff blank space on the panels view (we fixed it on the
-  conversation view)". The split is now a bottom-aligned `ZStack` with the card on top, and the
+  `floatingComposer` as a plain sibling in the VStack, so it takes layout space and clips. The user: the input panel
+  still left that blank cut-off band in the panel view, though it was fixed in the conversation view. The split is now a bottom-aligned `ZStack` with the card on top, and the
   room goes to the conversation half through `bottomInset` (#342). When the band came back over the
   work half, #399 put the card over the conversation column whenever that column is wide enough
   (`cardOverConversation`, DashboardView.swift:2560), so the work half runs to the bottom edge.
@@ -120,15 +117,15 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   spell checking once and nothing else writes it (ComposerEditor.swift:138); autocorrection stays
   off, since this text lands in terminals and code.
 - **won't** (2026-11-11, #613: the deconstructed input it would float went with the overlays) — A
-  SECOND control that fills the window with the deliverable and floats the deconstructed input over it. Tyler, 2026-09-21: "maybe it like makes that thing fullscreen with
-  the deconstructed input ui stuff showing over top?" This read as a reversal of `#338`, which had
-  just repointed that same control to open the deliverable where it LIVES — from Tyler's own
+  SECOND control that fills the window with the deliverable and floats the deconstructed input over it. The user, 2026-09-21, suggested it might make the deliverable
+  full screen with the deconstructed input UI over the top. This read as a reversal of `#338`, which had
+  just repointed that same control to open the deliverable where it LIVES — from the user's own
   Direction note, "Full screen means the deliverable's own home, not conch's" — so it went back to
   him rather than being built on a guess. Decided the same day: BOTH. The arrow keeps going out;
   fullscreen becomes its own gesture. Not built yet, and it is second in line behind the thing it
   floats: the deconstructed input UI does not exist yet.
-- **done** (#339, 2026-09-21) — The left sidebar cannot be dragged into the order you want. Tyler:
-  "i would like to be able to drag around and reorganize the left side bar oranixation of things."
+- **done** (#339, 2026-09-21) — The left sidebar cannot be dragged into the order you want. The user
+  wants to drag things around to reorganize the left sidebar.
   Grouping is DERIVED today (`SessionGrouping.folders`), so there is no user-owned order to drag,
   and a manual order has to answer what happens to a dragged row when its folder changes. Answered
   by moving FOLDERS: drag a header onto another and it takes that slot (`SessionGrouping.order`),
@@ -143,8 +140,8 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   conversation off the split, which still marks nothing. What does mark one: a tab click, the
   inline card, starting a comparison (`startComparing`) and the lagoon's glass.
 - **open** — The files pane shows the whole working folder; it should be scoped to what the
-  session is actually working on. Tyler, 2026-09-20: "for the files deally thats more scopped
-  to whats being worked on by the projects but can leave for now". The material is already
+  session is actually working on. The user, 2026-09-20: ideally the files would be scoped to
+  what the projects are working on, but it can wait. The material is already
   there — `ConchFileChanges` knows every path this session touched — so a "changed only" view,
   or a root inferred from where the changes cluster, needs no new wire. Partly done: the tree
   roots at the first folder the agent declared with `conch_working_folders` (#345, 2026-09-21),
@@ -152,8 +149,8 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   2026-09-28); a folder deliverable opens on the paths its agent pointed at (#453). Still open: a
   "changed only" view, or a root inferred from the changes.
 - **open** — The terminal might belong IN the input box as a mode rather than as its own tab.
-  Tyler: "terminal should probably just be like a mode in this input boc instead of a seperate
-  thing maybe? not sure". Unresolved on purpose: one input box that changes meaning is fewer
+  The user wondered, unsure, whether the terminal should be a mode of the input box rather than a
+  separate thing. Unresolved on purpose: one input box that changes meaning is fewer
   things on screen, but it also makes the composer modal, and a mode you forget you are in
   sends a command to an agent or a message to a shell.
 - **open** — The deliverable pane's address bar shows the whole URL, so the origin is buried
@@ -175,22 +172,21 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   key that puts the cursor in the terminal. That pane is the Shell tab since #458 (2026-09-28;
   Terminal is now the agent's own terminal), and its field still has no focus treatment
   (`ShellPaneView`, Terminal.swift:169).
-- **done** (#315, #329, 2026-09-20) — Old deliverables render as live in-conversation cards. Tyler:
-  "this one is showing green circle with a check tho becuase of a really old deliverable that shows
-  at the bottom of teh chat. maybe old deliverables show in teh deliverable area as tabs but not as
-  like in-convo ui elements? only new ones show as in-convo ui elements?" `ConversationStackView`
+- **done** (#315, #329, 2026-09-20) — Old deliverables render as live in-conversation cards. The user:
+  a session showed the green circle with a check because of a very old deliverable at the bottom of
+  the chat; perhaps old deliverables should be tabs in the deliverable area, and only new ones cards
+  in the conversation. `ConversationStackView`
   takes one `artifact: ReviewInfo?` and pins it at the end of the stack — the comment even says
   "for one-artifact-per-session IS where it happened", and that assumption is what breaks.
   `ReviewInfo` already carries `at`, `id` and `viewedAt`, so gating the inline card needs no new
   plumbing. Gated that way: the card shows only while `viewedAt` is nil (or the daemon is too old
   to report it), and not at all while the work half beside it already shows the same deliverable
   (`artifactShownBeside`, #329). ConversationStackView.swift:390.
-- **done** (#315, 2026-09-20; #428, 2026-09-26) — Status colour semantics are backwards. Tyler:
-  "does orange dot mean its waiting for me? We should make that green or blue or something and have
-  working be like yellow or orange or some sort of working icon or no icon or color at all since
-  its working".
+- **done** (#315, 2026-09-20; #428, 2026-09-26) — Status colour semantics are backwards. The user
+  asked whether the orange dot meant a session was waiting for him; waiting should be green or blue,
+  and working yellow or orange, a working icon, or no colour at all.
   DECIDED: waiting becomes green like review, keeping its existing `circle.inset.filled` glyph so
-  the check alone distinguishes review — Tyler: "maybe do same green circle just with no check?".
+  the check alone distinguishes review, as the user suggested: the same green circle without the check.
   The glyph is already right; only the colour moves. `needs` stays red as the blocking state.
   MEASURED: review's own `#30B35A` FAILS the 3:1 a mark needs on light (2.58 on bg, 2.72 on
   surface) — the same trap the palette note records for the review gold at 1.3:1. `#279B4C` clears
@@ -202,9 +198,9 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   `active`'s blue, a dot that breathes a halo while the agent works, and a sub-agent that isn't
   running is a hollow paused ring rather than waiting's green.
 - **done** (#315, 2026-09-20) — The bar above a deliverable: `ReviewSurface.caption`
-  (ReviewView.swift:113, then) — check + session label in brand cyan + summary + expand. Tyler: "i
-  don't get what its for an it adds clutter / jank". Earlier, same thing: "just liek and image or
-  preview of the work with little or no text". **Mac only** — iOS's `ReviewCard` is already just
+  (ReviewView.swift:113, then) — check + session label in brand cyan + summary + expand. The user
+  didn't see what it was for and found it added clutter. Earlier, the same point: just a picture or
+  preview of the work, with little or no text. **Mac only** — iOS's `ReviewCard` is already just
   check + summary.
   NOT the web origin bar beneath it (globe + origin + "Open in browser"): that is a deliberate
   trust boundary, because a deliverable is an agent-authored URL rendered full-bleed in conch's own
@@ -212,9 +208,8 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   `test/review-mark.test.ts` pins that checkmark in three places. The caption is gone; what is left
   above the work is its controls (`stageControl`, top-trailing, or a page's address line), and the
   origin bar stays, now an address field.
-- **open** — A real workspace pane: file tree, diffs and a terminal, plus a browser. Tyler: "where
-  are we on being able to have a terminal and see the full file tree and diffs … as well as a
-  browser in the side panel".
+- **open** — A real workspace pane: file tree, diffs and a terminal, plus a browser. The user
+  asked how far along a terminal, the full file tree, diffs and a browser in the side panel were.
   STATUS, looked up rather than guessed — one of four exists (three of four by 2026-11-11; DIFFS
   is what keeps this open):
   BROWSER, DONE `ae69957` — the pane browses now, with an address bar. `DeliverableWebView` renders HTML
@@ -294,9 +289,9 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   So a key would only help on an install whose daemon is the app's bundled, signed helper. Waiting on it too: filing
   what the mic heard over other sound again (since 2026-12-02 it is noted as unfiled, with no words), with a control
   for the user to confirm it.
-- **open, for Tyler to decide after real use** — project leads and the chief of staff start with conch's
+- **open, for the user to decide after real use** — project leads and the chief of staff start with conch's
   `bypass-permissions` setting, as every session conch starts does. The chief ran with few permissions from #661 until
-  Tyler chose otherwise on 2026-12-02 ("its literally unusable"; it reviews the leads' work with sessions of its own).
+  the user chose otherwise on 2026-12-02 (he found it unusable that way; it reviews the leads' work with sessions of its own).
   The question left: a profile for leads and the chief with deny rules for the riskiest outward actions (pushing to a
   default branch, deploying, publishing, sending messages), so a session fed a bad page asks before them.
 - **open** — auto-fix never starts from a bug report (failure-tickets.ts `autoFixable`, 2026-12-02): a report is someone's
@@ -328,14 +323,14 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   (`#345`), so the tool WORKS — `.mcp.json` there execs live source,
   `bun run ~/Projects/Conch/src/cli.ts mcp` — while no agent is ever told it exists. Refresh is
   `conch install-plugin` (`cli.ts` → `runInstallPlugin` → `materializeAtomically`), NOT a daemon
-  start. Left for Tyler: it rewrites his MCP config, and the repo template
+  start. Left for the user: it rewrites his MCP config, and the repo template
   (`${CLAUDE_PLUGIN_ROOT}/bin/conch-mcp`) differs from what is installed.
 - **done** (#370, #374, 2026-09-23) — A question an agent asks raises no signal on the row. conch
   files it correctly — verified in `records/history.sqlite`, the `AskUserQuestion` call recorded
   against this session with status `completed` — and `ConversationStackView` draws a real
   `questionRow` with clickable options. But it renders only INSIDE that session's conversation,
-  so with the window closed (or another session in front) there is nothing to notice. Tyler,
-  2026-09-21: "i dont' think it surfaced your question in the mac app for me". A permission prompt
+  so with the window closed (or another session in front) there is nothing to notice. The user,
+  2026-09-21: the agent's question never surfaced for him in the Mac app. A permission prompt
   reaches `needs-you` through the Notification hook (`ACTIONABLE` in `src/hook.ts`); a question
   has no such path, though the set already names `elicitation_dialog`. It has one now: #370 wired
   Claude Code's `PermissionRequest` hook, which fires for the question picker too, and #374 sends
@@ -348,13 +343,13 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   when the machine reboots or macOS sweeps it. Moved to `~/.config/conch/reviews.json`; the daemon
   reads the `/tmp` file once while the new one is absent. Measured before moving: the file was
   intact and every deliverable survived the 10:05 daemon restart, and this Mac had not rebooted in
-  24 days — so this was a reboot-only loss, not the one Tyler saw on an app relaunch (next item).
+  24 days — so this was a reboot-only loss, not the one the user saw on an app relaunch (next item).
   Before: `src/status.ts` had `REVIEWS_FILE = process.env.CONCH_REVIEWS_FILE ||
   "/tmp/conch-reviews.json"`, restored by `ledger.restoreReviews()` at `src/daemon.ts:674`. Every
   other durable conch file is in `~/.config/conch/` (device-id, labels.json, records/,
   settings.json, state.json) — this one was the exception, and it was the one holding the thing
-  Tyler noticed losing: "the deliverables / artifacts tabs get lost when the app re-installs or
-  restarts". Note the trigger is probably the DAEMON restarting or a reboot, not the app.
+  the user noticed losing: the deliverables (artifacts) tabs disappeared when the app reinstalled or
+  restarted. Note the trigger is probably the DAEMON restarting or a reboot, not the app.
   Found 2026-09-21 while briefing the fix. Now `REVIEWS_FILE` (src/status.ts:60) defaults to
   `reviews.json` under the config folder, the old path is `LEGACY_REVIEWS_FILE` (:103), and the
   daemon builds its ledger from both (src/daemon.ts:982) before restoring it.
@@ -371,11 +366,11 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   daemon's (`reviews.json`, now durable); the folded folders and the picked tab are the Mac's
   (`WorkspaceMemory`, UserDefaults); the folders are the agent's — `conch_working_folders`
   writes `~/.config/conch/working-folders.json` like labels, the row carries `workDirs`, and
-  the Mac's grouping and file tree, and the phone's grouping, follow the first one. Tyler, 2026-09-21: per-project was the first idea, but
-  conch-internal "coudl be better incase theres multipel instances or it gets moved and restarted
-  somewhere else", with conch keeping the mapping. The folders matter on their own: "sometimes
-  its different than the folder i start the session in and that info would be more accurate for
-  file-tree / file viewer and lefsidebar organization" — today `workingFolder` is derived from
+  the Mac's grouping and file tree, and the phone's grouping, follow the first one. The user, 2026-09-21: per-project was the first idea, but
+  conch-internal could be better in case there are several instances or the session is moved and
+  restarted elsewhere, with conch keeping the mapping. The folders matter on their own: the folder a
+  session works in is sometimes not the one he started it in, and would be more accurate for the
+  file tree, the file viewer and the left sidebar's organization. Today `workingFolder` is derived from
   `row.cwd`, which is the folder the session STARTED in. That was the state before #345; now
   `workingFolder` takes the first declared folder and falls back to `cwd` (`ConchWorkFolder.pick`),
   and `cwd` stays what a relative link is relative to.
@@ -403,9 +398,8 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   `daemon-side-effects:471,586` (plus a new `:412`), `design-system-source:80`,
   `phone-speaking-latch:24`, `reveal-command:57`, `phone-telemetry:59`, `setup:449`. The prune deleted
   every test that read source as text this way; none of these slices is left.
-- **open** — Running real agent sessions inside conch's own terminal. Tyler: "could test having
-  the real reaw sessios runnign in the terminal in th app that could be quite cool... is that
-  possible for me to move one in here?"
+- **open** — Running real agent sessions inside conch's own terminal. The user thought running the
+  real sessions in the app's terminal could be cool, and asked whether he could move one in.
   MEASURED 2026-09-20, and the answer is NO for existing sessions: tmux is not running at all
   (`error connecting to /private/tmp/tmux-501/default`), so `inject.ts` is taking its
   `osascript-focused` route and the sessions live in Terminal.app windows. A running process is
@@ -485,7 +479,7 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
 
 - **done** — Close session works on Claude Code. Claude Code 2.1.266 treats Ctrl-D like Ctrl-C —
   one press only shows "Press Ctrl-D again to exit" and it leaves on a second within ~800 ms —
-  and conch pressed once, so Tyler's close logged "session did not exit cleanly after Ctrl-D"
+  and conch pressed once, so the user's close logged "session did not exit cleanly after Ctrl-D"
   (`~/.config/conch/errors.jsonl`, 2026-09-20T23:24:55Z, session `37426f84`) and the row stayed
   while the pid lived on. `exitKeystrokes` now belongs to the adapter (Claude 2, Codex 1 — Codex
   leaves on one press and its tab is gone within ~200 ms, so a second would land in whatever
@@ -510,7 +504,7 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   optimise. `ComposerView.body` is ~1 ms/s; the header buttons 0.02 ms each and already skipped.
   Written down because this file named it as the suspect, and the next person would have gone
   looking for a symbol that does not exist.
-- **done** — The deliverable pane browses the web. DECIDED BY TYLER against my advice, with the
+- **done** — The deliverable pane browses the web. DECIDED BY THE USER against my advice, with the
   trade-off stated: the pane used to hand any off-origin navigation to Safari, because a
   deliverable is an agent-authored URL in conch's own chrome and a third-party sign-in page was
   otherwise indistinguishable from conch's UI. The boundary is now DISCLOSED rather than
@@ -545,7 +539,7 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   published receipt (before the `lastDeliveryAt` guard, or a relaunch's entries never settle),
   retired by the transcript's own copy. `34faa7f`
 - **done** — The sidebar collapses AND the split drags. ⌘B and a menu item existed but nothing on
-  screen said so — Tyler: "i see the sidebar drag but how do i full close / collapse it?" A
+  screen said so — the user could see the sidebar drag but not how to close or collapse it. A
   `sidebar.leading` button now leads the title strip, inside the traffic lights, posting the same
   notification ⌘B does; it stays visible while collapsed. Width drags and is remembered, bounded
   180…520. `ec165a6` + `e4c890a`

@@ -524,8 +524,8 @@ describe.skipIf(!drawable)("the app's web view, over conch-lagoon://, with the s
 
   test("phase A: every message checked and logged, only approve, unapprove, reply and focusSession acted on; a frame can't speak for the page; no new windows", () => {
     const intents = checks.get("intents")!;
-    // Approving a result and taking it back act with no flag set (2026-10-05, Tyler's decision), and so does a reply
-    // (2026-10-05, Tyler's go, replies only) and focusing a session (2026-10-13: the sidebar follows the panel), from a
+    // Approving a result and taking it back act with no flag set (2026-10-05, the user's decision), and so does a reply
+    // (2026-10-05, the user's go, replies only) and focusing a session (2026-10-13: the sidebar follows the panel), from a
     // read-only page too; pausing and the rest still log.
     expect(intents.routed).toEqual(["focusSession:acted", "reply:acted", "pause:logged", "approve:acted", "unapprove:acted"]);
     const refused = intents.refused as string[];

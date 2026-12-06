@@ -1,25 +1,22 @@
 # Discovery, and the thing that isn't built yet
 
-Captured 2026-08-20 from Tyler, while the capability inspector was being built.
+Captured 2026-08-20 from the user, while the capability inspector was being built.
 The inspector answers "what is this session carrying". These are the questions
 it does not answer, and they are bigger than it is.
 
-## In his words
+## What he asked for
 
-> theres also a discovery problem of seeing new plugins, marketplaces, and
-> skills a user can add etc - also thats across each (cc and codex)
->
-> Maybe theres like a unified marketplace type thing like Figma has for
-> community but with all the skills, plugins, marketplaces, mcps, workflows /
-> loops, prompt templates, ect? Then icons and filters of only relevant to one
-> of the platforms, can add and manage in there and then also change them
-> per-session from inside the session or when starting a new session have the
-> settings be there too?
->
-> showing sub-agents nested in the main menu under their main sessions like
-> folder structure, also ability to access them from in the chat here not sure
-> what the best ux is there tho maybe its related to how we do the tools
-> (skills, plugins ) or maybe its accessed somewhere else in the chat
+In short, the user raised three things:
+
+- A discovery problem: seeing the new plugins, marketplaces and skills a user
+  could add, across both Claude Code and Codex.
+- Perhaps a unified marketplace, like Figma's Community, holding skills, plugins,
+  marketplaces, MCP servers, workflows and loops, and prompt templates, with icons
+  and filters for what applies to one platform, where you add and manage them and
+  can change them per session, from inside a session or when starting a new one.
+- Subagents nested under their main session in the sidebar, folder-style, and a
+  way to reach them from the chat, though he wasn't sure of the best UX: perhaps
+  the same way as the tools (skills, plugins), perhaps somewhere else.
 
 ## 1. Discovery is a different problem from inventory
 
@@ -40,7 +37,7 @@ The Figma Community comparison is the right one, and it sets the bar: browsable,
 visual, filterable, with the thing itself previewable before you take it. Not a
 package list.
 
-What it would carry, in his enumeration: **skills, plugins, marketplaces, MCP
+What it would carry, in his list: **skills, plugins, marketplaces, MCP
 servers, workflows/loops, prompt templates**. Note the last three — workflows,
 loops and prompt templates are not things either agent currently packages. That
 is either the most interesting part of this idea or a scope trap, and it should
@@ -62,8 +59,8 @@ Design constraints that follow from what we already know:
 
 ## 3. Configuration where the work is
 
-> change them per-session from inside the session or when starting a new
-> session have the settings be there too
+The ask: change them per session, from inside the session, and have the same
+settings there when starting a new one.
 
 Two placements, and both are right for different moments:
 
@@ -79,13 +76,12 @@ exist. Plugins, skills and MCP servers can work the same way — which sidesteps
 the entire "cannot change a running host" problem rather than fighting it.
 
 This is what `docs/surfaces.md` calls "named launch profiles", ranked
-fourth in its build order. Tyler's framing makes it more important than that: it is not a
+fourth in its build order. The user's framing makes it more important than that: it is not a
 power-user convenience, it is the only place the controls are honest.
 
 ## 4. Subagents, nested
 
-> showing sub-agents nested in the main menu under their main sessions like
-> folder structure
+The ask: subagents shown under their main sessions in the sidebar, like folders.
 
 conch already knows subagents exist — `subagent` is a tool kind, and the
 backlog has carried "subagents as children of their session, transcripts

@@ -188,7 +188,7 @@ describe("2. keystroke-fallback is a real setting", () => {
     expect(held.returns()).toBe(1);
   });
 
-  // Tyler sent a long reply to a Codex session: the keystroke outlived the AppleScript bound, System Events kept
+  // The user sent a long reply to a Codex session: the keystroke outlived the AppleScript bound, System Events kept
   // typing after conch gave up, and every character nothing took was a beep, until he force-quit (2026-09-14).
   test("a long or multi-line message is pasted in one event and the clipboard given back; short lines are still typed", async () => {
     const pasteCalls = (calls: Array<{ lines: string[] }>) =>

@@ -1,8 +1,7 @@
 # Skills and Benchmarks
 
-Built 2026-10-28. Tyler: *"is there a nice screen or view in conch with all my skills and if not can u find and scrape
-all my skills from all my accounts and put them there as well as find other skill index's or databases like vercel has
-for example and show them there as things i can add and test and then lets also make a new tab for benchmarks"*.
+Built 2026-10-28. The user asked for a screen in conch showing all his skills, gathered from all his accounts, alongside
+other skill indexes (Vercel's, for example) offering skills he can add and try, plus a new tab for benchmarks.
 
 Two sections of the Settings page, beside Plugins & MCP: **Skills** (Installed and Discover) and **Benchmarks**. The
 header's ✦ opens Skills; so do ⌘K's "Skills…" and "Benchmarks…". Each is a list with a reader beside it the height of the
@@ -21,7 +20,7 @@ looked at:
   `<config>/skills/synced/<organizationUuid>_<accountUuid>/`, with a `manifest.json` naming where each came from
   (`anthropic`, `anthropic-example`). Only the bucket of the sign-in the profile holds now (`oauthAccount` in its
   `.claude.json`) is loaded, as `anthropic-skills:<name>`; the others are left behind by sign-ins since swapped out, and
-  are not listed. On 2026-10-28 both of Tyler's profiles held three buckets each.
+  are not listed. On 2026-10-28 both of the user's profiles held three buckets each.
 - **Commands** (`commands/*.md`: the user's, each plugin's, each project's), listed as commands.
 - **`~/.agents/skills`**, which every Codex profile reads.
 - **Projects**: each folder in `working-folders.json` (and its repository's top), and folders up to three levels under
@@ -51,7 +50,7 @@ in the background (or on Refresh):
   the commit Anthropic reviewed, not the skill's folder, so opening a skill downloads that commit and finds the SKILL.md
   whose name matches. Each entry says who reviewed its plugin: Anthropic, a partner, or nobody (community).
 - **Proprietary skills are never copied or kept.** Anthropic's docx, pdf, pptx and xlsx reserve every right (their
-  licence keeps them inside Anthropic's own services, where Tyler has them through claude.ai), so a skill whose LICENSE
+  licence keeps them inside Anthropic's own services, where the user has them through claude.ai), so a skill whose LICENSE
   reserves all rights is left out of a listing, and refused when skills.sh offers it.
 - **openai/skills is deprecated** in favour of openai/plugins; it stays because Codex's own `skill-installer` reads it.
   Its `.system` skills ship with Codex and are left out.
@@ -61,7 +60,7 @@ in the background (or on Refresh):
 Rejected:
 
 - **skills.sh's documented API** (`/api/v1/*`) needs a Vercel OIDC token; its open endpoints give no descriptions and no
-  full list (and its robots.txt disallows `/api/`), so it is a search, asked only when Tyler types one.
+  full list (and its robots.txt disallows `/api/`), so it is a search, asked only when the user types one.
 - **SkillsMP** (skillsmp.com): 50 requests a day, behind a Cloudflare challenge.
 - **skillmd.com**: a stale mirror (Anthropic's docx last synced in July), and it installs SKILL.md alone.
 - **ClawHub**: OpenClaw's upload registry, not GitHub, with re-uploads of proprietary skills.

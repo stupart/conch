@@ -189,6 +189,6 @@ describe("Claude Code's input box, read off its terminal", () => {
     expect(inputBoxHoldsWords("[Pasted text #1]", "anything long")).toBe(true);
     expect(inputBoxHoldsWords("[Pasted Content 3580 chars]", "anything long")).toBe(true);
     expect(inputBoxHoldsWords("", "Add the real company logos")).toBe(false);
-    expect(inputBoxHoldsWords("something Tyler is typing", "Add the real company logos")).toBe(false);
+    expect(inputBoxHoldsWords("something the user is typing", "Add the real company logos")).toBe(false);
   });
 });

@@ -73,7 +73,7 @@ function mac(home: string) {
     setup: {
       report: (report) => setup.report(report),
       exchange: (event) => setup.exchange(event),
-      macName: () => "Tyler's MacBook Pro",
+      macName: () => "Sam's MacBook Pro",
     },
     log: (line) => logs.push(line),
   }, { token });
@@ -107,17 +107,17 @@ describe("over the LAN bridge", () => {
       const response = await fetch(`${base}/setup-stage`, {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ kind: "setup-stage", stage, declined, device: "Tyler's iPhone" }),
+        body: JSON.stringify({ kind: "setup-stage", stage, declined, device: "Sam's iPhone" }),
       });
       return { status: response.status, body: await response.json() as Record<string, unknown> };
     };
-    expect(await send("paired")).toEqual({ status: 200, body: { kind: "setup-stage-ack", stage: "paired", moved: true, mac: "Tyler's MacBook Pro" } });
+    expect(await send("paired")).toEqual({ status: 200, body: { kind: "setup-stage-ack", stage: "paired", moved: true, mac: "Sam's MacBook Pro" } });
     await send("microphone");
     await send("tour", ["microphone"]);
     // A late report from a slow link: answered, and ignored.
     expect((await send("microphone")).body).toMatchObject({ stage: "tour", moved: false });
     await until("the tour frame", () => frames.at(-1)?.setup.stage === "tour");
-    expect(frames.at(-1)).toEqual({ enabled: true, paired: true, device: "Tyler's iPhone", setup: { stage: "tour", declined: ["microphone"] } });
+    expect(frames.at(-1)).toEqual({ enabled: true, paired: true, device: "Sam's iPhone", setup: { stage: "tour", declined: ["microphone"] } });
     expect(frames.map((phone) => phone.setup.stage)).not.toContain("connecting");
 
     await send("finished", ["microphone"]);
@@ -125,7 +125,7 @@ describe("over the LAN bridge", () => {
 
     // The daemon restarts: the same home, a new process's store.
     const again = mac(home);
-    expect(again.published()).toEqual({ enabled: true, paired: true, device: "Tyler's iPhone", setup: { stage: "finished", declined: ["microphone"] } });
+    expect(again.published()).toEqual({ enabled: true, paired: true, device: "Sam's iPhone", setup: { stage: "finished", declined: ["microphone"] } });
 
     // Nothing that opens this Mac is published or kept with it.
     const kept = readFileSync(join(home, ".config", "conch", "phone-setup.json"), "utf8");
@@ -133,7 +133,7 @@ describe("over the LAN bridge", () => {
       expect(JSON.stringify(frames)).not.toContain(secret);
       expect(kept).not.toContain(secret);
     }
-    expect(m.logs).toContain("phone setup: Tyler's iPhone → finished (declined microphone)");
+    expect(m.logs).toContain("phone setup: Sam's iPhone → finished (declined microphone)");
   });
 });
 
@@ -245,7 +245,7 @@ async function relayPhone(port: number, pairing: RelayPairing) {
     return { status: entry.status, body: JSON.parse(new TextDecoder().decode(Buffer.concat(entry.body))) as Record<string, unknown> };
   };
   const report = async (stage: string, declined: string[] = []) =>
-    answer(await request("POST", "/setup-stage", JSON.stringify({ kind: "setup-stage", stage, declined, device: "Tyler's iPhone" })));
+    answer(await request("POST", "/setup-stage", JSON.stringify({ kind: "setup-stage", stage, declined, device: "Sam's iPhone" })));
   return { socket, request, answer, report, states, close: () => socket.close() };
 }
 
@@ -282,11 +282,11 @@ describe("over the encrypted relay", () => {
     await until("a state frame on the phone", () => phone.states.at(-1)?.paired);
     expect(phone.states.at(-1)).toEqual({ enabled: true, paired: true, device: null, setup: { stage: "paired", declined: [] } });
 
-    expect(await phone.report("paired")).toEqual({ status: 200, body: { kind: "setup-stage-ack", stage: "paired", moved: true, mac: "Tyler's MacBook Pro" } });
+    expect(await phone.report("paired")).toEqual({ status: 200, body: { kind: "setup-stage-ack", stage: "paired", moved: true, mac: "Sam's MacBook Pro" } });
     await phone.report("microphone");
     expect((await phone.report("tour", ["microphone"])).body).toMatchObject({ stage: "tour", moved: true });
     await until("the tour on the phone's own stream", () => phone.states.at(-1)?.setup.stage === "tour");
-    expect(phone.states.at(-1)).toEqual({ enabled: true, paired: true, device: "Tyler's iPhone", setup: { stage: "tour", declined: ["microphone"] } });
+    expect(phone.states.at(-1)).toEqual({ enabled: true, paired: true, device: "Sam's iPhone", setup: { stage: "tour", declined: ["microphone"] } });
 
     // Refused over the relay just as on the LAN, and nothing moves.
     const refused = await phone.report("connecting");
@@ -310,7 +310,7 @@ describe("over the encrypted relay", () => {
       expect(published).not.toContain(secret);
       expect(kept).not.toContain(secret);
     }
-    expect(mac(home).published()).toEqual({ enabled: true, paired: true, device: "Tyler's iPhone", setup: { stage: "finished", declined: ["microphone"] } });
+    expect(mac(home).published()).toEqual({ enabled: true, paired: true, device: "Sam's iPhone", setup: { stage: "finished", declined: ["microphone"] } });
   });
 
   test("an exchange that never completes goes back to waiting", async () => {

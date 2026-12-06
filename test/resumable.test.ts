@@ -340,8 +340,8 @@ describe("resumable session discovery", () => {
 
 describe("Claude session names match what /resume shows", () => {
   test("a renamed session shows the name, not its opening sentence", () => {
-    // Tyler: "The resume names i see in conch are weird - they don't match what
-    // i see when i run /resume in the apps". conch was labelling every row with
+    // The user found the resume names in conch did not match what /resume
+    // shows in the apps. conch was labelling every row with
     // the first thing ever said in that session, so the ones he recognises —
     // conch, acme-web, morrow site — each read as an ancient opening line.
     const home = mkdtempSync(join(tmpdir(), "conch-title-"));
@@ -384,14 +384,14 @@ describe("Claude session names match what /resume shows", () => {
   });
 
   test("headless routines are not sessions you resume", () => {
-    // Boaker's cron runs were 15 of the 25 most recent transcripts on this
-    // machine, so the list filled with rows reading "You are Boaker, Tyler's
-    // standing boat-market watcher". Same rule isEngageable applies to live
+    // A cron routine's runs were 15 of the 25 most recent transcripts on this
+    // machine, so the list filled with rows reading the routine's opening
+    // instructions. Same rule isEngageable applies to live
     // sessions, and conservative in the same direction: only a positively
     // non-cli entrypoint is dropped.
     const home = mkdtempSync(join(tmpdir(), "conch-title-"));
     writeClaude(home, "proj", "cron", [
-      { type: "user", cwd: "/work/thing", entrypoint: "sdk-cli", message: { role: "user", content: "You are Boaker, a standing watcher" } },
+      { type: "user", cwd: "/work/thing", entrypoint: "sdk-cli", message: { role: "user", content: "You are a standing market watcher" } },
     ], Date.now());
     writeClaude(home, "proj", "human", [
       { type: "user", cwd: "/work/thing", entrypoint: "cli", message: { role: "user", content: "a real session" } },

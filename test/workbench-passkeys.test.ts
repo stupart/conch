@@ -6,7 +6,7 @@ import { createContext, runInContext } from "node:vm";
 /**
  * The passkey watcher the Mac app puts in every Workbench page, in conch's own world (ConchDesign `WorkbenchPasskeys`),
  * read out of its Swift file and run in a realm of its own against a pretend page: a page that shows a way to use a
- * passkey or a security key is said once, one that only mentions them isn't, and Tyler pressing one is said at once. It
+ * passkey or a security key is said once, one that only mentions them isn't, and the user pressing one is said at once. It
  * touches nothing of the page's: it never names `navigator.credentials` or `Function.prototype`, which the old watcher
  * wrapped in the page's own world and CreepJS read as a stealth plugin (2026-11-11). WorkbenchPasskeysTests runs the same
  * script in real WebKit.
@@ -116,7 +116,7 @@ describe("the passkey watcher", () => {
     expect(p.posted).toEqual(["offer"]);
   });
 
-  test("Tyler pressing one is said at once; the page's own click isn't his", () => {
+  test("the user pressing one is said at once; the page's own click isn't his", () => {
     const button = new El("button", "Sign in with a passkey");
     const inner = new El("span", "");
     inner.parent = button;

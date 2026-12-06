@@ -87,7 +87,7 @@ describe("LinkTarget — the resolver every Mac open goes through", () => {
         'print(LinkTarget.url(for: "~/notes.md", cwd: "/Users/t/Projects/Acme").path)',
         'print(LinkTarget.url(for: "/Users/t/Acme Studio/guide.md", cwd: "/elsewhere").absoluteString)',
         'print(LinkTarget.url(for: "file:///Users/t/Acme%20Studio/guide.md", cwd: nil).path)',
-        // Tyler's actual link, 2026-09-11: absolute, with the space encoded.
+        // The user's actual link, 2026-09-11: absolute, with the space encoded.
         'print(LinkTarget.url(for: "/Users/t/Acme/Web%20App/review-guide.md", cwd: "/Users/t").path)',
         'print(LinkTarget.url(for: "/Users/t/100%.md", cwd: nil).path)',
         'print(LinkTarget.url(for: "https://example.com/x", cwd: "/Users/t").absoluteString)',
@@ -201,7 +201,7 @@ describe("the phone routes a tapped link", () => {
           '  case let .atlas(page): print("atlas:\\(page)")',
           "  }",
           "}",
-          // Tyler's actual link, from the Mac's errors.jsonl (2026-09-17):
+          // The user's actual link, from the Mac's errors.jsonl (2026-09-17):
           // absolute, with the space percent-encoded, in a file:// URI.
           'show("file:///Users/t/Acme/Web%20App/review.md")',
           'show("https://example.com/x")',

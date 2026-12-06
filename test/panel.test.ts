@@ -673,8 +673,8 @@ describe("reconcileStatus — Claude's stable registry corrects a stale latch af
 });
 
 describe("waiting on its agents", () => {
-  // Tyler: "a state for when the session is waiting for an agent to work so I know I can
-  // talk to it, cause it's not working but it's just like waiting for an agent".
+  // The user asked for a state showing that a session is waiting on an agent rather than working, so he knows he
+  // can talk to it.
   const background = { status: "working" as const, at: 2_000, backgroundWork: true as const };
   const rows = (registry: string, updatedAt: number, latch: { status: "working"; at: number; backgroundWork?: true }) => {
     const model = buildPanelModel({

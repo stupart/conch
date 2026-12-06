@@ -1,9 +1,8 @@
 # How conch actually works
 
-Written 2026-08-20 because Tyler asked: *"what does our internal system look
-like? Is it an events driven architecture? Async? Or RPC and/or REST API? Time
-for me to really get into the details so we can get this polished and as a base
-to build innovative products on top of."*
+Written 2026-08-20 because the user asked what kind of architecture conch's
+internals are (event-driven, async, RPC or REST), wanting the details understood
+so the system could be polished into a base for new products.
 
 Short answer: **all three, at different layers, and that is mostly deliberate**
 — but one of them has grown past where it should be.
@@ -228,7 +227,7 @@ entry carrying its `jobId`; its row's pid is the window attached to it
 to ask you something, Claude Code marks it `blocked` in
 `<config>/jobs/<shortId>/state.json` (with `needs`, what it asks) and stops its
 process, so it leaves the registry. Until 2026-10-24 it left conch with it: two
-agents waited three days on Tyler with nothing showing them. Now
+agents waited three days on the user with nothing showing them. Now
 `parked-jobs.ts` reads each account's jobs folder on the refresh (relisted when
 the folder's mtime moves, a record reparsed when its own does), and a job that
 is `blocked`, has no live row, registry entry or roster entry, and changed in

@@ -14,8 +14,8 @@ import { AGENT_ONLY_HANDLERS, MCP_MOVED_TOOL_NAMES, MCP_TOOLS } from "../src/mcp
 import { shellWords } from "../src/live-activity.ts";
 
 /**
- * `conch agent`'s words (agent-commands.ts). 2026-11-11, Tyler: "I would also like to add a cli cause I think it might be
- * better to put all our stuff in for agents to use without killing context and then the mcp can be more minimal?"
+ * `conch agent`'s words (agent-commands.ts). 2026-11-11: the user asked for a CLI that carries everything agents use,
+ * so it costs them no context and the MCP can stay minimal.
  * Each command reads its words into the arguments of the MCP tool it replaced, says what was wrong when it can't, and
  * prints the answer short.
  */

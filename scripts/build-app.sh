@@ -25,7 +25,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 PROJECT_PATH="$REPO_ROOT/mac-app/conch-mac.xcodeproj"
 # .noindex so Spotlight skips the build output. Without it every build
-# leaves another launchable "conch" in Launchpad — Tyler hit this twice.
+# leaves another launchable "conch" in Launchpad — the user hit this twice.
 DERIVED_DATA_PATH="$REPO_ROOT/build/app.noindex"
 BUILT_APP_PATH="$DERIVED_DATA_PATH/Build/Products/Release/conch-mac.app"
 INSTALLED_APP_PATH="/Applications/conch.app"
@@ -272,7 +272,7 @@ fi
 echo "Installing $INSTALLED_APP_PATH"
 # Replacing the bundle pulls the ground out from under a RUNNING copy: the
 # process survives on its open inode but its resources are gone, and it starts
-# reporting nonsense — Tyler saw "daemon not responding" from an app whose
+# reporting nonsense — the user saw "daemon not responding" from an app whose
 # daemon was perfectly healthy. If it was running, put it back afterwards.
 #
 # Resolved to PIDs and killed one by one, never `pkill -f`: a pattern kill
@@ -292,7 +292,7 @@ if [[ -n "$RUNNING_PIDS" ]]; then
 fi
 # Swapped in by rename, not deleted and then copied. `rm -rf` then `ditto` left /Applications/conch.app missing
 # or half-written for seconds, and the Dock, which watches its pinned apps, cached the "can't open" circle-slash
-# for conch and kept it (Tyler, 2026-10-04: "the icon has no image"; seen again 2026-10-08 after a day of
+# for conch and kept it (2026-10-04: the user found conch's Dock icon blank; seen again 2026-10-08 after a day of
 # installs). The new build is copied beside the old one first, on the same volume, so the swap is two renames
 # microseconds apart.
 STAGED_APP_PATH="$(dirname "$INSTALLED_APP_PATH")/.conch-installing.app"
@@ -389,7 +389,7 @@ if [[ -n "$LAUNCH" ]]; then
   fi
   running || { echo "error: conch.app didn't start; open it from /Applications" >&2; exit 1; }
   # Launched in the background, conch came back with no window, only its menu bar item, until it was reopened
-  # (2026-10-12: a deploy left Tyler's window gone). Once it's up, a second `open -g` is the Dock click that brings
+  # (2026-10-12: a deploy left the user's window gone). Once it's up, a second `open -g` is the Dock click that brings
   # its window back, still without taking focus.
   sleep 2
   relaunch || true

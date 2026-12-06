@@ -25,7 +25,7 @@ import { reviewVersions, type VersionCheck } from "../src/chief-review-versions.
 import { createControlServer, phoneStamped, type ControlApplication } from "../src/control-server.ts";
 import { createPhoneBridgeApplication, forwardToDaemonSocket } from "../src/phone-bridge.ts";
 
-// 2026-11-29, Tyler: "routes my exact messages to the right team lead". A route names an item and a session; the daemon
+// 2026-11-29: the user wants his own messages routed, word for word, to the right team lead. A route names an item and a session; the daemon
 // types the item's own words, framed as his, after a delay in which "no" stops it.
 
 const item = (id: string, text: string, over: Partial<InboxItem> = {}): InboxItem =>

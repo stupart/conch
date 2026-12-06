@@ -662,7 +662,7 @@ describe("control server over a real Unix socket", () => {
 
   /**
    * "Failed" alone is unusable from another room. On 2026-09-16 a dialog was open on
-   * Tyler's Mac, every AppleScript call was blocked, and three sends from his phone
+   * the user's Mac, every AppleScript call was blocked, and three sends from his phone
    * died with nothing on screen saying so. The cause the daemon already knew now
    * rides the answer, with whether the words survived on the Mac's clipboard.
    */
@@ -695,7 +695,7 @@ describe("control server over a real Unix socket", () => {
   });
 
   /**
-   * The defect Tyler hit: `inject-accepted` closed the request and the phone called it
+   * The defect the user hit: `inject-accepted` closed the request and the phone called it
    * "Sent". A failure twenty-one seconds later had nowhere to go, so a message that never
    * landed sat on his screen looking delivered. Acceptance is not an outcome — the
    * TERMINAL one has to reach the client that is still holding the words, even though

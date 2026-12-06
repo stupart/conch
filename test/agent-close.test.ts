@@ -8,14 +8,14 @@ import {
 } from "../src/agent-close.ts";
 import { isMacAppOnlyRequest } from "../src/phone-bridge.ts";
 
-// 2026-11-24, Tyler: "the add is tools for agents to close sessions they've started ect". A lead started two workers
-// through conch; one of them started a helper from its own shell. Tyler's own session and another agent's are beside them.
+// 2026-11-24: the user asked for tools that let agents close the sessions they started. A lead started two workers
+// through conch; one of them started a helper from its own shell. The user's own session and another agent's are beside them.
 const live: LiveSession[] = [
   { sessionId: "lead", label: "Lead", status: "working" },
   { sessionId: "worker-done", label: "Fix round S2", status: "waiting" },
   { sessionId: "worker-busy", label: "Fix round S8", status: "working" },
   { sessionId: "helper", label: "Helper", status: "waiting", startedBy: "worker-busy" },
-  { sessionId: "tylers", label: "Tyler's own", status: "waiting" },
+  { sessionId: "tylers", label: "The user's own", status: "waiting" },
   { sessionId: "other-agents", label: "Someone else's worker", status: "waiting" },
   { sessionId: "asking", label: "Asking", status: "needs" },
 ];
@@ -115,7 +115,7 @@ describe("an agent closes the sessions it started", () => {
     expect(startedUnder("lead", after, closed).find((one) => one.sessionId === "sub-worker")?.by).toBe("lead");
   });
 
-  // 2026-12-01, Tyler: "don't forget for u and your agents to close old sessions in conch when done pls". A closed Codex
+  // 2026-12-01: the user reminded agents to close their old sessions in conch once done with them. A closed Codex
   // thread stayed on the sidebar for hours, and so did one whose process had ended by itself.
   test("a close takes the session off the sidebar as well as ending it, and a restart keeps it there", () => {
     const steps = (checked: ReturnType<typeof checkAgentClose>) =>
@@ -216,7 +216,7 @@ describe("an agent closes the sessions it started", () => {
     const rows: LiveSession[] = [
       { sessionId: "lead", label: "Lead", status: "working" },
       { sessionId: "dead-worker", label: "Worker", ended: true },
-      { sessionId: "users-new", label: "Tyler's new one", status: "waiting", startedBy: "dead-worker" },
+      { sessionId: "users-new", label: "The user's new one", status: "waiting", startedBy: "dead-worker" },
     ];
     const recorded = recordStarted({ v: 1, started: [] }, { sessionId: "dead-worker", by: "lead", at: 1 });
     expect(startedUnder("lead", rows, reconcileStarters(recorded, rows, 2)).map((one) => one.sessionId)).toEqual(["dead-worker"]);

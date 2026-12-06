@@ -13,8 +13,8 @@ import { probeCommand } from "../src/probe.ts";
 import { paneTarget, resolveTmux } from "../src/tmux-binary.ts";
 
 /**
- * 2026-10-05, Tyler: "trying to start a new session (background session with claude account) and it didn't start …
- * and the modal didn't close". A background Claude session from the phone, folder field blank, sat on Claude's
+ * 2026-10-05: the user tried to start a new background session on a Claude account; it never started and the sheet
+ * stayed open. A background Claude session from the phone, folder field blank, sat on Claude's
  * "Quick safety check … Yes, I trust this folder" in the home folder: the daemon asked about a folder only when the
  * start named one, so it asked nothing and had no yes to type.
  */

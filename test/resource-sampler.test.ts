@@ -72,7 +72,7 @@ describe("the cost of looking", () => {
     m.setNow(T0 + 30_000);
     await m.sampler.sample();
     expect(m.reads()).toBe(2);
-    // Tyler's own stop forces one, once.
+    // The user's own stop forces one, once.
     await m.sampler.sample(true);
     expect(m.reads()).toBe(3);
   });

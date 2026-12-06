@@ -403,7 +403,7 @@ describe("EventQueue", () => {
     expect(handled).toEqual([first, recentTurn, recentWorking, recite, middle, wake, oldUrgent, oldWorking]);
   });
 
-  // 2026-11-23, Tyler: "it would always return me to any top ones first and then working if all top is busy". A
+  // 2026-11-23: the user wants top sessions first, and working ones only when every top one is busy. A
   // session's focus group's tier (top 0, working 1, shelf 2) comes before its ★ and the handoff order.
   test("a top session is taken before a working one, and a working one before a shelf one, read live", async () => {
     const gate = deferred();

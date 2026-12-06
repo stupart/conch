@@ -82,7 +82,7 @@ describe("the rendered command", () => {
   });
 
   /**
-   * The launch Tyler pasted from his terminal, which never opened a session:
+   * The launch the user pasted from his terminal, which never opened a session:
    *
    *   exec codex --dangerously-bypass-approvals-and-sandbox \
    *     -c 'projects."/Users/you/Projects".trust_level="trusted"' \
@@ -98,7 +98,7 @@ describe("the rendered command", () => {
     const projects = "/Users/you/Projects";
     const trusted = `-c 'projects."${projects}".trust_level="trusted"'`;
 
-    test("Tyler's intent — full access, trusted folder, no approvals — is one coherent form", () => {
+    test("the user's intent — full access, trusted folder, no approvals — is one coherent form", () => {
       // Both halves are the bypass flag's own job, so it is the whole command.
       expect(terminalSessionCommand({ backend: "codex", cwd: projects, bypassPermissions: true, trustFolder: true }))
         .toBe(`cd -- '${projects}' && exec codex --no-daemon --dangerously-bypass-approvals-and-sandbox ${trusted}`);

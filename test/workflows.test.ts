@@ -6,8 +6,8 @@ import { readAgentCapabilities } from "../src/agent-capabilities.ts";
 import { createSkillsLibrary, isSkillsLibraryReply, skillsLibraryRequestError, type DiscoverProvider } from "../src/skills-library.ts";
 import { journalProgress, parseWorkflowMeta, readWorkflowRuns, readWorkflows, workflowFeature, workflowProjectFolders } from "../src/workflows.ts";
 
-// Claude Code's workflows, for Settings › Workflows (2026-11-11). Tyler:
-// "making the rest of the app like skills, workflows, etc much more pleasurable to use." The shapes are Claude Code
+// Claude Code's workflows, for Settings › Workflows (2026-11-11). The user
+// asked for the rest of the app, skills, workflows and the like, to be much more pleasant to use. The shapes are Claude Code
 // 2.1.322's own: a workflow is a `.js` script whose first statement is `export const meta = {…}`, saved in
 // `<config>/workflows`, a project's `.claude/workflows` or a plugin's `workflows`, and typed as `/name`.
 

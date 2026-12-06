@@ -1,7 +1,7 @@
 # Runaway guards
 
-Tyler, 2026-10-28: *"do we have protections in place to stop the daemon from going out of control and infinite looping
-making processes until my computer is bricked if an error is going off over and over or something?"*
+The user, 2026-10-28: are there protections that stop the daemon running out of control, looping forever and starting
+processes until the computer is unusable, when an error keeps firing over and over?
 
 ## The answer, as things stood before this change
 
@@ -10,7 +10,7 @@ spaced-out burst, and every restart killed the old process first. So the number 
 loops had no end, though: a failure that kept repeating was retried at a steady rate for as long as the daemon lived.
 The worst were the speech engine and the voice worker. A whisper-server that loaded, answered and then died was
 restarted every few seconds, forever, loading a large model each time. In a sandbox, it was started 17 times in 2 minutes, about
-12,000 a day. Nothing told Tyler. Nothing counted the processes conch had running at once. One error said over and over
+12,000 a day. Nothing told the user. Nothing counted the processes conch had running at once. One error said over and over
 could also push the hours before it out of the log. The Mac app already stopped restarting a daemon that kept exiting,
 but it forgave one that ran for two minutes between crashes, forever.
 
@@ -150,7 +150,7 @@ script and differ only in the checkout the daemon runs from:
   A floor on free disk space, below which the indexer pauses, would be the cheap guard either way.
 - **`~/.config/conch/handoffs/`** (746 MB): a full copy of each transcript resumed on another account, never removed
   (claude-account-handoff.ts). It grows only on a deliberate account switch.
-- **`/tmp/conch-supervisor.log`**: launchd's stdout for the legacy `conch service` daemon, with no limit. Tyler runs the
+- **`/tmp/conch-supervisor.log`**: launchd's stdout for the legacy `conch service` daemon, with no limit. The user runs the
   app-hosted daemon, so this file doesn't exist here.
 - **Sessions are not children of the daemon.** A session belongs to Terminal or to conch's tmux server, so the ceiling
   doesn't count it. Sessions conch starts on its own are covered: the relaunch breaker for the two guards, and the

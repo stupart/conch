@@ -30,8 +30,8 @@ import { appendMcpCall } from "../src/mcp-usage.ts";
 const scratch = () => mkdtempSync(join(tmpdir(), "conch-evals-"));
 
 /**
- * The gate (2026-11-11, Tyler: "performance benchmarks evals on conch for token efficiency, computer efficiency,
- * etc."): what conch puts in front of every agent may not grow more than CONTEXT_BUDGET over the checked-in baseline.
+ * The gate (2026-11-11: the user asked for benchmark evals of conch's token efficiency, compute efficiency and the
+ * like): what conch puts in front of every agent may not grow more than CONTEXT_BUDGET over the checked-in baseline.
  * Deterministic: the tools/list and initialize replies through the real dispatch, and the plugin's checked-in files,
  * counted by one documented rule. Compute and latency depend on the machine and are never gated here.
  */

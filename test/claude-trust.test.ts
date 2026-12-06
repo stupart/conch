@@ -4,7 +4,7 @@ import { acceptClaudeTrust } from "../src/session-lifecycle.ts";
 import { validateControlResponse } from "../src/settings.ts";
 
 /**
- * Tyler (2026-09-24): a session started from the app sat on Claude Code's "trust this
+ * The user (2026-09-24): a session started from the app sat on Claude Code's "trust this
  * folder?" in Terminal, and once he answered it there the app was still on its start sheet.
  * Claude's trust screen as 2.1.280 shows it (measured in tmux on a fresh folder): "❯ No, exit"
  * first and highlighted, then "Yes, I trust this folder"; Down, then Return, trusts it.

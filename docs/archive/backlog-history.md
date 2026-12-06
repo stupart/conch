@@ -1,6 +1,6 @@
 # conch backlog
 
-Everything Tyler has reported or asked for, and where it stands. Cross off or
+Everything the user has reported or asked for, and where it stands. Cross off or
 delete as they go. Newest at the top of each section.
 
 ## Roadmap
@@ -38,16 +38,16 @@ errors that report themselves, from both apps into the daemon's log.
 
 ### Phase 3 — the feed (NOT STARTED, and deliberately LAST)
 
-Tyler, 2026-08-18: *"lets not do stage 3 yet then - lets perfect the rest and
-then stage 3 will be like an alt view of the current app."* So it is sequenced
+The user, 2026-08-18: not stage 3 yet; perfect the rest first, and then stage 3
+becomes an alternate view of the current app. So it is sequenced
 after everything below it, and it is an alternate VIEW over data the app
 already holds rather than a parallel product. See the note at the top of
 `docs/vision.md`: anything built before it should produce rankable items, not
 screens, or the feed becomes a rewrite instead of a lens.
 
 
-Tyler, correcting me: *"i don't think we started phase 3 so be careful with
-that."* He is right, and the way I got it wrong is worth recording — I read
+The user corrected me: phase 3 had not been started, and I should be careful
+about claiming it. He is right, and the way I got it wrong is worth recording — I read
 bc11272's commit message as shipped code. Checked against the source instead:
 
 - The **swap button** exists (`perspectiveBar`, `DashboardView.swift:1668`).
@@ -63,12 +63,12 @@ proper (`vision.md`). One swap button of it is built.
 
 ### Phase 4 — performance (NOT STARTED)
 
-Tyler's framing: the memory work is its own phase, not a stray backlog item.
+The user's framing: the memory work is its own phase, not a stray backlog item.
 The trigger was a 16GB Mac at 57MB free with `kernel_task` pegged at 100-147%,
 where conch's own resident footprint was 1.3GB of it.
 
 - **Kokoro by mode** — manual unloads it entirely; auto warms it. Manual is
-  silent by design ("manual has no voice"), and measurement agrees: zero TTS
+  silent by design (the user's rule: manual makes no sound), and measurement agrees: zero TTS
   calls this run. It is holding 650MB to stay quiet. Pressing play on a
   response is the one thing that needs it, so warm on that signal rather than
   keeping it resident.
@@ -94,7 +94,7 @@ where conch's own resident footprint was 1.3GB of it.
 Phases 1 and 2 are finished. This is everything else.
 
 Re-verified against source on 2026-08-19, because this list has now drifted
-twice and the drift is what wastes time. Tyler moved the former number four to
+twice and the drift is what wastes time. The user moved the former number four to
 number one: capability parity comes before every other idea.
 
 1. **Plugins, skills, MCP, and their slash-command palette** — the read-only,
@@ -106,7 +106,7 @@ number one: capability parity comes before every other idea.
 2. **Phase 4, performance** — Kokoro by mode, whisper pre-warmed on a signal,
    and the orphaned-adoption bug under it.
 3. **The app must own its daemon outright.** Decided 2026-08-17, parked by
-   Tyler until the rest is built. `src/daemon-identity.ts` is written and
+   the user until the rest is built. `src/daemon-identity.ts` is written and
    tested; wiring it into daemon startup is the remaining half.
 4. **Multi-select by voice returns one option.** The apps accumulate and submit
    a set now, but the spoken path still resolves to a single index.
@@ -117,9 +117,9 @@ number one: capability parity comes before every other idea.
 
 ### Newly raised, 2026-08-20
 
-- **No way to change the model mid-session.** Tyler: *"we have no way for me to
-  change the ai model Im using in the session - thats an important thing to
-  add."* Both agents expose it — Claude Code has `/model`, Codex has `/model`
+- **No way to change the model mid-session.** The user: there is no way for him
+  to change the AI model a session uses, and that is an important thing to add.
+  Both agents expose it — Claude Code has `/model`, Codex has `/model`
   and per-thread `model` + `reasoning_effort` recorded in its threads table,
   which conch already reads and shows in the inspector's receipt. Same shape as
   the rename work: a local slash command injected into a routable session,
@@ -130,15 +130,14 @@ number one: capability parity comes before every other idea.
   `docs/architecture.md` for the four seams. Worth doing BEFORE the write pass
   and the marketplace, since both add control messages that would otherwise
   land in the same file — and it is where two writers already collided.
-- **Review the plugin in detail.** Tyler wants to go through it properly. It is
+- **Review the plugin in detail.** The user wants to go through it properly. It is
   also the one surface agents actually read, so it decides whether any of the
   above gets used.
 
 ### Beyond parity — what makes conch its own thing
 
-Tyler, 2026-08-20: *"I think we can add the stuff not in the existing apps
-after we nail the basics but yea its what can start making conch its own
-improved better thing."*
+The user, 2026-08-20: what the existing apps don't have can come after the basics
+are nailed, and it is what will start making conch its own, better thing.
 
 Everything above this line is conch catching up with what Claude Code and Codex
 already do. Everything below is conch doing something neither of them can,
@@ -146,9 +145,9 @@ because it is the only surface that sees both agents at once. These were
 scattered through "worth doing, not urgent" — that ranking was wrong, not
 because they are urgent but because they are the point.
 
-- **Agents messaging each other through conch.** Tyler: *"letting agents send
-  messages to one another if theyre working on the same thing via conch plugin.
-  Stuff like that."* conch already owns delivery, addressing and the transcript
+- **Agents messaging each other through conch.** The user: let agents working on
+  the same thing send each other messages through the conch plugin, and similar
+  ideas. conch already owns delivery, addressing and the transcript
   for every session on the machine; agents simply cannot reach any of it. A
   Codex session and a Claude session working the same repo have no way to say
   anything to each other, and conch is sitting between them. Needs a real think
@@ -166,8 +165,8 @@ because they are urgent but because they are the point.
   about reaching one from inside the conversation. Constraint already learned:
   a subagent stopping is not the parent's turn ending, so a nested row must not
   inherit its status or announce like one.
-- **Make the plugin genuinely useful.** Tyler: *"lets improve the plugin so it
-  is genuinely helpful and gets used."* Evidence it is not: surfacing the state
+- **Make the plugin genuinely useful.** The user wants the plugin improved until
+  it is genuinely helpful and agents actually use it. Evidence it is not: surfacing the state
   document was the first `review_to_front` call in a session of this length,
   and `docs/vision.md` already argues the plugin points agents the wrong way by
   telling them to surface sparingly. Also carries the `review_to_front` rename —
@@ -311,7 +310,7 @@ image attachment, artifact rendering, or a phone's audio lease.
 - [x] **Codex sessions rendered as a string of tool calls.** Codex sends nearly
       everything as one `exec` whose argument is a line of JavaScript.
 - [x] **Codex rows vanishing after a while**, and not appearing on the phone.
-- [x] **`<task-notification>` shown as messages Tyler had sent.**
+- [x] **`<task-notification>` shown as messages the user had sent.**
 - [x] **Markdown shown as raw source**, tables as walls of pipes.
 - [x] **Mac app doing nothing on Talk/Resume.**
 - [x] **Phone keyboard's return key sending instead of newlining.**
@@ -321,7 +320,7 @@ image attachment, artifact rendering, or a phone's audio lease.
 
 Deduplicated — several of these were the same thing in different words, and a
 few "features" are bugs wearing a polite name. Ranked by how much they annoy
-Tyler against how hard they are, so the top of the list is what to cut a batch
+the user against how hard they are, so the top of the list is what to cut a batch
 from.
 
 Merged along the way: "one pane, two perspectives" + "artifacts inline" are one
@@ -468,7 +467,7 @@ implement materially different products." Highest-value items lifted out:
       time.** Claude Code files its own notes under `type:"user"`, so conch must
       decide what each one IS. Today that is a growing DROP list —
       `<task-notification>`, `<system-reminder>`, `[Request interrupted…]`,
-      `[Image: …]` — each added after Tyler saw it quoted back as something he
+      `[Image: …]` — each added after the user saw it quoted back as something he
       said. Classify by shape, and render each material as itself: an image as
       an image, not a path.
 
@@ -497,9 +496,9 @@ implement materially different products." Highest-value items lifted out:
       **Kokoro: tie it to MODE.** Manual mode unloads it entirely; auto mode
       warms it.
 
-      The rule this follows, in Tyler's words: *"manual has no voice... the
-      only time manual should make any sound is if i press the play button on a
-      response."* Manual is silent, full stop — not "silent except failures",
+      The rule this follows, the user's: manual mode has no voice, and the only
+      sound it should ever make is when he presses play on a response. Manual is
+      silent, full stop — not "silent except failures",
       not "silent except a courtesy line". Measured against the current run:
       zero TTS calls since the daemon started in manual at 15:50. It already
       behaves correctly; it is simply holding 650MB to do so.
@@ -512,10 +511,9 @@ implement materially different products." Highest-value items lifted out:
       cold start. Measured warmups: 5.4s to 30.6s, and slow *because* of the
       memory pressure they contribute to.
 
-      **Whisper: pre-warm on the signal, not on a timer.** Tyler: "maybe
-      whisper start on in auto mode tho, or it pre-warms itself when it knows
-      its going to have to be on soon? i think its cold start is actually
-      pretty quick." Right on both counts — it adopts an existing server in
+      **Whisper: pre-warm on the signal, not on a timer.** The user suggested
+      whisper could start with auto mode, or pre-warm when it knows it will be
+      needed soon, and thought its cold start was quick anyway. Right on both counts — it adopts an existing server in
       ~0s, and conch already knows a mic is coming (a turn ending in auto mode,
       the composer focused, a wake in flight). Warm on those, idle-unload
       after. Measure a genuine cold start first; every timing taken today is

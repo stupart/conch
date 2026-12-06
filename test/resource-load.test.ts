@@ -53,7 +53,7 @@ describe("sustained, not one look", () => {
 });
 
 describe("the budget's settings: a share, or an amount", () => {
-  // Tyler (2026-11-12): "should we make it 14 cores and 100GB just to be cleaner?" on an 18-core, 128 GB Mac.
+  // 2026-11-12: the user suggested a rounder 14 cores and 100 GB on an 18-core, 128 GB Mac.
   const mac = { cores: 18, memory: 128 * GB };
 
   test("CPU: a share, or a number of cores, kept in its own unit", () => {

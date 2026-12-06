@@ -6,7 +6,7 @@ import { packageVersion } from "../src/version.ts";
 import { VAD_MODEL } from "../src/speech-engine.ts";
 
 /**
- * "Download one thing and it works." (Tyler.) conch.app carries its daemon
+ * One download that just works, as the user asked. conch.app carries its daemon
  * (scripts/embed-daemon.sh → Contents/Helpers/conch-daemon) and seashell's
  * speech engine (scripts/embed-engine.sh → whisper-cli, whisper-server and sox
  * in Contents/Helpers, the VAD model in Contents/Resources/models), each signed

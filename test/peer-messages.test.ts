@@ -27,8 +27,8 @@ import { normalizeCodexRecord } from "../src/records-codex.ts";
 import type { RecordNormalizerContext } from "../src/records-types.ts";
 import { activityFacts } from "../src/live-activity.ts";
 
-// Tyler, 2026-11-12: "is there a way for agents to effectively message each other now in conch and how does it show
-// in my convo when they do?" The fixtures are Claude Code's and Codex's real record shapes (2.1.280–2.1.309), with
+// 2026-11-12: the user asked whether agents can message each other in conch, and how it shows in his conversation
+// when they do. The fixtures are Claude Code's and Codex's real record shapes (2.1.280–2.1.309), with
 // made-up names, ids and words.
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/peer-messages/${name}`, import.meta.url), "utf8")
   .split("\n").filter(Boolean);
@@ -37,7 +37,7 @@ const receiver = () => buildConversation("receiver", fixture("claude-receiver.js
 const sender = () => buildConversation("sender", fixture("claude-sender.jsonl"), "claude");
 const codex = () => buildConversation("codex", fixture("codex-receiver.jsonl"), "codex");
 
-describe("a message from another session is shown as one, never as Tyler's", () => {
+describe("a message from another session is shown as one, never as the user's", () => {
   test("every shape Claude Code writes, and conch's own, is a peer row with the words alone", () => {
     const peers = items(receiver()).filter((item) => item.peer);
     expect(peers.map((item) => [item.kind, item.material?.title, item.text])).toEqual([
@@ -81,7 +81,7 @@ describe("a message from another session is shown as one, never as Tyler's", () 
     expect(rows.some((item) => item.kind === "user")).toBe(false);
   });
 
-  test("a received message starts a turn, as Tyler's words do, unless it was queued into one", () => {
+  test("a received message starts a turn, as the user's words do, unless it was queued into one", () => {
     const [idle, queued] = items(receiver()).filter((item) => item.peer);
     expect(startsTurn(idle)).toBe(true);
     expect(startsTurn(queued)).toBe(false);
@@ -260,7 +260,7 @@ describe("the other end, named as conch knows it when it publishes", () => {
   });
 });
 
-describe("the record store keeps peer messages, never as Tyler's words", () => {
+describe("the record store keeps peer messages, never as the user's words", () => {
   const context = (sessionId: string): RecordNormalizerContext => ({
     sessionId, sourceId: "src", generation: 1, state: {}, offset: 0,
     turnForItem: () => undefined, itemForNativeId: () => undefined,
