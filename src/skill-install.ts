@@ -18,11 +18,11 @@ import type { SkillAgent } from "./skills-library.ts";
  * web could point anywhere on this Mac), and nothing copied is run. Like every switch conch writes, it reaches the next
  * session, never one already running.
  *
- * **Try** is a new session that uses the skill, in a folder made for it under `~/.cache/conch/skill-trials`, so whatever
- * the demonstration makes lands there and nowhere else. A skill Tyler doesn't have yet is copied into that folder as a
- * project skill (`.claude/skills/<name>` or `.agents/skills/<name>`), which the session loads without the skill being
- * added to any account. The session itself is started by the app through the daemon's ordinary `session-start`, with
- * the first message `trialPrompt` writes.
+ * **Try** is a new session that uses the skill, in a folder made for it under `~/.cache/conch/skill-trials`, so
+ * whatever the demonstration makes lands there and nowhere else. A skill the user doesn't have yet is copied into that
+ * folder as a project skill (`.claude/skills/<name>` or `.agents/skills/<name>`), which the session loads without the
+ * skill being added to any account. The session itself is started by the app through the daemon's ordinary
+ * `session-start`, with the first message `trialPrompt` writes.
  */
 
 export interface SkillFile {

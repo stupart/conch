@@ -5,10 +5,11 @@ import { CONCH_VERSION } from "./version.ts";
 import { mcpUsagePath, readMcpCalls, replyBytesSummary, summariseMcpCalls, parseSince } from "./mcp-usage.ts";
 
 /**
- * conch's own efficiency evals: what conch costs every agent's context, the Mac's CPU and memory, and how long its
- * own paths take (2026-11-11, Tyler: "performance benchmarks evals on conch for token efficiency, computer efficiency,
- * etc."). `conch evals` measures; `assets/evals-baseline.json` is what it measured last on purpose; and
- * test/evals.test.ts fails a change that grows the agent-facing context more than `CONTEXT_BUDGET` over that baseline.
+ * conch's own efficiency evals: what conch costs every agent's context, the Mac's CPU and memory, and how long its own
+ * paths take (2026-11-11: the user asked for performance benchmark evals on conch, for token efficiency, computer
+ * efficiency and the like). `conch evals` measures; `assets/evals-baseline.json` is what it measured last on purpose;
+ * and test/evals.test.ts fails a change that grows the agent-facing context more than `CONTEXT_BUDGET` over that
+ * baseline.
  *
  * Three sections:
  * - tokens: what the plugin puts in front of an agent before it does anything (the MCP server's `instructions`, the

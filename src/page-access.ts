@@ -7,7 +7,7 @@ import { CAPTURE_ACK_MS, CAPTURE_VIEWPORT_DEFAULT } from "./page-capture.ts";
 /**
  * Login walls: whether the page a `url` deliverable links shows the page, or a sign-in screen, and on which devices.
  *
- * Tyler's feedback (2026-10-03, item 3): an agent published a URL behind a login (a Vercel dashboard, a private
+ * The user's feedback (2026-10-03, item 3): an agent published a URL behind a login (a Vercel dashboard, a private
  * preview). He tapped it on his phone and got a sign-in page, and nobody told the agent, which had said "it's in
  * conch". The Mac's review pane has its own sign-ins (WebView.swift, the default website data store); the phone has
  * none of the Mac's cookies, ever, and conch never sends it any.

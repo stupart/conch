@@ -5,8 +5,8 @@ import { ControlFrameReader, encodeControlFrame } from "./control-framing.ts";
 import { conchHome } from "./home.ts";
 
 /**
- * Links a session opens land in conch's Workbench, not the default browser (2026-10-09, Tyler: "even tho the terminals
- * everywhere problem was solved I now have browser windows and tabs everywhere").
+ * Links a session opens land in conch's Workbench, not the default browser (2026-10-09: the user reported
+ * that, with terminals everywhere solved, he now had browser windows and tabs everywhere).
  *
  * Every session conch starts gets a folder of conch's first on its PATH, holding an `open` that hands http(s) links to
  * `conch browse`, and `BROWSER` naming that folder's `conch-browser`. `conch browse` asks the daemon to open the link

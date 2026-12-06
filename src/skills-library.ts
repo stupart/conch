@@ -13,9 +13,9 @@ import { applySkillCopy, planSkillCopy, prepareTrialFolder, trialPrompt, validSk
 import { readWorkflowRuns, readWorkflows, type WorkflowAccount, type WorkflowEntry, type WorkflowRun, type WorkflowSession, type WorkflowsRead } from "./workflows.ts";
 
 /**
- * The skills library (2026-10-28): every skill on this Mac, across every account and both agents, in one list. Tyler:
- * "is there a nice screen or view in conch with all my skills and if not can u find and scrape all my skills from all my
- * accounts and put them there".
+ * The skills library (2026-10-28): every skill on this Mac, across every account and both agents, in one list. The user
+ * asked whether conch had a screen with all his skills and, if not, for every skill from all his accounts to be found
+ * and gathered there.
  *
  * The capability inspector answers "what does THIS session carry"; this answers "what do I have, anywhere". It is the
  * inspector's read (`accountCapabilities`, agent-capabilities.ts) run once per account conch knows — Claude's default
@@ -31,9 +31,9 @@ import { readWorkflowRuns, readWorkflows, type WorkflowAccount, type WorkflowEnt
  * - **Commands.** A `commands/*.md` is a skill in all but its folder: a slash command with a description. The user's,
  *   each plugin's and each project's are listed as commands beside the skills.
  * - **`~/.agents/skills`**, which every Codex profile reads and the per-account read leaves out (it is no one account's).
- * - **Projects.** The folders Tyler's sessions say they work in (`working-folders.json`), and folders a few levels under
- *   them with skills of their own (`nestedSkillFolders`): a `.claude/skills` there is every Claude account's in that
- *   folder, an `.agents/skills` every Codex account's.
+ * - **Projects.** The folders the user's sessions say they work in (`working-folders.json`), and folders a few levels
+ *   under them with skills of their own (`nestedSkillFolders`): a `.claude/skills` there is every Claude account's in
+ *   that folder, an `.agents/skills` every Codex account's.
  *
  * One skill installed in several places is one entry with several locations: the same plugin's skill in two accounts,
  * a skill copied into both agents, claude.ai's skills in every profile. Two skills that share a name but not an origin
@@ -642,7 +642,7 @@ export interface DiscoverSkill {
   plugin?: string;
   /** Its SKILL.md uses its plugin's own folder, so a copy of the skill alone would not run. */
   needsPlugin?: boolean;
-  /** Tyler has a skill by this name already, somewhere (`markInstalled`). */
+  /** The user has a skill by this name already, somewhere (`markInstalled`). */
   installed?: boolean;
   /** Its folder on this Mac, once fetched. */
   local?: string;
@@ -655,7 +655,7 @@ export interface DiscoverProvider {
   local(entryId: string): Promise<{ entry: DiscoverSkill; folder: string }>;
 }
 
-/** Entries whose name Tyler already has, marked, so Discover can say so rather than offer it again. */
+/** Entries whose name the user already has, marked, so Discover can say so rather than offer it again. */
 export function markInstalled(entries: readonly DiscoverSkill[], installed: readonly InstalledSkill[]): DiscoverSkill[] {
   const names = new Set(installed.map((skill) => skill.name.toLowerCase()));
   return entries.map((entry) => names.has(entry.name.toLowerCase()) ? { ...entry, installed: true } : entry);

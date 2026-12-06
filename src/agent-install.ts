@@ -9,7 +9,7 @@ import { isNewer } from "./version-check.ts";
  * a Caskroom `claude` 14 versions behind the 2 running the desktop app's
  * bundled copy — `brew outdated` sees neither, since both casks self-update).
  * This module tells you, once asked, and hands you the exact command for THIS
- * install. Actually upgrading a cask is agent-updates.ts's job (Tyler,
+ * install. Actually upgrading a cask is agent-updates.ts's job (the user,
  * 2026-11-09), and it never touches a running session.
  */
 

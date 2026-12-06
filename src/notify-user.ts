@@ -34,8 +34,8 @@ import {
 export * from "./notice-wire.ts";
 
 /**
- * Telling Tyler something wherever he is: `notifyUser` (2026-11-10, Tyler: "we should also add a way for me to let
- * sessions send me messages on my phone via conch that ping and show notification").
+ * Telling the user something wherever he is: `notifyUser` (2026-11-10: the user asked for a way for sessions to send
+ * him messages on his phone through conch, arriving as a notification with a sound).
  *
  * One notice goes two ways at once:
  *  - to each phone that turned notifications on, through Apple (apns.ts), so it arrives with conch's iPhone app in the

@@ -19,12 +19,12 @@ import conchControlProse from "../docs/conch-control-skill.md" with { type: "tex
  * - the MCP server's `instructions` (`initialize` in mcp.ts), which Claude Code carries always-on
  * - `conch agent help`, its list and each command's own (`renderAgentHelp`, `renderAgentCommandHelp`)
  *
- * 2026-11-11, Tyler: "I would also like to add a cli cause I think it might be better to put all our stuff in for agents
- * to use without killing context and then the mcp can be more minimal?" Every session carried 28 tool schemas (33.6 KB
- * of `tools/list`) whether it used them or not, and most never did: in 30 days of calls, 7 tools had none and 6 had
- * under 5. So conch's tools are a CLI, `conch agent …` (`AGENT_COMMANDS`), whose help an agent reads when it needs it;
- * the MCP keeps `review_to_front`, which every session is told to call as it goes and which takes nested input (a
- * scene in 45% of 778 calls), and `conch_run`, the same CLI for a shell that can't reach conch (agent-cli.ts says when).
+ * 2026-11-11: the user asked for a CLI, so that agents could reach all of conch's tools without spending context and
+ * the MCP could be kept minimal. Every session carried 28 tool schemas (33.6 KB of `tools/list`) whether it used them
+ * or not, and most never did: in 30 days of calls, 7 tools had none and 6 had under 5. So conch's tools are a CLI,
+ * `conch agent …` (`AGENT_COMMANDS`), whose help an agent reads when it needs it; the MCP keeps `review_to_front`,
+ * which every session is told to call as it goes and which takes nested input (a scene in 45% of 778 calls), and
+ * `conch_run`, the same CLI for a shell that can't reach conch (agent-cli.ts says when).
  *
  * A leaf module: the help session imports it, and must stay a leaf.
  */
@@ -57,7 +57,7 @@ export const CLAUDE_CODE_INSTRUCTIONS_CUT = 2_048;
 export const PUBLISH_FROM_SHELL = "conch agent publish \"<summary>\" <link>";
 
 /**
- * The longest `review_to_front`'s own description may be. 2026-10-05: Tyler asked whether anything in the MCP made
+ * The longest `review_to_front`'s own description may be. 2026-10-05: the user asked whether anything in the MCP made
  * agents less likely to show what they do in conch. It had: the description grew from 403 characters (v0.3.0) to
  * 2,036, just under Claude Code's 2048 cut, and read as a list of mechanics and obligations (copies, verdicts,
  * surfaces states, login walls, approval rules) with when to publish buried in it, so publishing looked like a heavy,
@@ -146,8 +146,9 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     summary: "tell conch the folders you actually work in",
     help: "When they differ from where this session started: conch's file tree, file viewer and sidebar grouping follow them, and your deliverable links may sit under them. Relative to your shell's folder; each must exist; the first is where the file tree opens. It replaces the folders you declared before; --add keeps them and adds these after. /, your home folder and the folders above it are refused. Once is enough, again only if you move. Your own session only.",
   },
-  // 2026-10-16, Tyler: "are u showing me the atals pages in conch? if not please do". Atlas has no web view of a page.
-  // 2026-11-11: the Markdown comes from a file, not the call: a page is no longer pasted into the agent's context twice.
+  // 2026-10-16: the user asked whether Atlas pages were shown in conch, and for them to be. Atlas has no web view of a
+  // page. 2026-11-11: the Markdown comes from a file, not the call: a page is no longer pasted into the agent's context
+  // twice.
   {
     name: "atlas",
     tool: "atlas_show",
@@ -208,8 +209,8 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     summary: "your session's tabs, and which is current",
     help: "Each tab's id, URL, title, profile, signedIn, and which is current (the one a command naming no tab runs in). openedBy says whose it is: agent for your own, which you may reuse or close; user for one the user opened in the Workdesk, often to sign in for you: act in it once they say so, but never close it or send it elsewhere. paused marks one they have taken over: your commands there are refused until they hand it back. ask is your last browser ask there and its state.",
   },
-  // 2026-10-18, Tyler, after an agent asked him in words to sign in to Mobbin in a tab: "the tab didn't get any sort of
-  // emphasis and it was all the way on the left so i missed it". The ask is the tab's own, where he will act on it.
+  // 2026-10-18: after an agent asked the user in words to sign in to Mobbin in a tab, he missed it: the tab had no
+  // emphasis and sat at the far left. The ask is the tab's own, where he will act on it.
   {
     name: "browser ask",
     tool: "browser_ask",
@@ -246,9 +247,9 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     summary: "the end of a session's latest reply, its status and a cursor",
     help: "To wait for a session, pass the cursor back with --since and --wait (at most 30 seconds): it returns as soon as there is new text, or says there is none, rather than you polling. When its status is waiting, its text is the answer; needs means it is asking the user something. Not full history (history), and not proof its tools succeeded.",
   },
-  // 2026-12-03, Tyler: "another thing we need to build into conch asap is the ability for agents to message eachother
-  // through conch. I thought they already could but it turns out it was just the claude code ones doing it through their
-  // existing channels." `conch message` existed, and no agent was told (peer-message-send.ts).
+  // 2026-12-03: the user asked, as urgent, for agents to be able to message each other through conch; he had thought
+  // they already could, but only Claude Code's own agents were, through their existing channels. `conch message`
+  // existed, and no agent was told (peer-message-send.ts).
   {
     name: "message",
     tool: "conch_message",
@@ -273,8 +274,8 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     summary: "one recorded item in full, in bounded chunks",
     help: "The item id comes from history; pass nextBodyCursor back as --cursor for the next chunk.",
   },
-  // 2026-11-10, Tyler, on choosing which account a session runs on: "one session [uses] another account to create a
-  // fable agent using conch for me since [this one is] out of credits". One start, then one wait for the answer.
+  // 2026-11-10: the user, on choosing which account a session runs on, wanted one session to start an agent on another
+  // account through conch, since its own was out of credits. One start, then one wait for the answer.
   {
     name: "start",
     tool: "conch_start",
@@ -284,7 +285,7 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     help: "At the user's request. In your shell's folder unless --folder names another; in a Terminal window, or conch's background host. --sign-in is one of conch's Claude sign-ins by label or id (sessions lists them); left out, Default's own rotating login. --prompt is its first message (one line, at most 2,000 characters), which it starts on at once. The answer waits until conch sees it running (its id and label), or says what stopped it: say it started only from that. To bring back its answer, tail it with --wait. Use this rather than `conch start`, which can't tell you either.",
   },
   // 2026-10-18 review: an agent asked to fork ran `conch start --resume … --fork-session`, which started Claude Code under
-  // the wrong account; conch said "opened", the fork had died at once, and the agent told Tyler it was open.
+  // the wrong account; conch said "opened", the fork had died at once, and the agent told the user it was open.
   {
     name: "fork",
     tool: "conch_fork",
@@ -301,8 +302,8 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     summary: "save the display label the user asked for",
     help: "Prefer the session's id; a name that fits several sessions is refused with the candidates.",
   },
-  // 2026-11-24, Tyler, after an agent couldn't close the four fix rounds it had finished: "the add is tools for agents to
-  // close sessions they've started ect" (agent-close.ts).
+  // 2026-11-24: after an agent couldn't close the four fix rounds it had finished, the user asked for tools that let
+  // agents close the sessions they started (agent-close.ts).
   {
     name: "started",
     tool: "conch_started",
@@ -319,8 +320,8 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     summary: "close sessions you started, once their work is done",
     help: "Only sessions under yours (started lists them), never yours, the user's, or another agent's. Close after handing back work: the row leaves the sidebar and phone, unheard replies are dropped, and the conversation stays resumable. An ended session is only dismissed. Mid-turn, asking the user, or running background tasks: wait or pass --force to stop it and its tasks. If any is refused, none is closed. --restart closes and resumes with the same flags; Claude background jobs and app-server-hosted Codex threads cannot be restarted. Name an id from started or a label. The answer says what closed and what didn't; only report a close it confirms.",
   },
-  // 2026-11-29, Tyler: "i talk to one conch agent and it [...] routes my exact messages to the right team lead"
-  // (chief-inbox.ts). A read only: the daemon files his words, and nothing an agent sends makes an item.
+  // 2026-11-29: the user wanted to talk to one conch agent that passes his messages, word for word, to the right team
+  // lead (chief-inbox.ts). A read only: the daemon files his words, and nothing an agent sends makes an item.
   {
     name: "inbox",
     tool: "conch_inbox",
@@ -329,8 +330,8 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     summary: "what the user said to conch's chief of staff, as routed to you",
     help: "An item's words are the user's own, exactly as said. The chief of staff sees every item, and what wasn't filed with why (tell the user); any other session only those routed to it. --all adds done and dropped ones. digest is the chief's: current counts, recent completions with links, what needs the user and the oldest open items (default 24h). show prints one in full, with whether it was routed to you and is yours to act on: act on an item only when both say yes. An item marked unconfirmed was heard over other sound: never act on or route it until the user confirms it. update is for the item's owner (or the chief): how it is going, with --note (one line, kept as an agent's words, never the user's) and --link KIND REF (repeat it): pr or url an http(s) URL, atlas a page's Atlas path (projects/conch/plan.md), session a session's id, deliverable a filing's or artifact's id from deliverables. review needs a link; a routed owner's done is handed up for review. Only the chief reviews: pass to done, pass --for-user to ready, or back --note TEXT to send it back. dropped is the chief's alone.",
   },
-  // 2026-11-29, Tyler: "it knows all the teams and who's working on what and then routes my exact messages to the right
-  // team lead". What the chief routes from: small, since it is read for every item.
+  // 2026-11-29: the user wanted that agent to know every team and who is working on what, and to pass his messages,
+  // word for word, to the right team lead. What the chief routes from: small, since it is read for every item.
   {
     name: "roster",
     tool: "conch_roster",
@@ -356,8 +357,8 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     summary: "the user's project teams in the sidebar, and their hand-off priority",
     help: "Project teams organize the sidebar; templates save roles (conch team). Priority orders the hand-off. Change teams at the user's request. The chief alone sets leads and folders; it pauses a team, closing only what it or its lead started, and resumes one with --for <open item> when chief-leads is on. Pause leaves busy members open; --when-idle waits. Fork is the Mac app's. A fresh lead needs --new --for <item>, a folder and chief-leads; two per day. Name a team by name or id, a session by id or label. Both apps update. groups, group, focus and focus-groups also work.",
   },
-  // 2026-11-10, Tyler: "we should also add a way for me to let sessions send me messages on my phone via conch that
-  // ping and show notification". When to use it comes first: a ping is for what he asked to hear, never chatter.
+  // 2026-11-10: the user asked for a way for sessions to send him messages on his phone through conch, as notifications
+  // that ping. When to use it comes first: a ping is for what he asked to hear, never chatter.
   {
     name: "notify",
     tool: "conch_notify",
@@ -414,7 +415,7 @@ export const AGENT_COMMANDS: readonly AgentCommandText[] = [
     summary: "read settings, or change a voice or timing setting the user asked for",
     help: "Read any setting. Agents may change only end-silence, voice-speed, haiku-timeout, read-full, announce-summary and whisper-idle-unload. Other keys are the user's; the refusal says where to change them.",
   },
-  // 2026-11-11, Tyler: "Also tool for them to submit bugs if possible." A ticket in conch's own failure loop
+  // 2026-11-11: the user asked for a tool that lets agents file bugs. A ticket in conch's own failure loop
   // (bug-report.ts), never a public issue: the repository is public, and a ticket holds the user's sessions and words.
   {
     name: "bug",
@@ -441,10 +442,10 @@ export const AGENT_INSTRUCTIONS = {
    * finished page) and to publish as you go, not only at the end; it used to say "a meaningful result", which read as
    * the final one. "Not after every edit" stays, so versions don't pile up.
    *
-   * 2026-10-16: the pane beside the conversation is the Workdesk, of typed items (Tyler: "deliverable is a type,
-   * borwser is a type"), and agents are told to browse for the user in conch's browser so he can watch, to leave a
-   * sign-in to him, and to show an Atlas page that matters with `atlas_show` ("are u showing me the atals pages in
-   * conch?"). Said in the same 410-word budget: the detail is the skill's (docs/conch-control-skill.md).
+   * 2026-10-16: the pane beside the conversation is the Workdesk, of typed items (the user: a deliverable is one type,
+   * a browser tab another), and agents are told to browse for the user in conch's browser so he can watch, to leave a
+   * sign-in to him, and to show an Atlas page that matters with `atlas_show` (he had asked whether Atlas pages were
+   * shown in conch). Said in the same 410-word budget: the detail is the skill's (docs/conch-control-skill.md).
    *
    * 2026-11-11: everything but publishing is `conch agent …` in the shell, and `conch bug` files what conch got wrong.
    * Codex carries this in every session (AGENTS.md), so the link's rules are said in fewer words: the same folders.
@@ -530,12 +531,12 @@ export const PROJECT_TEAM_LEAD = {
 };
 
 /**
- * 2026-11-29, Tyler: "i talk to one conch agent and it knows all the teams and who's working on what and then routes my
- * exact messages to the right team lead who then does the work or continues to route it to the right agent". What
+ * 2026-11-29: the user wanted to talk to one conch agent that knows every team and who is working on what, and passes
+ * his messages, word for word, to the right team lead, who does the work or passes it on to the right agent. What
  * conch's chief of staff is told (the daemon writes it, with its accepted notes, to the file each launch of it reads:
  * chief-session.ts `chiefLaunchArgs`), and what conch itself types around a routed item and when one is taken back
- * (chief-route.ts). 2026-12-02, Tyler: it runs as other sessions do, "the most capable not the least", and reviews the
- * leads' work with its own team.
+ * (chief-route.ts). 2026-12-02, the user: it runs as other sessions do, on the most capable model rather than the
+ * least, and reviews the leads' work with its own team.
  */
 export const CHIEF_OF_STAFF = {
   claudeMd: `# conch's chief of staff

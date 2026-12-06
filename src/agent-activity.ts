@@ -55,7 +55,7 @@ function remember<Value>(cache: Map<string, Value>, key: string, value: Value): 
  * A subagents folder's names, listed again only when the folder itself changed: an agent's files being added or
  * removed moves the folder's mtime, and nothing else changes what a listing returns. A listing taken within a second
  * of the folder changing is not trusted, so a filesystem with whole-second times cannot hide a file added in that
- * same second. Sessions keep every agent they ever started here: 419 files in one of Tyler's (2026-11-02).
+ * same second. Sessions keep every agent they ever started here: 419 files in one of the user's (2026-11-02).
  */
 const listings = new Map<string, { ino: number; mtimeMs: number; listedAt: number; names: string[] }>();
 
@@ -216,7 +216,8 @@ export function taskNotificationText(entry: any): string {
 
 /**
  * What a task notification says about the task it names. Claude Code 2.1.309 writes one each time a background agent
- * stops, and not every stop is an end. Its summaries, across Tyler's transcripts of the last sixty days (2026-11-12):
+ * stops, and not every stop is an end. Its summaries, across the user's transcripts of the last sixty days
+ * (2026-11-12):
  *
  * - `Agent "<name>" finished` (`completed`), 6,789 of them: done.
  * - `Agent "<name>" is waiting on its own background work` (`completed`), 937: NOT done. It stopped with a build or a
@@ -246,8 +247,8 @@ export function parseTaskNotice(text: string): TaskNotice | null {
   const status = text.match(/<status>\s*([^<]+?)\s*<\/status>/)?.[1] ?? "";
   const summary = text.match(/<summary>\s*([\s\S]*?)\s*<\/summary>/)?.[1] ?? "";
   const failed = /kill|fail|error/i.test(status);
-  // Tyler, 2026-11-12: "conch ui shows 3 sub-agents for u but it says 2 more in the claude code ui." A waiting agent's
-  // notification says `completed`, and conch took that word for the agent finishing.
+  // 2026-11-12: the user reported conch showing 3 sub-agents where Claude Code's own UI showed 2 more. A waiting
+  // agent's notification says `completed`, and conch took that word for the agent finishing.
   const outcome = WAITING_ON_OWN_WORK.test(summary)
     ? "waiting"
     : TERMINAL_TASK_STATUS.has(status) ? "ended" : "other";
@@ -377,9 +378,9 @@ export function liveBackgroundAgents(transcriptPath: string): LiveAgent[] {
     // on its agents") in the middle of it.
     //
     // Or stopped with background work of its own running, which writes nothing until that work reports: Claude Code
-    // still lists it, and it vanished from conch six minutes in (Tyler, 2026-11-12: "conch ui shows 3 sub-agents for
-    // u but it says 2 more in the claude code ui"). Only its parent's notification can say it is waiting, so it is a
-    // candidate that only that notification keeps.
+    // still lists it, and it vanished from conch six minutes in (2026-11-12: the user saw 3 sub-agents in conch and 2
+    // more in Claude Code's UI). Only its parent's notification can say it is waiting, so it is a candidate that only
+    // that notification keeps.
     for (const [id, candidate] of freshIds(
       sidechains,
       names,

@@ -2026,8 +2026,9 @@ export function createMcpToolHandlers(
       };
     },
 
-    // Tyler's project teams (sidebar-groups.ts): the daemon holds them and applies the change, as it saves the Mac's,
-    // so the Mac and the phone redraw at once. A session is named as rename names one: an id, or a label that fits one.
+    // The user's project teams (sidebar-groups.ts): the daemon holds them and applies the change, as it saves the
+    // Mac's, so the Mac and the phone redraw at once. A session is named as rename names one: an id, or a label that
+    // fits one.
     async conch_focus_groups(argumentsValue, meta) {
       const args = toolArguments(argumentsValue);
       allowOnly(args, ["action", "name", "group", "priority", "sessions", "lead", "item", "folder", "whenIdle", "newWorktrees", "preview", "host"], { session: "sessions (a list)", tier: "priority" });
@@ -2068,7 +2069,7 @@ export function createMcpToolHandlers(
       return reply;
     },
 
-    // 2026-11-24, Tyler: "the add is tools for agents to close sessions they've started ect" (agent-close.ts). The
+    // 2026-11-24: the user asked for tools for agents to close the sessions they've started (agent-close.ts). The
     // caller is verified here, from its process; whose each session is, and whether it is busy, is the daemon's to say.
     async conch_started(argumentsValue, meta) {
       allowOnly(toolArguments(argumentsValue), []);
@@ -2291,8 +2292,8 @@ export function createMcpToolHandlers(
       };
     },
 
-    // 2026-11-10, Tyler, on choosing which account a session runs on: "one session [uses] another account to create a
-    // fable agent using conch for me since [this one is] out of credits". The daemon's own start (`startLiveSession`),
+    // 2026-11-10: the user, on choosing which account a session runs on, wanted one session to start an agent for him
+    // through conch on another account when its own was out of credits. The daemon's own start (`startLiveSession`),
     // answered once conch sees the session running, as conch_fork is; its reply is then conch_transcript_tail's to wait on.
     async conch_start(argumentsValue, meta) {
       const argumentsObject = toolArguments(argumentsValue);
@@ -3198,8 +3199,8 @@ export function createMcpToolHandlers(
       return { closed: (reply.result?.closed as string | undefined) ?? undefined };
     },
 
-    // An Atlas page in the Workdesk (atlas-copies.ts): its copy saved where Tyler keeps them, and filed as a markdown
-    // deliverable keyed by its path, through review_to_front's own checks. conch never talks to Atlas.
+    // An Atlas page in the Workdesk (atlas-copies.ts): its copy saved where the user keeps them, and filed as a
+    // markdown deliverable keyed by its path, through review_to_front's own checks. conch never talks to Atlas.
     async atlas_show(argumentsValue, meta) {
       const { page, markdown, summary } = (() => {
         try {

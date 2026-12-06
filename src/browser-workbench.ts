@@ -19,14 +19,14 @@ import { conchHome } from "./home.ts";
 import { ownCapture } from "./page-capture.ts";
 
 /**
- * The Workbench: conch's in-app browser. Live browser tabs an agent drives and Tyler watches, and takes over by clicking
- * in them, in the Mac app's Workdesk, the pane beside the conversation that was the deliverables pane (Tyler,
- * 2026-10-09: "Agents's pages should live as tabs in the deliverables plane just like the deliverables"; 2026-10-16:
- * "deliverable is a type, browser is a type").
+ * The Workbench: conch's in-app browser. Live browser tabs an agent drives and the user watches, and takes over by
+ * clicking in them, in the Mac app's Workdesk, the pane beside the conversation that was the deliverables pane (the
+ * user, 2026-10-09: agents' pages should be tabs in that pane, as the deliverables are; 2026-10-16: a deliverable is
+ * one type of item there, a browser tab another).
  *
- * Tyler opens tabs too (2026-10-16: "letting me sign-in in an in-conch browser session and letting agents use that
- * browser in the app so i can watch them work"): the Workdesk's + sends `browser-tab-open` for the session in view, and
- * the tab is the session's like any other, so its agents see it in `browser_tabs` and act in it, signed in with its
+ * The user opens tabs too (2026-10-16: he asked to sign in within a browser inside conch and have agents use that
+ * browser in the app, so he can watch them work): the Workdesk's + sends `browser-tab-open` for the session in view,
+ * and the tab is the session's like any other, so its agents see it in `browser_tabs` and act in it, signed in with its
  * profile. "Pause agents" on a tab (`browser-tab-event` `paused`) refuses their commands there (`pausedRefusal`) until
  * he turns it off. The daemon keeps every tab, his included, across restarts (`fileTabStore`), and the app reloads each
  * at its last address on its profile when it first sees it.
@@ -129,20 +129,20 @@ export type BrowserAppOp = keyof typeof BROWSER_OP_MS;
 export interface BrowserTab {
   id: string;
   sessionId: string;
-  /** Where it is; "" for a tab Tyler opened and hasn't sent anywhere yet (its address field is waiting for him). */
+  /** Where it is; "" for a tab the user opened and hasn't sent anywhere yet (its address field is waiting for him). */
   url: string;
   title?: string;
   profile: string;
   /** Epoch-ms it was opened: the app brings a tab this new to the front for the session in view. */
   openedAt: number;
   /**
-   * Epoch-ms an agent last ran a command in it, or Tyler opened it: a command naming no tab runs in its session's most
-   * recent, so the tab he just opened to sign in is the one an agent's next command reaches.
+   * Epoch-ms an agent last ran a command in it, or the user opened it: a command naming no tab runs in its session's
+   * most recent, so the tab he just opened to sign in is the one an agent's next command reaches.
    */
   usedAt: number;
-  /** Who opened it: "user" for Tyler's own, from the Workdesk's +; absent for an agent's (browser_open, `open`). */
+  /** Who opened it: "user" for the user's own, from the Workdesk's +; absent for an agent's (browser_open, `open`). */
   opener?: "user";
-  /** Tyler paused agents in it: their commands there are refused (`pausedRefusal`) until he turns it off. */
+  /** The user paused agents in it: their commands there are refused (`pausedRefusal`) until he turns it off. */
   paused?: true;
   /** Epoch-ms the page last moved under anyone's hand (the app's report): with `usedAt`, what keeps a tab. */
   movedAt?: number;
@@ -156,9 +156,9 @@ export interface BrowserTab {
 }
 
 /**
- * An agent's request that the user do something in a tab, in one short line ("Sign in to Mobbin"). Tyler, 2026-10-18,
- * after an agent asked him to sign in to Mobbin in a tab of his Workdesk: "the tab didn't get any sort of emphasis and
- * it was all the way on the left so i missed it". While it waits, the tab says "Needs you", comes forward in the Mac
+ * An agent's request that the user do something in a tab, in one short line ("Sign in to Mobbin"). 2026-10-18: after
+ * an agent asked the user to sign in to Mobbin in a tab of his Workdesk, he missed it, since the tab had no emphasis
+ * and sat at the far left. While it waits, the tab says "Needs you", comes forward in the Mac
  * app (a direct request may take the stage), and the session's row says it needs him; the strip under its address bar
  * has Done. It is answered by Done, or by conch seeing the tab's profile sign in to the site it was asked on, and its
  * agent is told either way (`askAnsweredMessage`). The tab closing takes it with it; the agent's own click, type or open
@@ -195,8 +195,9 @@ export function askAnsweredMessage(tab: Pick<BrowserTab, "id">, ask: Pick<Browse
 }
 
 /**
- * Said to an agent whose command reaches a tab Tyler paused agents in: the reason first, in the words he would use, then
- * what to do. The Mac app refuses a command already on its way with the same words (ConchDesign `Workbench.pausedRefusal`).
+ * Said to an agent whose command reaches a tab the user paused agents in: the reason first, in the words he would use,
+ * then what to do. The Mac app refuses a command already on its way with the same words (ConchDesign
+ * `Workbench.pausedRefusal`).
  */
 export function pausedRefusal(tab: string): string {
   return `the user has taken over this tab (${tab}): Pause agents is on there, so conch won't run your commands in it. Ask them to hand it back, or open a tab of your own with conch agent browser open <url>`;
@@ -268,14 +269,14 @@ export type BrowserMessage =
     url?: string;
     title?: string;
     closed?: true;
-    /** Tyler's "Pause agents in this tab", on or off. */
+    /** The user's "Pause agents in this tab", on or off. */
     paused?: boolean;
     /** A tab he opened and hasn't sent anywhere, moved to another profile (by id or name). */
     profile?: string;
     /** His Done on the strip under its address bar: what its agent asked of him there is done. */
     askDone?: true;
   }
-  /** Tyler's + in the Workdesk: a tab of his own for a session, blank (its address field waiting) or at `url`. */
+  /** The user's + in the Workdesk: a tab of his own for a session, blank (its address field waiting) or at `url`. */
   | { kind: "browser-tab-open"; sessionId: string; url?: string; profile?: string };
 
 /** A tab as an agent is told of it. */
@@ -716,7 +717,7 @@ function pageAfter(value: Record<string, unknown>): Record<string, unknown> {
 
 export type BrowserOutcome = { ok: true; result: Record<string, unknown> } | { ok: false; error: string };
 
-/** When a tab was last of use to anyone: an agent's command, or its page moving (Tyler's hand, a redirect). */
+/** When a tab was last of use to anyone: an agent's command, or its page moving (the user's hand, a redirect). */
 function lastTouched(tab: Pick<BrowserTab, "usedAt" | "movedAt">): number {
   return Math.max(tab.usedAt, tab.movedAt ?? 0);
 }
@@ -833,8 +834,9 @@ export class BrowserWorkbench {
   }
 
   /**
-   * Tabs from disk, each checked; a week untouched, or past the caps, and it is gone. A tab Tyler opened keeps who opened
-   * it, whether he paused agents in it, and may be blank (he never sent it anywhere); an agent's always has an address.
+   * Tabs from disk, each checked; a week untouched, or past the caps, and it is gone. A tab the user opened keeps who
+   * opened it, whether he paused agents in it, and may be blank (he never sent it anywhere); an agent's always has an
+   * address.
    */
   #loaded(value: unknown): BrowserTab[] {
     if (!Array.isArray(value)) return [];
@@ -1009,8 +1011,8 @@ export class BrowserWorkbench {
   }
 
   /**
-   * A new tab for a session, at an address, on a profile; refused past the caps. Tyler's own (`opener` "user") may be
-   * blank, `url` "", for him to type an address into.
+   * A new tab for a session, at an address, on a profile; refused past the caps. The user's own (`opener` "user")
+   * may be blank, `url` "", for him to type an address into.
    */
   open(sessionId: string, url: string, profile: string, opener?: "user"): { ok: true; tab: BrowserTab } | { ok: false; error: string } {
     if (this.tabsOf(sessionId).length >= BROWSER_TABS_PER_SESSION) {
@@ -1032,7 +1034,7 @@ export class BrowserWorkbench {
     return { ok: true, tab: { ...tab } };
   }
 
-  /** Tyler's "Pause agents in this tab": on, his agents' commands there are refused; off, they run again. */
+  /** The user's "Pause agents in this tab": on, his agents' commands there are refused; off, they run again. */
   setPaused(id: string, paused: boolean): boolean {
     const tab = this.tab(id);
     if (!tab) return false;
@@ -1044,8 +1046,8 @@ export class BrowserWorkbench {
   }
 
   /**
-   * A blank tab of Tyler's, moved to another profile before he sends it anywhere: the app makes its page again on that
-   * profile's store. A tab that has been somewhere keeps its profile, as an agent's does.
+   * A blank tab of the user's, moved to another profile before he sends it anywhere: the app makes its page again on
+   * that profile's store. A tab that has been somewhere keeps its profile, as an agent's does.
    */
   setProfile(id: string, profile: string): { ok: true } | { ok: false; error: string } {
     const tab = this.tab(id);
@@ -1134,7 +1136,7 @@ export class BrowserWorkbench {
     this.#changed();
   }
 
-  /** The Mac app's word that a tab moved, closed, or was paused under Tyler's own hand. A profile is the service's. */
+  /** The Mac app's word that a tab moved, closed, or was paused under the user's own hand. A profile is the service's. */
   tabEvent(message: Extract<BrowserMessage, { kind: "browser-tab-event" }>): boolean {
     if (!this.tab(message.tab)) return false;
     if (message.closed) return this.close(message.tab, "user");
@@ -1301,7 +1303,7 @@ export interface BrowserServiceDependencies {
   publish(): void;
   /** Whether the Mac app has been heard from lately; absent, it is taken to be, and the ack decides. */
   appRunning?(): boolean;
-  /** Whether a session is one conch is showing now, for a tab Tyler opens in it; absent, any session is. */
+  /** Whether a session is one conch is showing now, for a tab the user opens in it; absent, any session is. */
   liveSession?(sessionId: string): boolean;
   /** Each profile's signed-in sites, as the Mac app last reported them (`cachedBrowserSignIns`); absent, never said. */
   signIns?(): Map<string, BrowserProfileSignIns>;
@@ -1458,7 +1460,7 @@ export function createBrowserService(deps: BrowserServiceDependencies): BrowserS
           return { kind: "browser-ack", ...(answered.text !== undefined ? { text: answered.text } : {}) };
         }
         case "browser-tab-event": {
-          // A blank tab of Tyler's moved to another profile first: refused whole when it can't be, so nothing in the
+          // A blank tab of the user's moved to another profile first: refused whole when it can't be, so nothing in the
           // event half-happens.
           if (message.profile !== undefined && !message.closed) {
             if (!workbench.tab(message.tab)) return fail("no such tab");
@@ -1478,8 +1480,8 @@ export function createBrowserService(deps: BrowserServiceDependencies): BrowserS
           return workbench.tabEvent(message) ? { kind: "browser-ack" } : fail("no such tab");
         }
         case "browser-tab-open": {
-          // Tyler's +: a tab of his own in the session he is looking at, on the profile he picked, blank unless he gave
-          // an address. Its session's agents see it in browser_tabs and may act in it, as in any tab of theirs.
+          // The user's +: a tab of his own in the session he is looking at, on the profile he picked, blank unless he
+          // gave an address. Its session's agents see it in browser_tabs and may act in it, as in any tab of theirs.
           if (deps.liveSession && !deps.liveSession(message.sessionId)) return fail("that session isn't one conch is showing now");
           const profile = profileFor(message.profile);
           if (typeof profile === "string") return fail(profile);
@@ -1535,7 +1537,7 @@ export function createBrowserService(deps: BrowserServiceDependencies): BrowserS
         },
       };
     }
-    // Tyler's hand on it: nothing an agent sends reaches a tab he paused agents in, closing it included.
+    // The user's hand on it: nothing an agent sends reaches a tab he paused agents in, closing it included.
     if (own?.paused) return fail(pausedRefusal(own.id));
     if (op === "close") {
       // The user's own tab, and one held for their answer to an ask, are theirs to close.

@@ -18,13 +18,13 @@ import { shortDescription, type DiscoverProvider, type DiscoverSkill, type Skill
  * - **anthropics/skills**, Anthropic's own skills, and **openai/skills**' curated set (deprecated by OpenAI for
  *   openai/plugins, kept because Codex's own `skill-installer` still reads it): each repository is one tarball from
  *   codeload, re-read only when its ETag changes. Four of Anthropic's (docx, pdf, pptx, xlsx) are proprietary — their
- *   licence keeps them inside Anthropic's own services, where Tyler already has them through claude.ai — so a skill
+ *   licence keeps them inside Anthropic's own services, where the user already has them through claude.ai — so a skill
  *   whose LICENSE reserves all rights is left out of the list and never kept. Codex's `.system` skills ship with Codex
  *   and are left out too.
  * - **openai/plugins**, OpenAI's current catalog for Codex: its plugins' skills, from one 26 MB tarball a day.
  * - **skills.sh**, Vercel's directory: search only. Its open endpoints (`/api/search`, `/api/download`, what `npx skills`
  *   calls) give no descriptions and no full list, and its documented API wants a Vercel token, so it is asked only when
- *   Tyler types a search, and a skill's files come from its download, which holds text files only.
+ *   the user types a search, and a skill's files come from its download, which holds text files only.
  *
  * Rejected, and why, is in docs/skills-library.md.
  *

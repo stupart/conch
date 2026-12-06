@@ -9,8 +9,8 @@ import type { TerminalScreenReply } from "./terminal-mirror.ts";
  * `conch parity <session>`: one picture of a session's own terminal beside conch's view of the same conversation, and
  * a delivery check — is the last message conch sent to that session in its terminal's screen or scrollback?
  *
- * Tyler: "it is useful for u to make sure the terminal matches conch in one image. And that messages are properly
- * sent." It is a debugging command for agents working on conch, run only on explicit invocation, locally:
+ * The user asked for a way for agents to check, in one image, that the terminal matches conch, and that messages were
+ * really sent. It is a debugging command for agents working on conch, run only on explicit invocation, locally:
  *
  *  - The terminal comes from the daemon's `terminal-screen` (terminal-mirror.ts), the same read the Mac app's Terminal
  *    Mirror makes, with the scrollback as well. A tmux pane is drawn from its own text in its own colours; a Terminal

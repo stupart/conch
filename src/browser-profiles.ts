@@ -7,7 +7,7 @@ import { conchHome } from "./home.ts";
  *
  * The daemon owns the list; the Mac app maps each to a WebKit data store (ConchDesign `Workbench.dataStore`). The
  * built-in `default` is `WKWebsiteDataStore.default()`, the store conch's review pane and `conch_capture` already draw
- * with, so whatever Tyler is signed in to there is signed in here too. Every other profile is
+ * with, so whatever the user is signed in to there is signed in here too. Every other profile is
  * `WKWebsiteDataStore(forIdentifier:)` with its UUID, a store of its own that outlives the app.
  *
  * Stored in `browser-profiles.json` beside the daemon's other settings (CONCH_CONFIG_DIR, as `accountStorePath`): a

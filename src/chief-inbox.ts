@@ -12,15 +12,15 @@ import { noticeLinkError } from "./notice-wire.ts";
 import { parseWindowKey } from "./window-key.ts";
 
 /**
- * The chief of staff's inbox: what Tyler said to the one session he talks to, each thing filed with who has it now.
+ * The chief of staff's inbox: what the user said to the one session he talks to, each thing filed with who has it now.
  *
- * 2026-11-29, Tyler: "i talk to one conch agent and it knows all the teams and who's working on what and then routes my
- * exact messages to the right team lead". Exact means the chief never retypes them: the daemon files his words here as
- * they arrive, and a route names an item, never text. So this file, held by the daemon, is what makes a routed message
- * his. Three rules follow from that, and this module is where they live:
+ * 2026-11-29: the user wanted to talk to one conch agent that knows every team and who is working on what, and passes
+ * his messages, word for word, to the right team lead. Word for word means the chief never retypes them: the daemon
+ * files his words here as they arrive, and a route names an item, never text. So this file, held by the daemon, is what
+ * makes a routed message his. Three rules follow from that, and this module is where they live:
  *
- * - An item is made only from Tyler's own input to the chief session: his voice, the Mac's or the phone's composer, or
- *   his keyboard. A hook's report of a prompt is only a claim (`ChiefCapture`): it is filed when the chief's own
+ * - An item is made only from the user's own input to the chief session: his voice, the Mac's or the phone's composer,
+ *   or his keyboard. A hook's report of a prompt is only a claim (`ChiefCapture`): it is filed when the chief's own
  *   transcript holds those words as a prompt, one process holds the conversation, and nothing conch or an agent typed
  *   there is in them (`captureVerdict`), nor what the mic heard while other audio played, which may be a speaker's
  *   words. What isn't filed is said, without its words (`Unfiled`), so he can say it again.
@@ -37,12 +37,12 @@ import { parseWindowKey } from "./window-key.ts";
  * the daemon, and what it can't, is in docs/chief-of-staff.md (Threat model).
  */
 
-/** Where Tyler's words came in. */
+/** Where the user's words came in. */
 export type ItemSource = "voice" | "composer" | "phone" | "terminal";
 /** Unknown future statuses stay visible and open; only done and dropped are closed. */
 export type ItemStatus = "new" | "routed" | "working" | "needs-you" | "review" | "ready" | "done" | "dropped" | (string & {});
 
-/** One delivery of an item to a session: the journal the apps draw "from Tyler" from. Never the words. */
+/** One delivery of an item to a session: the journal the apps draw "from the user" from. Never the words. */
 export interface ItemDelivery { to: string; at: number; digest: string; takenBack?: number; takenBackBy?: "user" }
 
 /** What an agent wrote on an item (`conch agent inbox update --note`): an agent's words, never his, and never in `text`. */
@@ -403,7 +403,7 @@ export class InboxFile {
 }
 
 /**
- * Who typed a prompt into a session, as the daemon knows it when it types one. Tyler's own surfaces are the mic, the
+ * Who typed a prompt into a session, as the daemon knows it when it types one. The user's own surfaces are the mic, the
  * Mac's composer, the phone's, and the composer of conch's own terminal dashboard (`dashboard`: keys read from the
  * terminal the daemon runs in); everything else is conch or an agent, whatever the words look like. `agent-wake` is
  * what the mic heard in a window an agent opened. `mac-app` is a send of the Mac app's that didn't say it was the
@@ -419,7 +419,7 @@ const ORIGINS: ReadonlySet<string> = new Set(["mic", "mac-composer", "phone-comp
 
 /**
  * A prompt the daemon typed into the chief session, and whose it was. `sha` is of its whole words as a prompt is
- * compared (`sentWords`). One that wasn't Tyler's keeps those words too (`text`), so it is found inside a longer
+ * compared (`sentWords`). One that wasn't the user's keeps those words too (`text`), so it is found inside a longer
  * prompt, and so does one of his the mic heard over other sound (`unconfirmed`); his others keep none. Each answers
  * for one submission, and is gone once it has (`captureVerdict`).
  */
@@ -454,9 +454,9 @@ function notHisWording(text: string): string | undefined {
   return undefined;
 }
 
-/** How long before a prompt's submission a send of Tyler's can have been typed and still be that prompt. */
+/** How long before a prompt's submission a send of the user's can have been typed and still be that prompt. */
 export const SEND_MATCH_MS = 10 * 60_000;
-/** How long a send that wasn't Tyler's is held against a late submission of the same words: a queued prompt's longest wait. */
+/** How long a send that wasn't the user's is held against a late submission of the same words: a queued prompt's longest wait. */
 export const SEND_HELD_MS = 24 * 60 * 60_000;
 /**
  * A send shorter than this is looked for as the whole prompt, never inside one: conch's "yes" is in "yesterday was
@@ -487,7 +487,7 @@ export function noteSend(inbox: ChiefInbox, words: string, origin: SendOrigin, a
 }
 
 /**
- * Whether a prompt the chief session took is Tyler's own, to file, and the sends left once it has answered for its
+ * Whether a prompt the chief session took is the user's own, to file, and the sends left once it has answered for its
  * own. A send that wasn't his found in the words makes none of them his (his draft with an agent's message typed
  * after it, his send joined to a queued task), and is used up by that submission, so the same words from him later
  * are his. A short one is found only as the whole prompt (`SEND_INSIDE_MIN`). A send of his is this prompt only when
@@ -589,7 +589,7 @@ export function showItem(item: InboxItem, caller: string): ShownItem {
 
 /**
  * Who may read an item: the chief, and a session it was ever routed to. Anyone else is told there is no such item, so
- * Tyler's words aren't every session's to read by guessing ids.
+ * The user's words aren't every session's to read by guessing ids.
  */
 export function itemFor(inbox: ChiefInbox, id: string, caller: string): ShownItem | null {
   const item = inbox.items.find((one) => one.id === id);
@@ -1214,7 +1214,7 @@ export function answerChiefDigest(
 
 /**
  * The daemon's answer to a list or a show, from its memory. An item the caller may not read is answered in the words an
- * id nobody filed gets, so asking tells a session nothing about what Tyler said to someone else.
+ * id nobody filed gets, so asking tells a session nothing about what the user said to someone else.
  */
 export function answerChiefInbox(
   inbox: ChiefInbox,

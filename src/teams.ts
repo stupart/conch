@@ -5,10 +5,10 @@ import { START_PROMPT_MAX } from "./session-lifecycle.ts";
  * Teams: a team template is a set of roles in a hierarchy with plain-language rules for working together; a team is one
  * running for a task, its members conch's own sessions (team-desk.ts runs them, team-cli.ts is `conch team`).
  *
- * Tyler, 2026-11-12: "would be nice to add 'teams' to conch settings to where we can set up team structures with
- * specialized agents, rules for how they'll work together, and a hierarchy and then i can spin up or pass tasks to team
- * types." The first step of his 2026-10-16 direction, a central conch agent that routes work, where "a roles system may
- * form, with agent types per project and a hierarchy".
+ * 2026-11-12: the user asked for teams in conch's settings: team structures of specialized agents, rules for how they
+ * work together, and a hierarchy, so he can start a team of a type or pass it a task. The first step of his 2026-10-16
+ * direction, a central conch agent that routes work, where a system of roles might form, with agent types per project
+ * and a hierarchy.
  *
  * A role says who the agent is (Claude or Codex, model, effort, the sign-in it runs on, its permissions), what it is told
  * (a prompt, skills, where it works), its limits (how many at once, a time budget) and whom it reports to. The rules are
@@ -76,7 +76,7 @@ export const TEAM_LIMITS = {
   rule: 500,
   maxConcurrent: 8,
   budgetMinutes: { min: 5, max: 1_440 },
-  /** A task, as Tyler or a lead writes it. A member's first message carries as much of it as fits; its brief all of it. */
+  /** A task, as the user or a lead writes it. A member's first message carries as much of it as fits; its brief all of it. */
   task: 4_000,
 } as const;
 
@@ -313,11 +313,11 @@ export function reportsUpTo(type: Pick<TeamType, "roles">, role: string, ancesto
 // MARK: the starter types
 
 /**
- * The team templates conch ships, from how Tyler works (2026-11-12): a lead that plans and splits the work so no two parts
- * edit the same files, builders isolated in worktrees each opening a PR, an independent reviewer or critic that reads
- * the result rather than the builder's account of it, evidence before anything is called done, his own words quoted
- * rather than paraphrased, and merging left to him. Settings › Team templates edits, duplicates and deletes them like any other;
- * `team-types-restore` puts back one that was deleted.
+ * The team templates conch ships, from how the user works (2026-11-12): a lead that plans and splits the work so no two
+ * parts edit the same files, builders isolated in worktrees each opening a PR, an independent reviewer or critic that
+ * reads the result rather than the builder's account of it, evidence before anything is called done, his own words
+ * quoted rather than paraphrased, and merging left to him. Settings › Team templates edits, duplicates and deletes them
+ * like any other; `team-types-restore` puts back one that was deleted.
  */
 export const FRESH_LEAD_TEMPLATE: TeamType = {
   id: "lead", name: "Lead", summary: "One project team lead for the chief of staff.",

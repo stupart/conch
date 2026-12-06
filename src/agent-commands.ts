@@ -10,10 +10,10 @@ import { isFocusPriority } from "./sidebar-groups.ts";
 /**
  * `conch agent …`'s words, to the arguments of the handler it runs, and its answer back to words.
  *
- * 2026-11-11, Tyler: "I would also like to add a cli cause I think it might be better to put all our stuff in for agents
- * to use without killing context and then the mcp can be more minimal?" The handlers are the MCP server's own
- * (mcp.ts `createMcpToolHandlers`): one implementation, two ways in. This module is only the words, and imports no part
- * of the server, so the server's `conch_run` (the same CLI, run through it) reads a command the way the shell does.
+ * 2026-11-11: the user asked for a CLI, so that agents could reach all of conch's tools without spending context and
+ * the MCP could be kept minimal. The handlers are the MCP server's own (mcp.ts `createMcpToolHandlers`): one
+ * implementation, two ways in. This module is only the words, and imports no part of the server, so the server's
+ * `conch_run` (the same CLI, run through it) reads a command the way the shell does.
  *
  * What it answers is short on purpose: a line a field, a list a line an item, and `--json` for the whole answer, so an
  * agent pays for what it reads, not for pretty-printed JSON. 25 of the 47 open failure tickets were agents calling a tool
