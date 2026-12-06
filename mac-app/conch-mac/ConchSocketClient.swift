@@ -540,7 +540,7 @@ struct ConchScreenStaged: Encodable, Equatable, Sendable {
 
 /// An observer's report (docs/screen-context.md): what is on screen, and whose it is when the
 /// observer knows. Evidence, not a command; the daemon validates it strictly and answers at once.
-/// There is no window title in it, on purpose: a title says what Tyler is doing in any app.
+/// There is no window title in it, on purpose: a title says what the user is doing in any app.
 struct ConchScreenObservationReport: Encodable, Sendable {
     let kind = "screen-observation"
     let observation: Observation

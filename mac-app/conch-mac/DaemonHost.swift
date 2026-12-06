@@ -13,8 +13,8 @@ import ConchDesign
 /// and the agent's failures were invisible — it would sit alive in `ps` while
 /// every phone request timed out, with nothing on screen to say so.
 ///
-/// Tyler's ask was to collapse that: "one thing running and one thing they can
-/// turn on/off / delete / install". So the daemon becomes a child process of
+/// The user asked to collapse that into one thing running, which people can
+/// turn on and off, delete and install. So the daemon becomes a child process of
 /// this app. Quitting conch stops it, dragging conch to the Trash removes it,
 /// and the toggle that controls it is in the window rather than in a shell.
 ///
@@ -455,7 +455,7 @@ final class DaemonHost: ObservableObject {
         stopHealthWatch()
         outputPipe?.fileHandleForReading.readabilityHandler = nil
         outputPipe = nil
-        // Said in the log the banner sends Tyler to. Launched by this app, the daemon's own output (a crash's stack
+        // Said in the log the banner sends the user to. Launched by this app, the daemon's own output (a crash's stack
         // among it) reaches only `recentOutput`, so "Check the log" found nothing there about why it stopped.
         let how = finished.terminationReason == .uncaughtSignal
             ? "signal \(finished.terminationStatus)" : "exit \(finished.terminationStatus)"
@@ -618,7 +618,7 @@ final class DaemonHost: ObservableObject {
     /// release says "bundled". `CONCH_DAEMON_SOURCE` in the environment wins, for
     /// an app started from a shell. The build is what differs, not the
     /// configuration: build-app.sh builds Release too, so Debug-vs-Release could
-    /// not tell Tyler's install from a shipped one.
+    /// not tell the user's install from a shipped one.
     nonisolated static func prefersCheckout(
         bundle: Bundle = .main,
         environment: [String: String] = ProcessInfo.processInfo.environment

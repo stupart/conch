@@ -9,7 +9,7 @@ import WebKit
 /// here runs.
 ///
 /// A request does what a person's hand would, through the same path: a click or a hover is a mouse event dispatched on
-/// the page (the page script hears it as it hears Tyler's), words are a selection let go, a box is the picture's own
+/// the page (the page script hears it as it hears the user's), words are a selection let go, a box is the picture's own
 /// press, drag and release. Only typing is set straight into the note's field. A picture of the window is conch's own,
 /// through ScreenCaptureKit's current-process content, which needs no permission and takes no one else's screen.
 @MainActor

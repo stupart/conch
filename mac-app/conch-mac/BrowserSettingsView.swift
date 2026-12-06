@@ -29,7 +29,7 @@ struct ConchBrowserSettingsView: View {
 }
 
 /// Whether an agent's work in a browser tab comes forward in the Workdesk by itself (`Workbench.follows`), on unless
-/// turned off. A tab whose agent asked Tyler to act in it comes forward whatever this says (`Workbench.summons`). And
+/// turned off. A tab whose agent asked the user to act in it comes forward whatever this says (`Workbench.summons`). And
 /// whether a tab left alone sleeps (`Workbench.asleep`), on unless turned off: off, every tab asleep wakes.
 private struct BrowserFollowBlock: View {
     @AppStorage(Workbench.followSettingKey) private var follows = true

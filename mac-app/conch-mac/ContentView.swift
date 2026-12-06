@@ -253,7 +253,7 @@ struct ContentView: View {
     ///
     /// Only the session already shown is renamed. A double-click whose first click moved to the row is someone opening it,
     /// or clicking twice when the first seemed not to take: it went into renaming, and Return was the only way out but Esc
-    /// (Tyler, 2026-10-29: "sometime when clicking on a convo ... it start editing the name").
+    /// (2026-10-29: the user reported clicking a conversation sometimes started editing its name).
     private func doubleClickSession(_ row: SessionRow) {
         if page == .lagoon {
             openConversation(row)
@@ -282,9 +282,9 @@ struct ContentView: View {
         storedPage = .sessions
     }
 
-    /// A session started from here has checked in: show it. Tyler: "When a session starts successfully it should then
-    /// show the session back in the conch app." Starting one raised Terminal, so conch takes the front back, but only
-    /// from Terminal, the rule `refocusAfterDelivery` keeps: anywhere else Tyler went meanwhile, he stays.
+    /// A session started from here has checked in: show it. The user asked that a session that starts successfully
+    /// then be shown back in the conch app. Starting one raised Terminal, so conch takes the front back, but only
+    /// from Terminal, the rule `refocusAfterDelivery` keeps: anywhere else the user went meanwhile, he stays.
     private func showStarted(_ id: SessionRow.ID) {
         workspace.viewing = id
         settings.close()
@@ -299,7 +299,7 @@ struct ContentView: View {
     }
 
     /// Return, or a click away from the field (`DashboardRow`). A name left as it was, or emptied, is no rename: Return
-    /// sent the same name back, which made it one Tyler chose.
+    /// sent the same name back, which made it one the user chose.
     private func commitRename(_ row: SessionRow) {
         guard renamingSessionID == row.id else { return }
         let requestedLabel = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -330,7 +330,7 @@ struct ContentView: View {
     /// spacebar should be able to do by accident. Space scrolls or types in
     /// every other Mac app, so a stray press with the window focused and the
     /// composer not focused opened the mic on a Mac explicitly set to manual —
-    /// Tyler: "the mic just opened for some reason even tho im in manual mode".
+    /// the user reported the mic opening for no reason while he was in manual mode.
     /// The wake was tagged `user` and the manual gate correctly let it through,
     /// because a person really had pressed a key. The gate was right; this
     /// binding was wrong.
@@ -345,8 +345,8 @@ struct ContentView: View {
 
     /// P, and the header's Manual/Auto: the selected session, or every session when none is.
     ///
-    /// A bare P is easy to hit — Tyler quieted a session without meaning to and asked "how do I
-    /// resume?" — so every press says what it did and how to undo it, for a moment
+    /// A bare P is easy to hit — the user quieted a session without meaning to and asked how to
+    /// resume it — so every press says what it did and how to undo it, for a moment
     /// (`SessionVoice.toggledToast`). The key already reaches here only when nothing typeable has
     /// focus (`DashboardInputMonitor`), and a held key does not repeat it.
     private func pauseOrResume() {
@@ -355,8 +355,8 @@ struct ContentView: View {
         // the daemon holds every turn behind the global gate, so scoping the
         // command to one session did nothing visible. Worse, it read
         // `selectedRow.paused` — false, because that row was not individually
-        // paused — and sent PAUSE from a button labelled Resume. Tyler: "i just
-        // tried clicking the resume button and nothing happened."
+        // paused — and sent PAUSE from a button labelled Resume. The user
+        // reported clicking the resume button and nothing happening.
         //
         // So while globally paused with NO session selected, the press stays
         // global and says "all" (modeScope) — resuming one session out of a
@@ -798,8 +798,9 @@ private struct StartSessionSheet: View {
                         selection: accountSelection, now: usageNow, allowAtLimit: allowAtLimit,
                         locked: mode == .resume && effectiveBackend == .codex, sourceAccountId: handoffSourceAccountId)
                     }
-                    // One profile, and which account this session signs in as (2026-11-01, Tyler): Default's rotating login, or a
-                    // sign-in that keeps it on one subscription. A resume's "Continue with" offers the same.
+                    // One profile, and which account this session signs in as (2026-11-01, the user): Default's
+                    // rotating login, or a sign-in that keeps it on one subscription. A resume's "Continue with" offers
+                    // the same.
                     if SessionSignInChoice.offered(backend: effectiveBackend.rawValue, accountId: selectedAccountId, signIns: signIns.signIns) {
                         StartSignInPicker(signIns: signIns.signIns, selection: $claudeSignInId)
                     }
@@ -1131,7 +1132,7 @@ private struct StartSessionSheet: View {
             // done. But an agent can sit on a prompt before it does anything —
             // Claude Code asks whether it trusts a folder, and Codex has
             // several, including "Continuing startup with a fresh local
-            // database... Press Enter to continue." Tyler hit exactly that
+            // database... Press Enter to continue." The user hit exactly that
             // resuming a Codex session: conch said it started, and it was
             // waiting for a keypress nobody could see.
             //
@@ -1149,8 +1150,8 @@ private struct StartSessionSheet: View {
             let notice = StartedSessionWatch.notCheckedIn(backend: effectiveBackend.rawValue, background: backgroundId != nil, onPhone: false)
             error = notice
             // And keep watching: answered in Terminal, it checks in a minute later, and the
-            // sheet sat on this notice for a session that was already running. Tyler: "conch
-            // app is still in creation model even tho sessions has been made".
+            // sheet sat on this notice for a session that was already running. The user reported
+            // the app still in its creation sheet though the session had been made.
             let late = await waitForSession(rounds: 225)
             if let late, error == notice {
                 onStarted(late)

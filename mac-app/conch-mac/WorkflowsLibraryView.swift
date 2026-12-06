@@ -2,8 +2,8 @@ import AppKit
 import ConchDesign
 import SwiftUI
 
-/// Settings › Workflows (2026-11-11). Tyler: "Workflows - making the rest of the app like skills, workflows, etc much more
-/// pleasurable to use." conch drew a workflow's run in the conversation (the Workflow tool, src/conversation.ts) and had
+/// Settings › Workflows (2026-11-11). The user asked for workflows, skills and the rest of the app to be much more
+/// pleasant to use. conch drew a workflow's run in the conversation (the Workflow tool, src/conversation.ts) and had
 /// no notion of the workflows themselves.
 ///
 /// A workflow is Claude Code's saved multi-agent script (src/workflows.ts says what one is and where they live): this page

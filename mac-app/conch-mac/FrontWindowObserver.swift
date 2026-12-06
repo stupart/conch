@@ -3,7 +3,7 @@ import ApplicationServices
 import ConchDesign
 
 /// The front-window observer (docs/screen-context.md): the app in front and, where it can be read
-/// without asking Tyler for anything, what it shows. It is how `showing` follows him when he moves
+/// without asking the user for anything, what it shows. It is how `showing` follows him when he moves
 /// on from what conch staged, to another app, or to a document or page he opened himself.
 ///
 /// It reads when an app comes to the front, and every few seconds while Accessibility is granted,
@@ -76,7 +76,7 @@ final class FrontWindowObserver {
             let surface = await Task.detached {
                 FrontWindowReader.surface(pid: pid, bundleId: bundleId, trusted: trusted)
             }.value
-            // An answer that comes back after Tyler moved on says nothing.
+            // An answer that comes back after the user moved on says nothing.
             guard !Task.isCancelled, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
             self?.report(surface, ConchScreenApp(bundleId: bundleId, pid: pid, name: front.localizedName))
         }

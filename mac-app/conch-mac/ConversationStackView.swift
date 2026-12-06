@@ -36,11 +36,11 @@ struct ConversationStackView: View {
     /// The artifact this session produced, shown where it happened rather than
     /// only behind a tab.
     ///
-    /// Tyler: "maybe it defaults to conversation but shows the artifact preview
-    /// inline and then you click or tap on it and it goes gets big and the top
-    /// tab changes to artifact — that way you're not annoyed always switching
-    /// back if u just want to chat but the artifact content is front and centre
-    /// and easy to focus on entirely if u want."
+    /// The user suggested defaulting to the conversation with the artifact's
+    /// preview inline: clicking or tapping it makes it big and switches the top
+    /// tab to the artifact. That way you aren't forever switching back when you
+    /// only want to chat, but the artifact is front and centre and easy to give
+    /// your whole attention when you want.
     ///
     /// At the end of the stack, which for one-artifact-per-session IS where it
     /// happened: it is the latest thing the session produced. A `review` item
@@ -56,8 +56,8 @@ struct ConversationStackView: View {
     /// transcript.
     var artifactShownBeside = false
     /// Opened from this card since the app started: seen, but it comes back once the pane that
-    /// showed it closes. Tyler: "it doesn't need to show inline in convo anymore now that its in
-    /// open panel until panel is closed".
+    /// showed it closes. The user: once it is open in the panel it needn't show inline in the
+    /// conversation, until the panel is closed.
     var artifactOpenedHere = false
     /// The session's working directory: what a relative link in the agent's
     /// prose is relative to (A13). Nil on an older daemon.
@@ -68,10 +68,10 @@ struct ConversationStackView: View {
     /// Take me to the text field — I want to answer in my own words.
     ///
     /// Claude Code's own question UI always offers an "Other" row, and conch
-    /// showed only the options the tool listed. Tyler: "it was missing the 4th
-    /// option where i coudl just write something and also the like ignore and
-    /// just chat about it option but maybe i could have just used the nromal
-    /// input bar for that?" He was right that the composer already does this —
+    /// showed only the options the tool listed. The user noticed the missing
+    /// fourth option, to write his own answer, and the one to ignore the question
+    /// and just chat about it, and wondered whether the normal input bar would
+    /// have done for that. He was right that the composer already does this —
     /// so this points at it rather than growing a second text field inside the
     /// question.
     var onFreeform: () -> Void = {}
@@ -81,7 +81,7 @@ struct ConversationStackView: View {
     ///
     /// The composer floats OVER the transcript now, so the last message would sit behind it.
     /// This is the room left for it, included in the bottom anchor itself so
-    /// "scroll to the bottom" reaches the document's true end. Tyler: "still have a spacer so i can read everything".
+    /// "scroll to the bottom" reaches the document's true end. The user asked to keep a spacer so all of it reads.
     var bottomInset: CGFloat = 0
     /// Open the subagent a Task/Agent block started, in this same pane (C4).
     /// The daemon says which agent that was; the pane decides how to show it.
@@ -98,7 +98,7 @@ struct ConversationStackView: View {
     /// Offered beside that reason when a window can be attached to the job.
     var onOpenInTerminal: (() -> Void)? = nil
     /// The permission prompt this session is showing, answered here rather than only marked
-    /// red in the sidebar. Tyler: "it was a confirm thing but it wasn't surfacing in conch".
+    /// red in the sidebar. The user reported a confirmation the session wanted that conch never surfaced.
     var approval: SessionRow.PendingApproval? = nil
     /// "once", "always" or "deny".
     var onApprove: ((String) -> Void)? = nil
@@ -113,7 +113,7 @@ struct ConversationStackView: View {
     @State private var pinnedToBottom = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// §4: a switched-to transcript fades in over 0.12 s, and never slides — moving a reading
-    /// surface is exactly what Tyler called distracting on the feed lab.
+    /// surface is exactly what the user called distracting on the feed lab.
     @State private var switchFade: Double = 1
     /// Which tool rows are open — kept per session by the workspace model, so leaving a
     /// session and coming back finds the rows you opened still open (ConchDesign/Workspace.swift).
@@ -126,8 +126,8 @@ struct ConversationStackView: View {
     /// like `multiSelections`.
     @State private var questionTexts: [String: String] = [:]
     /// What was sent from a question card, by the question row it answers. The card gives way
-    /// to "Submitted" at once — Tyler: "when submitted the state of the question ui … should
-    /// change" — and comes back with the reason if the send fails (the store's row message,
+    /// to "Submitted" at once — the user asked that the question's UI change state once it is
+    /// submitted — and comes back with the reason if the send fails (the store's row message,
     /// which a send clears at the press and a failure sets).
     @State private var submittedAnswers: [String: String] = [:]
     /// `.qo:hover` — which option the pointer is on, so an option can be transparent at rest.
@@ -140,9 +140,9 @@ struct ConversationStackView: View {
     /// The same for the permission prompt, by its id: an Allow that didn't land says why on the card still asking.
     @State private var approvalNotices: [String: String] = [:]
     @State private var scrollRequestGeneration = 0
-    /// Selecting across the whole conversation, as in a document (ConchDesign/ConversationSelection.swift). Tyler: "I
-    /// would also like to drag to select areas for copying in our conversation panel — it currently only lets me do 1
-    /// line at a time." Every paragraph was its own SwiftUI text, and a SwiftUI selection cannot leave the text it
+    /// Selecting across the whole conversation, as in a document (ConchDesign/ConversationSelection.swift). The user
+    /// asked to drag-select across the conversation panel to copy, as it only let him select one line at a
+    /// time. Every paragraph was its own SwiftUI text, and a SwiftUI selection cannot leave the text it
     /// started in. This keeps the selection as rows and offsets instead, so it runs across messages and survives the
     /// history region letting rows go.
     @StateObject private var selection = ConversationSelectionController()
@@ -308,7 +308,7 @@ struct ConversationStackView: View {
         QuestionOutcome.liveQuestionID(
             in: conversation.items,
             id: \.id,
-            // Another session's message starts a turn as Tyler's words do (`startsTurn` in src/conversation.ts).
+            // Another session's message starts a turn as the user's words do (`startsTurn` in src/conversation.ts).
             isUser: { $0.kind == .user || ($0.peer?.direction == .received && $0.peer?.queued == false) },
             isRunningQuestion: { $0.question != nil && $0.tool?.status == "running" }
         )
@@ -374,10 +374,10 @@ struct ConversationStackView: View {
                     ForEach(conversation.items) { item in
                         foldedRow(for: item, in: conversation.items, folds: liveFolds).id(item.id)
                     }
-                    // What this Mac has sent that the transcript has not caught up to. Tyler:
-                    // "im not seeing mesages i send show in the mac app - just the same ux thing
-                    // as teh phone where we want instant response on send and confirm iwth
-                    // checkmark". The daemon reads transcripts on a poll, so a sent message had
+                    // What this Mac has sent that the transcript has not caught up to. The user
+                    // reported his sent messages didn't show in the Mac app, and wanted what the
+                    // phone does: an instant response on send, confirmed with a checkmark. The
+                    // daemon reads transcripts on a poll, so a sent message had
                     // seconds of saying nothing at all.
                     ForEach(pending) { pending in
                         // A message to the selection, but only its bubble: the line under it has Dismiss (`PendingMessage`).
@@ -393,8 +393,8 @@ struct ConversationStackView: View {
                     // Only a deliverable nobody has looked at yet belongs IN the conversation.
                     // One that was filed days ago and already opened is history, and pinning it to
                     // the end of the stack makes stale work look like fresh work waiting on you —
-                    // Tyler: "this one is showing green circle with a check tho becuase of a really
-                    // old deliverable that shows at the bottom of teh chat". `viewedAt` is the same
+                    // the user saw a session with a green check only because a very old deliverable
+                    // showed at the bottom of its chat. `viewedAt` is the same
                     // unviewed test the ledger already uses (`isUnviewed`), gated on the daemon
                     // actually reporting it, so an older daemon keeps today's behaviour rather than
                     // silently hiding every card.
@@ -780,13 +780,13 @@ struct ConversationStackView: View {
             // The reply as a document: headings on a scale, lists, code on a ground, tables as columns — the
             // renderer both apps share (ConchDesign/Markdown.swift), at readingBody's size. It replaced an inline
             // parse that flattened a table to "**first** — rest · rest", which made a 54-row document a wall of
-            // bold runs (Tyler: "i think it might be tables that are broken?"). Affordable because the row is
+            // bold runs (the user suspected tables were broken). Affordable because the row is
             // memoised above, and its parse is cached by text: once per revision, not once per snapshot, and
             // not again when a recorded row scrolls away and back.
             //
             // Whole, always. A reply the daemon cut to its tail, or a recorded one past its preview, is read
-            // from the record as it arrives or comes near the viewport; "Show the rest" is gone. Tyler: "those
-            // should just smooth infinite scroll".
+            // from the record as it arrives or comes near the viewport; "Show the rest" is gone. The user asked
+            // for those to be one smooth infinite scroll.
             MarkdownView(text: text(of: item))
                 .lineSpacing(ConchType.readingLineSpacing)
                 .foregroundStyle(ConchPalette.textPrimary)
@@ -825,7 +825,7 @@ struct ConversationStackView: View {
                 // matches the block stays exactly as it was. Guessing at a person's decision
                 // is worse than not summarising it.
                 //
-                // Only the live card is a form (`liveQuestionID`). One Tyler has talked past is
+                // Only the live card is a form (`liveQuestionID`). One the user has talked past is
                 // still "running" on disk, and it stayed pressable for an answer the daemon refused.
                 let live = item.id == liveQuestionID
                 if !live, let decided = answeredSummary(questions, result: item.tool?.result) {
@@ -1060,8 +1060,8 @@ struct ConversationStackView: View {
                 } else {
                     // Settled — answered, expired, or talked past. The question stays in the
                     // transcript as a record, and a record is not a control: no hover, no press,
-                    // nothing to focus. What was chosen stays marked; the rest recede. Tyler:
-                    // "Remove the hover state from old multiple choice questions" (2026-09-28).
+                    // nothing to focus. What was chosen stays marked; the rest recede. The user
+                    // asked for no hover state on old multiple-choice questions (2026-09-28).
                     let picked = chosen.contains(option.label)
                     questionOption(option, multiSelect: asked.multiSelect, selected: picked, live: false)
                         .opacity(picked ? 1 : 0.45)
@@ -1772,9 +1772,9 @@ extension AttributedString {
     }
 }
 
-/// Something Tyler sent through conch, as his own row: `SentReceiptRow`, right-aligned in the bubble his words use, its
-/// picture a thumbnail read small off the main thread. A click opens it whole in Quick Look — the picture, or a Show's
-/// or a video's recording — and Esc puts it away; nothing here is ever drawn big.
+/// Something the user sent through conch, as his own row: `SentReceiptRow`, right-aligned in the bubble his words use,
+/// its picture a thumbnail read small off the main thread. A click opens it whole in Quick Look — the picture, or a
+/// Show's or a video's recording — and Esc puts it away; nothing here is ever drawn big.
 private struct SentReceiptBubble: View {
     let receipt: ConchSentReceipt
     @State private var thumbnail: NSImage?
@@ -2004,7 +2004,7 @@ private struct ChangeRow: View {
                         .foregroundStyle(ConchPalette.textDim)
                         // The name stays; the PATH is a hover away. A row that reads
                         // `shot.mjs` names one of every shot.mjs in the checkout, and putting
-                        // the absolute path on the line itself is the clutter Tyler already
+                        // the absolute path on the line itself is the clutter the user already
                         // objected to above the deliverables.
                         .help(change.path.isEmpty ? change.file : change.path)
                     if !change.added.isEmpty {
@@ -2100,11 +2100,11 @@ private struct PendingMessage: View {
                     .padding(.vertical, 8)
                     .background(ConchPalette.fill, in: RoundedRectangle(cornerRadius: ConchRadius.large))
             }
-            // The bubble is the selection's row, and only the bubble. 2026-10-05, Tyler: Dismiss "didn't work per
-            // usual" (2026-10-02: "Dismiss button doesn't work"). A message is selectable whole, so the surface over
+            // The bubble is the selection's row, and only the bubble. 2026-10-05: the user reported Dismiss failing
+            // again (2026-10-02: he reported it didn't work). A message is selectable whole, so the surface over
             // the conversation takes a press ANYWHERE in its row once the pointer has crossed it — and the row was this
             // whole stack, the line beneath with Dismiss included. A click on Dismiss put the caret down instead, and
-            // the bubble went only when the transcript's own copy retired it ("Oh its gone now"). Proven with real
+            // the bubble went only when the transcript's own copy retired it (he saw it vanish later). Proven with real
             // views and clicks in ConversationSelectionHostTests.
             .conversationSelectionRow(entry.id, in: selection)
             status
@@ -2122,8 +2122,8 @@ private struct PendingMessage: View {
             Text("Sent")
                 .font(.system(size: 11))
                 .foregroundStyle(ConchPalette.textFaint)
-        // The quiet mark: still "Sent", now with proof beside it. Tyler asked for exactly this —
-        // "a confirmed icon but still show as sent" — so nothing jumps when it lands.
+        // The quiet mark: still "Sent", now with proof beside it. The user asked for exactly this —
+        // a confirmed icon while it still shows as sent — so nothing jumps when it lands.
         case .confirmed:
             Label("Sent", systemImage: "checkmark")
                 .font(.system(size: 11))
@@ -2172,16 +2172,16 @@ private struct ArtifactPreview: View {
     var body: some View {
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 8) {
-            // The work itself, and as little else as possible. Tyler: "just
-            // like an image or preview of the work with little or no text …
-            // aspect ratio can change to fit deliverable better".
+            // The work itself, and as little else as possible. The user asked
+            // for a picture or preview of the work with little or no text, its
+            // aspect ratio changing to fit the deliverable.
             //
             // What went: an uppercase "DELIVERABLE" eyebrow in the review
             // colour, the file path, an expand arrow, and a tinted ring around
             // the whole thing. None of that is in the lab — `.dc` is a plain
             // `inset 0 0 0 1px var(--hair2)` hairline holding a picture and one
-            // line of words — and four labels around a thumbnail is the "random
-            // card UI" this card already replaced once.
+            // line of words — and four labels around a thumbnail is the generic
+            // card the user had this card replace once already.
             //
             // Not the Deliverable pane's renderers: those are NSScrollViews,
             // and a scroller inside the conversation's scroller captures the
@@ -2296,8 +2296,8 @@ private struct ArtifactPreview: View {
             }
         case .video:
             if let poster = videoPoster {
-                // Tyler, 2026-11-24: "the videos don't have thumbnails os i have to
-                // click on every one blind to see the content". A frame a little way
+                // 2026-11-24: the user reported videos had no thumbnails, so he had to
+                // open each one blind to see what it held. A frame a little way
                 // in, at the video's own shape under the picture's 420 pt cap, with a
                 // play mark and its length in the corner so it isn't taken for a
                 // still. Never an empty box: the poster's shape is read with its

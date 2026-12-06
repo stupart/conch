@@ -61,8 +61,9 @@ struct DashboardInputMonitor: NSViewRepresentable {
                     return onKey(.undoApproval) ? nil : event
                 }
                 // Esc stops a reading from anywhere, the message box included: it usually has the keyboard, so the
-                // space the hint offered never reached here and the reading went on (2026-10-08, Tyler: "it also says
-                // space to cut in but that doesn't work"). Only while conch is reading; otherwise Esc goes on as before.
+                // space the hint offered never reached here and the reading went on (2026-10-08, the user reported that
+                // the hint said Space cuts in, but it didn't). Only while conch is reading; otherwise Esc goes on as
+                // before.
                 if let self, isEnabled, belongsToMonitoredWindow(event), event.keyCode == 53,
                    event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
                    onKey(.stopSpeaking) {
@@ -79,8 +80,8 @@ struct DashboardInputMonitor: NSViewRepresentable {
                 // and Escape. Web content owns ordinary navigation and typing keys,
                 // Space among them: a page's own text field (the lagoon's reply bar, a
                 // Workbench form) is invisible from here, and taking Space ate every
-                // space typed into one (2026-10-13, Tyler's message from the lagoon
-                // arrived as "Realizingwedon'tneed..."). Escape stays global there:
+                // space typed into one (2026-10-13, a message the user typed in the
+                // lagoon arrived with every space missing). Escape stays global there:
                 // it stops a reading, and releases the selection.
                 if firstResponderIsEditableText() {
                     return event

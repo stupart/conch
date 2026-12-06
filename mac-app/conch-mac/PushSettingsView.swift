@@ -3,11 +3,11 @@ import ConchDesign
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Settings › Phone app › Notifications (daemon notify-user.ts, 2026-11-10, Tyler: "we should also add a way for me to let
-/// sessions send me messages on my phone via conch that ping and show notification").
+/// Settings › Phone app › Notifications (daemon notify-user.ts, 2026-11-10, the user asked for a way for sessions to
+/// message him through conch, on his phone, with a ping and a notification).
 ///
 /// The Mac shows a notice with nothing set up. The iPhone needs Apple to deliver it, and Apple delivers for whoever holds
-/// an APNs auth key for the app's team: Tyler makes one in his Apple Developer account and gives it to conch here. The
+/// an APNs auth key for the app's team: the user makes one in his Apple Developer account and gives it to conch here. The
 /// key goes once over the daemon's local socket (`push-setup`, which the phone bridge refuses) and into this Mac's
 /// Keychain (push-key.ts); it is never kept here, published, logged or put in UserDefaults, and nothing here shows it.
 @MainActor

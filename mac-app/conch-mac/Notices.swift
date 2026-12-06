@@ -353,10 +353,10 @@ private struct RunawayGuardNoticeLine: View {
     }
 }
 
-/// A conch bug that matters, in the window, not only as a dot on the gear (2026-11-11). Tyler: "do u see the issues in
-/// the settings of the app?" 47 tickets had piled up behind that dot. One line for the newest a delivery that failed,
-/// one seen a third time, or one back after its fix; Show opens Settings › Failures, which marks it seen, and Later
-/// marks it seen from here. It comes back only when the ticket opens again.
+/// A conch bug that matters, in the window, not only as a dot on the gear (2026-11-11). The user asked whether the issues
+/// in the app's settings had been seen. 47 tickets had piled up behind that dot. One line for the newest a delivery
+/// that failed, one seen a third time, or one back after its fix; Show opens Settings › Failures, which marks it seen,
+/// and Later marks it seen from here. It comes back only when the ticket opens again.
 private struct FailureAlertNoticeLine: View {
     @EnvironmentObject private var store: StateStore
     @State private var dismissed: Set<String> = []

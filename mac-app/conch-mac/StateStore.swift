@@ -43,8 +43,8 @@ final class StateStore: ObservableObject {
     @Published private(set) var logLines: [String] = []
     /// Messages sent from this Mac that the transcript has not shown yet.
     ///
-    /// Tyler: "im not seeing mesages i send show in the mac app - just the same ux thing as teh
-    /// phone where we want instant response on send and confirm iwth checkmark". A send used to
+    /// The user reported that messages he sent didn't show in the Mac app, and asked for what the
+    /// phone does: an instant response on send, confirmed with a checkmark. A send used to
     /// vanish into the composer and reappear only when the daemon next read the transcript,
     /// which can be many seconds; nothing on screen said it had gone anywhere.
     ///
@@ -233,8 +233,8 @@ final class StateStore: ObservableObject {
             // makes one slow send swallow every press behind it. The daemon log
             // caught it: a stop pressed at ~19:13:56 and a second one at
             // 19:14:15 both arrived in the same second, nineteen seconds after
-            // the first press, with Tyler saying "it didn't stop listening
-            // after I pressed so I'm pressing it again" in between — into a mic
+            // the first press, with the user saying in between that it hadn't
+            // stopped listening, so he was pressing again — into a mic
             // that was still open because his stop was still queued.
             //
             // A healthy send over a unix socket is sub-millisecond, so this
@@ -494,7 +494,7 @@ final class StateStore: ObservableObject {
         }
     }
 
-    /// Take an artifact — every version of it — off a session. Tyler had one removed by
+    /// Take an artifact — every version of it — off a session. The user had one removed by
     /// hand-editing reviews.json, because nothing else could. The daemon's own words go on the
     /// row when it refuses, so a Remove that did nothing never looks like one that worked; the
     /// tab itself goes when the next published state no longer holds it.
@@ -518,11 +518,11 @@ final class StateStore: ObservableObject {
         }
     }
 
-    /// Approve a result (2026-10-05, Tyler's decision): the daemon marks it done, so it leaves Ready for you everywhere,
-    /// and counts one piece of sea glass. Only a result whose agent asked can be (later on 2026-10-05), and its agent is
-    /// sent `Approved: <label>.` once the 10 s undo window closes. The review pane, ↵ and the lagoon all come here.
-    /// Answers whether the daemon approved it now (false: approved already, which changes nothing), or its refusal,
-    /// which also goes on the row like a refused Remove.
+    /// Approve a result (2026-10-05, the user's decision): the daemon marks it done, so it leaves Ready for you
+    /// everywhere, and counts one piece of sea glass. Only a result whose agent asked can be (later on 2026-10-05), and
+    /// its agent is sent `Approved: <label>.` once the 10 s undo window closes. The review pane, ↵ and the lagoon all
+    /// come here. Answers whether the daemon approved it now (false: approved already, which changes nothing), or its
+    /// refusal, which also goes on the row like a refused Remove.
     @discardableResult
     func approveReview(sessionId: String, review: String) async -> ReviewApproval.Reply {
         await approval(.reviewApprove, sessionId: sessionId, review: review)
@@ -915,8 +915,8 @@ final class StateStore: ObservableObject {
     }
 
     /// Fork it: the same conversation again as a new session beside this one, holding the deliverables it holds now
-    /// (daemon `forkLiveSession`). Tyler, 2026-10-09: "we should make it easier to fork sessions in app and have them
-    /// bring over a snapshot of the current conch plugin review / deliverables". The original keeps running.
+    /// (daemon `forkLiveSession`). 2026-10-09: the user asked for forking sessions in the app to be easier, with the fork
+    /// bringing over a snapshot of the current deliverables. The original keeps running.
     /// Not in conch's action on an agent (src/elsewhere.ts), once the ledger has asked: nil when it was done, else
     /// what went wrong, for the agent's row. A resume opens where new sessions open (`conch.session.host`).
     func actOnElsewhere(_ agent: ElsewhereAgent, action: ElsewhereAgent.Action, host: String) async -> String? {
@@ -1542,7 +1542,7 @@ final class StateStore: ObservableObject {
         applyDeliveryOutcomes(snapshot.deliveries)
         windowPreviewer.handle(snapshot.previewRequests, rows: snapshot.rows)
         pageCaptures.handle(snapshot.captureRequests)
-        // A session or conch telling Tyler something: posted once, and the daemon told it showed (`NoticeDelivery`).
+        // A session or conch telling the user something: posted once, and the daemon told it showed (`NoticeDelivery`).
         notices.handle(snapshot.notices)
         // The Workbench's pages, made, closed and driven from the same file (`WorkbenchStore`).
         WorkbenchStore.shared.accept(snapshot)
@@ -1835,8 +1835,8 @@ final class StateStore: ObservableObject {
         }
     }
 
-    /// Sessions that need Tyler or have work for him: a question, a deliverable, or a browser tab its agent asked him to
-    /// act in (`browser_ask`), as the sidebar's rows say.
+    /// Sessions that need the user or have work for him: a question, a deliverable, or a browser tab its agent asked
+    /// him to act in (`browser_ask`), as the sidebar's rows say.
     private func updateDockBadge(for rows: [SessionRow], asking: Set<String> = []) {
         let nextCount = rows.count { row in
             row.status == .needs || row.status == .review || asking.contains(row.id)

@@ -56,8 +56,8 @@ struct DashboardView: View {
     /// Put away and brought back with ⌘B, and remembered: a window that reopens with the
     /// sidebar back after you deliberately closed it is a window arguing with you.
     @AppStorage("conch.sidebarCollapsed") private var sidebarCollapsed = false
-    /// Dragged, and remembered. Tyler: "wnat ot be able ot collapse and open the left side bar /
-    /// drag to change side of main area and therefore make it smaller if I want." 264 was the
+    /// Dragged, and remembered. The user asked to collapse and reopen the left sidebar and to
+    /// drag it to resize the main area, smaller when he wants. 264 was the
     /// hardcoded width; it is now only the starting one.
     @AppStorage("conch.sidebarWidth") private var storedSidebarWidth = 264.0
     /// The drag in progress, before it is banked into `storedSidebarWidth` on release.
@@ -320,8 +320,8 @@ struct DashboardView: View {
     private var sidebarResizer: some View {
         Rectangle()
             .fill(Color.clear)
-            // 16, not 10. Tyler: "Make the area where my cursor shows that it can make the
-            // panels larger". 10 pt is the width a mouse crosses in one flick, so the cursor
+            // 16, not 10. The user asked for a wider area where the cursor shows it can resize
+            // the panels. 10 pt is the width a mouse crosses in one flick, so the cursor
             // changed shape only if you aimed at it. Not wider than 16: session rows are
             // clickable to the sidebar's edge, and a grab area that swallows a row's right
             // side trades one miss for another.
@@ -428,8 +428,8 @@ private struct DashboardHeader: View {
         HStack(spacing: 12) {
             HStack(spacing: 5) {
                 // ⌘B put the sidebar away and a menu item said so, but nothing on
-                // SCREEN did — Tyler: "i see the sidebar drag but how do i full close
-                // / collapse it?" A shortcut you have to be told about is not an
+                // SCREEN did — the user found the sidebar's drag but asked how to close
+                // it fully. A shortcut you have to be told about is not an
                 // affordance. The glyph is, and it sits where every Mac app puts it:
                 // the leading edge of the strip, just inside the traffic lights.
                 //
@@ -643,9 +643,9 @@ private struct HeaderButton: View {
 }
 
 
-/// Tyler's word on what sessions use and left running, over the socket (src/resource-ledger.ts): the sidebar's Still
+/// The user's word on what sessions use and left running, over the socket (src/resource-ledger.ts): the sidebar's Still
 /// running and Settings › Resources send the same. The app sends no pid, which is how the daemon knows the word is
-/// Tyler's. A stop, a hold or a priority change waits for it (`colima stop` can take minutes).
+/// the user's. A stop, a hold or a priority change waits for it (`colima stop` can take minutes).
 enum ResourceRequests {
     static let decide: @Sendable (String, ResourceAction) async -> String? = { id, action in
         let quick = action == .keep || action == .later
@@ -718,7 +718,7 @@ private struct SessionLedger: View {
     }
     /// The folder a header drag is currently over, for the tint that says "this slot".
     @State private var dropTargetFolderID: String?
-    /// The order Tyler dragged the folders into, newline-joined like the other sidebar
+    /// The order the user dragged the folders into, newline-joined like the other sidebar
     /// preferences (`conch.sidebarWidth`, `conch.sidebarCollapsed`) so it survives a relaunch;
     /// `WorkspaceModel` is in-memory and forgets everything at quit. The rule for what the
     /// order means is ConchDesign/SessionGrouping.swift. Since 2026-11-12 the daemon's layout
@@ -730,7 +730,7 @@ private struct SessionLedger: View {
     }
     /// Dismissed sessions start folded away, as the lab starts them (`showDismissed: false`).
     @State private var showsDismissed = false
-    /// Tyler's groups and order (2026-11-12, "would also love to drag and drop for organization"; ConchDesign/
+    /// The user's groups and order (2026-11-12, he asked to organise by drag and drop; ConchDesign/
     /// SidebarLayout.swift): the daemon's, as published, or this list's own copy of a change until it is published back.
     @State private var pendingLayout: SidebarLayout?
     /// Why the last change to the layout was undone, said under the list's top until the next change or a few seconds.
@@ -751,8 +751,8 @@ private struct SessionLedger: View {
     /// A group being named, new or renamed, and the name being typed.
     @State private var naming: GroupNaming?
     @State private var groupName = ""
-    /// Not in conch (2026-11-12): folded away to begin with and remembered like a folder, Tyler's "maybe new section at
-    /// bottom of left sidebar that's usually collapsed".
+    /// Not in conch (2026-11-12): folded away to begin with and remembered like a folder, as the user suggested: a new
+    /// section at the bottom of the left sidebar, usually collapsed.
     @AppStorage("conch.elsewhereOpen") private var showsElsewhere = false
     /// Where a resume opens: where the New session sheet opens sessions.
     @AppStorage("conch.session.host") private var sessionHost = "terminal"
@@ -767,10 +767,10 @@ private struct SessionLedger: View {
     /// folding the group the instant you dismiss would take the undo with it.
     private var showsDismissedRows: Bool { showsDismissed || undoDismissal != nil }
 
-    /// The rows grouped by the folder they run in, Tyler's project teams and running teams on top (`SessionGrouping.sidebar`),
-    /// with the chief pinned above them and each group's lead first in it (ConchDesign/ChiefSidebar.swift). The lagoon's
-    /// `folders`, agreed with the brand repo as folders, stay folders: it groups by `SessionGrouping.sidebar` alone.
-    /// Read once per body; event handlers may read it again.
+    /// The rows grouped by the folder they run in, the user's project teams and running teams on top
+    /// (`SessionGrouping.sidebar`), with the chief pinned above them and each group's lead first in it
+    /// (ConchDesign/ChiefSidebar.swift). The lagoon's `folders`, agreed with the brand repo as folders, stay folders:
+    /// it groups by `SessionGrouping.sidebar` alone. Read once per body; event handlers may read it again.
     private var arrangement: ChiefSidebar.Arrangement {
         ChiefSidebar.arrange((state?.rows ?? []).map(\.groupedAs), home: NSHomeDirectory(), order: folderOrder,
                              layout: layout, teams: Teams.sidebarTeams(state?.teams ?? []), chief: state?.chief)
@@ -1069,9 +1069,9 @@ private struct SessionLedger: View {
                                 // reaching the dashboard the moment a composer
                                 // holds focus — which is now most of the time.
                                 // With no way to deselect, manual mode stayed
-                                // scoped to one session forever: Tyler "seem[ed]
-                                // to lose the ability to pause the entire app
-                                // once I've started using it". A keystroke that
+                                // scoped to one session forever: the user found
+                                // he could no longer pause the whole app once
+                                // he had started using it. A keystroke that
                                 // a text field can swallow is not an adequate
                                 // home for the only exit from a mode.
                                 AllSessionsRow(
@@ -1084,7 +1084,7 @@ private struct SessionLedger: View {
                                 // agents read as the two or three projects they are actually
                                 // in. The rule — and the cases that make it interesting, two
                                 // checkouts of one repo and a child whose folder differs from
-                                // its parent's — is ConchDesign/SessionGrouping.swift; Tyler's
+                                // its parent's — is ConchDesign/SessionGrouping.swift; the user's
                                 // own groups and order on top of it, ConchDesign/SidebarLayout.swift.
                                 ForEach(plan.sections) { folder in
                                     if let team = folder.team {
@@ -1134,7 +1134,7 @@ private struct SessionLedger: View {
                                         .equatable()
                                         // Drag a section onto another to take its slot, and a session onto
                                         // a header to put it at the end of that section (2026-11-12): any of
-                                        // Tyler's groups, or its own folder, never another folder, which
+                                        // the user's groups, or its own folder, never another folder, which
                                         // would contradict where it runs (`SidebarLayout.accepts`).
                                         // ponytail: the payload is the path as plain text;
                                         // a custom UTType if a stray text drop ever misfires.
@@ -1217,10 +1217,10 @@ private struct SessionLedger: View {
                                     }
                                 }
 
-                                // What sessions left running, whose, and Tyler's word on it (src/resource-ledger.ts,
-                                // ConchDesign/StillRunning.swift). Tyler, 2026-11-11: "maybe we need like a resource ledger
-                                // as part of conch so things are linked to the sessions that made them or are using them and
-                                // we can have less loose ends for things that are meaning to run temporarily." Beside the
+                                // What sessions left running, whose, and the user's word on it (src/resource-ledger.ts,
+                                // ConchDesign/StillRunning.swift). 2026-11-11: the user suggested a resource ledger in
+                                // conch, linking things to the sessions that made or use them, so fewer temporary things
+                                // are left running as loose ends. Beside the
                                 // sessions, above the dismissed ones; nothing when nothing runs. conch stops nothing itself.
                                 if let resources = state.resources, !resources.items.isEmpty {
                                     StillRunningSection(resources: resources, now: now, decide: Self.decideResource)
@@ -1291,8 +1291,8 @@ private struct SessionLedger: View {
                             keepInView(keptInView(plan), proxy, plan: plan, animated: false)
                         }
                         // The lagoon's panel is on a session (`focusSession`, 2026-10-13): its row unfolded and in
-                        // view, though it may have been the selected one already. Tyler: "If I'm looking at the work
-                        // for one session it should show I'm in that session on the main sidebar."
+                        // view, though it may have been the selected one already. The user asked that looking at one
+                        // session's work show him in that session on the main sidebar.
                         .onReceive(NotificationCenter.default.publisher(for: .revealSessionInSidebar)) { note in
                             guard let id = note.object as? String else { return }
                             reveal(id, plan: plan)
@@ -1366,7 +1366,7 @@ private struct SessionLedger: View {
         } message: {
             Text("A copy of each conversation starts in a new team with no lead. New worktrees start at the original commit; uncommitted changes stay in the original.")
         }
-        // A team header's Pass task…: the next task, into its lead's prompt as Tyler's message (src/team-desk.ts).
+        // A team header's Pass task…: the next task, into its lead's prompt as the user's message (src/team-desk.ts).
         .sheet(item: $passingTaskTo) { team in
             TeamTaskSheet(team: team, send: { task in
                 await TeamsStore.passTask(team: team.id, task: task, transport: TeamsSocket.send)
@@ -1423,8 +1423,8 @@ private struct SessionLedger: View {
                 Button("End the team's run…") { endingTeam = run }
                 if divided { Divider() }
             }
-            // 2026-11-23, Tyler: "it would always return me to any top ones first and then working if all top is busy".
-            // The hand-off's order (src/event-queue.ts), never the list's: the group stays where he put it.
+            // 2026-11-23: the user asked to go to top-priority sessions first, then working ones if all of those are
+            // busy. The hand-off's order (src/event-queue.ts), never the list's: the group stays where he put it.
             if divided {
                 Menu("Priority") { priorityChoices(folder) }
             } else {
@@ -1604,8 +1604,8 @@ private struct SessionLedger: View {
         } + [showsDismissedRows ? "dismissed open" : "dismissed folded"]
     }
 
-    /// What each session's agent asked Tyler to do in one of its browser tabs, while that waits (`Workbench.asking`): its
-    /// row needs him.
+    /// What each session's agent asked the user to do in one of its browser tabs, while that waits
+    /// (`Workbench.asking`): its row needs him.
     private var browserAsks: [String: String] {
         let tabs = (state?.browserTabs ?? []).map(\.workbenchTab)
         var asks: [String: String] = [:]
@@ -1884,8 +1884,8 @@ private struct DashboardRow: View {
 
     /// Quiet, not paused: a quiet session keeps working, so its row is drawn at full strength with
     /// its real status, and a small mark by the age says conch won't read it aloud. The row used to
-    /// dim and swap its status for a pause glyph, which read as stopped — Tyler: "it's not paused
-    /// like not working — it's still working — it's just not speaking aloud."
+    /// dim and swap its status for a pause glyph, which read as stopped — the user pointed out it
+    /// isn't paused: it is still working, only not speaking aloud.
     private var voice: SessionVoice {
         row.voice(everythingQuiet: everythingQuiet)
     }
@@ -2035,7 +2035,7 @@ private struct DashboardRow: View {
         // Double-click renames, because renaming a thing by double-clicking its
         // name is what every file list has taught. It was reachable only from
         // the context menu, which means it was reachable only by someone who
-        // already suspected it existed — Tyler asked for a feature conch has
+        // already suspected it existed — the user asked for a feature conch has
         // had all along.
         //
         // Before the context menu, so the gesture wins over the row's own tap. On the lagoon, where a click only moves the
@@ -2111,8 +2111,8 @@ private struct DashboardRow: View {
 
             // The mark leads the row, as it does in the lab (`${mark(v)}${label}`) and on the
             // phone (`SessionRowView`: the symbol, then the label). The Mac was the only one
-            // of the three trailing it, hard right after the age — Tyler: "having the icons on
-            // the left side of the items on the left sidebar ... seems to work a bit better".
+            // of the three trailing it, hard right after the age — the user found the icons work
+            // better on the left side of the sidebar's items.
             //
             // A scanning eye reads down the left edge. A verdict parked on the right is found
             // only after crossing the label and the summary, which is the wrong order for the
@@ -2157,8 +2157,8 @@ private struct DashboardRow: View {
                                 clickAway = nil
                             }
                     } else {
-                        // The name is the thing, and it has the line. Tyler (2026-09-28): "we should
-                        // show as much of the beginning of the name as we can." It was middle-
+                        // The name is the thing, and it has the line. 2026-09-28: the user asked to
+                        // show as much of the start of the name as fits. It was middle-
                         // truncated to share the line with a summary, the agent mark and a "started
                         // by", and came out "Co…egy" for "Conch UI strategy". The start is what
                         // says which session it is; it keeps every point the line has, and a name
@@ -2173,8 +2173,8 @@ private struct DashboardRow: View {
                         //
                         // Regular weight, as a list of names reads; semibold when the row wants
                         // you, the two statuses the mark draws as waiting and needs. Review is
-                        // carried by its check (Tyler: "review ready already has big green check
-                        // i dont think we also need to bold it"), and the selected row by its fill.
+                        // carried by its check (the user: review ready already has a big green check,
+                        // so it needn't be bold too), and the selected row by its fill.
                         TailFadeText(row.label)
                             .font(ConchTypography.font(
                                 size: 13,
@@ -2212,8 +2212,8 @@ private struct DashboardRow: View {
 
                         // Quiet: conch won't read it aloud. Beside the age rather than in place of
                         // the status, and a button, because the way back has to be where the state
-                        // is shown — Tyler had quieted a session with P and asked "how do I
-                        // resume?". Clicking it is the undo. While everything is quiet no row
+                        // is shown — the user had quieted a session with P and asked how to
+                        // resume it. Clicking it is the undo. While everything is quiet no row
                         // carries one; the session let speak through it carries `speaks` instead
                         // (`SessionVoice.mark`).
                         if let mark = voice.mark, !isRenaming {
@@ -2294,7 +2294,7 @@ private struct DashboardRow: View {
 ///
 /// Every publish redrew every row: the ledger hands each one closures, which never compare equal, so a single agent's
 /// activity line moving on — about once a second for each one at work — redrew all twenty-odd. Measured offscreen on
-/// the app's own window with Tyler's sessions file (2026-11-02, 21 rows, two publishes a second from a session not on
+/// the app's own window with the user's sessions file (2026-11-02, 21 rows, two publishes a second from a session not on
 /// screen): the sidebar was half of what the window spent on a publish, and its row bodies went from 312 in ten seconds
 /// to 20, the publishing row's alone. The closures are left out of this: each is the window's own action on this row
 /// (`DashboardActions`), which reaches the same store and workspace whichever render made it, and the row it was made
@@ -2383,14 +2383,14 @@ private struct SessionContextMeter: View {
         // A number, not a bar, and only where you have already committed to
         // looking at one session.
         //
-        // Tyler: "it adds visual clutter and a lot of importance to a not super
-        // important piece of data". A filled capsule beside every session name
+        // The user found it added clutter and gave a minor piece of data too much
+        // importance. A filled capsule beside every session name
         // gave context pressure the same weight as the session itself, on the
         // one surface you scan constantly. Colour still carries the warning,
         // because that is the part worth interrupting for.
         // `.ctxwarn{font-size:12px;color:var(--listening)}`, and §5: "87% context at 85% and
-        // above". Below that it is not drawn at all — which is Tyler's own complaint about it
-        // ("a lot of importance to a not super important piece of data") carried further than
+        // above". Below that it is not drawn at all — which is the user's own complaint about it
+        // (too much importance for a minor piece of data) carried further than
         // colour alone could.
         if context.fraction >= 0.85 {
             Text("\(Int((context.fraction * 100).rounded()))% context")
@@ -2560,8 +2560,8 @@ private enum LedgerVisual: String, CaseIterable, Identifiable {
         }
         // A sub-agent is working or it is paused. Nobody replies to one, so a Codex helper
         // between turns is not "finished — waiting on you", and waiting's green ("come and
-        // look") was wrong on it. Tyler: "make it more clear when sub-agents are working vs
-        // paused". Only a question it is blocked on still asks something of him. The daemon's
+        // look") was wrong on it. The user asked to make it clearer when sub-agents are working
+        // and when paused. Only a question it is blocked on still asks something of him. The daemon's
         // status is unchanged; this is how the list reads it.
         if row.parentSessionId != nil, row.status != .working, row.status != .needs {
             self = .agentPaused
@@ -2746,7 +2746,7 @@ private struct ConversationPane: View {
     /// hands it a dictation and a preview's seed, and the composer that draws a draft watches it itself
     /// (`SessionComposer`). Watched here, every keystroke re-ran the whole pane's body and everything under it.
     private let composerDrafts = ComposerDraftStore.shared
-    /// The Workbench's tabs and pages (`WorkbenchStore`): live browser tabs, its agents' and Tyler's own, in the
+    /// The Workbench's tabs and pages (`WorkbenchStore`): live browser tabs, its agents' and the user's own, in the
     /// Workdesk's strip.
     @ObservedObject private var workbench = WorkbenchStore.shared
     /// `.ib:hover` for the session-actions menu, which a `Menu` label does not get for free.
@@ -2769,7 +2769,7 @@ private struct ConversationPane: View {
     /// A link in the fallback (AppKit) conversation renderer that would not
     /// open, shown under it in the OS's own words (A13).
     @State private var fallbackLinkFailure: String?
-    /// Why a browser tab Tyler asked for (the Workdesk's +) didn't open, in the daemon's words, under the session bar.
+    /// Why a browser tab the user asked for (the Workdesk's +) didn't open, in the daemon's words, under the session bar.
     @State private var browserTabFailure: String?
     /// The address the deliverable pane is showing, published upward by it. The arrow and ⌘3
     /// both open THIS, so neither can send you back to a page you already left.
@@ -2869,7 +2869,7 @@ private struct ConversationPane: View {
         guard let row = focusedRow else { return nil }
         // The first folder its agent declared, else where it started; never the home folder itself: a session
         // started there has no project, and a tree of everything you own beside its first message read as broken
-        // (Tyler, 2026-09-24). A session started in ~ that declared ~/Projects/X shows Files for X. With no folder and
+        // (the user, 2026-09-24). A session started in ~ that declared ~/Projects/X shows Files for X. With no folder and
         // no deliverable, the conversation takes the whole stage. The rule is ConchDesign's, where it is tested.
         return ConchWorkFolder.pick(cwd: row.cwd, workDirs: row.workDirs, home: NSHomeDirectory())
     }
@@ -2903,11 +2903,11 @@ private struct ConversationPane: View {
         workspace.show(browserTab: tab.id, for: row.id)
     }
 
-    /// An agent's command in another of the session's browser tabs brings that tab forward only while Tyler is watching,
-    /// not working: the session is the one in view, the Workdesk on screen shows another of its browser tabs or a
-    /// deliverable, and he hasn't touched it for a few seconds; a deliverable just put in front of him keeps it for half a
-    /// minute (`Workbench.follows`). Otherwise the tab gets its dot. The stage never moves: only a press does, or a tab that
-    /// needs him (`summonAsk`). Settings › Browser can turn it off.
+    /// An agent's command in another of the session's browser tabs brings that tab forward only while the user is
+    /// watching, not working: the session is the one in view, the Workdesk on screen shows another of its browser tabs
+    /// or a deliverable, and he hasn't touched it for a few seconds; a deliverable just put in front of him keeps it
+    /// for half a minute (`Workbench.follows`). Otherwise the tab gets its dot. The stage never moves: only a press
+    /// does, or a tab that needs him (`summonAsk`). Settings › Browser can turn it off.
     private func followAgent(_ activity: WorkbenchStore.AgentActivity?) {
         guard let activity, let row = focusedRow else { return }
         guard Workbench.follows(
@@ -2917,7 +2917,7 @@ private struct ConversationPane: View {
         workspace.show(browserTab: activity.tab.id, for: row.id)
     }
 
-    /// The tab in front is one whose agent asked Tyler to act in it: his until he answers it.
+    /// The tab in front is one whose agent asked the user to act in it: his until he answers it.
     private func frontNeedsYou(for row: SessionRow) -> Bool {
         workdeskFront(for: row) != nil && workPane(for: row) == .browser && selectedBrowserTab?.ask != nil
     }
@@ -2926,10 +2926,10 @@ private struct ConversationPane: View {
     @AppStorage(Workbench.followSettingKey) private var followsAgent = true
     /// Asks already brought forward, by key: each comes forward once, so going back to what he was reading isn't undone.
     @State private var presentedAsks: Set<String> = []
-    /// An ask waiting for Tyler to be quiet: the wait, and its tick, which asks again on the view as it is then.
+    /// An ask waiting for the user to be quiet: the wait, and its tick, which asks again on the view as it is then.
     @State private var askRetry: Task<Void, Never>?
     @State private var askTick = 0
-    /// The deliverable the Workdesk last put in front of Tyler, and when: filed, opened, or come back to.
+    /// The deliverable the Workdesk last put in front of the user, and when: filed, opened, or come back to.
     @State private var deliverableShownAt: ShownDeliverable?
 
     struct ShownDeliverable: Equatable {
@@ -2949,7 +2949,7 @@ private struct ConversationPane: View {
         }
     }
 
-    /// When the deliverable in front was put there: its filing, or Tyler's opening it, whichever is later.
+    /// When the deliverable in front was put there: its filing, or the user's opening it, whichever is later.
     private func deliverableSince(for row: SessionRow) -> Date? {
         guard let review = selectedReview else { return nil }
         let filed = review.reviewedAt.map { Date(timeIntervalSince1970: $0 / 1000) }
@@ -2963,13 +2963,13 @@ private struct ConversationPane: View {
         return "\(row.id)\n\(review.id)"
     }
 
-    /// The session in view's tab that needs Tyler, by its ask: what `summonAsk` answers to.
+    /// The session in view's tab that needs the user, by its ask: what `summonAsk` answers to.
     private var askSignature: String {
         let tab = Workbench.asking(in: browserTabs, session: focusedRow?.id)
         return "\(focusedRow?.id ?? "")\n\(tab?.askKey ?? "")"
     }
 
-    /// A tab whose agent asked Tyler to act in it takes the stage, once: to the front of the Workdesk over whatever it
+    /// A tab whose agent asked the user to act in it takes the stage, once: to the front of the Workdesk over whatever it
     /// shows, opening it beside the conversation when it is off screen. With his hand on the Workdesk (or, with it off
     /// screen, typing), it waits until he has been quiet a few seconds (`Workbench.summons`). Asked again on the session
     /// coming into view, so a request made while he was elsewhere comes forward when he gets there.
@@ -2996,12 +2996,12 @@ private struct ConversationPane: View {
         }
     }
 
-    /// Whether Tyler can open a tab of his own in a session: a session's, not a subagent's.
+    /// Whether the user can open a tab of his own in a session: a session's, not a subagent's.
     private func opensBrowserTabs(_ row: SessionRow) -> Bool {
         row.parentSessionId == nil
     }
 
-    /// The Workdesk's + (and New Browser Tab): a blank tab of Tyler's in this session, on the profile he picked last,
+    /// The Workdesk's + (and New Browser Tab): a blank tab of the user's in this session, on the profile he picked last,
     /// shown in the Workdesk with its address field waiting. A press, so from the conversation alone it opens the
     /// Workdesk beside it, as ⌘2 does.
     private func openBrowserTab(for row: SessionRow) {
@@ -3037,8 +3037,8 @@ private struct ConversationPane: View {
     /// This reverses "two equal claims on the width, rather than a measured fraction". Half
     /// each was right while the two halves were interchangeable; they are not any more — a
     /// file tree and a terminal want width that a transcript does not, and which one needs it
-    /// changes with what you are doing. Tyler: "drag the center diviger ... to change the
-    /// proportions given to the left and right panels".
+    /// changes with what you are doing. The user asked to drag the centre divider to change
+    /// how much width the left and right panels get.
     ///
     /// Bounded so neither half can be dragged away to nothing, and remembered like the
     /// sidebar's width rather than per session: it is a preference about how you read, not a
@@ -3049,9 +3049,9 @@ private struct ConversationPane: View {
     ///
     /// Filling the stage stopped being a MODE: the way to see only the deliverable is to pull
     /// the conversation off the left of the divider, and the way back is to pull it out again.
-    /// Clamping at 0.25 made the thing the user asked for impossible by construction. Tyler:
-    /// "there's no like full view artifact in the app unless you like pull the convo part of
-    /// the panel view down to 0 and have the sidebar closed". The resizer keeps its 10 pt grab
+    /// Clamping at 0.25 made the thing the user asked for impossible by construction. He noted
+    /// there was no full view of a deliverable unless the conversation half was pulled down to
+    /// nothing with the sidebar closed. The resizer keeps its 10 pt grab
     /// area at either end, so a half dragged to nothing can always be dragged back.
     private static let splitBounds: ClosedRange<Double> = 0...1
 
@@ -3199,8 +3199,8 @@ private struct ConversationPane: View {
             // Only the WEB pane publishes an address, but this state belongs to the pane, which
             // outlives the deliverable it was showing. So opening a web deliverable and then
             // switching to an image left the last URL sitting here, and the arrow opened that
-            // instead of the image. Tyler: "sometimes it just opens the browser not to the
-            // things was looking at at all".
+            // instead of the image. The user reported it sometimes opened the browser at
+            // something other than what he was looking at.
             //
             // Both hooks, because they cover different routes back: `onChange` for switching
             // between deliverable tabs, `onAppear` for returning from the Files, Shell or Mirror tab,
@@ -3317,8 +3317,8 @@ private struct ConversationPane: View {
             return "esc to stop reading"
         case "listening", "recording":
             // "pause to send" meant a pause in your SPEECH, but conch also has
-            // a pause mode, so it read as a control — Tyler: "it also says
-            // 'pause to send' but idk what they means."
+            // a pause mode, so it read as a control — the user said he didn't
+            // know what "pause to send" meant.
             return "stop talking to send · space to cancel · say \"send\" to submit now"
         case "transcribing":
             return "transcribing…"
@@ -3350,9 +3350,9 @@ private struct ConversationPane: View {
                     if stage(for: reviewRow) == .sideBySide {
                         // OVER the split, the way the conversation page floats it over the
                         // transcript (#334). As a sibling under the HStack it took its own height
-                        // off both halves and cut the transcript at its top edge — Tyler: "the
-                        // input panel is still creating that cutoff blank space on the panels
-                        // view (we fixed it on the conversation view)".
+                        // off both halves and cut the transcript at its top edge — the user
+                        // reported the input panel still left a cut-off blank space in the panels
+                        // view, though it had been fixed in the conversation view.
                         //
                         // The room goes to the conversation half alone, through `bottomInset`:
                         // that is the half that can scroll under the card. The work half cannot —
@@ -3365,8 +3365,8 @@ private struct ConversationPane: View {
                         // Unless the conversation column has room for the card: then the card
                         // sits over the conversation alone and the work half runs to the bottom
                         // edge. Ending the work above a centred card left a blank band across
-                        // the deliverable — Tyler: "the prompt bar area cutting off the review
-                        // plane content bug resurfaced" (2026-09-24).
+                        // the deliverable — the user reported the bug of the prompt bar cutting
+                        // off the review pane's content had come back (2026-09-24).
                         //
                         // A dragged fraction, not half each. The conversation is sized and the
                         // work takes the rest, so the two cannot disagree about the total by a
@@ -3386,8 +3386,8 @@ private struct ConversationPane: View {
 
                                     splitResizer(in: split.size.width)
 
-                                    // Tyler's hand anywhere in it, not under the card, keeps an agent's tab from taking it
-                                    // (`WorkbenchStore.watch`).
+                                    // The user's hand anywhere in it, not under the card, keeps an agent's tab from
+                                    // taking it (`WorkbenchStore.watch`).
                                     workContent(for: reviewRow)
                                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                                         .background(WorkdeskTouchArea(store: workbench))
@@ -3438,8 +3438,8 @@ private struct ConversationPane: View {
                     // OVER the transcript rather than above it: the card is narrower than the
                     // pane, so the text either side of it stays readable and the rule across
                     // its top reads as the page continuing behind it rather than stopping at
-                    // it. Tyler: "we should just be able to see the content where its not
-                    // covered by the input box." The room it needs is handed to the stack as
+                    // it. The user asked to see the content wherever the input box doesn't
+                    // cover it. The room it needs is handed to the stack as
                     // `bottomInset`, so nothing is hidden — it is scrolled past, not cut off.
                     ZStack(alignment: .bottom) {
                         conversationBody(for: focusedRow)
@@ -3471,7 +3471,7 @@ private struct ConversationPane: View {
         }
         .onChange(of: workbench.arrival) { _, arrival in bringBrowserTabForward(arrival) }
         .onChange(of: workbench.agentActivity) { _, activity in followAgent(activity) }
-        // A tab that needs Tyler, asked for while its session is in view or found when it comes into view.
+        // A tab that needs the user, asked for while its session is in view or found when it comes into view.
         .onChange(of: askSignature, initial: true) { _, _ in summonAsk() }
         .onChange(of: askTick) { _, _ in summonAsk() }
         // A deliverable put in front of him, by its filing or his opening it: an agent's browsing leaves it be a while.
@@ -3716,13 +3716,13 @@ private struct ConversationPane: View {
                 .padding(.trailing, 4)
             }
 
-            // ✓ Approve (2026-10-05, Tyler's decision): marks the result on screen done. It leaves Ready for you everywhere
-            // and earns a piece of sea glass. Later that day, after using it ("I don't really get the point of the approve
-            // button... maybe we only show it if the AI sets some sort of flag in the review that it's asking for me to
-            // approve some work?"): only a result whose agent asked has one, it reads "✓ <the agent's label>" (else
-            // "✓ Approve"), and the agent is sent `Approved: <label>.` once the 10 s undo window closes. With no request
-            // there is no button: the result leaves Ready for you by being looked at. After the track, styled as one;
-            // "✓" alone when the bar is narrow. ↵ does the same from the review pane, and ⌘Z takes it back for ten seconds.
+            // ✓ Approve (2026-10-05, the user's decision): marks the result on screen done. It leaves Ready for you
+            // everywhere and earns a piece of sea glass. Later that day, after using it (the user didn't see the point
+            // of the button and suggested showing it only when the agent flags in the review that it wants his
+            // approval): only a result whose agent asked has one, it reads "✓ <the agent's label>" (else "✓ Approve"),
+            // and the agent is sent `Approved: <label>.` once the 10 s undo window closes. With no request there is no
+            // button: the result leaves Ready for you by being looked at. After the track, styled as one; "✓" alone
+            // when the bar is narrow. ↵ does the same from the review pane, and ⌘Z takes it back for ten seconds.
             approveControl
 
             // A subagent is not a session: nothing to inspect, no process to
@@ -3732,8 +3732,8 @@ private struct ConversationPane: View {
                     Button("What this session carries…") {
                         inspectingSession = row
                     }
-                    // A browser tab of Tyler's own in its Workdesk, to sign in or to watch its agents browse: the strip's
-                    // +, reachable from the conversation too.
+                    // A browser tab of the user's own in its Workdesk, to sign in or to watch its agents browse: the
+                    // strip's +, reachable from the conversation too.
                     Button("New Browser Tab") {
                         openBrowserTab(for: row)
                     }
@@ -3912,8 +3912,8 @@ private struct ConversationPane: View {
                 let run = Workdesk.held(liveRun, order: heldRun)
                 WorkdeskTabRun(
                     shown: shownTab.map { AnyHashable("browser:" + $0) } ?? shownGroup.map { AnyHashable("deliverable:" + $0) },
-                    // A tab that needs Tyler is scrolled into view, shown or not (2026-10-18: "it was all the way on the
-                    // left so i missed it").
+                    // A tab that needs the user is scrolled into view, shown or not (2026-10-18: he missed one because
+                    // it was all the way on the left).
                     attention: Workbench.asking(in: browserTabs, session: row.id).map { AnyHashable("browser:" + $0.id) },
                     newest: liveRun.last.map { Workdesk.RunEnd(id: $0.id, at: $0.agentAt) },
                     hovering: { heldRun = $0 ? run.map(\.id) : nil },
@@ -3921,8 +3921,8 @@ private struct ConversationPane: View {
                 ) {
                     ForEach(run) { entry in
                         switch entry {
-                        // The live pages, the agent's and Tyler's own, as tabs among its work (Tyler, 2026-10-09:
-                        // "Agents's pages should live as tabs in the deliverables plane just like the deliverables").
+                        // The live pages, the agent's and the user's own, as tabs among its work (2026-10-09: the user
+                        // asked for agents' pages to be tabs in the deliverables pane, like the deliverables).
                         // An agent at work in one says so; one it acted in unseen has a dot; one asleep is quieter
                         // (ConchDesign `WorkbenchTabButton`), and wakes as it is pressed.
                         case let .browser(tab):
@@ -4015,8 +4015,8 @@ private struct ConversationPane: View {
         // And when the daemon has none for this session, still the stack, drawn from the record
         // (`ConversationSource`). The daemon publishes the busiest eight sessions' windows, so the
         // one in front of you can have none while its record holds every message — and the old
-        // document's sentence for that was "Nothing from … yet" (Tyler, 2026-09-28: "it says
-        // there's nothing even when there's an entire convo in the terminal"). The document is
+        // document's sentence for that was "Nothing from … yet" (2026-09-28: the user reported it
+        // said nothing was there with a whole conversation in the terminal). The document is
         // only for a record that is off or holds nothing.
         if let row {
             SessionConversationGate(history: store.history, sessionId: row.id, published: publishedConversation(for: row)) { conversation in
@@ -4042,9 +4042,9 @@ private struct ConversationPane: View {
                 // unviewed and the card would show exactly as it does today.
                 reportsViewedState: state?.features?.viewedState != nil,
                 // Not twice. With the work half already showing a deliverable, the card at the
-                // end of the transcript is the same thing again three inches away — Tyler: "if
-                // the arifcat is open on the other side you probably don't need the artifact in
-                // the conversation". It comes back the moment the pane is closed, which is what
+                // end of the transcript is the same thing again three inches away — the user
+                // noted that with the artifact open on the other side, the conversation needn't
+                // show it too. It comes back the moment the pane is closed, which is what
                 // makes the card the way IN rather than a duplicate.
                 //
                 // After `reportsViewedState`, not before: a memberwise init takes its arguments
@@ -4058,17 +4058,17 @@ private struct ConversationPane: View {
                 onOpenArtifact: {
                     // BESIDE the conversation, not instead of it. Clicking the card used to
                     // replace the exchange with the artifact, so the thing that explains the
-                    // deliverable vanished at the moment you went to look at it. Tyler: "when
-                    // im in the conversation view on the app and i click on the aritifact it
-                    // should open the panel view instead of the artifact only view."
+                    // deliverable vanished at the moment you went to look at it. The user asked
+                    // that clicking the artifact in the conversation view open the panel view,
+                    // not the artifact-only view.
                     //
                     // Seeing it alone is still reachable — drag the conversation off the left
                     // of the divider — but it is a WIDTH now, not a mode to find the way out of.
                     workspace.show(stage: .sideBySide, for: row.id)
                     // And showing THIS one. The side opened on whatever it last held — the files,
                     // or another deliverable's tab — so the card opened a panel, not the thing
-                    // clicked. Tyler: "not just open the side panel but open and show that exact
-                    // thing".
+                    // clicked. The user asked for it to open the side panel showing that exact
+                    // thing.
                     workspace.show(work: .deliverable, for: row.id)
                     if let review = row.review {
                         let id = ReviewItem(row: row, review: review).id
@@ -4165,9 +4165,8 @@ private struct ConversationPane: View {
     /// It used to exist only on the conversation pane, so opening an artifact
     /// left you looking at work you could not respond to — no text field, no
     /// mic, and no way back. That inverts the product: conch is meant to hand
-    /// you something and let you react to it. Tyler: "the user just gets
-    /// presented with artifacts and verbally or via writing reacts to them and
-    /// that's all".
+    /// you something and let you react to it. As the user put it, he is shown
+    /// artifacts and reacts to them by voice or in writing, and that is all.
     @ViewBuilder
     /// The composer, floating over the transcript and reporting its own height.
     ///
@@ -4175,7 +4174,7 @@ private struct ConversationPane: View {
     /// assigning state inside a layout pass is how SwiftUI gets told a view changed while it is
     /// drawing it. Rounded up to whole points so a fractional height cannot oscillate the inset.
     ///
-    /// 2026-11-11: always here. The input left this window with Tyler for the panel's reply line (ComposerDock) until
+    /// 2026-11-11: always here. The input left this window with the user for the panel's reply line (ComposerDock) until
     /// that went with the old overlays.
     private func floatingComposer(for row: SessionRow) -> some View {
         composer(for: row)
@@ -4216,7 +4215,7 @@ private struct ConversationPane: View {
     /// The hint, floating over the conversation rather than under the composer.
     ///
     /// Reserving a row stopped the layout jumping but left a permanent empty
-    /// black bar — Tyler: "this jank black bar below the input box". Both
+    /// black bar — the user called out the clumsy black bar under the input box. Both
     /// problems come from the same premise, that a transient hint deserves
     /// permanent layout. It does not: it now sits ON the conversation's bottom
     /// edge, so it costs no space when silent and displaces nothing when it
@@ -4265,14 +4264,15 @@ extension PublishedState {
     ///
     /// The pane was handed the whole state, so every publish redrew it and everything under it, whatever changed: with
     /// eight agents at work that is another session's activity line or its conversation's next message several times a
-    /// second, none of which the pane draws. Offscreen on the app's own window with Tyler's sessions file (2026-11-02, two
-    /// publishes a second from a session not on screen), the pane's body ran 24 times in ten seconds, now none; with the
-    /// sidebar's rows (`DashboardRow ==`) the main thread on those publishes went from ~29 ms a second to ~22 (medians of
-    /// five runs). Of another session it reads only what the focus rules read (`Workspace`): its row without the activity
-    /// line, the sidebar's alone. Of the rest it reads the voice (`live`), the reply, the mode, whose audio this is, what
-    /// the daemon can do, and the model menus; nothing else — not `ts`, which moves on every publish, nor the screen, the
-    /// deliveries, the Workbench's requests or the dismissed rows. A pick the daemon lists no row for is a subagent the
-    /// pane builds from whichever conversation started it (`subagentRow`): that gets the whole state, as before.
+    /// second, none of which the pane draws. Offscreen on the app's own window with the user's sessions file
+    /// (2026-11-02, two publishes a second from a session not on screen), the pane's body ran 24 times in ten seconds,
+    /// now none; with the sidebar's rows (`DashboardRow ==`) the main thread on those publishes went from ~29 ms a
+    /// second to ~22 (medians of five runs). Of another session it reads only what the focus rules read (`Workspace`):
+    /// its row without the activity line, the sidebar's alone. Of the rest it reads the voice (`live`), the reply, the
+    /// mode, whose audio this is, what the daemon can do, and the model menus; nothing else — not `ts`, which moves on
+    /// every publish, nor the screen, the deliveries, the Workbench's requests or the dismissed rows. A pick the daemon
+    /// lists no row for is a subagent the pane builds from whichever conversation started it (`subagentRow`): that gets
+    /// the whole state, as before.
     func forPane(pinned: SessionRow.ID?) -> PublishedState {
         if let pinned, row(pinned) == nil { return self }
         let shown = WorkspaceFocus.shown(in: Workspace(self), pinned: pinned)
@@ -4302,8 +4302,8 @@ extension PublishedState {
     ///
     /// The list was handed the whole state, and its actions are closures, so every publish ran its body and every folder
     /// header's: a conversation's next message or a reply read on further, none of which it draws. Offscreen on the app's
-    /// own window with Tyler's sessions file (2026-11-11), ten publishes of a subagent's conversation ran the list's body
-    /// ten times and the folder headers' 110, now none. Not `ts`, which moves on every publish.
+    /// own window with the user's sessions file (2026-11-11), ten publishes of a subagent's conversation ran the list's
+    /// body ten times and the folder headers' 110, now none. Not `ts`, which moves on every publish.
     func forSidebar() -> PublishedState {
         PublishedState(
             v: v,
@@ -4321,7 +4321,7 @@ extension PublishedState {
             resources: resources,
             // The teams at work: the list groups each one's members under its header.
             teams: teams,
-            // Not in conch, and Tyler's own groups and order: both drawn in the list.
+            // Not in conch, and the user's own groups and order: both drawn in the list.
             elsewhere: elsewhere,
             sidebarGroups: sidebarGroups,
             chief: chief,
@@ -4411,8 +4411,8 @@ private struct ShellTab: View {
 /// the daemon to bring its Terminal window and tab (or its tmux window and pane) to the front, and
 /// nothing in conch changes — no pane switch, no reads. The ↗ says it leads out of conch.
 ///
-/// Tyler: "it is no use having an image of the terminal lol. Maybe we just make that button bring
-/// you to the terminal session instead of showing an image of it?" Option on it opens the Terminal
+/// The user found a picture of the terminal of no use and suggested the button take you to the
+/// terminal session instead. Option on it opens the Terminal
 /// Mirror, the debug view that picture became.
 private struct TerminalButton: View {
     let action: () -> Void
@@ -4634,9 +4634,9 @@ private struct DeliverableTab: View {
                 .fill(isSelected ? ConchPalette.selection : (isHovered ? ConchPalette.hover : .clear))
         )
         .onHover { isHovered = $0 }
-        // Tyler had a deliverable removed by hand-editing reviews.json: nothing in the app could. And its path, to hand to
-        // another session or app (2026-10-16, Tyler: "we should prob add a right click option to the tabs to like copy
-        // path"): a file's absolute path, a web link as it is, and a file shown in Finder.
+        // The user had a deliverable removed by hand-editing reviews.json: nothing in the app could. And its path, to
+        // hand to another session or app (2026-10-16, the user asked for a right-click option on the tabs to copy the
+        // path): a file's absolute path, a web link as it is, and a file shown in Finder.
         .contextMenu {
             if let location {
                 Button(location.isFile ? "Copy Path" : "Copy Link") {
@@ -4767,7 +4767,7 @@ private struct ApproveButton: View {
     }
 }
 
-/// Approving the result the review pane shows, for the window (2026-10-05, Tyler's decision): the session bar's
+/// Approving the result the review pane shows, for the window (2026-10-05, the user's decision): the session bar's
 /// ✓ Approve, ↵ from the review pane, and ⌘Z for the ten seconds after (ContentView, DashboardInputMonitor). The rules are
 /// ConchDesign's `ReviewApproval`; this holds what is on screen and what ⌘Z would take back. The daemon does the rest:
 /// done everywhere, one piece of sea glass, and, once the 10 s are up, `Approved: <label>.` to the agent that asked
@@ -5002,10 +5002,10 @@ private extension SessionRow {
 }
 
 /// A session's live agents, one small line each under it, each opening that agent's
-/// conversation. Tyler (2026-09-23): "have the agents show under smaller as like a group and you
-/// can select on them as well just like is possible in the Claude Code ui". No count line above
-/// them: the lines and their marks already say how many there are and which are running ("we
-/// don't need the extra info").
+/// conversation. 2026-09-23: the user asked for the agents to show smaller, as a group under the
+/// session, each selectable as in Claude Code's UI. No count line above
+/// them: the lines and their marks already say how many there are and which are running (he
+/// didn't want the extra info).
 private struct AgentGroup: View {
     let agents: [SessionRow]
     let selectedID: String?

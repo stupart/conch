@@ -26,7 +26,7 @@ private extension ConchColorToken {
 ///
 /// The voice and state colours are deliberately NOT moved yet. Mapping them onto the design
 /// system's own (mic-open from cyan to `listening` orange, "your turn" to ink) rewrites the
-/// colour language Tyler reads the ledger by every day, which is a change to see and react to
+/// colour language the user reads the ledger by every day, which is a change to see and react to
 /// rather than one to slip in under a theme change.
 enum ConchPalette {
     static let bg = ConchColor.ground.dynamic
@@ -85,11 +85,10 @@ enum ConchPalette {
     // state with the highest cost of being wrong about.
     //
     // Working is BLUE: an agent running, a session or one of its sub-agents. It was the faint ink
-    // idle uses, on Tyler's earlier "no icon or color at all since its working"; he has since
-    // asked the other way — "could maybe generally replace the gray color for work with a blue or
-    // yea idk some other color that feels more like 'active' and 'positive'" — and "make it more
-    // clear when sub-agents are working vs paused". Grey said "nothing is happening" about the
-    // sessions where the most was.
+    // idle uses, on the user's earlier wish for no icon or colour at all while working; he has
+    // since asked the other way, for blue or another colour that feels active and positive in
+    // place of the grey, and for sub-agents at work to be told clearly from paused ones. Grey said
+    // "nothing is happening" about the sessions where the most was.
     //
     // It stays the calm end of the ladder by shape and stillness rather than by greyness: a small
     // dot, still apart from a slow breath of its halo (`activeBreath`), while waiting, needs and
@@ -107,9 +106,9 @@ enum ConchPalette {
     static let statusQuiet = textFaint
     static let statusMicOpen = brandCyan
     // Waiting is GREEN, in review's family, because both mean the same thing to the person
-    // reading the ledger: come and look. Tyler: "does orange dot mean its waiting for me? We
-    // should make that green or blue or something" — then, on how to keep it apart from review:
-    // "maybe do same green circle just with no check?". The glyph already does that work
+    // reading the ledger: come and look. The user asked whether the orange dot meant it was
+    // waiting for him and suggested green or blue; then, to keep it apart from review, the same
+    // green circle without the check. The glyph already does that work
     // (`circle.inset.filled` against review's `checkmark.circle.fill`), so only the colour moved.
     //
     // It was NOT review's own #30B35A then: a mark needs 3:1 and that green measured 2.41-2.72 on
@@ -129,7 +128,7 @@ enum ConchPalette {
 }
 
 /// The main window's type: SF, the system face, as the conversation panel, the canvas and the phone already set it.
-/// The window had a face of its own until 2026-09-28; asked to unify on one, Tyler: "Let's try SF for type."
+/// The window had a face of its own until 2026-09-28; asked to unify on one, the user chose to try SF.
 ///
 /// Sizes and weights are the window's own scale, unchanged by the switch. SF carries its tracking per point size
 /// (tighter as it grows), so nothing here or at a call site tightens it again: the app-wide -0.3 and the -0.2/-0.25

@@ -2,8 +2,8 @@ import AppKit
 import ConchDesign
 import UserNotifications
 
-/// The Mac's half of a notice (daemon notify-user.ts, 2026-11-10, Tyler: "we should also add a way for me to let sessions
-/// send me messages on my phone via conch that ping and show notification"): the daemon names it on this Mac's sessions
+/// The Mac's half of a notice (daemon notify-user.ts, 2026-11-10, the user asked for a way for sessions to message him
+/// through conch, on his phone, with a ping and a notification): the daemon names it on this Mac's sessions
 /// file (`notices`), this posts it once as a macOS notification (`ReviewNotifications.post(notices:answer:)`) and tells
 /// the daemon whether it showed, which is what `conch_notify` reports to the agent. The phone gets its own from Apple.
 ///
