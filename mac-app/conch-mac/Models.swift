@@ -61,8 +61,9 @@ struct PublishedState: Decodable, Equatable, Sendable {
     /// Pages the daemon is waiting on this app to draw for an agent's `conch_capture` (`PageCaptureRequests`). Only ever
     /// on this Mac's own sessions file, never sent to a phone or another Mac; absent whenever none is waiting.
     let captureRequests: [CaptureRequest]
-    /// Notices for this Mac to post (daemon notify-user.ts, `NoticeDelivery`): a session or conch telling Tyler something.
-    /// Only ever on this Mac's own sessions file; the phone gets its own from Apple. Absent whenever none is waiting.
+    /// Notices for this Mac to post (daemon notify-user.ts, `NoticeDelivery`): a session or conch telling the user
+    /// something. Only ever on this Mac's own sessions file; the phone gets its own from Apple. Absent whenever none is
+    /// waiting.
     let notices: [ConchNotice]
     /// The Workbench, conch's in-app browser (src/browser-workbench.ts; `WorkbenchStore`): its profiles and tabs, nil from
     /// a daemon without one (which says nothing about tabs, so nothing is closed), and the commands agents are waiting
@@ -105,7 +106,7 @@ struct PublishedState: Decodable, Equatable, Sendable {
     /// The agents running on this Mac that conch has no row for (src/elsewhere.ts): the sidebar's Not in conch. Empty
     /// from an older daemon and whenever there are none.
     let elsewhere: [ElsewhereAgent]
-    /// Tyler's own sidebar groups and order (src/sidebar-groups.ts). Nil until he has arranged anything, and from an
+    /// The user's own sidebar groups and order (src/sidebar-groups.ts). Nil until he has arranged anything, and from an
     /// older daemon: the sidebar then groups by folder alone.
     let sidebarGroups: SidebarLayout?
     /// The daemon's chief and its route counts, absent when there is no chief or on an older daemon.
@@ -523,7 +524,7 @@ struct PublishedState: Decodable, Equatable, Sendable {
             // The deliverables strip draws a tab for each.
             && browserTabs == other.browserTabs
             && browserProfiles == other.browserProfiles
-            // The sidebar's Not in conch, and Tyler's groups and order.
+            // The sidebar's Not in conch, and the user's groups and order.
             && elsewhere == other.elsewhere
             && sidebarGroups == other.sidebarGroups
             && chief == other.chief
@@ -1000,11 +1001,11 @@ struct ConversationItem: Decodable, Equatable, Sendable, Identifiable {
     /// Every question in the call when it asks more than one; `question` is the first.
     let questions: [AgentQuestion]?
     let material: Material?
-    /// Something Tyler sent through conch itself — a canvas, a Show, a phone video — summed up by the daemon, and
+    /// Something the user sent through conch itself — a canvas, a Show, a phone video — summed up by the daemon, and
     /// drawn as one quiet row instead of its message. Nil from an older daemon, which keeps today's rows.
     let receipt: ConchSentReceipt?
     /// A message between agent sessions (2026-11-12): one another session sent this one (a material row), or one this
-    /// session sent (its tool row). Drawn as `PeerMessageRow`, never as Tyler's bubble. Nil from an older daemon.
+    /// session sent (its tool row). Drawn as `PeerMessageRow`, never as the user's bubble. Nil from an older daemon.
     let peer: ConchPeerMessage?
 
     /// What a question card shows: every question, or the one.
@@ -1173,13 +1174,14 @@ struct ReviewInfo: Decodable, Equatable, Sendable {
     /// When this deliverable was looked at, on whichever device looked. Absent means nobody
     /// has — and absent from an older daemon too, which is what `features` disambiguates.
     let viewedAt: Double?
-    /// When it was approved, which marks it done: out of Ready for you on every surface (2026-10-05, Tyler's decision).
-    /// Absent means it wasn't, and from a daemon too old to approve (`PublishedState.seaGlass` is nil there).
+    /// When it was approved, which marks it done: out of Ready for you on every surface (2026-10-05, the user's
+    /// decision). Absent means it wasn't, and from a daemon too old to approve (`PublishedState.seaGlass` is nil
+    /// there).
     let approvedAt: Double?
     /// Its agent is waiting on your yes (`asksApproval`), and what a yes does in its words (`approvalLabel`, "Open the
     /// PR"). Only such a result offers ✓ Approve; approving it sends the agent `Approved: <label>.` once the 10 s undo
-    /// window closes. 2026-10-05, Tyler, after using #502: "maybe we only show it if the AI sets some sort of flag in the
-    /// review that it's asking for me to approve some work?" False and nil from an older daemon, and on everything else.
+    /// window closes. 2026-10-05: the user, after using #502, suggested showing it only when the agent flags in the
+    /// review that it is asking him to approve some work. False and nil from an older daemon, and on everything else.
     let asksApproval: Bool
     let approvalLabel: String?
     /// What a click on the Ready pill should bring forward (`scene.target.kind`) and the one thing to check there
@@ -1719,10 +1721,10 @@ struct SessionRow: Decodable, Equatable, Identifiable, Sendable {
 }
 
 extension SessionRow {
-    /// This row as one that needs Tyler while its agent's ask waits in one of its browser tabs (`browser_ask`, `reason`):
-    /// the needs status every row that asks something of him has, so the sidebar draws it as it draws a question the
-    /// session is blocked on (the mark, the bold name, the second line), with the ask as what it is blocked on. A question
-    /// of its own keeps its words. Itself when nothing is asked.
+    /// This row as one that needs the user while its agent's ask waits in one of its browser tabs (`browser_ask`,
+    /// `reason`): the needs status every row that asks something of him has, so the sidebar draws it as it draws a
+    /// question the session is blocked on (the mark, the bold name, the second line), with the ask as what it is
+    /// blocked on. A question of its own keeps its words. Itself when nothing is asked.
     func needingYou(in reason: String?) -> SessionRow {
         guard let reason else { return self }
         return SessionRow(

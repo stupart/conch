@@ -4,11 +4,11 @@ import ScreenCaptureKit
 
 /// The Mac app's half of a snapshot for the phone (review-preview.ts `WindowPreviews`): the daemon names a window it
 /// wants on the published state (`previewRequests`), and this takes it and answers over the socket with the file it
-/// wrote. Tyler (09-25): "it will also need other materials sent to it if there's not an equivalent on the phone".
+/// wrote. The user (09-25): the phone also needs other materials sent to it where it has no equivalent of its own.
 ///
 /// Only ever the deliverable's own window: the app a session built into its own folder, the one running app whose
 /// bundle is inside the session's folders (`PreviewOwner`). None, or two, is a guess, and nothing is taken. Only while
-/// Screen Recording is already granted: this never asks for it, since a phone asking is not Tyler asking.
+/// Screen Recording is already granted: this never asks for it, since a phone asking is not the user asking.
 @MainActor
 final class WindowPreviewer {
     private let socket: ConchSocketClient
@@ -37,7 +37,8 @@ final class WindowPreviewer {
     /// The deliverable's window, taken, as the daemon's answer.
     static func take(_ request: PublishedState.PreviewRequest, roots: [String]) async -> ReviewPreviewReport {
         func refuse(_ why: String) -> ReviewPreviewReport { ReviewPreviewReport(request: request.id, path: nil, error: why) }
-        // Checked, never asked for: asking would put a system dialog in front of Tyler because a phone wanted a picture.
+        // Checked, never asked for: asking would put a system dialog in front of the user because a phone wanted a
+        // picture.
         guard CGPreflightScreenCaptureAccess() else {
             // The phone can't fix it; the Mac's window says so, with the button that can.
             PermissionCenter.shared.note(.screen)

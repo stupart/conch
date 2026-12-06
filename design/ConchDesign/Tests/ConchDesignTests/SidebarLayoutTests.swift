@@ -1,7 +1,7 @@
 import XCTest
 @testable import ConchDesign
 
-/// Tyler's own groups and order in the session list (2026-11-12, "would also love to drag and drop for organization").
+/// The user's own groups and order in the session list (2026-11-12, he asked to organise it by drag and drop).
 ///
 /// The cases that matter are the ones a tidy list never shows: a group whose sessions have all closed, a session that
 /// comes back with its id, a subagent or a started session going with the one above it, a drop on another folder,
@@ -49,7 +49,7 @@ final class SidebarLayoutTests: XCTestCase {
         XCTAssertEqual(layout.sections, ["group:d", conch, site])
     }
 
-    /// A running team is one kind of section beside Tyler's groups and the folders: its members stay under it, lead
+    /// A running team is one kind of section beside the user's groups and the folders: its members stay under it, lead
     /// first, whatever group one was put in; its header takes a place in his order; and its rows offer no moves.
     func testARunningTeamIsOneSectionBesideTheGroupsAndKeepsItsMembers() {
         let team = SessionGrouping.Team(id: "t1", name: "Build + review", task: "Ship the sidebar", memberSessionIDs: ["c", "b"])
@@ -193,7 +193,7 @@ final class SidebarLayoutTests: XCTestCase {
         XCTAssertEqual(shown(layout).first(where: { $0.id == "group:d" })?.sessionIDs, ["a", "a-agent"])
     }
 
-    /// 2026-11-23, Tyler: "i can have certain ones have different priorities like "top" "working" "shelf"". A group's
+    /// 2026-11-23: the user asked to give some groups different priorities, such as top, working and shelf. A group's
     /// priority is set from its header and kept through a rename; the list keeps his order whatever it is.
     func testAFocusGroupsPriorityIsSetFromItsHeaderAndNeverMovesItInTheList() {
         var layout = SidebarLayout.empty.creatingGroup(named: "Harbor", id: "group:h", placing: "a", shown: shown(.empty))

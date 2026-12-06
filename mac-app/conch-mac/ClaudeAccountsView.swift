@@ -321,8 +321,8 @@ final class ClaudeAccountsStore: ObservableObject {
         }
         let who = state.added ?? email ?? "The account"
         notice = email == nil ? "Added \(who)." : "\(who) is signed in again."
-        // Two accounts that could take turns: what they were added for (2026-10-09, Tyler: "ideally its like one account
-        // that just rotates to the next max account").
+        // Two accounts that could take turns: what they were added for (2026-10-09, the user wanted one account that
+        // simply rotates on to the next Max account).
         if !state.on, (state.dashboard?.accounts.filter { !$0.needsSignIn }.count ?? 0) >= 2 {
             await setRotation(true)
             notice = "Added \(who). Switching between your accounts is on."
@@ -649,8 +649,8 @@ private struct ProviderAccountSection: View {
     }
 
     /// Claude accounts are claude-swap's list (daemon claude-rotation.ts), not whoever this Mac is signed in as
-    /// (2026-10-11, Tyler: "the signin and rotate shit is jacked and ux is terrible ... make it clear and 'just work'"; "we
-    /// should probably have the store be in the app and be self correcting"). One list; add an account by signing in here;
+    /// (2026-10-11, the user reported that sign-in and rotation were broken and confusing, asked for them to be clear and
+    /// just work, and for the store to live in the app and correct itself). One list; add an account by signing in here;
     /// use one now; switch between them automatically. Conch's separate sign-ins are tucked under it, for the rare session
     /// that must keep one account.
     private var claudeAccounts: some View {
@@ -993,7 +993,8 @@ final class ClaudeSessionSignInsStore: ObservableObject {
     }
 }
 
-/// "Sign-ins for single sessions" (2026-11-01, Tyler: "one profile, choose which account a new session signs in as"):
+/// "Sign-ins for single sessions" (2026-11-01, the user asked for one profile, choosing the account a new session signs
+/// in as):
 /// a Claude subscription one session can start on, in Default, where every other session follows the rotating login.
 /// Settings, memory and projects stay Default's; only the account differs.
 private struct SessionSignInsSection: View {
@@ -1147,8 +1148,8 @@ struct ClaudeSignInRequest: Identifiable, Equatable {
     var adding = false
 }
 
-/// Claude's own sign-in page, in conch (2026-10-09, Tyler: "make it so u can like popup ui for me too in the deliverables
-/// area and i can login there"). A web view with no cookies of its own and none of Safari's, so it signs in whoever you
+/// Claude's own sign-in page, in conch (2026-10-09, the user asked for a sign-in to pop up in the deliverables area so
+/// he could log in there). A web view with no cookies of its own and none of Safari's, so it signs in whoever you
 /// sign in as, never whoever the browser already was: that is how Default came to be the other account. The page sends its
 /// code to Claude Code's listener on this Mac (`localhost/callback`), which finishes the sign-in as it always does; conch
 /// sees no password or token. `onFinish(true)` once that callback has gone through, `false` on Cancel.

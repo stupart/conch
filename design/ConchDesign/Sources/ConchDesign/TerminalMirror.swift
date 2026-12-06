@@ -5,13 +5,13 @@ import SwiftUI
 //
 // In normal use the strip's Terminal is a BUTTON: a press brings the session's real terminal forward (its Terminal window
 // and tab, or its tmux window and pane in the terminal attached to it) and nothing else — the pane stays where it was and
-// nothing is read. Tyler: "it is no use having an image of the terminal lol. Maybe we just make that button bring you to
-// the terminal session instead of showing an image of it?"
+// nothing is read. The user found a picture of the terminal no use, and suggested the button take you to the terminal
+// session instead.
 //
 // The Terminal Mirror — the session's Claude Code or Codex as its terminal shows it, view-only, beside conch's view of the
 // same conversation — is kept as a DEBUG view, off unless Debug › Show Terminal Mirror is on (or Option is held on the
-// button): "We could keep it as a debugging feature tho, cause it is useful for u to make sure the terminal matches conch
-// in one image." Agents get the same comparison as one picture from `conch parity` (src/parity.ts).
+// button): the user wanted it kept for debugging, since it lets an agent check in one image that the terminal matches
+// conch. Agents get the same comparison as one picture from `conch parity` (src/parity.ts).
 //
 // The daemon finds the terminal and reads it (src/terminal-mirror.ts); the Mac app asks it while the mirror is on screen
 // and pictures a Terminal window itself; everything that decides what the strip offers and what the mirror shows is here,

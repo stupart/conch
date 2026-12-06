@@ -6,17 +6,17 @@ import UniformTypeIdentifiers
 
 /// Videos on the composer, made ready for an agent as the phone's are.
 ///
-/// Tyler, 2026-10-11: "we should be able to attach videos via drag and drop and based i just tried and it failed." Two
-/// ways it failed. A screen recording's floating thumbnail, a video from Photos or one from a browser is a PROMISED file,
-/// a movie the source writes once the drop is taken; the composer took files, image bytes and promised images only, so
-/// the drop was refused and nothing on screen said so. A video from Finder did attach, and went as its bare path, which
-/// no agent can watch. So a video now goes as the phone's does (`VideoStoryboard`): a contact sheet of its frames, which
-/// an agent reads at once, and the file itself, for people. Its frames are pulled by the phone's own code
-/// (`VideoFrames.swift`), and the sheet lands beside the phone's uploads, so the same receipt (`SentReceipt`) stands for
-/// it in the conversation.
+/// 2026-10-11: the user asked to be able to attach videos by drag and drop, and reported that his attempt had failed.
+/// Two ways it failed. A screen recording's floating thumbnail, a video from Photos or one from a browser is a PROMISED
+/// file, a movie the source writes once the drop is taken; the composer took files, image bytes and promised images
+/// only, so the drop was refused and nothing on screen said so. A video from Finder did attach, and went as its bare
+/// path, which no agent can watch. So a video now goes as the phone's does (`VideoStoryboard`): a contact sheet of its
+/// frames, which an agent reads at once, and the file itself, for people. Its frames are pulled by the phone's own code
+/// (`VideoFrames.swift`), and the sheet lands beside the phone's uploads, so the same receipt (`SentReceipt`) stands
+/// for it in the conversation.
 ///
-/// Not its sound: that was read off and transcribed by the daemon's whisper until Tyler, 2026-11-12, after the test
-/// suite's beeps: "maybe we remove that functionality? its not v useful and it feels concerning".
+/// Not its sound: that was read off and transcribed by the daemon's whisper until 2026-11-12, when the user, after the
+/// test suite's beeps, suggested removing it as not very useful and unsettling.
 ///
 /// Made ready as it is attached, not at Send: a video that can't be read says so on its tile, before anything goes.
 @MainActor
@@ -123,7 +123,7 @@ enum ComposerVideoPrep {
         return .ready(VideoAttachment.Brief(frames: sheet.frames, length: length, sheet: file.path))
     }
 
-    /// A file in the uploads folder, for Tyler alone (the folder 0700, the file 0600), never over anything there.
+    /// A file in the uploads folder, for the user alone (the folder 0700, the file 0600), never over anything there.
     static func save(_ data: Data, as name: String) throws -> URL {
         let files = FileManager.default
         try files.createDirectory(at: uploads, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -146,7 +146,7 @@ enum ComposerVideoPrep {
 
 /// Where a video that arrived without a file of its own is kept: one promised by Photos, a screen recording's
 /// thumbnail or a browser, or handed over as bytes. `~/.cache/conch/attachments/<id>/<its name>`, so the agent and the
-/// tile see the name it had, for Tyler alone, and gone two weeks on, as annotations are (`AnnotationFolder`).
+/// tile see the name it had, for the user alone, and gone two weeks on, as annotations are (`AnnotationFolder`).
 enum ComposerDropFolder {
     static let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/conch/attachments", isDirectory: true)
     static let kept: TimeInterval = 14 * 24 * 3600

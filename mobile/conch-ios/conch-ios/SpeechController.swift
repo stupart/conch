@@ -88,7 +88,7 @@ final class SpeechController: NSObject, ObservableObject {
         }
         // Off screen, a reply WAITS rather than being read or discarded.
         //
-        // Tyler: "new ones are queued and dont start until I open it". Not
+        // The user asked that new ones queue until he opens the app. Not
         // marking it spoken is what makes that a queue instead of a silent
         // drop — the same state republishes when the app comes forward, and it
         // is read then. Only the newest per session survives, which is the
@@ -127,8 +127,8 @@ final class SpeechController: NSObject, ObservableObject {
         guard !captureOwnsAudio() else { return }
         // Both of these were `try?`. When activation failed the synthesizer
         // spoke into a dead session — didStart still fires, so the button
-        // flipped to "stop" and the row said reading, with no sound. Tyler:
-        // "it was the phone app claiming to read while silent."
+        // flipped to "stop" and the row said reading, with no sound. The user
+        // saw the phone app claim to be reading while it stayed silent.
         guard configureSession() else { return }
         let spokenText = Self.speakable(markdown)
         guard !spokenText.isEmpty else { return }
@@ -152,7 +152,7 @@ final class SpeechController: NSObject, ObservableObject {
     /// delegate, which is the honest signal — but if an utterance never
     /// actually starts, neither callback ever fires and the toolbar sits on
     /// "Reading aloud" with a stop button and nothing playing. That is what
-    /// Tyler photographed. A synthesizer that silently declines to speak is
+    /// the user photographed. A synthesizer that silently declines to speak is
     /// exactly the case a delegate cannot report.
     ///
     /// Generous on purpose: this must never cut a real reading short, only
@@ -326,12 +326,12 @@ extension SpeechController: AVSpeechSynthesizerDelegate {
             // Released on every path, including in the background.
             //
             // An earlier version held the session off screen so iOS would keep
-            // conch alive and reading from a pocket. Tyler chose the opposite:
-            // "make sure it like pauses or what not the phone app when I
-            // background it and new ones are queued and dont start until I
-            // open it". Holding an audio session to stay resident is the single
-            // most expensive thing a phone app can do, and backgrounding
-            // already hands the audio lease back so the Mac reads instead.
+            // conch alive and reading from a pocket. The user chose the
+            // opposite: the phone app should pause when he backgrounds it, and
+            // new ones should queue until he opens it again. Holding an audio
+            // session to stay resident is the single most expensive thing a
+            // phone app can do, and backgrounding already hands the audio lease
+            // back so the Mac reads instead.
             //
             // The background-audio entitlement stays: it is what lets an
             // utterance ALREADY under way finish when the screen locks, rather

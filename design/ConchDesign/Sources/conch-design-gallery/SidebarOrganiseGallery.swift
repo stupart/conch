@@ -2,8 +2,8 @@ import AppKit
 import ConchDesign
 import SwiftUI
 
-/// The sidebar organised (2026-11-12): Tyler's own groups among the folders, a session being dragged (the drop line over
-/// a row, the ring on a header), a row's Move To menu, and Not in conch folded and open, light and dark; then the
+/// The sidebar organised (2026-11-12): the user's own groups among the folders, a session being dragged (the drop line
+/// over a row, the ring on a header), a row's Move To menu, and Not in conch folded and open, light and dark; then the
 /// phone's list with the same groups. The rows are `SidebarSessionRow` (the Mac's `DashboardRow` anatomy, main.swift);
 /// the groups and their order are `SessionGrouping.sidebar` with a `SidebarLayout`, the rows of Not in conch are
 /// `ElsewhereRow`. Names are made up.

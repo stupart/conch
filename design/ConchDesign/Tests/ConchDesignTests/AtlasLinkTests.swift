@@ -5,8 +5,8 @@ import AppKit
 #endif
 
 /// An Atlas page's wiki links, as conch renders them and as a click reads them back (`AtlasLink`), and the headings a
-/// `#anchor` link lands on (`MarkdownAnchor`). The case is Tyler's: "← Back to [[projects/index|Projects]]" at the foot of
-/// a project page drew its brackets as text, and nothing happened when it was clicked.
+/// `#anchor` link lands on (`MarkdownAnchor`). The case is the user's: "← Back to [[projects/index|Projects]]" at the
+/// foot of a project page drew its brackets as text, and nothing happened when it was clicked.
 final class AtlasLinkTests: XCTestCase {
     private func links(_ text: String) -> [(words: String, link: String)] {
         let parsed = MarkdownDocument.inline(text)

@@ -18,8 +18,8 @@ import SwiftUI
 ///
 /// Reading never prompts: `AXIsProcessTrusted()`, never its WithOptions form; `CGPreflightScreenCaptureAccess()`;
 /// `AVCaptureDevice.authorizationStatus`; `AEDeterminePermissionToAutomateTarget` with askUserIfNeeded false. Every prompt
-/// is in `perform`, on a press. It reads at launch, whenever conch comes to the front (Tyler flipped a switch in System
-/// Settings and came back), when macOS says Accessibility's list changed, and when Settings opens.
+/// is in `perform`, on a press. It reads at launch, whenever conch comes to the front (the user flipped a switch in
+/// System Settings and came back), when macOS says Accessibility's list changed, and when Settings opens.
 @MainActor
 final class PermissionCenter: ObservableObject {
     static let shared = PermissionCenter()
@@ -152,7 +152,7 @@ final class PermissionCenter: ObservableObject {
             case .automation:
                 // macOS answers only for an app that is open: Terminal and System Events are opened in the background
                 // first, so the press is never one that macOS can't answer. Off the main thread: each prompt waits for
-                // Tyler's answer.
+                // the user's answer.
                 working[permission] = .ask
                 Task { @MainActor in
                     await PermissionCenter.openAutomationTargets()
@@ -186,7 +186,7 @@ final class PermissionCenter: ObservableObject {
         }
     }
 
-    /// Reset…: macOS forgets conch's answer for one list (`tccutil reset <service> <bundle id>`), once Tyler confirms
+    /// Reset…: macOS forgets conch's answer for one list (`tccutil reset <service> <bundle id>`), once the user confirms
     /// what it does, and conch reads again. A refused prompt is never shown twice, and System Settings › Automation can't
     /// add an app by hand: this is the only way back to macOS's question (2026-11-11). Only the person's own lists,
     /// Automation's and the Microphone's (`isResettable`), which need no administrator.

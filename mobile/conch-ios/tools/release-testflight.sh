@@ -4,12 +4,12 @@
 #   tools/release-testflight.sh            # archive + export only (no credentials needed)
 #   tools/release-testflight.sh --upload   # …and upload to App Store Connect
 #
-# Why this exists: the build on Tyler's phone is a DEVELOPMENT install, and
+# Why this exists: the build on the user's phone is a DEVELOPMENT install, and
 # those expire on their own — 7 days on a free account, a year on a paid one —
 # after which the app simply stops launching whether or not we ship anything.
 # TestFlight replaces that with real installs that auto-update and last 90 days.
 #
-# Uploading needs an App Store Connect API key, which only Tyler can create
+# Uploading needs an App Store Connect API key, which only the user can create
 # (App Store Connect → Users and Access → Integrations → App Store Connect API,
 # role "App Manager"). Export these once, e.g. in ~/.zshrc:
 #

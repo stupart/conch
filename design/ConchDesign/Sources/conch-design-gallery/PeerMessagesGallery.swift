@@ -1,9 +1,9 @@
 import ConchDesign
 import SwiftUI
 
-/// Messages between agent sessions (`PeerMessageRow`), at both ends, between Tyler's own words and a reply so the rows
-/// can be judged against his bubble beside them: what the session that was sent one shows, and what the session that
-/// sent it shows, every delivery state. Names and words are made up.
+/// Messages between agent sessions (`PeerMessageRow`), at both ends, between the user's own words and a reply so the
+/// rows can be judged against his bubble beside them: what the session that was sent one shows, and what the session
+/// that sent it shows, every delivery state. Names and words are made up.
 func renderPeerMessages() throws {
     let base = Date(timeIntervalSince1970: 1_794_740_400)
     func at(_ minutes: Double) -> Date { base.addingTimeInterval(minutes * 60) }

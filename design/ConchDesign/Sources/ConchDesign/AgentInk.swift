@@ -1,10 +1,11 @@
 import CoreGraphics
 import Foundation
 
-/// Agent ink: the marks an agent published over its result (`scene.marks`), as canvas marks in Tyler's canvas, so his ink
-/// and the agent's are one document drawn by one builder (`CanvasInk`). This is the geometry, pure: an agent's numbers
-/// mapped onto what they are fractions of, and a mark placed on something conch found (a selector's element, a quote's
-/// words), in a display's own 0-1 space, top left, y down. Where on screen those things are is the Mac app's to find.
+/// Agent ink: the marks an agent published over its result (`scene.marks`), as canvas marks in the user's canvas, so
+/// his ink and the agent's are one document drawn by one builder (`CanvasInk`). This is the geometry, pure: an agent's
+/// numbers mapped onto what they are fractions of, and a mark placed on something conch found (a selector's element, a
+/// quote's words), in a display's own 0-1 space, top left, y down. Where on screen those things are is the Mac app's to
+/// find.
 public enum AgentInk {
     /// The kinds an agent draws (`REVIEW_MARK_KINDS`).
     public enum Kind: String, CaseIterable, Sendable {
@@ -111,8 +112,8 @@ public enum AgentInk {
     /// Where a quote's words are in a page: its first exact match that is drawn, else its only drawn folded match
     /// (`foldChar` says how), measured with a detached Range; several folded matches are listed as candidates, never
     /// guessed. Defines `conchQuotes.find(quote)`, which answers `{ range, rect, node, offset }`, `{ ambiguous }` or `{}`.
-    /// One rule, embedded by agent ink's finder (`finder`) and by Annotate's page script (`AnnotationScript.source`), so a
-    /// quote Tyler made is one an agent can mark, and conch finds both in the same place.
+    /// One rule, embedded by agent ink's finder (`finder`) and by Annotate's page script (`AnnotationScript.source`),
+    /// so a quote the user made is one an agent can mark, and conch finds both in the same place.
     ///
     /// It is polled (agent ink every 200 ms, a capture every frame, Annotate on every scroll), so what it reads of the
     /// page is kept in the content world it runs in, between looks: the page's words, and their folded copy once a quote

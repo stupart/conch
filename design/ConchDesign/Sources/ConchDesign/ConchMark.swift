@@ -31,12 +31,12 @@ import AppKit
 /// on a pixel boundary there, as the brand's "every size is redrawn and snapped, never scaled". Talk's ink is centred in
 /// the 18 pt square to the pixel at both scales, so its margins are equal on all four sides (`ConchMarkTests`).
 public struct ConchMark: Shape {
-    /// The status item's square, in points: a touch larger than the 16 pt default (Tyler: "can also be a touch larger up
-    /// there"), and the size the brand drew the glyph for.
+    /// The status item's square, in points: a touch larger than the 16 pt default (the user asked for it a little
+    /// larger in the menu bar), and the size the brand drew the glyph for.
     public static let side: CGFloat = 18
     /// Quiet's ink, of Talk's. Under the bar's own ink (about 85%) it is about 55%: 4.7:1 on a light bar (#F6F6F6), 5.9:1 on
-    /// a dark one (#1E1E1E), and 2.6:1 on the see-through bar over Tyler's blue wallpaper (#2E78AC, measured), where Apple's
-    /// own full-strength glyphs make 3.8. At 0.55 that bar had it at 2.2, too faint to find.
+    /// a dark one (#1E1E1E), and 2.6:1 on the see-through bar over the user's blue wallpaper (#2E78AC, measured), where
+    /// Apple's own full-strength glyphs make 3.8. At 0.55 that bar had it at 2.2, too faint to find.
     public static let quietOpacity: CGFloat = 0.65
     /// Listening's glow in the opening, of the ink: light enough that the ring still reads as a ring around it, not a
     /// filled o (the brand's filled os read as a ball or a snail), and strong enough to see on a see-through bar (at 0.45

@@ -4,16 +4,16 @@ import CoreTransferable
 import UIKit
 import UniformTypeIdentifiers
 
-// A video from the phone, to the session: Tyler (09-25): "vise versa if possible", the phone's own recordings, to the
-// Mac. The model can't watch video, so the video goes for people and, beside it, what the model can read: a contact
-// sheet of its frames, as a Show's storyboard does (`VideoStoryboard`, in the shared package).
+// A video from the phone, to the session: the user (09-25) asked for the reverse direction too, the phone's own
+// recordings, to the Mac. The model can't watch video, so the video goes for people and, beside it, what the model can
+// read: a contact sheet of its frames, as a Show's storyboard does (`VideoStoryboard`, in the shared package).
 //
 // The phone does the AVFoundation work, since it has the video open anyway: it transcodes, and pulls the frames with
 // `VideoFrames.swift` in the shared package, which the Mac's composer runs on a video dropped there too.
 //
 // Not its words. Its sound was written out for the Mac's whisper (`/transcript`), and the words chose the frames, until
-// Tyler, 2026-11-12, after the Mac's test suite beeped at him: "maybe we remove that functionality? its not v useful and
-// it feels concerning". With nothing to wait for from the Mac, the sheet is drawn as the video is attached.
+// 2026-11-12, when the user, after the Mac's test suite beeped at him, suggested removing it as not very useful and
+// unsettling. With nothing to wait for from the Mac, the sheet is drawn as the video is attached.
 
 /// A video picked in Photos, copied to a file the app owns: Photos' own file is gone once the import returns.
 struct PickedMovie: Transferable {

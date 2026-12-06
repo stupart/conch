@@ -100,7 +100,7 @@ final class HistoryScrollTests: XCTestCase {
         XCTAssertEqual(shift, 270, "with nothing to anchor to but furniture, what the reader sees is the live tail")
     }
 
-    /// Tyler, 2026-10-29: "large areas of white in the conch conversation bar". An idle session left the
+    /// 2026-10-29: the user reported large blank areas in the conversation column. An idle session left the
     /// daemon's eight published windows while he read its end, so its whole conversation moved out of the
     /// live window and into the region at once. Taken for a page arriving above, the reader was moved by
     /// all of it, 4,291 pt down a document that had not grown, past its end: nothing there to draw.

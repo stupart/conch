@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Keeping the agent CLIs up to date (src/agent-updates.ts, Tyler 2026-11-09: "can we have a way for this to happen through
-/// conch automatically?"). Settings › Providers shows each agent's version, how it's installed and when it was last looked
-/// at, the last failure if there was one, an "Update now", and one "Update automatically" for all of them. It only ever
-/// says when running sessions are behind: a session is never restarted to pick up a new version, the Mac's or conch's.
+/// Keeping the agent CLIs up to date (src/agent-updates.ts, 2026-11-09: the user asked that conch do it automatically).
+/// Settings › Providers shows each agent's version, how it's installed and when it was last looked at, the last failure
+/// if there was one, an "Update now", and one "Update automatically" for all of them. It only ever says when running
+/// sessions are behind: a session is never restarted to pick up a new version, the Mac's or conch's.
 
 /// `{ kind: "agent-updates", action: "status" | "update-now", backend? }`.
 public struct AgentUpdatesRequest: Encodable, Equatable, Sendable {

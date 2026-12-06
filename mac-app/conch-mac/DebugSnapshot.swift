@@ -4,7 +4,7 @@ import Foundation
 /// Let the app photograph ITSELF, so nobody has to photograph the screen.
 ///
 /// This exists because of a specific mistake: verifying UI work by running
-/// `screencapture` over a region of Tyler's display, which caught an unrelated
+/// `screencapture` over a region of the user's display, which caught an unrelated
 /// window full of his private work instead of conch. The screen is his; the
 /// app's own window is the only thing conch has any business capturing, and it
 /// is the only thing that was ever wanted.
@@ -14,7 +14,7 @@ import Foundation
 /// obvious, and it lives in the CLI because the Terminal already holds the
 /// screen-recording permission. This file is the other half: photographing ONE
 /// window, which is what you want when the window is occluded or offscreen, or
-/// when you would rather not pull the rest of Tyler's desk into an agent's
+/// when you would rather not pull the rest of the user's desk into an agent's
 /// context.
 ///
 /// Deliberately a file-sentinel rather than a socket command: the Mac app is a

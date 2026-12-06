@@ -1,8 +1,8 @@
 import XCTest
 @testable import ConchDesign
 
-/// 2026-10-05, Tyler: "trying to start a new session (background session with claude account) and it didn't start …
-/// and the modal didn't close". The phone's yes, for a start naming no folder, has to go back with that start.
+/// 2026-10-05: the user reported that starting a new background session with a Claude account did nothing, and the
+/// sheet stayed open. The phone's yes, for a start naming no folder, has to go back with that start.
 final class StartTrustTests: XCTestCase {
     private let home = "/Users/t"
     private let help = "/Users/t/.config/conch/help"

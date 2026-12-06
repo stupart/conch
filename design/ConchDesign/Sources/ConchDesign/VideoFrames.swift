@@ -10,8 +10,8 @@ import UniformTypeIdentifiers
 //
 // Its sound is never read. Until 2026-11-12 it was pulled off as 16 kHz WAV for the daemon's whisper, and the words chose
 // where the frames were taken; testing that round trip went through macOS's audio stack, which ran a microphone check
-// for the test process, and Tyler heard a beep on every gate run. Tyler: "maybe we remove that functionality? its not v
-// useful and it feels concerning". So the frames are chosen without words (`VideoStoryboard.moments`).
+// for the test process, and the user heard a beep on every gate run. He suggested removing the feature, as not very
+// useful and unsettling. So the frames are chosen without words (`VideoStoryboard.moments`).
 
 extension VideoStoryboard {
     /// Frames of the video, upright, no longer than `edge`.

@@ -3,10 +3,10 @@ import CoreText
 import Foundation
 import ImageIO
 
-// The canvas (wave 2): a clear sheet over whatever is on screen that Tyler, and an agent, draw on. Tyler: "transparent
-// canvas that both the ai and the user can write to over top of what they're looking at". This is its data and its one
-// path builder, pure, so what is on screen and the picture an agent is sent are drawn from the same thing. The research it
-// follows is ~/Projects/conch-design/canvas-research-2026-09-25.md; the feel is panel-lab.html's.
+// The canvas (wave 2): a clear sheet over whatever is on screen that the user, and an agent, draw on. The user asked
+// for a transparent canvas that both he and the AI could write on over what they're looking at. This is its data and
+// its one path builder, pure, so what is on screen and the picture an agent is sent are drawn from the same thing. The
+// research it follows is ~/Projects/conch-design/canvas-research-2026-09-25.md; the feel is panel-lab.html's.
 //
 // The canvas itself, and its document, went with the overlays (2026-11-11). Its marks and its ink are what an annotation
 // and an agent's ink on a page are drawn with.
@@ -91,7 +91,8 @@ public enum CanvasInk {
     /// A note's pin: a badge this big, its sharper bottom-left corner on the spot it marks.
     public static let pinSide: CGFloat = 24
 
-    /// Tyler's ink and an agent's (panel-lab's `--you` and `--agent`); the highlighter's yellow, laid over what is under it.
+    /// The user's ink and an agent's (panel-lab's `--you` and `--agent`); the highlighter's yellow, laid over what is
+    /// under it.
     public static let you = ConchRGBA(0xFF6A3D)
     public static let agent = ConchRGBA(0x7C5CFF)
     public static let highlight = ConchRGBA(0xFFD60A, alpha: 0.42)
@@ -100,8 +101,8 @@ public enum CanvasInk {
 
     public static func colour(_ author: CanvasMark.Author) -> ConchRGBA { author == .agent ? agent : you }
 
-    /// Words on Tyler's ink: Send's, and a note's number on its badge. White on his orange measured 2.85:1 (the route at
-    /// 85%, 2.44); off-black is 5.92, and 4.75 at 85%. The orange stays, since it is his ink's colour.
+    /// Words on the user's ink: Send's, and a note's number on its badge. White on his orange measured 2.85:1 (the
+    /// route at 85%, 2.44); off-black is 5.92, and 4.75 at 85%. The orange stays, since it is his ink's colour.
     public static let onYou = ConchRGBA(0x1D1D1F)
 
     /// An agent's name in its colour, as words ("Claude · …" beside its mark): the violet itself is a mark's colour, and

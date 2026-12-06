@@ -11,7 +11,7 @@ import SwiftUI
 ///
 /// The grip is there at rest, not only on hover (2026-10-29). The file tree's divider was a bare hairline, the same as
 /// every other line in the window, and the only sign it moved was the cursor, once the pointer was already within 8
-/// points of it: Tyler asked for the column to be resizable two weeks after it was.
+/// points of it: the user asked for the column to be resizable two weeks after it was.
 public struct PaneDividerHandle: View {
     /// How far the grab area reaches across the line: the window's other resizers' 16.
     public static let thickness: CGFloat = 16

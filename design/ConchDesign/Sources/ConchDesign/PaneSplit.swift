@@ -1,9 +1,9 @@
 import CoreGraphics
 import Foundation
 
-// The deliverable pane's two-part layouts, made resizable (Tyler, 2026-10-12: "when its like files and images like
-// that extra split type thing i want ot be able to control the size of that plane as well"): a folder's tree beside
-// the file picked in it, and two versions side by side. The arithmetic is here, where it is tested; the divider is
+// The deliverable pane's two-part layouts, made resizable (2026-10-12: the user asked to control the size of each side
+// of the extra split shown for files and images): a folder's tree beside the file picked in it, and two versions side
+// by side. The arithmetic is here, where it is tested; the divider is
 // `PaneDividerHandle` (PaneDivider.swift).
 
 /// A split whose leading side is a width in points: the file tree's rail beside what was picked in it. A width, not a

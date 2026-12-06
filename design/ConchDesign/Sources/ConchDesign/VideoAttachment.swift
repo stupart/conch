@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// A video on the Mac's composer, made ready for an agent the way the phone makes one (`VideoStoryboard`).
 ///
-/// Tyler, 2026-10-11: "we should be able to attach videos via drag and drop and based i just tried and it failed." A
+/// 2026-10-11: the user asked to attach videos by drag and drop, and reported that his try had just failed. A
 /// screen recording's thumbnail, a video from Photos, one from QuickTime or a browser arrives as a promised file the
 /// composer refused, so nothing happened at all; one from Finder went as its bare path, which an agent can't watch. So a
 /// video goes as the phone's does: a contact sheet of its frames, and the file itself, for people.

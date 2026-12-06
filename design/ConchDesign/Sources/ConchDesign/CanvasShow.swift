@@ -1,9 +1,9 @@
 import CoreGraphics
 import Foundation
 
-// Show: the canvas recorded instead of stilled. Tyler: "or we could also have like a 'show' and that's recording it via
-// video instead of only an image." Agents can't watch a video, so what one is sent is its storyboard: frames pulled just
-// after each thing Tyler marked, where he finished saying something or paused, and wherever the screen changed,
+// Show: the canvas recorded instead of stilled. The user suggested a "show" that records it as video rather than only
+// an image. Agents can't watch a video, so what one is sent is its storyboard: frames pulled just
+// after each thing the user marked, where he finished saying something or paused, and wherever the screen changed,
 // near-duplicates dropped, a dozen at most, each with its time and what happened there. The research is §3 and §4 of
 // ~/Projects/conch-design/canvas-research-2026-09-25.md.
 //
@@ -22,11 +22,11 @@ public enum CanvasStoryboard {
     /// A moment in the recording worth a frame.
     public struct Moment: Equatable, Sendable {
         public enum Kind: Equatable, Sendable {
-            /// Just after Tyler finished marking: these marks, a burst of them together.
+            /// Just after the user finished marking: these marks, a burst of them together.
             case marks([CanvasMark])
             /// A regular look, kept only if the screen changed since the last frame kept.
             case look
-            /// Where Tyler finished saying something, or paused: kept, as a look is, only if the screen changed.
+            /// Where the user finished saying something, or paused: kept, as a look is, only if the screen changed.
             case said
             /// The last frame.
             case end
@@ -49,10 +49,10 @@ public enum CanvasStoryboard {
     /// A regular look, this often.
     static let every = 3.0
 
-    /// Where a recording `length` seconds long is looked at: just after each burst of Tyler's marks (`ends`, each mark and
-    /// when it was finished, in seconds into the recording); where he finished saying something or paused (`said`, the
-    /// moments he finished saying something or paused), where no burst is near; every three seconds from the start, where neither is; and the last frame.
-    /// Oldest first, the last frame last.
+    /// Where a recording `length` seconds long is looked at: just after each burst of the user's marks (`ends`, each
+    /// mark and when it was finished, in seconds into the recording); where he finished saying something or paused
+    /// (`said`, the moments he finished saying something or paused), where no burst is near; every three seconds from
+    /// the start, where neither is; and the last frame. Oldest first, the last frame last.
     public static func moments(ends: [(at: Double, mark: CanvasMark)], said: [Double] = [], length: Double) -> [Moment] {
         let last = max(0, length - 0.05)
         var bursts: [(finished: Double, marks: [CanvasMark])] = []

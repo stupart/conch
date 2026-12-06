@@ -1,7 +1,7 @@
 import Foundation
 
-/// The lagoon and the sidebar, one selection (2026-10-13). Tyler: "If I'm looking at the work for one session it should
-/// show I'm in that session on the main sidebar."
+/// The lagoon and the sidebar, one selection (2026-10-13). The user asked that looking at one session's work show him
+/// in that session on the main sidebar.
 ///
 /// Two ways in, and neither may echo back:
 /// - the page says `focusSession` (its panel opened on a session or moved to another, or a crab was clicked): the

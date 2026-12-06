@@ -1,8 +1,8 @@
 import Foundation
 
 /// Claude Code's workflows, for Settings › Workflows (2026-11-11): the wire the daemon answers with (src/workflows.ts says
-/// what a workflow is and where they live), and the rules the list and the reader share. Tyler: "Workflows - making the
-/// rest of the app like skills, workflows, etc much more pleasurable to use." A saved workflow is used as a skill is, by
+/// what a workflow is and where they live), and the rules the list and the reader share. The user asked for skills,
+/// workflows and the like to be much more pleasant to use across the app. A saved workflow is used as a skill is, by
 /// typing its line into an open session (LibraryUse.swift); a run's progress is said here. The views are
 /// WorkflowViews.swift; the Mac wires them in WorkflowsLibraryView.swift.
 

@@ -125,7 +125,7 @@ final class OnboardingReportsTests: XCTestCase {
         XCTAssertFalse(OnboardingReports.phoneSetUp(paired: false, enabled: true, pairingOnRecord: false), "the step turns the setting on")
         XCTAssertFalse(OnboardingReports.phoneSetUp(paired: false, enabled: false, pairingOnRecord: true), "phone off")
         XCTAssertFalse(OnboardingReports.phoneSetUp(paired: nil, enabled: nil, pairingOnRecord: true), "no phone block")
-        // Tyler's Mac: set up by hand, phone on, a relay pairing, `paired` still false. Nothing to ask.
+        // The user's Mac: set up by hand, phone on, a relay pairing, `paired` still false. Nothing to ask.
         let tylers = OnboardingReports.readiness(
             agents: [AgentSetupReport(agent: "claude", found: true, hooksWired: true, pluginInstalled: true)],
             permissions: [.microphone: .granted, .accessibility: .granted, .automation: .granted],

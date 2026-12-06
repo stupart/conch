@@ -80,9 +80,9 @@ extension WorkspaceModel {
     }
 
     /// The whole of what the daemon says about the words, not only `partial`: `partial` is the segment being heard now,
-    /// and everything said before it is in `transcriptPrefix` (`ComposerDictation`). 2026-10-05, Tyler: "make the
-    /// transcript accumulate in the input bar with whatever text is already there instead of just showing like the last
-    /// few words".
+    /// and everything said before it is in `transcriptPrefix` (`ComposerDictation`). 2026-10-05: the user asked for the
+    /// transcript to build up in the input bar after the text already there, rather than showing only the last few
+    /// words.
     static func dictation(of row: SessionRow?, in state: PublishedState?) -> ComposerDictation.Live? {
         guard let row, let state,
               WorkspaceFocus.isAddressed(row.id, in: Workspace(state)) else { return nil }

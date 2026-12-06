@@ -91,8 +91,9 @@ public enum SessionGrouping {
     /// A team's group's id: never a path, so a team and a folder never share a slot in the stored order.
     public static func teamGroupID(_ teamID: String) -> String { "team:\(teamID)" }
 
-    /// Where the Mac reader kept the order Tyler dragged the folders into: their paths, newline-joined. The sidebar's
-    /// layout (`SidebarLayout.sections`, the daemon's) holds the order once anything is arranged; this stands in until then.
+    /// Where the Mac reader kept the order the user dragged the folders into: their paths, newline-joined. The
+    /// sidebar's layout (`SidebarLayout.sections`, the daemon's) holds the order once anything is arranged; this stands
+    /// in until then.
     public static let orderKey = "conch.folderOrder"
 
     /// That stored order, as paths.
@@ -110,9 +111,9 @@ public enum SessionGrouping {
     /// folders in the order the reader dragged them into, then as they arrived. The sidebar draws these, and the lagoon
     /// is sent their names (`LagoonSnapshot.folders`, 2026-10-13), so the two can never group a session differently.
     ///
-    /// A running team's members are drawn in their team's group, not their folders (2026-11-12). Tyler: "would be nice to
-    /// add 'teams' to conch settings to where we can set up team structures with specialized agents, rules for how
-    /// they'll work together, and a hierarchy and then i can spin up or pass tasks to team types." A team's builders each
+    /// A running team's members are drawn in their team's group, not their folders (2026-11-12). The user asked for
+    /// teams in conch's settings: team structures of specialised agents, rules for how they work together and a
+    /// hierarchy, so he could start a team type or pass it tasks. A team's builders each
     /// work in a worktree of their own, so grouped by folder one team scattered across as many headers as it had members.
     public static func sidebar(_ sessions: [Session], home: String, order: [String], teams: [Team] = []) -> [SessionFolder] {
         let grouped = folders(for: sessions.map {
@@ -230,8 +231,8 @@ public enum SessionGrouping {
     /// go in it — including across days when it is not on screen at all, since `preferred`
     /// is never pruned to what is visible.
     ///
-    /// 2026-11-12: rows are dragged now, into Tyler's own groups and within a section
-    /// (SidebarLayout.swift, "would also love to drag and drop for organization"). A folder
+    /// 2026-11-12: rows are dragged now, into the user's own groups and within a section
+    /// (SidebarLayout.swift, where he asked to organise by drag and drop). A folder
     /// still never takes a session that doesn't run in it: a group is the one place a
     /// session can be put, and it says so by being a group rather than a path.
     public static func ordered(_ folders: [SessionFolder], by preferred: [String]) -> [SessionFolder] {

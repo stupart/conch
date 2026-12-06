@@ -6,14 +6,14 @@ import UniformTypeIdentifiers
 /// The composer's text field: AppKit's text view, built and owned here.
 ///
 /// It was SwiftUI's TextEditor, reached into from behind by an introspector that walked the view tree for "the editable
-/// NSTextView" and set it up a runloop turn later. Tyler, 2026-10-04: "something is weird about the input bar in the conch
-/// app and the spellcheck like deletes / changes what im typing sometimes and all the text goes invisible". Measured
-/// offscreen that day against the old field (its own bridge code, extracted by line range):
+/// NSTextView" and set it up a runloop turn later. 2026-10-04: the user reported that the conch input bar misbehaved,
+/// with spellcheck sometimes deleting or changing what he typed and all the text going invisible. Measured offscreen
+/// that day against the old field (its own bridge code, extracted by line range):
 ///
 ///     autocorrect        SwiftUI's TextEditor turned correction ON in every update it made to the editor, and every
 ///                        keystroke is one. The re-apply meant to put the person's setting back never ran while typing:
 ///                        SwiftUI never called its update. Correction off in System Settings, it was on again from
-///                        the second keystroke; on (the default, and Tyler's), it was simply on.
+///                        the second keystroke; on (the default, and the user's), it was simply on.
 ///     marked text        any SwiftUI update while a composition was open (an accent from press-and-hold, a dead key,
 ///                        Japanese input) put the binding's text back over it: "afterか" became "after". conch's state
 ///                        republishes several times a second while an agent works, ten while the mic hears you.
@@ -52,8 +52,8 @@ struct ComposerEditor: NSViewRepresentable {
     ///
     /// Not `isEditable = false`: an editable text view with the keyboard is how the window's single-key shortcuts know to
     /// stand aside (DashboardInputMonitor), and a read-only one would have let Space and the letters typed into the field
-    /// work the window instead. 2026-10-05, Tyler: "make the transcript accumulate in the input bar with whatever text is
-    /// already there instead of just showing like the last few words".
+    /// work the window instead. 2026-10-05: the user asked for the transcript to build up in the input bar after the text
+    /// already there, rather than showing only the last few words.
     func readOnly(_ readOnly: Bool, refused: @escaping () -> Void) -> ComposerEditor {
         var editor = self
         editor.isReadOnly = readOnly
@@ -376,7 +376,7 @@ struct ComposerEditor: NSViewRepresentable {
 
         // MARK: Keys
 
-        /// Return SENDS. Tyler kept "trying to send and making a new line accidentally instead", which is the wrong
+        /// Return SENDS. The user kept making a new line by accident when he meant to send, which is the wrong
         /// default for a chat composer: the common act should be the unmodified key. Shift- or Option-Return breaks the
         /// line. Asked here, after the input method has had the key, rather than before it as `.onKeyPress` was: a
         /// Return that commits a composition commits it and sends nothing.
@@ -539,7 +539,7 @@ final class ComposerTextView: NSTextView {
 
     /// A dropped file must reach the composer's `.onDrop`, not this editor. NSTextView registers for file drops and
     /// inserts the PATH as text, and it is the deeper view under the pointer, so it won every drop on the text area —
-    /// Tyler dragged two screenshots in and got two paths in the message. Text drags still land here.
+    /// The user dragged two screenshots in and got two paths in the message. Text drags still land here.
     ///
     /// Image types are refused too now that the composer accepts image BYTES: a text view that takes them draws a dragged
     /// image inline or drops it, the same loss as the pasted paths wearing a different shape. Every name for each type,
@@ -603,8 +603,8 @@ final class ComposerScrollView: NSScrollView {
 /// dimmer (`ComposerDictation.Preview`). ComposerView draws it over the editor, which keeps the draft, the caret and the
 /// undo history underneath, untouched, until the words land.
 ///
-/// 2026-10-05, Tyler: "make the transcript accumulate in the input bar with whatever text is already there instead of
-/// just showing like the last few words". The field was replaced by `live.partial` alone, one line of SwiftUI text in
+/// 2026-10-05: the user asked for the transcript to build up in the input bar after the text already there, rather than
+/// showing only the last few words. The field was replaced by `live.partial` alone, one line of SwiftUI text in
 /// cyan: only the segment being heard, with the draft gone from view. This is a read-only text view set exactly as the
 /// editor is (its font, leading, caret seam and insets), so the draft does not move when the dictation takes the field
 /// and the words do not move when they land; the field grows as it would for typing, to eight lines, then scrolls inside
@@ -740,10 +740,10 @@ private final class Measure {
 
 /// The caret straddles the words instead of riding above them.
 ///
-/// Tyler: the cursor "rides high". Measured off the running app at 2x, focused and empty: the caret's ink spans 108..143
-/// while the placeholder's spans 115..142 — 7 px of caret above the words and 1 px below them. Nothing is wrong with the
-/// leading. AppKit draws the caret to the LINE FRAGMENT, whose top is the ASCENT, and the reading font clears the cap line
-/// by 3.9 pt up top while its descent only just clears the descender.
+/// The user: the cursor sat too high. Measured off the running app at 2x, focused and empty: the caret's ink spans
+/// 108..143 while the placeholder's spans 115..142 — 7 px of caret above the words and 1 px below them. Nothing is
+/// wrong with the leading. AppKit draws the caret to the LINE FRAGMENT, whose top is the ASCENT, and the reading font
+/// clears the cap line by 3.9 pt up top while its descent only just clears the descender.
 ///
 /// Everything closer to the caret was tried first, each with a compiled probe against a real NSTextView, because two
 /// earlier attempts at "the caret" reasoned from simplified probes and shipped the wrong fix:

@@ -20,8 +20,8 @@ struct ReviewItem: Identifiable, Equatable {
     /// When it was looked at, as the daemon remembers it — on any device. Nil means nobody
     /// has, or that this daemon is too old to know (`features.viewedState`).
     let viewedAt: Double?
-    /// When it was approved, which marks it done (2026-10-05, Tyler's decision): out of Ready for you, and no Approve on
-    /// it. Nil means it wasn't, or a daemon too old to approve.
+    /// When it was approved, which marks it done (2026-10-05, the user's decision): out of Ready for you, and no
+    /// Approve on it. Nil means it wasn't, or a daemon too old to approve.
     let approvedAt: Double?
     /// Its agent asked for your yes, and what a yes does ("Open the PR"): only then is there a ✓ to press (2026-10-05,
     /// after using #502). False, and no label, on everything else.
@@ -120,7 +120,7 @@ struct InlineReviewView: View {
     var showsInk = true
 
     @State private var isWebLoading = false
-    /// Tyler's notes on this deliverable, while he annotates it (`DeliverableAnnotator`, docs/annotate.md).
+    /// The user's notes on this deliverable, while he annotates it (`DeliverableAnnotator`, docs/annotate.md).
     @StateObject private var annotator = DeliverableAnnotator()
     @EnvironmentObject private var store: StateStore
 
@@ -134,9 +134,9 @@ struct InlineReviewView: View {
             annotates: showsInk,
             // The arrow OUT, not a bigger box. This control used to swap between filling the
             // conch window and sharing it, which meant the deliverable had no way to reach the
-            // thing it actually is — a page in a browser, a file in its own app. Tyler: "maybe
-            // we add some sort of arrow type thing u can click on that brings you to the
-            // artifact 'in the wild'". It no longer depends on the stage at all, so it says one
+            // thing it actually is — a page in a browser, a file in its own app. The user
+            // suggested an arrow you click to be taken to the artifact out in the wild.
+            // It no longer depends on the stage at all, so it says one
             // thing and does one thing.
             actionSymbol: "arrow.up.forward.app",
             // Where a Figma file lives is Figma (`FigmaLink`; `openLink` hands it over). The pane shows
@@ -267,9 +267,9 @@ private struct ReviewSurface: View {
     ///
     /// There was a bar here: a review check, the session's name in brand cyan, and the summary
     /// again — three restatements of what the pane already is, above a picture of the work.
-    /// Tyler: "please also remove the weird bar element that ahows above the deliverables ... i
-    /// don't get what its for an it adds clutter / jank", which is the same note that took the
-    /// inline card down to a picture and one line ("little or no text").
+    /// The user asked to remove the odd bar above the deliverables: he couldn't tell what it was
+    /// for and it added clutter. That is the same note that took the
+    /// inline card down to a picture and one line (little or no text).
     ///
     /// What each part was saying, and why none of it earns a bar: the check duplicated the ledger
     /// row's own mark; the session label duplicated the header above the pane; the summary
@@ -285,10 +285,10 @@ private struct ReviewSurface: View {
     /// other thing done with a deliverable from here (`DeliverableCompareView`), and with nothing to compare it is not
     /// drawn at all, so the pane of a lone deliverable is exactly what it was.
     ///
-    /// A page has no corner circle (2026-10-05, Tyler's decision, matching the lagoon's glass): its ↗ sits at the right
-    /// end of its thin address line instead (`ReviewContent`'s `lineControls`), where it no longer covers the top of the
-    /// page or the line's own words. Pictures, films, PDFs and everything else keep the corner circle. Same key (⌘3),
-    /// tooltip and VoiceOver label either way, from the one list (`paneControls`).
+    /// A page has no corner circle (2026-10-05, the user's decision, matching the lagoon's glass): its ↗ sits at the
+    /// right end of its thin address line instead (`ReviewContent`'s `lineControls`), where it no longer covers the top
+    /// of the page or the line's own words. Pictures, films, PDFs and everything else keep the corner circle. Same key
+    /// (⌘3), tooltip and VoiceOver label either way, from the one list (`paneControls`).
     private var stageControl: some View {
         HStack(spacing: 6) {
             if !opensFromAddressLine, !controlsOnTrail {
@@ -364,7 +364,7 @@ struct ReviewPaneControl: Identifiable {
     let action: () -> Void
     /// Compare: versions of the filed deliverable, so it has nothing to say about an Atlas page a link led to.
     var comparesVersions = false
-    /// A mode it turns on, and it is on (Annotate): drawn in Tyler's ink.
+    /// A mode it turns on, and it is on (Annotate): drawn in the user's ink.
     var isOn = false
     var id: String { label }
 }
@@ -408,8 +408,8 @@ struct WorkspaceFilesView: View {
     @State private var expanded: Set<String> = []
     @State private var selected: String?
     @State private var isWebLoading = false
-    /// How wide the tree is: the divider beside it drags (2026-10-12, Tyler: "i want ot be able to control the size of
-    /// that plane as well"), and a double-click on it puts it back to 232. Remembered once for every tree, a folder
+    /// How wide the tree is: the divider beside it drags (2026-10-12, the user asked to control the size of that pane
+    /// too), and a double-click on it puts it back to 232. Remembered once for every tree, a folder
     /// deliverable's and the Files tab's alike, as the sidebar's width is: the names in it want the same room in both.
     @AppStorage(PaneSplit.fileTree.key) private var railWidth = Double(PaneSplit.fileTree.standard)
     /// Opened here and told to the daemon, until its next publish says so too: the mark greys as the file opens.
@@ -694,8 +694,8 @@ private struct ReviewContent: View {
     /// A link or file this pane could not open, in the OS's own words with
     /// the resolved target, shown here rather than as a Finder alert (A13).
     @State private var linkFailure: String?
-    /// How far in the picture, PDF, page or text is drawn (2026-10-12, Tyler: "make it so I can zoom in on items in the
-    /// deliverables place that are images or files"): pinched, ⌘+ ⌘− ⌘0, a double-click on a picture, or the control in
+    /// How far in the picture, PDF, page or text is drawn (2026-10-12, the user asked to zoom in on images and files
+    /// in the deliverables pane): pinched, ⌘+ ⌘− ⌘0, a double-click on a picture, or the control in
     /// the bottom right corner. The renderer below attaches itself to it (`conchZoomTarget`); a video, a folder, or a
     /// file conch can't preview never does, so the control is never drawn there. One per file shown: the pane is keyed
     /// on it, so the next file opens fitted.
@@ -704,7 +704,7 @@ private struct ReviewContent: View {
     /// (`DeliverableAnnotator`); nil in the Files tab.
     @Environment(\.deliverableAnnotator) private var annotator
 
-    /// Tyler's notes over what is drawn here, in its own points (`AnnotateLayer`).
+    /// The user's notes over what is drawn here, in its own points (`AnnotateLayer`).
     @ViewBuilder
     private func notes(_ kind: DeliverableAnnotator.Kind) -> some View {
         if let annotator { AnnotateLayer(annotator: annotator, kind: kind) }
@@ -1046,7 +1046,7 @@ private struct ReviewContent: View {
         if wasDown { retryNavigation() }
     }
 
-    /// The one thing that helps a stopped server: its session, asked to start it again. Tyler presses it; conch never
+    /// The one thing that helps a stopped server: its session, asked to start it again. The user presses it; conch never
     /// sends it by itself. Through the inject path every reply takes, so it lands in the session's own terminal.
     private func askToStart(_ page: URL) {
         guard let row = store.state?.row(rowID) else { return }
@@ -1092,7 +1092,7 @@ private struct ReviewContent: View {
     }
 
     /// The one thing that brings an unsaved page: the session that showed this one, asked to read it with its own Atlas
-    /// tools and show it (`atlas_show`), which files it as its next deliverable. Tyler presses it; conch never asks by
+    /// tools and show it (`atlas_show`), which files it as its next deliverable. The user presses it; conch never asks by
     /// itself. Through the inject path every reply takes, as `askToStart` is.
     private func askForAtlasPage(_ page: AtlasLink.Page, from source: String?) {
         guard let row = store.state?.row(rowID) else { return }
@@ -1129,8 +1129,8 @@ struct AtlasFollow {
 
 /// Over an Atlas page a wiki link led to: the way back (⌘[), named for where it goes, which page this is, and the pane's
 /// own controls at the right end, as a page's address line has them. Only once a link has been followed: the filed
-/// document needs none of it, and a line over every document would be the bar Tyler had taken off the pane ("adds
-/// clutter").
+/// document needs none of it, and a line over every document would be the bar the user had taken off the pane as
+/// clutter.
 private struct AtlasTrailLine<Controls: View>: View {
     let page: AtlasLink.Page
     let back: String
@@ -1527,7 +1527,7 @@ enum DeliverableSource: Equatable {
             self = .missing(localURL)
             return
         }
-        // A FOLDER is a real thing to hand over — Tyler filed a review pointing
+        // A FOLDER is a real thing to hand over — the user filed a review pointing
         // at /tmp/deliverable-shots and got nothing, because a directory has no
         // extension, fell through to the web view, and WebKit refused it. It is
         // its tree now (kind `folder`). A package is not a folder of work, and
@@ -2065,8 +2065,8 @@ private struct DeliverableImageView: NSViewRepresentable {
         var onFailure: (Error) -> Void = { _ in }
         /// The scale that fits the picture to the pane's width now, as the last layout found it. The picture is always
         /// laid out at it; zoom is AppKit's magnification of that layout (1 is fitted), so a pinch scales what shows
-        /// under the fingers and nothing is laid out again until it ends (2026-10-12, Tyler: "u zoom to one size visually
-        /// and when your done it like snaps to another position - maybe needs to be canvas?"). It used to lay the
+        /// under the fingers and nothing is laid out again until it ends (2026-10-12, the user reported a zoom showing
+        /// one size and snapping to another when the pinch ended, and wondered if it needed a canvas). It used to lay the
         /// picture out afresh on every step of a pinch, settle on fitted or 100% when the fingers lifted, then swap in a
         /// decode drawn at that decode's own size: three moves after the one you made.
         private var fit: CGFloat = 1

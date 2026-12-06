@@ -269,8 +269,8 @@ final class ConchStatusItem: NSObject, NSMenuDelegate {
     static func open(_ row: SessionRow, store: StateStore) async -> Bool {
         let marked = !(row.review?.marks.isEmpty ?? true)
         // Marks, a folder's tree, or a Figma file's embed: conch shows each as it was published, so they open in conch's
-        // window from anywhere, never handed to Figma (2026-11-11, "Make figma show in the deliverables area instead of
-        // automatically sending me to figma").
+        // window from anywhere, never handed to Figma (2026-11-11, the user asked for Figma to show in the deliverables
+        // area rather than sending him to Figma).
         let link = ReviewItem(row: row)?.link.map { LinkTarget.url(for: $0, cwd: row.cwd) }
         if row.windowContent != nil || ReviewScene.opensOnlyInConch(deliverable: row.review?.kind, marked: marked, link: link) {
             openInWindow(row, store: store)

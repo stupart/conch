@@ -4,14 +4,15 @@ import Foundation
 /// only with the `com.apple.developer.web-browser.public-key-credential` entitlement (`entitlement`), which Apple grants
 /// to apps that act as the user's web browser, through a request form and a managed capability on the app's ID. Without
 /// it, a page's `navigator.credentials` request is turned down (NotAllowedError) and WebKit says no platform authenticator
-/// is there (`isUserVerifyingPlatformAuthenticatorAvailable()` is false, measured 2026-11-11). Tyler saw it on 2026-10-18
-/// (Google's "Use your passkey" failed and fell back to "Choose how you want to sign in", with nothing saying why) and on
-/// 2026-11-11 ("passkeys don't work in conch browser yet", signing in to Apple's developer site). So the tab says so under
-/// its address bar (`Workbench.passkeyWords`), with Open in Browser, where his passkeys work.
+/// is there (`isUserVerifyingPlatformAuthenticatorAvailable()` is false, measured 2026-11-11). The user saw it on
+/// 2026-10-18 (Google's "Use your passkey" failed and fell back to "Choose how you want to sign in", with nothing
+/// saying why) and on 2026-11-11 (he reported passkeys not working, signing in to Apple's developer site). So the tab
+/// says so under its address bar (`Workbench.passkeyWords`), with Open in Browser, where his passkeys work.
 ///
 /// How a tab knows: the page shows a way to use a passkey or a security key (a button, a link, a heading that names
-/// one), or Tyler presses one. `script` watches for that from conch's own content world (`WorkbenchScript.contentWorld`):
-/// a MutationObserver and a click listener there are invisible to the page, which keeps every function it had.
+/// one), or the user presses one. `script` watches for that from conch's own content world
+/// (`WorkbenchScript.contentWorld`): a MutationObserver and a click listener there are invisible to the page, which
+/// keeps every function it had.
 ///
 /// It used to wrap `navigator.credentials.get` and `create` in the page's own world, and `Function.prototype.toString` to
 /// hide the wrappers. That was the strongest bot signal the browser gave (2026-11-11, measured on CreepJS): a Proxy round
@@ -26,8 +27,8 @@ public enum WorkbenchPasskeys {
     /// (`WorkbenchPage.passkeysWork`), and with it says nothing.
     public static let entitlement = "com.apple.developer.web-browser.public-key-credential"
 
-    /// What a posted message says: "offer" (the page shows a passkey or a security key to use) or "pressed" (Tyler pressed
-    /// one); nil for anything else.
+    /// What a posted message says: "offer" (the page shows a passkey or a security key to use) or "pressed" (the user
+    /// pressed one); nil for anything else.
     public static func attempt(_ body: Any?) -> String? {
         guard let what = body as? String, what == "offer" || what == "pressed" else { return nil }
         return what

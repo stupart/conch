@@ -90,7 +90,7 @@ final class LagoonModel: ObservableObject {
     }
 
     /// What the lagoon is sent of `state`: the store's state, with the record's conversation for each session the daemon
-    /// published none for, and the sidebar's folders in the order Tyler dragged them into.
+    /// published none for, and the sidebar's folders in the order the user dragged them into.
     func source(_ state: PublishedState) -> LagoonSnapshot.Source {
         LagoonSnapshot.Source(
             state,
@@ -257,9 +257,10 @@ final class LagoonStoreActions: LagoonActionSink {
         UserDefaults.standard.set(Lagoon.Page.sessions.rawValue, forKey: Lagoon.pageKey)
     }
 
-    /// What you typed to it on the glass, without its @name: live with no flag since 2026-10-05 (Tyler's go, replies only),
-    /// read-only page or not. Exactly the composer's send (`SessionComposer`'s `onSend`): the same store action, so the
-    /// same delivery path; the gate has checked the session is in the state and the text is at most 4,000 characters.
+    /// What you typed to it on the glass, without its @name: live with no flag since 2026-10-05 (the user's go, replies
+    /// only), read-only page or not. Exactly the composer's send (`SessionComposer`'s `onSend`): the same store action,
+    /// so the same delivery path; the gate has checked the session is in the state and the text is at most 4,000
+    /// characters.
     func reply(sessionId: String, text: String) {
         guard let row = row(sessionId), row.parentSessionId == nil else { return }
         store?.send(.inject(sessionId: row.id, label: row.label, text: text))
@@ -283,8 +284,9 @@ final class LagoonStoreActions: LagoonActionSink {
         store.send(.scoped(.pause, sessionId: row.id, label: row.label))
     }
 
-    /// Approve, from the lagoon's glass, with no flag (`LagoonIntent.byDefault`, 2026-10-05, Tyler's decision): the same
-    /// store action as the review pane's ✓ Approve. The daemon makes a second approval of one result change nothing.
+    /// Approve, from the lagoon's glass, with no flag (`LagoonIntent.byDefault`, 2026-10-05, the user's decision): the
+    /// same store action as the review pane's ✓ Approve. The daemon makes a second approval of one result change
+    /// nothing.
     func approveReview(sessionId: String, reviewId: String) {
         guard let store, let row = row(sessionId), let found = review(reviewId, in: row) else { return }
         Task { await store.approveReview(sessionId: row.id, review: found.item) }

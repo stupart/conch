@@ -269,8 +269,8 @@ final class WorkspaceTests: XCTestCase {
 
     // MARK: - Per-session presentation
 
-    /// The PAGE follows you now (Tyler, 2026-09-20: "preserve the view your on when you go
-    /// between conversations"), which reverses the half of this test that asserted each session
+    /// The PAGE follows you now (2026-09-20, the user asked that the view he is on be kept as he
+    /// moves between conversations), which reverses the half of this test that asserted each session
     /// kept its own. The other half stands and is the point of keeping it: open TOOL ROWS are
     /// still per session. A page is how you are reading; an opened row is a thing you opened in
     /// one particular transcript, and carrying those would litter the next one.
@@ -415,9 +415,9 @@ extension WorkspaceTests {
 
     // MARK: - A Figma file, shown where it was published
 
-    /// 2026-11-11, Tyler: "Make figma show in the deliverables area instead of automatically sending me to figma." A file's
-    /// embed is Figma's viewer for it, its whole address carried in `url` with every reserved character encoded, so the
-    /// frame it was filed on and its options stay its own; anything that isn't a file has none.
+    /// 2026-11-11: the user asked to see a Figma file in the deliverables area rather than be sent off to Figma. A
+    /// file's embed is Figma's viewer for it, its whole address carried in `url` with every reserved character encoded,
+    /// so the frame it was filed on and its options stay its own; anything that isn't a file has none.
     func testAFigmaFileIsShownAsItsEmbed() throws {
         let file = try XCTUnwrap(URL(string: "https://www.figma.com/design/KEY/Pricing-Page?node-id=12-34&t=abc"))
         XCTAssertTrue(FigmaLink.isFile(file))

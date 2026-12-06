@@ -3,14 +3,14 @@ import CoreText
 import Foundation
 import ImageIO
 
-// Annotate: Tyler's notes on a deliverable, pinned to what he pointed at in conch's own pane, and sent to the session that
-// published it as one message. Tyler: "let's add annotate on the deliverables plane like u can do in codex". The design
-// note is docs/annotate.md. This is its data, the message it sends, its pictures and the script that finds what he points
-// at in a page, pure, so the Mac's pane and the tests run the very same thing.
+// Annotate: the user's notes on a deliverable, pinned to what he pointed at in conch's own pane, and sent to the
+// session that published it as one message. The user asked for annotating on the deliverables pane, as Codex has. The
+// design note is docs/annotate.md. This is its data, the message it sends, its pictures and the script that finds what
+// he points at in a page, pure, so the Mac's pane and the tests run the very same thing.
 //
 // The anchors are agent ink's (`AgentInk`, `scene.marks`): an element by `{selector}`, words by `{quote}`, part of a
-// picture by `{image}` and a rect or a spot in its fractions. So what Tyler points at arrives in terms an agent can act
-// on, and can answer in: a mark it publishes on the same selector is drawn where his note was.
+// picture by `{image}` and a rect or a spot in its fractions. So what the user points at arrives in terms an agent can
+// act on, and can answer in: a mark it publishes on the same selector is drawn where his note was.
 
 // MARK: - A note
 
@@ -63,7 +63,7 @@ public enum AnnotationAnchor: Equatable, Sendable {
     }
 }
 
-/// An element Tyler clicked: the selector conch made for it, and what it is, for the agent to find it in its source.
+/// An element the user clicked: the selector conch made for it, and what it is, for the agent to find it in its source.
 public struct AnnotationElement: Equatable, Sendable {
     /// The shortest selector that names it alone in the page (`AnnotationScript`).
     public let selector: String
@@ -102,7 +102,7 @@ public struct AnnotationElement: Equatable, Sendable {
     }
 }
 
-/// One note: what it is pinned to, what Tyler said, and the picture conch took of it when it was pinned.
+/// One note: what it is pinned to, what the user said, and the picture conch took of it when it was pinned.
 public struct AnnotationNote: Equatable, Identifiable, Sendable {
     public let id: String
     public let anchor: AnnotationAnchor
@@ -126,7 +126,7 @@ public struct AnnotationNote: Equatable, Identifiable, Sendable {
         self.picture = picture
     }
 
-    /// What Tyler said, one line: a note's line breaks are spaces in the message.
+    /// What the user said, one line: a note's line breaks are spaces in the message.
     public var words: String {
         text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
     }
@@ -310,7 +310,7 @@ public struct AnnotationRoute: Equatable, Sendable {
 /// What a batch says when it is sent: one message through the composer's own path (the shape the canvas's was).
 /// The overview's path comes first, on its own line: both agents read an image whose path is in the message, and a
 /// leading path isn't skimmed past. Then what was annotated, each note by its number with its frame in agent ink's
-/// words, what Tyler said, and its picture; then where the rest is and how to answer on it.
+/// words, what the user said, and its picture; then where the rest is and how to answer on it.
 public enum AnnotationPrompt {
     /// Where a sent batch's files were written.
     public struct Files: Equatable, Sendable {
@@ -500,8 +500,8 @@ public enum AnnotationGeometry {
 
 // MARK: - The pictures
 
-/// A note's picture and the overview, drawn by the canvas's own path builder in Tyler's ink, so a note looks the same in
-/// the picture an agent reads as on his canvas. Pixels, top left, y down.
+/// A note's picture and the overview, drawn by the canvas's own path builder in the user's ink, so a note looks the
+/// same in the picture an agent reads as on his canvas. Pixels, top left, y down.
 public enum AnnotationPicture {
     /// The overview's long edge, at most: the phone uploads' and the canvas's rule.
     public static let longEdge: CGFloat = 1568
@@ -636,11 +636,11 @@ public enum AnnotationPicture {
 
 // MARK: - The page's side
 
-/// What finds what Tyler points at in a page, and where his notes are on it as it scrolls, run in conch's own content
-/// world in the pane's web view (`AnnotationScript.world`), so the page never sees its names. It reads the page and
-/// changes nothing on it: no element, attribute or style is touched. While annotating it holds back the page's own clicks
-/// (a click names an element, it doesn't follow a link) and clears the selection it turns into a quote; otherwise it only
-/// listens.
+/// What finds what the user points at in a page, and where his notes are on it as it scrolls, run in conch's own
+/// content world in the pane's web view (`AnnotationScript.world`), so the page never sees its names. It reads the page
+/// and changes nothing on it: no element, attribute or style is touched. While annotating it holds back the page's own
+/// clicks (a click names an element, it doesn't follow a link) and clears the selection it turns into a quote;
+/// otherwise it only listens.
 ///
 /// What it tells the pane, through the `conchAnnotate` message handler:
 /// - `ready`, as a page loads, for the pane to hand it the notes on that page.
@@ -650,8 +650,8 @@ public enum AnnotationPicture {
 ///   change to the page, at most once a frame (a change to the page, at most every 150 ms).
 ///
 /// A note's words are found by agent ink's own quote finder (`AgentInk.quoteFinder`), the same script: the first place
-/// they show, or the only place they show folded. So a quote Tyler made is one an agent can mark, and conch finds both in
-/// the same place.
+/// they show, or the only place they show folded. So a quote the user made is one an agent can mark, and conch finds
+/// both in the same place.
 public enum AnnotationScript {
     /// conch's content world for it, apart from the page's and from agent ink's.
     public static let world = "conch-annotate"
@@ -864,9 +864,9 @@ public enum AnnotationScript {
     public enum Message: Equatable, Sendable {
         /// A page loaded with the script in it.
         case ready(url: String)
-        /// Tyler clicked an element: `rect` its client rect.
+        /// The user clicked an element: `rect` its client rect.
         case element(AnnotationElement, rect: CGRect, viewport: AgentInk.Viewport, url: String)
-        /// Tyler selected words.
+        /// The user selected words.
         case words(quote: String, selected: String?, rect: CGRect, viewport: AgentInk.Viewport, url: String)
         /// Where each note on the page is (client rects), the ones it looked for and didn't find, whether the page has
         /// finished loading, and what is under the pointer while annotating.

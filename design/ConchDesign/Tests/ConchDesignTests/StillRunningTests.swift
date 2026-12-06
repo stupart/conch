@@ -1,8 +1,8 @@
 import XCTest
 @testable import ConchDesign
 
-/// Still running (StillRunning.swift): what Tyler can do with each resource, how the section groups them, the session
-/// row's "3 still running", and the daemon's list and replies. Everything here is invented.
+/// Still running (StillRunning.swift): what the user can do with each resource, how the section groups them, the
+/// session row's "3 still running", and the daemon's list and replies. Everything here is invented.
 @MainActor
 final class StillRunningTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_793_000_000)

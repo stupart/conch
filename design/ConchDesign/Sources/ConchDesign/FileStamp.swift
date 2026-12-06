@@ -4,9 +4,9 @@ import Foundation
 /// with one `stat` and never the file itself.
 ///
 /// The Mac polls the daemon's published state four times a second, and it read and decoded the whole file every time:
-/// 277 KB of JSON (Tyler's, 28 Sep), four decodes a second, with the daemon publishing about once every seven seconds.
-/// The daemon publishes by renaming a new file over the old one (`publishSessionsFile`), so every publish is a new
-/// inode and a stamp that matches the last one is the file already decoded.
+/// 277 KB of JSON (the user's, 28 Sep), four decodes a second, with the daemon publishing about once every seven
+/// seconds. The daemon publishes by renaming a new file over the old one (`publishSessionsFile`), so every publish is a
+/// new inode and a stamp that matches the last one is the file already decoded.
 public struct ConchFileStamp: Equatable, Sendable {
     let device: Int64
     let inode: UInt64

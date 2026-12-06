@@ -113,9 +113,9 @@ public enum AgentCommands {
     /// the agent's order: its own command, then a skill, then a command (Claude Code prefers a skill to a command of the
     /// same name).
     ///
-    /// Theirs lead (2026-11-06). Tyler: "can you add my skills to / slash commands on the mobile and mac app". They were
-    /// listed, after seventeen built-ins and every plugin's skills: `/hillclimb-ui` was the 38th row of a list that shows
-    /// seven, so `/` alone never showed one.
+    /// Theirs lead (2026-11-06). The user asked for his own skills as slash commands on the phone and the Mac. They
+    /// were listed, after seventeen built-ins and every plugin's skills: `/hillclimb-ui` was the 38th row of a list
+    /// that shows seven, so `/` alone never showed one.
     public static func all(for backend: String?, capabilities: AgentCapabilities?) -> [AgentCommand] {
         let builtIns = slash(for: backend)
         let builtIn = Set(builtIns.map(\.line))

@@ -6,9 +6,9 @@ import Foundation
 /// the daemon names is conch's own. The daemon's half is src/page-capture.ts; the Mac app's web view, which asks these
 /// questions as it draws, is PageCapturer.swift there.
 ///
-/// Tyler (2026-10-02, item 2): an agent showing one section of a live page drove Chrome to it, waited on lazy images,
-/// scrolled again after the layout shifted, screenshotted, and guessed the box by eye. Each rule here is one of those
-/// steps, written down once so it is the same every time.
+/// The user (2026-10-02, item 2): an agent showing one section of a live page drove Chrome to it, waited on lazy
+/// images, scrolled again after the layout shifted, screenshotted, and guessed the box by eye. Each rule here is one of
+/// those steps, written down once so it is the same every time.
 public enum PageCapture {
     // MARK: Settling
 

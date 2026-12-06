@@ -9,13 +9,13 @@ import Foundation
 /// - phase C: `answer` and `pause`, which do reach one. Each is its own flag, so either can go back to logging.
 /// Four act by default, with no flag at all (`byDefault`), ahead of phases B and C, and whether the page is read-only
 /// or not:
-/// - `approve` and `unapprove` (2026-10-05, Tyler's decision): the same store action as the review pane's Approve, and
-///   only for a result whose agent asked for your yes, which is told `Approved: <label>.` once the 10 s undo window
+/// - `approve` and `unapprove` (2026-10-05, the user's decision): the same store action as the review pane's Approve,
+///   and only for a result whose agent asked for your yes, which is told `Approved: <label>.` once the 10 s undo window
 ///   closes (the daemon holds it; an undo inside the window cancels it).
-/// - `reply` (2026-10-05, Tyler's go, replies only): what you type to a session on the glass, sent exactly as the
+/// - `reply` (2026-10-05, the user's go, replies only): what you type to a session on the glass, sent exactly as the
 ///   composer sends it, through the same store action and delivery path. It was phase C's.
-/// - `focusSession` (2026-10-13, Tyler: "If I'm looking at the work for one session it should show I'm in that session
-///   on the main sidebar"): the page's panel opened on, or moved to, a session, or a crab was clicked. The sidebar
+/// - `focusSession` (2026-10-13: the user asked that looking at one session's work show him in that session on the
+///   main sidebar): the page's panel opened on, or moved to, a session, or a crab was clicked. The sidebar
 ///   selects that session and brings its row into view, and the window stays on the lagoon (`LagoonFocus`). It was phase
 ///   B's: it changes only which row is highlighted, and nothing reaches an agent.
 /// `newSession` has no conch action yet and only ever logs. `ready` isn't an intent: it is the page saying it booted, and
@@ -35,8 +35,8 @@ public enum LagoonIntent {
     /// What the page's `act=` names, in its order (the order each went live): approve, unapprove and reply, then
     /// `viewed`, which is `openReview` with `how: viewed` (the lagoon showed a result on its glass) and acts by default
     /// too, then `focusSession` (the page's v4.12i reads it). Marking a result looked at is the same as opening it in the
-    /// app, and without it a result that asked nothing could never leave the lagoon's tideline (2026-10-05, Tyler: "sure…
-    /// sounds good directionally"). `openReview` with `how: open` stays phase B.
+    /// app, and without it a result that asked nothing could never leave the lagoon's tideline (2026-10-05: the user
+    /// agreed with the direction). `openReview` with `how: open` stays phase B.
     public static let actTokens: [String] = [Name.approve, .unapprove, .reply].map(\.rawValue) + ["viewed", Name.focusSession.rawValue]
 
     /// Whether this message acts with no flag set.

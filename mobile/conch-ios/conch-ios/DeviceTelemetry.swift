@@ -5,8 +5,8 @@ import UIKit
 ///
 /// A voice loop that lives on a phone is judged on battery long before it is
 /// judged on features, and "does this drain my phone" is not answerable by
-/// opinion. Tyler asked for numbers: "we should install telemetry on how the
-/// app is impacting the phone performance and stuff too".
+/// opinion. The user asked for numbers: telemetry on how the app affects the
+/// phone's performance.
 ///
 /// Everything here is read from the OS about THIS process — no profiler, no
 /// third party, nothing that leaves the pair of devices. It goes to the daemon
@@ -31,7 +31,7 @@ struct DeviceSample: Encodable, Equatable, Sendable {
     ///
     /// Not about conch's own size — it is the reading that explains the phone
     /// AROUND conch. A nearly full iPhone slows everything down, and when
-    /// Tyler's phone was crawling this was the answer: he freed space and it
+    /// the user's phone was crawling this was the answer: he freed space and it
     /// was quick again. Memory, battery and thermal all looked healthy the
     /// whole time and could not have told him that.
     let freeGB: Double?

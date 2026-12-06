@@ -4,7 +4,7 @@ import XCTest
 @testable import ConchDesign
 
 /// Annotate's data, message and pictures (docs/annotate.md): what a batch keeps, what the agent is sent for each kind of
-/// anchor, where things go in the pane, and the pictures drawn in Tyler's ink.
+/// anchor, where things go in the pane, and the pictures drawn in the user's ink.
 final class AnnotateTests: XCTestCase {
     private let page = "http://localhost:5173/"
     private let cta = AnnotationAnchor.element(AnnotationElement(

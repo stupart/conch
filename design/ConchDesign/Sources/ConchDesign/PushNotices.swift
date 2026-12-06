@@ -1,7 +1,7 @@
 import Foundation
 
-// Notices: a session telling Tyler something wherever he is (daemon notify-user.ts, 2026-11-10, Tyler: "we should also
-// add a way for me to let sessions send me messages on my phone via conch that ping and show notification"). The phone
+// Notices: a session telling the user something wherever he is (daemon notify-user.ts, 2026-11-10: the user asked for a
+// way for sessions to message his phone through conch, with a ping and a notification). The phone
 // gets each one from Apple, the Mac from the sessions file; both apps read them, route a tap and set push up from here.
 
 /// One notice, as the daemon gives the Mac app on the sessions file (`notices`).

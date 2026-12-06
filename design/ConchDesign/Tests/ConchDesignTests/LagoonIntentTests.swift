@@ -161,9 +161,10 @@ final class LagoonIntentTests: XCTestCase {
         ].compactMap { accepted($0) }
     }
 
-    /// Phase A: with no flag set, nothing acts except approving a result, taking it back (2026-10-05, Tyler's decision),
-    /// replying to a session (2026-10-05, Tyler's go, replies only), marking a result looked at, and the sidebar following
-    /// the panel (2026-10-13). Answering a permission prompt, pausing and opening stay logged behind their flags.
+    /// Phase A: with no flag set, nothing acts except approving a result, taking it back (2026-10-05, the user's
+    /// decision), replying to a session (2026-10-05, the user's go, replies only), marking a result looked at, and the
+    /// sidebar following the panel (2026-10-13). Answering a permission prompt, pausing and opening stay logged behind
+    /// their flags.
     func testPhaseAOnlyApproveUnapproveReplyViewedAndFocusAct() {
         let recorder = Recorder()
         let messages = everyMessage

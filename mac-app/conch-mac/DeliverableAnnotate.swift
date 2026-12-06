@@ -4,10 +4,10 @@ import ConchDesign
 import SwiftUI
 import WebKit
 
-/// Annotate (docs/annotate.md). Tyler: "let's add annotate on the deliverables plane like u can do in codex". In the
-/// deliverables pane, where conch draws the deliverable itself, Tyler pins notes to what he points at — an element of a
-/// page, words in it or in a document, part of a picture — and sends them, as one message, to the session that published
-/// it. The notes are anchored as agent ink's marks are (`AgentInk`): a selector, a quote, an image and its
+/// Annotate (docs/annotate.md). The user asked for annotation on the deliverables pane, as Codex has. In the
+/// deliverables pane, where conch draws the deliverable itself, the user pins notes to what he points at — an element
+/// of a page, words in it or in a document, part of a picture — and sends them, as one message, to the session that
+/// published it. The notes are anchored as agent ink's marks are (`AgentInk`): a selector, a quote, an image and its
 /// fractions. So the agent is told exactly what he meant, in terms it can act on, and can answer with marks on the very
 /// same things.
 ///
@@ -689,8 +689,8 @@ final class AnnotationDrafts: ObservableObject {
     }
 }
 
-/// Where a sent batch is kept: `~/.cache/conch/annotations/<id>/`, beside the canvas's, for Tyler alone (0700, its files
-/// 0600), cleared after 14 days. `CONCH_ANNOTATIONS_DIR` names another root, for the harness.
+/// Where a sent batch is kept: `~/.cache/conch/annotations/<id>/`, beside the canvas's, for the user alone (0700, its
+/// files 0600), cleared after 14 days. `CONCH_ANNOTATIONS_DIR` names another root, for the harness.
 enum AnnotationFolder {
     static var root: URL {
         if let named = ProcessInfo.processInfo.environment["CONCH_ANNOTATIONS_DIR"], !named.isEmpty {
@@ -763,7 +763,7 @@ final class AnnotateWebBridge: NSObject, WKScriptMessageHandler {
         MainActor.assumeIsolated { annotator?.heard(read) }
     }
 
-    /// The script told whether Tyler is annotating and which notes are on this page.
+    /// The script told whether the user is annotating and which notes are on this page.
     func push(_ on: Bool, _ notes: [[String]]) {
         webView?.callAsyncJavaScript(
             "return globalThis.conchAnnotate ? conchAnnotate.set(on, notes) : false",
@@ -894,7 +894,7 @@ struct AnnotateLayer: View {
     }
 }
 
-/// The edge round what is being annotated, in Tyler's ink: the one sign, besides the tray, that a click pins a note.
+/// The edge round what is being annotated, in the user's ink: the one sign, besides the tray, that a click pins a note.
 struct AnnotateEdge: View {
     var body: some View {
         Rectangle()

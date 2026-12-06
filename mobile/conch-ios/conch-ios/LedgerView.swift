@@ -279,9 +279,9 @@ struct LedgerView: View {
                 }
                 // Hidden rather than disabled while disconnected. A greyed-out
                 // control still says "this is a thing you do here", which is
-                // the wrong message when nothing can reach the Mac — Tyler:
-                // "should remove the top right speach and + (new session)
-                // button when not connected". The card below is what should
+                // the wrong message when nothing can reach the Mac — the user
+                // asked to remove the top-right speech and + (new session)
+                // buttons when not connected. The card below is what should
                 // hold attention instead.
                 if bridge.isConnected {
                     // Ready for you: the deliverables nobody has looked at, oldest first, as the
@@ -652,9 +652,9 @@ struct LedgerView: View {
         } label: {
             // An Image, not a Circle. A Button's hit area is its label's
             // frame: a shape given .frame(10) is a 10pt target, so four of
-            // Tyler's five taps landed on nothing. Padding it out to 44 fixed
-            // the aiming and inflated the glass capsule with it — "bruh u just
-            // made the button ugly".
+            // the user's five taps landed on nothing. Padding it out to 44 fixed
+            // the aiming and inflated the glass capsule with it, which the user
+            // found ugly.
             //
             // A toolbar Image gets the platform's own button metrics, which is
             // why the laptop menu opposite has always worked first try. Same
@@ -688,8 +688,8 @@ struct LedgerView: View {
             // a different sentence in the same one. When it is working, this is
             // a nudge to start something. When it is not, it is the only screen
             // that matters, and it needs to say what is wrong and offer the
-            // thing that fixes it — Tyler: "theres nothing one can do if it
-            // doesnt (like press a button or what not)".
+            // thing that fixes it — the user pointed out there was nothing to
+            // do when it failed, not even a button to press.
             if bridge.pairingRejected {
                 PairingRejectedCard(onPairAgain: onUnpair)
             } else if bridge.isConnected {
@@ -844,7 +844,7 @@ private struct DisconnectedCard: View {
     }
 
     /// Three situations, three fixes. Naming the wrong culprit is what left
-    /// Tyler checking Wi-Fi that was fine, for a pairing that was correct.
+    /// the user checking Wi-Fi that was fine, for a pairing that was correct.
     private var explanation: String {
         if hasEverConnected {
             return "This usually clears on its own. If it doesn\u{2019}t, your Mac may be asleep, or conch may have stopped running on it."
@@ -855,8 +855,8 @@ private struct DisconnectedCard: View {
     }
 }
 
-/// One of a session's live agents: its mark and name on one small line. Tyler (2026-09-23): "have
-/// the agents show under smaller as like a group and you can select on them as well".
+/// One of a session's live agents: its mark and name on one small line. 2026-09-23: the user asked
+/// for agents to show smaller underneath, as a group, and to be selectable too.
 struct AgentRowView: View {
     let row: PublishedState.Row
     private var mark: StatusMark { StatusMark(row: row) }
@@ -990,7 +990,7 @@ struct SessionRowView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 7) {
                     // The beginning of the name, faded at the end as the Mac's sidebar has it, never "Conch…ategy".
-                    // 2026-11-06, Tyler: "make it so the mobile app doesn't have ... in the middle of the titles".
+                    // 2026-11-06: the user asked that the mobile app stop putting an ellipsis mid-title.
                     TailFadeText(row.label)
                         .font(Type.sessionName)
                         .foregroundStyle(row.usageLimit == nil ? Palette.textPrimary : Palette.textDim)
@@ -1052,10 +1052,10 @@ struct SessionRowView: View {
                 // Deliberately NOT here. A bar plus a percentage under every
                 // row made the most incidental number on screen the most
                 // visually loud thing in the list, competing with the labels
-                // you are actually scanning. Tyler: "its a nice to have when u
-                // need it feature but not something thats like primary form of
-                // data". It lives on the session view, which is where the Mac
-                // puts it and where you go when you want to know.
+                // you are actually scanning. The user called it nice to have
+                // when needed, but not primary data. It lives on the session
+                // view, which is where the Mac puts it and where you go when
+                // you want to know.
             }
 
             Spacer(minLength: 8)
@@ -1098,8 +1098,8 @@ struct AgentBadge: View {
     ///
     /// This was a text pill because the iOS asset catalog had no agent art —
     /// so the phone said "Claude" and "Codex" in capsules while the Mac showed
-    /// the actual marks. Tyler: "looks like the iphone app is missing the icons
-    /// for codex and claude code and has names instead." The assets are
+    /// the actual marks. The user noticed the iPhone app showed names instead
+    /// of the Codex and Claude Code icons. The assets are
     /// universal and template-rendered, so they came straight across.
     ///
     /// A mark also costs a fraction of the width, which matters in a list where

@@ -5,7 +5,7 @@ import SwiftUI
 
 /// A video's poster: the frame a deliverable's card shows for it, the shape to reserve for it, and how long it runs.
 ///
-/// Tyler, 2026-11-24: "the videos don't have thumbnails os i have to click on every one blind to see the content". A
+/// 2026-11-24: the user reported that videos had no thumbnails, so he had to open each one blind to see what it was. A
 /// picture a session filed was drawn on its card; a video was a 44 pt square with a play symbol, so a run of them had
 /// to be opened one at a time to see which was which. Read off the video itself, with `VideoFrames.swift`'s generator,
 /// so the phone can draw the same poster from the same code when it has the file.
