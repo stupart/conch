@@ -84,7 +84,7 @@ One message. The overview picture comes first, because both agents read an image
 
 ```
 ~/.cache/conch/annotations/<id>/overview.png
-[annotate] Tyler left 3 notes on your deliverable "Landing page" (http://localhost:5173/).
+[annotate] The user left 3 notes on your deliverable "Landing page" (http://localhost:5173/).
 1. {selector: "section.hero > a.cta"}, the <a> "Start free trial": "make this bigger"
    Picture: ~/.cache/conch/annotations/<id>/1.png
 2. {quote: "Ship faster with"} (selected: "Ship faster with fewer meetings"): "too long, five words at most"

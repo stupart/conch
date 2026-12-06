@@ -107,7 +107,7 @@ public enum VideoStoryboard {
     /// says its frames are its first two minutes, and its last frame is where they stop rather than its end.
     public static func prompt(_ frames: [CanvasStoryboard.Moment], length: Double, sheet: String, video: String, from sender: Sender = .phone) -> String {
         let cut = isCut(length)
-        var heading = "[video] Tyler sent a video from his \(sender.rawValue) (\(CanvasStoryboard.clock(length)))."
+        var heading = "[video] The user sent a video from their \(sender.rawValue) (\(CanvasStoryboard.clock(length)))."
         if cut { heading += " The frames below are its first \(CanvasStoryboard.clock(longest))." }
         var lines = [
             heading,

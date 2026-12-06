@@ -417,7 +417,7 @@ try {
   await shoot("page-sent");
   const pageLines = pageMessage.trim().split("\n");
   check(pageLines[0]!.startsWith(annotations) && pageLines[0]!.endsWith("/overview.png"), `the message opens with the overview: ${pageLines[0]}`);
-  check(pageLines[1] === `[annotate] Tyler left 3 notes on your deliverable "The Tidewater landing page" (${page}).`, pageLines[1]!);
+  check(pageLines[1] === `[annotate] The user left 3 notes on your deliverable "The Tidewater landing page" (${page}).`, pageLines[1]!);
   check(pageMessage.includes('1. {selector: "a.cta.primary"}, the <a> "Start free trial": "Make this the biggest thing above the fold, and green"'), "note 1: its selector, element and edited words");
   check(pageMessage.includes('2. {quote: "Tidewater turns every standup into a two-minute written update,"} (selected: "Tidewater turns every standup into a two-minute written update, so your team spends the morning building."): "Too long. Five words at most."'),
     "note 2: the quote is one line of the selected words, all of them alongside");
@@ -472,7 +472,7 @@ try {
   await ask({ do: "send" });
   const folderMessage = await until("the folder's session to receive the note", () => messages(folderSession.id)[0]);
   const readme = join(folderLink, "README.md");
-  check(folderMessage.startsWith(`[annotate] Tyler left 1 note on your deliverable "The sync service's README" (${folderLink}).`), "a document has no overview: the message opens with what it is");
+  check(folderMessage.startsWith(`[annotate] The user left 1 note on your deliverable "The sync service's README" (${folderLink}).`), "a document has no overview: the message opens with what it is");
   check(folderMessage.includes(`1. {quote: "run npm run dev to start the server"} in ${readme}: "It's bun now: bun run dev"`), "the note names its quote and the file in the folder");
 
   // ── 4. Dark ───────────────────────────────────────────────────────────────────────────────────────────────────────

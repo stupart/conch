@@ -53,7 +53,7 @@ const showMessage = (frame = (n: number) => join(folder, `frame-0${n}.png`)) => 
 
 /** `VideoStoryboard.prompt`, as VideoStoryboardTests pins it. */
 const videoMessage = [
-  "[video] Tyler sent a video from his phone (0:09).",
+  "[video] The user sent a video from their phone (0:09).",
   `Contact sheet: ${join(uploads, "sheet123.jpg")} — 3 frames, left to right and down, each stamped with its time:`,
   "[00:00] frame 01 — the start",
   "[00:03] frame 02 — the screen changed",
@@ -65,7 +65,7 @@ const videoMessage = [
 /** `VideoStoryboard.prompt(from: .mac)`, as VideoStoryboardTests pins it: the file he dropped, wherever it is. */
 const macVideo = "/Users/alex/Desktop/Screen Recording 2026-10-11 at 1.12.58\u202fAM.mov";
 const macVideoMessage = (length = "0:04", cut = "") => [
-  `[video] Tyler sent a video from his Mac (${length}).${cut}`,
+  `[video] The user sent a video from their Mac (${length}).${cut}`,
   `Contact sheet: ${join(uploads, "mac-0F3C1A2B-4D5E-4F60-8A7B-9C0D1E2F3A4B.jpg")} — 2 frames, left to right and down, each stamped with its time:`,
   "[00:00] frame 01 — the start",
   "[00:03] frame 02 — the end",
@@ -328,9 +328,16 @@ describe("the phone is served a receipt's picture from conch's own folders, and 
   });
 });
 
+test("a video sent before 2026-12-05, when the line named conch's first user, is still read as a receipt", () => {
+  const old = videoMessage.replace("[video] The user sent a video from their phone", "[video] Tyler sent a video from his phone");
+  expect(old).not.toBe(videoMessage);
+  expect(splitSentReceipts(old).receipts).toEqual(splitSentReceipts(videoMessage).receipts);
+  expect(splitSentReceipts(videoMessage).receipts).toHaveLength(1);
+});
+
 // The video's format above is the Swift builder's: if it drifts, the receipt quietly stops matching.
 test("the Swift video builder writes the lines the parser reads", () => {
   const video = readFileSync(join(import.meta.dir, "..", "design/ConchDesign/Sources/ConchDesign/VideoStoryboard.swift"), "utf8");
-  expect(video).toContain('var heading = "[video] Tyler sent a video from his \\(sender.rawValue) (\\(CanvasStoryboard.clock(length)))."');
+  expect(video).toContain('var heading = "[video] The user sent a video from their \\(sender.rawValue) (\\(CanvasStoryboard.clock(length)))."');
   expect(video).toContain('"Contact sheet: \\(sheet) — \\(frames.count) frame\\(frames.count == 1 ? "" : "s"), left to right and down, each stamped with its time:",');
 });
