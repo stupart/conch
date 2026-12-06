@@ -422,12 +422,12 @@ type ReceiptBlock = { end: number; receipt: SentReceipt };
 
 /**
  * A canvas sent as a still, as the Mac's canvas wrote it until it went (2026-11-11): its flat.png on its own line,
- * "[canvas] Tyler marked up …", his notes by number, where the clean screen and the marks are, and how to answer on it.
+ * "[canvas] The user marked up …", his notes by number, where the clean screen and the marks are, and how to answer on it.
  */
 function canvasStill(lines: readonly string[], start: number): ReceiptBlock | null {
   const picture = lines[start]!;
   const folder = canvasFolderOf(picture, /^flat\.png$/);
-  const said = folder ? /^\[canvas\] Tyler marked up (.+)\.$/.exec(lines[start + 1] ?? "") : null;
+  const said = folder ? /^\[canvas\] (?:The user|Tyler) marked up (.+)\.$/.exec(lines[start + 1] ?? "") : null;
   if (!folder || !said) return null;
   let at = start + 2;
   const notes: string[] = [];
@@ -452,11 +452,11 @@ function canvasStill(lines: readonly string[], start: number): ReceiptBlock | nu
 }
 
 /**
- * A Show, as the Mac wrote it until it went (2026-11-11): "[canvas] Tyler showed … (0:23).", its storyboard, a line a
+ * A Show, as the Mac wrote it until it went (2026-11-11): "[canvas] The user showed … (0:23).", its storyboard, a line a
  * frame with what he said there, the recording, and how to answer on its canvas. Every file in the one canvas folder.
  */
 function canvasShow(lines: readonly string[], start: number): ReceiptBlock | null {
-  const showed = /^\[canvas\] Tyler showed (.+) \((\d+:\d{2})\)\.$/.exec(lines[start]!);
+  const showed = /^\[canvas\] (?:The user|Tyler) showed (.+) \((\d+:\d{2})\)\.$/.exec(lines[start]!);
   const storyboard = showed ? /^Storyboard: (.+)$/.exec(lines[start + 1] ?? "")?.[1] : undefined;
   const folder = storyboard ? canvasFolderOf(storyboard, /^storyboard\.md$/) : null;
   if (!showed || !folder) return null;
@@ -489,7 +489,7 @@ function canvasShow(lines: readonly string[], start: number): ReceiptBlock | nul
 }
 
 /**
- * A video from the phone or the Mac's composer (`VideoStoryboard.prompt`): "[video] Tyler sent a video from his phone
+ * A video from the phone or the Mac's composer (`VideoStoryboard.prompt`): "[video] The user sent a video from their phone
  * (0:42).", its contact sheet and a line a frame, that its sound isn't sent, and the video. The contact sheet is conch's,
  * in its uploads folder, either way. From the phone the video is one it uploaded there too; from the Mac it is the file
  * he dropped, wherever it is, and one longer than two minutes says how much of it was read.
@@ -499,7 +499,7 @@ function canvasShow(lines: readonly string[], start: number): ReceiptBlock | nul
  * are read too, and their words are the receipt's detail.
  */
 function sentVideo(lines: readonly string[], start: number): ReceiptBlock | null {
-  const sent = /^\[video\] Tyler sent a video from his (phone|Mac) \((\d+:\d{2})\)\.(?: The frames(?: and words)? below are its first \d+:\d{2}\.)?$/
+  const sent = /^\[video\] (?:The user|Tyler) sent a video from (?:their|his) (phone|Mac) \((\d+:\d{2})\)\.(?: The frames(?: and words)? below are its first \d+:\d{2}\.)?$/
     .exec(lines[start]!);
   const sheet = sent
     ? /^Contact sheet: (.+) — (\d+) frames?, left to right and down, each stamped with its time:$/.exec(lines[start + 1] ?? "")
@@ -536,7 +536,8 @@ function sentVideo(lines: readonly string[], start: number): ReceiptBlock | null
  * exactly conch's format is left as it was too, so the worst a changed format can do is show what it always showed.
  */
 export function splitSentReceipts(text: string): { text: string; receipts: SentReceipt[] } {
-  if (!text.includes("[canvas] Tyler ") && !text.includes("[video] Tyler ")) return { text, receipts: [] };
+  // "The user" since 2026-12-05; the name conch's first user had, in what was sent before then, is still read.
+  if (!/\[(?:canvas|video)\] (?:The user|Tyler) /.test(text)) return { text, receipts: [] };
   const lines = text.split("\n");
   const trimmed = lines.map((line) => line.trim());
   const kept: string[] = [];

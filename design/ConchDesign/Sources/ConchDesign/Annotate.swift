@@ -335,7 +335,7 @@ public enum AnnotationPrompt {
         if let overview = files.overview { lines.append(overview) }
         let count = batch.count == 1 ? "1 note" : "\(batch.count) notes"
         let source = link.map { " (\($0))" } ?? ""
-        lines.append("[annotate] Tyler left \(count) on your deliverable \(quoted(clipped(summary, to: 80)))\(source).")
+        lines.append("[annotate] The user left \(count) on your deliverable \(quoted(clipped(summary, to: 80)))\(source).")
         for note in batch.notes {
             lines.append(line(for: note, number: batch.number(of: note.id), deliverable: link))
             if let picture = files.pictures[note.id] { lines.append("   Picture: \(picture)") }
