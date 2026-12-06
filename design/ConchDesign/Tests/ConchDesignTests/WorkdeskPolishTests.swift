@@ -3,10 +3,11 @@ import SwiftUI
 import XCTest
 @testable import ConchDesign
 
-/// The Workdesk after Tyler clicked through it in his own app (2026-10-16), measured: the strip full and not (its fades,
-/// its gutter, the + the same either way, the tab shown kept in view), a tab asleep, the address field's ring while it
-/// has the keyboard, when a loaded tab names its profile, and how an agent's marks move. Drawn offscreen as the app draws them (`WorkdeskRenderTests` has the helper's reasons); with
-/// `CONCH_WORKDESK_RENDERS=<dir>` each picture is written too. Everything in them is invented.
+/// The Workdesk after the user clicked through it in his own app (2026-10-16), measured: the strip full and not (its
+/// fades, its gutter, the + the same either way, the tab shown kept in view), a tab asleep, the address field's ring
+/// while it has the keyboard, when a loaded tab names its profile, and how an agent's marks move. Drawn offscreen as
+/// the app draws them (`WorkdeskRenderTests` has the helper's reasons); with `CONCH_WORKDESK_RENDERS=<dir>` each
+/// picture is written too. Everything in them is invented.
 @MainActor
 final class WorkdeskPolishTests: XCTestCase {
     private var windows: [NSWindow] = []
@@ -89,10 +90,10 @@ final class WorkdeskPolishTests: XCTestCase {
         XCTAssertLessThanOrEqual(picture.strongest(x: StripScene.runStart, StripScene.runStart + 3, y: 8, 26, against: ground), 14, "the run's first 3 points")
     }
 
-    /// A tab asleep is a step quieter than one awake, as Tyler asked of it (2026-11-02, "subtle"): its mark faded, still a
-    /// mark's 3:1, since the paused hand is the only word that agents are paused there, and its name in the tertiary text
-    /// colour, which still reads at 4.5:1. It takes the very same room, so nothing in the strip moves as a tab sleeps or
-    /// wakes; the paused hand fades as the globe does.
+    /// A tab asleep is a subtle step quieter than one awake, as the user asked of it (2026-11-02): its mark faded,
+    /// still a mark's 3:1, since the paused hand is the only word that agents are paused there, and its name in the
+    /// tertiary text colour, which still reads at 4.5:1. It takes the very same room, so nothing in the strip moves as
+    /// a tab sleeps or wakes; the paused hand fades as the globe does.
     func testATabAsleepIsAStepQuieterInTheSameRoom() throws {
         let awake = NSHostingView(rootView: WorkbenchTabButton(tab: SleepScene.tab, isSelected: false, open: {}, close: {})).fittingSize
         let asleep = NSHostingView(rootView: WorkbenchTabButton(tab: SleepScene.tab, isSelected: false, isAsleep: true, open: {}, close: {})).fittingSize

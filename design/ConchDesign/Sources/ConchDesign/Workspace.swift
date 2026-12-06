@@ -161,9 +161,9 @@ public enum StageMode: String, Equatable, Sendable, Codable {
 /// conversation, or filling the stage, with no new page and no new shortcut.
 ///
 /// The work half is the Workdesk (2026-10-16), and these are the TYPES of item it holds: each tab in its strip is one
-/// item of one type (`Workdesk.ItemType`). Tyler: "deliverable is a type, borwser is a type, we prob have other ones
-/// already too". A new type (an Atlas page with a view of its own, a design) is a new case here, with its name in
-/// `Workdesk`, and its tab and pane in the app.
+/// item of one type (`Workdesk.ItemType`). The user described a deliverable as one type and the browser as another,
+/// with likely more already. A new type (an Atlas page with a view of its own, a design) is a new case here, with its
+/// name in `Workdesk`, and its tab and pane in the app.
 public enum WorkPane: String, Equatable, Sendable, Codable, CaseIterable {
     /// What the session filed for you to look at.
     case deliverable
@@ -184,8 +184,8 @@ public enum WorkPane: String, Equatable, Sendable, Codable, CaseIterable {
     /// session's own terminal or not at all, never started from what was remembered.
     case terminal
     /// One of the session's Workbench tabs: a live page in conch's in-app browser that its agent drives and you can
-    /// take over (`SessionPresentation.selectedBrowserTab` says which). Tyler, 2026-10-09: "Agents's pages should live
-    /// as tabs in the deliverables plane just like the deliverables."
+    /// take over (`SessionPresentation.selectedBrowserTab` says which). 2026-10-09: the user asked for agents' pages to
+    /// live as tabs in the deliverables pane, like the deliverables.
     case browser
 }
 
@@ -392,8 +392,8 @@ extension Workdesk {
 
     /// The run, oldest first by what an agent last did: what's new, or what an agent just touched, is at the right end.
     ///
-    /// Live pages used to lead, oldest first, and stay there however much an agent did in them. Tyler, 2026-10-30: "i
-    /// keep forgetting about site changes cause they stay on the left side". Only an agent moves a tab: opening one or
+    /// Live pages used to lead, oldest first, and stay there however much an agent did in them. 2026-10-30: the user
+    /// kept forgetting site changes because they stayed at the left. Only an agent moves a tab: opening one or
     /// reading it doesn't, so nothing shifts because it was looked at. A filing with no time sorts first, and a tie
     /// keeps the pages ahead of the filed work, the order they came in.
     public static func run(tabs: [Workbench.Tab], groups: [DeliverableGroup], filedAt: (DeliverableGroup) -> Double?) -> [WorkdeskRunItem] {
@@ -427,11 +427,12 @@ extension Workdesk {
 /// (`inferDeliverableKind`); keyed on the link, not the kind, because an agent may call a
 /// PNG mockup a design, and an older daemon sends no kind at all.
 ///
-/// Shown where it was published (2026-11-11). Tyler: "Make figma show in the deliverables area instead of automatically
-/// sending me to figma." A design's pill, its pick in the menu or the panel, handed the file to the Figma app; now it opens
-/// in the deliverable pane (and the panel, and the phone) as Figma's embed (`embedPage`), with "Open in Figma" (⌘3) as the
-/// one way out to the app. The embed is Figma's viewer for a file, on the frame the link names, and it is signed in with
-/// conch's browser profile (the review pane's store), so a private file shows once Tyler has signed in to Figma there.
+/// Shown where it was published (2026-11-11). The user asked for Figma to show in the deliverables area rather than
+/// sending him to Figma. A design's pill, its pick in the menu or the panel, handed the file to the Figma app; now it
+/// opens in the deliverable pane (and the panel, and the phone) as Figma's embed (`embedPage`), with "Open in Figma"
+/// (⌘3) as the one way out to the app. The embed is Figma's viewer for a file, on the frame the link names, and it is
+/// signed in with conch's browser profile (the review pane's store), so a private file shows once the user has signed
+/// in to Figma there.
 public enum FigmaLink {
     private static let fileKinds: Set<String> = ["design", "file", "proto", "board"]
 
@@ -488,7 +489,7 @@ public enum FigmaLink {
 /// What the workspace writes down between launches: the session in view and how each one is
 /// presented. The model encodes it; the app keeps it (UserDefaults on the Mac) and hands it back.
 ///
-/// Tyler: the deliverables tabs "get lost when the app re-installs or restarts". The daemon's
+/// The user reported the deliverables tabs were lost when the app reinstalled or restarted. The daemon's
 /// ledger had kept every deliverable; what was lost was THIS — the page, the pane, the tab —
 /// which nothing wrote down.
 public struct WorkspaceMemory: Codable, Equatable, Sendable {
@@ -552,8 +553,8 @@ public final class WorkspaceModel: ObservableObject {
     /// The page follows you between conversations.
     ///
     /// Each session still STORES its own page — nothing here changes that — but arriving at a
-    /// session seeds it from the one you just left. Tyler: "we should also preserve the view
-    /// your on when you go between conversations". Without it, reading side by side and
+    /// session seeds it from the one you just left. The user asked for the view to stay as it
+    /// was when moving between conversations. Without it, reading side by side and
     /// clicking the next session dropped you back to whatever that session was last left on,
     /// which is a page you did not ask for in the middle of a comparison.
     ///

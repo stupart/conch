@@ -11,7 +11,7 @@ final class ReadyTests: XCTestCase {
     // MARK: The rule
 
     /// Held AND not looked at. Looking used to change nothing: the mark stayed green and the pill kept cycling through
-    /// what Tyler had already opened.
+    /// what the user had already opened.
     func testReadyIsHeldNotWorkingAndNotYetLookedAt() {
         XCTAssertTrue(ReadyForYou.isReady(working: false, viewedAt: [nil]))
         XCTAssertFalse(ReadyForYou.isReady(working: false, viewedAt: [1_000]), "looked at, so no longer ready")
@@ -23,8 +23,8 @@ final class ReadyTests: XCTestCase {
         XCTAssertFalse(ReadyForYou.isReady(working: false, viewedAt: []))
     }
 
-    /// Approved is done (2026-10-05, Tyler's decision): out of Ready for you whether or not anyone looked, and the rest of
-    /// what is held still counts.
+    /// Approved is done (2026-10-05, the user's decision): out of Ready for you whether or not anyone looked, and the
+    /// rest of what is held still counts.
     func testApprovedIsDoneNotReady() {
         XCTAssertTrue(ReadyForYou.isReady(working: false, held: [(viewedAt: nil, approvedAt: nil)]))
         XCTAssertFalse(ReadyForYou.isReady(working: false, held: [(viewedAt: nil, approvedAt: 2_000)]), "approved, never looked at")

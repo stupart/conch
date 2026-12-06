@@ -5,7 +5,7 @@ import XCTest
 ///
 /// The defect these are written against: the Mac answers `inject-accepted` after twenty
 /// seconds and closes the request, the phone cleared the draft and wrote "Sent", and a
-/// failure arriving afterwards had nowhere to land. Tyler believed messages had been
+/// failure arriving afterwards had nowhere to land. The user believed messages had been
 /// delivered that never were. Every test here is one half of the promise that replaces it —
 /// the words survive until something proves they landed, and the proof can arrive late.
 final class DeliveryOutboxTests: XCTestCase {
@@ -171,9 +171,10 @@ final class OutboxSupersededTests: XCTestCase {
     }
 }
 
-/// Dismiss is immediate and permanent. 2026-10-05, Tyler: Dismiss on a failed send "didn't work per usual" (2026-10-02:
-/// "Dismiss button doesn't work", then "Oh its gone now"). The press itself is ConversationSelectionHostTests'; these are
-/// the promise behind it — once dismissed, nothing that comes later puts the send back.
+/// Dismiss is immediate and permanent. 2026-10-05: the user reported Dismiss on a failed send failing again
+/// (2026-10-02: it did nothing, and the send went away later on its own). The press itself is
+/// ConversationSelectionHostTests'; these are the promise behind it — once dismissed, nothing that comes later puts the
+/// send back.
 final class OutboxDismissTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_000_000)
 

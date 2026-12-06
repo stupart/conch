@@ -1,9 +1,9 @@
 import SwiftUI
 
 // What annotate draws in the deliverables pane (docs/annotate.md): a note's pin, what it is pinned to, the field it is
-// written in, and the tray that counts the notes and sends them. In Tyler's ink, the canvas's orange, with the canvas's
-// own pin, so a note looks the same here, on his canvas and in the picture the agent reads; on the pane's own surfaces,
-// light and dark, since it is drawn inside conch rather than over another app.
+// written in, and the tray that counts the notes and sends them. In the user's ink, the canvas's orange, with the
+// canvas's own pin, so a note looks the same here, on his canvas and in the picture the agent reads; on the pane's own
+// surfaces, light and dark, since it is drawn inside conch rather than over another app.
 
 /// A note's pin: the canvas's badge (`CanvasInk.pin`), rounded but for the corner on what it marks, its number on it.
 /// Placed by its spot, the badge's bottom left (`AnnotationGeometry.pinSpot`).
@@ -387,7 +387,7 @@ public struct AnnotationTray: View {
         .accessibilityLabel(label)
     }
 
-    /// Send, in Tyler's ink, naming the session it goes to: the deliverable's own, never a guess.
+    /// Send, in the user's ink, naming the session it goes to: the deliverable's own, never a guess.
     private var send: some View {
         Button(action: onSend) {
             HStack(spacing: 6) {

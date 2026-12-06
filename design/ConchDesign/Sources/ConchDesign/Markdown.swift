@@ -5,8 +5,8 @@ import AppKit
 
 // The one markdown renderer both apps read agents' documents through.
 //
-// Tyler, on the Mac: "please please please fix the markdown rendering of docs across all surfaces … i think it might be
-// tables that are broken?" — and the bar: "make it as good as the one in apple xcode." Four renderers disagreed. The
+// The user, on the Mac, pleaded for the Markdown rendering of docs to be fixed on every surface, suspecting the tables,
+// and set the bar at Xcode's own rendering. Four renderers disagreed. The
 // Mac's SwiftUI rows took an inline parse with tables pre-flattened to `**first** — rest · rest` and headings promoted to
 // bold, so a 54-row document (2026-09-20) arrived as a wall of bold
 // runs; the AppKit fallback rebuilt blocks by hand from Foundation's `.full` parse and tab-stopped table cells at 118 pt,
@@ -207,11 +207,11 @@ enum MarkdownDocument {
     /// The inline emphasis within one block. Unparseable input is shown literally, so a malformed span never blanks a
     /// block.
     ///
-    /// Links are underlined, permanently. They worked the whole time — Tyler tested one — but nothing said so: blue
+    /// Links are underlined, permanently. They worked the whole time — the user tested one — but nothing said so: blue
     /// against text that is also occasionally coloured, with no underline and no hover state, so the only way to find
-    /// one was to click on the off chance ("it's just a ui problem really, to show me with an underline on hover that i
-    /// can click on it"). A hover underline is not honest here: SwiftUI's `Text` draws an AttributedString as one view
-    /// and cannot hit-test one run inside it. Always-underlined is the same signal, before the pointer arrives.
+    /// one was to click on the off chance (the user called it a UI problem, and asked for an underline on hover to show
+    /// what can be clicked). A hover underline is not honest here: SwiftUI's `Text` draws an AttributedString as one
+    /// view and cannot hit-test one run inside it. Always-underlined is the same signal, before the pointer arrives.
     ///
     /// An Atlas page's wiki links (`[[projects/index|Projects]]`) are links too: written as Markdown links to their pages
     /// first (`AtlasLink.linkingWikiLinks`), so they read as their labels and are underlined like any other.

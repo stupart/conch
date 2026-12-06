@@ -12,7 +12,7 @@ import SwiftUI
 /// folder on the way to one has it quieter; the header says how many are left to look at. Opened in the viewer, a file's
 /// rule goes grey (`ConchFocusMark`), until the agent points at it again in a newer filing or it changes on the disk
 /// (`ConchFileFocus.seen`). Not a wash and a ✦ on every row, as it was until
-/// 2026-10-29 (Tyler: "i think we can do better than the purple pointed at star thing"): with most of a folder pointed out
+/// 2026-10-29 (the user thought the purple star on pointed-at rows could be better): with most of a folder pointed out
 /// the washed rows read as a selection beside the real one, and the stars as noise. A mark in the margin is how an
 /// editor marks a page, it never touches the row's own fill, and a column of them still reads as one quiet line.
 public struct ConchFileTreeRail: View {
@@ -21,7 +21,7 @@ public struct ConchFileTreeRail: View {
     let expanded: Set<String>
     let changed: ConchFileChanges
     let focus: ConchFileFocus?
-    /// What of `focus` Tyler has seen, by path (`ConchFileFocus.seen`).
+    /// What of `focus` the user has seen, by path (`ConchFileFocus.seen`).
     let seen: Set<String>
     /// The folder's name above the rows, for a folder deliverable; nil draws none (the Files tab, whose folder is the
     /// session's own and named by the header above it).
@@ -139,7 +139,7 @@ public struct ConchFileTreeRail: View {
 }
 
 /// The agent's mark in the tree's margin: a short rule, 2 by 12 points, on whole points so it is crisp at 1x. In the
-/// agent's violet until Tyler has opened what it marks; then grey, as conch greys a deliverable once it is looked at
+/// agent's violet until the user has opened what it marks; then grey, as conch greys a deliverable once it is looked at
 /// (`viewedAt`). The step is from a colour to none, not from strong to faint, so it reads whatever the ink's colour is and
 /// is never the faint violet of a folder on the way (`route`).
 struct ConchFocusMark: View {

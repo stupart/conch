@@ -2,8 +2,8 @@ import Foundation
 import SwiftUI
 
 /// A Claude subscription one session can sign in as (daemon `claude-session-sign-ins.ts`): conch's name for it and when
-/// it was added. 2026-11-01, Tyler: "one profile, choose which account a new session signs in as". Its token is in this
-/// Mac's Keychain and read by the session's own shell as it starts; nothing here ever holds one.
+/// it was added. 2026-11-01: the user asked for one profile, choosing which account a new session signs in as. Its
+/// token is in this Mac's Keychain and read by the session's own shell as it starts; nothing here ever holds one.
 public struct ClaudeSessionSignIn: Decodable, Identifiable, Equatable, Sendable {
     public let id: String
     public let label: String

@@ -111,8 +111,8 @@ public enum StatusMenu {
         rows += [.header, .separator]
         rows.append(.item(Item(title: "Talk", command: .talk, mark: input.quiet ? .off : .on)))
         rows.append(.item(Item(title: "Quiet", command: .quiet, mark: input.quiet ? .on : .off)))
-        // The voice itself, one click from anywhere (2026-10-08, Tyler: "how do i just turn it off and have it stop
-        // talking??"). Talk and Quiet are whether conch speaks up on its own; this is whether it speaks at all.
+        // The voice itself, one click from anywhere (2026-10-08: the user asked how to simply turn it off and make it
+        // stop talking). Talk and Quiet are whether conch speaks up on its own; this is whether it speaks at all.
         rows.append(.item(Item(title: "Read Replies Aloud", command: .readAloud, mark: input.readAloud ? .on : .off)))
         rows.append(.separator)
         // Space is the conch window's stop key.

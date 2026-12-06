@@ -4,9 +4,9 @@ import XCTest
 @testable import ConchDesign
 
 /// The passkey watcher (`WorkbenchPasskeys`), in real WebKit: a page that offers a passkey is heard, from conch's own
-/// world, and one that doesn't isn't; Tyler pressing one is heard at once; and the page's own world is exactly as it is
-/// without the watcher, so a bot check finds nothing tampered with. test/workbench-passkeys.test.ts holds the same script
-/// to the same rules against a pretend page.
+/// world, and one that doesn't isn't; the user pressing one is heard at once; and the page's own world is exactly as it
+/// is without the watcher, so a bot check finds nothing tampered with. test/workbench-passkeys.test.ts holds the same
+/// script to the same rules against a pretend page.
 @MainActor
 final class WorkbenchPasskeysTests: XCTestCase {
     private final class Heard: NSObject, WKScriptMessageHandler {

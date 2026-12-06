@@ -1,9 +1,9 @@
 import XCTest
 @testable import ConchDesign
 
-/// A dictation into the Mac composer while it is still being spoken (`ComposerDictation`). 2026-10-05, Tyler: "make the
-/// transcript accumulate in the input bar with whatever text is already there instead of just showing like the last few
-/// words". The frames below are the daemon's, in the order src/listen.ts and src/voice-loop.ts publish them.
+/// A dictation into the Mac composer while it is still being spoken (`ComposerDictation`). 2026-10-05: the user asked
+/// that the transcript build up in the input bar after whatever text is already there, rather than show only the last
+/// few words. The frames below are the daemon's, in the order src/listen.ts and src/voice-loop.ts publish them.
 final class ComposerDictationTests: XCTestCase {
     private typealias Live = ComposerDictation.Live
     private typealias Transcript = ComposerDictation.Transcript

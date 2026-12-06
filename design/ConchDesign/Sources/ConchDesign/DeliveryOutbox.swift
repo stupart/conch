@@ -4,7 +4,7 @@ import Foundation
 ///
 /// The Mac answers `inject-accepted` twenty seconds into a delivery that is still running,
 /// and then closes the request. Reading that as "sent" is the bug this type exists to make
-/// impossible: on 2026-09-16 Tyler watched messages that never arrived sit on his screen
+/// impossible: on 2026-09-16 the user watched messages that never arrived sit on his screen
 /// looking delivered, with their words already cleared from the draft.
 public enum ConchDeliveryState: Equatable, Codable, Sendable {
     /// Optimistic and immediate. It is in the conversation the moment you send it, and it
@@ -78,10 +78,10 @@ public struct ConchOutbox: Equatable, Codable, Sendable {
     public private(set) var entries: [ConchOutboxEntry]
     /// Sends the person dismissed, by id, with when: nothing may put one of them back.
     ///
-    /// 2026-10-05: Dismiss "didn't work per usual" (and 2026-10-02: "Dismiss button doesn't work", then "Oh its gone
-    /// now"). The cause was the press never reaching the button (ConversationStackView's `PendingMessage`) and, on the
-    /// phone, there being no Dismiss for a failed send at all. These make the other half a rule rather than a
-    /// coincidence: whatever a reconcile or a late receipt does, a dismissed send stays gone.
+    /// 2026-10-05: the user reported Dismiss failing again (and on 2026-10-02 that it did nothing, then that the send
+    /// had gone after all). The cause was the press never reaching the button (ConversationStackView's
+    /// `PendingMessage`) and, on the phone, there being no Dismiss for a failed send at all. These make the other half
+    /// a rule rather than a coincidence: whatever a reconcile or a late receipt does, a dismissed send stays gone.
     public private(set) var dismissed: [String: Date]
 
     /// How long a dismissal is remembered. Ids are minted per send and a send's outcome is settled within minutes, so a

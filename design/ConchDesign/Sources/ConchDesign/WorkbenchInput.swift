@@ -1,19 +1,19 @@
 import CoreGraphics
 import Foundation
 
-/// An agent's click and typing in conch's browser, as real input (2026-11-11). Tyler: "make browser in the app not get
-/// flagged by everything thinking its a robot." A click was `element.click()` and a few `dispatchEvent`s, and typing was
+/// An agent's click and typing in conch's browser, as real input (2026-11-11). The user asked that the app's browser
+/// stop being flagged everywhere as a robot. A click was `element.click()` and a few `dispatchEvent`s, and typing was
 /// the field's value set in steps with an `input` event each: every one of those events says `isTrusted: false` to the
 /// page, no key was ever pressed (no `keydown`, `keypress` or `keyup`), and no pointer moved before a click. Anti-bot
 /// scripts look for exactly that. Measured in a WKWebView set up as a tab's (a harness, a page logging every event): the
 /// script's click came as five untrusted events and its typing as 18 untrusted `input`s with no key at all.
 ///
 /// Now the Mac app hands the tab's web view mouse and key events of its own making (`WorkbenchPage`'s native input), as
-/// macOS would hand it Tyler's, so WebKit gives the page what a person gives it: the pointer moving to the spot, a press
-/// and a release, then for each character a key down, a key press, `beforeinput`, `input` and a key up, every event
-/// trusted. They go to the view itself, never through the window, the keyboard focus or the pointer on screen: the
-/// keyboard stays where Tyler left it, and nothing moves his pointer. This file is what that input is: which key types
-/// which character, how fast, the path the pointer takes, and when Tyler's own hand in the page comes first.
+/// macOS would hand it the user's, so WebKit gives the page what a person gives it: the pointer moving to the spot, a
+/// press and a release, then for each character a key down, a key press, `beforeinput`, `input` and a key up, every
+/// event trusted. They go to the view itself, never through the window, the keyboard focus or the pointer on screen:
+/// the keyboard stays where the user left it, and nothing moves his pointer. This file is what that input is: which key
+/// types which character, how fast, the path the pointer takes, and when the user's own hand in the page comes first.
 public enum WorkbenchInput {
     /// One step of an agent's typing.
     public enum Stroke: Equatable, Sendable {
@@ -25,7 +25,7 @@ public enum WorkbenchInput {
         case text(String)
     }
 
-    /// Return's key code, for a type that submits: the page's own Return, so a form submits as it would for Tyler.
+    /// Return's key code, for a type that submits: the page's own Return, so a form submits as it would for the user.
     public static let returnKeyCode: UInt16 = 36
     /// The left Shift key's, held round a capital or a symbol.
     public static let shiftKeyCode: UInt16 = 56
@@ -144,10 +144,10 @@ public enum WorkbenchInput {
         return point
     }
 
-    // MARK: Tyler's hand comes first
+    // MARK: The user's hand comes first
 
-    /// Tyler's hand in a page an agent is about to click or type in: within this of his last click, key or scroll there,
-    /// the agent waits (`handWaitMax` at most), so the two never press in the same page at once.
+    /// The user's hand in a page an agent is about to click or type in: within this of his last click, key or scroll
+    /// there, the agent waits (`handWaitMax` at most), so the two never press in the same page at once.
     public static let handQuiet: TimeInterval = 1.0
     public static let handWaitMax: TimeInterval = 4
 

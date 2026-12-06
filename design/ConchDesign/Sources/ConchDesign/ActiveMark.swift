@@ -18,7 +18,7 @@ import UIKit
 ///
 /// Core Animation plays the breath (`BreathingDisc`), not a SwiftUI clock. It was a `TimelineView` at 30 frames a
 /// second, one per working row, and each frame re-ran the whole window's view graph: measured on the Mac app's own
-/// views over Tyler's published state (eleven working rows, 28 Sep), 11.9% of a core with the window doing nothing
+/// views over the user's published state (eleven working rows, 28 Sep), 11.9% of a core with the window doing nothing
 /// else, against 1.1% with the same rows waiting — and it went on ticking in a window that was hidden or never shown.
 /// A layer animation is drawn by the window server from keyframes it is handed once, so a breathing list costs the app
 /// nothing per frame, and nothing at all where it can't be seen.

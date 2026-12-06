@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The skills library (src/skills-library.ts, 2026-10-28): every skill on the Mac across every account and both agents,
-/// skills from the public indexes to add and try, and the benchmark catalog beside them (src/benchmarks.ts). Tyler: "is
-/// there a nice screen or view in conch with all my skills … and then lets also make a new tab for benchmarks".
+/// skills from the public indexes to add and try, and the benchmark catalog beside them (src/benchmarks.ts). The user
+/// asked for one view in conch with all his skills, and a new tab for benchmarks.
 ///
 /// This file is what both apps share: the wire, the rules that filter and name things, and the rows. Settings › Skills
 /// and Settings › Benchmarks on the Mac (SkillsLibraryView.swift) lay them out beside a reader.
@@ -351,7 +351,7 @@ public struct BenchmarksRequestInfo: Encodable, Equatable, Sendable {
 // MARK: - The rules
 
 public enum SkillsLibrary {
-    /// Which of Tyler's skills the list shows: all, one account's, or every project's.
+    /// Which of the user's skills the list shows: all, one account's, or every project's.
     public enum Scope: Hashable, Sendable {
         case all
         case account(agent: String, id: String)
@@ -660,7 +660,7 @@ enum LibraryRowInset {
     static let lineGap: CGFloat = ConchSpace.x1
 }
 
-/// One skill Tyler has: its name, what it does, and a chip for every place it lives.
+/// One skill the user has: its name, what it does, and a chip for every place it lives.
 public struct InstalledSkillRow: View {
     let skill: InstalledSkillInfo
     let isSelected: Bool

@@ -1,13 +1,13 @@
 import CoreGraphics
 import Foundation
 
-/// Approving a published result (2026-10-05, Tyler's decision): it is done. The daemon takes it out of the review queue
-/// on every surface (`ReadyForYou`) and counts one piece of sea glass (`seaGlass`, the lagoon's jar). Approving one already
-/// approved changes nothing; ⌘Z within 10 s takes it back, and after that it stands.
+/// Approving a published result (2026-10-05, the user's decision): it is done. The daemon takes it out of the review
+/// queue on every surface (`ReadyForYou`) and counts one piece of sea glass (`seaGlass`, the lagoon's jar). Approving
+/// one already approved changes nothing; ⌘Z within 10 s takes it back, and after that it stands.
 ///
-/// Only when its agent asked (later the same day). Tyler, after using #502: "I don't really get the point of the approve
-/// button... maybe we only show it if the AI sets some sort of flag in the review that it's asking for me to approve some
-/// work?" So a result offers Approve only when its agent published it waiting on your yes (`asksApproval`), with what a
+/// Only when its agent asked (later the same day). The user, after using #502, didn't see the point of the Approve
+/// button, and suggested showing it only when the AI flags in the review that it is asking him to approve some work. So
+/// a result offers Approve only when its agent published it waiting on your yes (`asksApproval`), with what a
 /// yes does in its own words (`approvalLabel`, "Open the PR"), and approving it tells the agent: the daemon sends
 /// `Approved: <label>.` once the 10 s undo window closes. Everything else leaves Ready for you by being looked at, as it
 /// did before #502.

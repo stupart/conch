@@ -47,8 +47,8 @@ public enum VoiceState: String, CaseIterable, Sendable {
 /// mark, the Ready pill, the menu's Ready for you, the sidebar's check, and the phone's.
 ///
 /// It was "a deliverable is held and the session isn't working", so looking changed nothing: the mark and the pill
-/// stayed green and kept walking through what Tyler had already opened. Looked-at work stays held, and Previous, Next
-/// and the switcher still reach it; it just isn't waiting on him any more.
+/// stayed green and kept walking through what the user had already opened. Looked-at work stays held, and Previous,
+/// Next and the switcher still reach it; it just isn't waiting on him any more.
 public enum ReadyForYou {
     /// `viewedAt` is each held deliverable's (nil for one nobody has looked at, and for every one from a daemon too old
     /// to remember, which is then the old rule).
@@ -57,7 +57,7 @@ public enum ReadyForYou {
     }
 
     /// Each held deliverable's `viewedAt` and `approvedAt`. One you approved is done, so it isn't waiting on you whether
-    /// or not anyone looked (2026-10-05, Tyler's decision; the daemon's `reviewReady` says the same).
+    /// or not anyone looked (2026-10-05, the user's decision; the daemon's `reviewReady` says the same).
     public static func isReady(working: Bool, held: [(viewedAt: Double?, approvedAt: Double?)]) -> Bool {
         !working && held.contains { isWaiting(viewedAt: $0.viewedAt, approvedAt: $0.approvedAt) }
     }

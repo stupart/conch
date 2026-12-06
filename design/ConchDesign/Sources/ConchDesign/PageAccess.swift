@@ -2,7 +2,7 @@ import Foundation
 
 /// A live page's login wall, as both apps say it (src/page-access.ts is the daemon's half).
 ///
-/// Tyler (2026-10-03, feedback item 3): an agent published a URL behind a login, he tapped it on his phone and got a
+/// The user (2026-10-03, feedback item 3): an agent published a URL behind a login, he tapped it on his phone and got a
 /// sign-in page. When a `url` deliverable is published, the daemon now has conch's Mac app draw it with the review pane's
 /// sign-ins (`mac`) and looks at it itself with none (`anonymous`, what the phone would be shown). When the Mac drew the
 /// page, its picture is filed on the deliverable as its `snapshot`:

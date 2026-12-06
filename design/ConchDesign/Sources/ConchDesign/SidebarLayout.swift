@@ -1,8 +1,8 @@
 import SwiftUI
 
-// Tyler's own groups in the session list, and the order he drags things into (2026-11-12).
+// The user's own groups in the session list, and the order he drags things into (2026-11-12).
 //
-// Tyler: "would also love to drag and drop for organization." The list grouped sessions by the folder each runs in, and
+// The user asked to organise the list by drag and drop. The list grouped sessions by the folder each runs in, and
 // only the folders' order was his: rows were never dragged, since a row's place was its folder's (SessionGrouping). Now
 // he can make groups of his own (by project, say), put a session in one by dragging it there or with Move to in its
 // menu, and order the sessions within any section. A session he hasn't placed is under its folder, as before.
@@ -227,9 +227,9 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
     }
 
     /// `session` into `section`, just before the session `before` (at the end when nil or not there). `shown` is the
-    /// list as drawn, whose order within the section, and of the sections, the change keeps: what Tyler sees is what he
-    /// moved one thing within. Only a session at the top of its family moves; its agents and the sessions it started go
-    /// with it (`SessionGrouping.sidebar`).
+    /// list as drawn, whose order within the section, and of the sections, the change keeps: what the user sees is what
+    /// he moved one thing within. Only a session at the top of its family moves; its agents and the sessions it started
+    /// go with it (`SessionGrouping.sidebar`).
     public func moving(
         _ session: String,
         into section: String,
@@ -288,9 +288,9 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
         return next
     }
 
-    /// The order the sections are drawn in now, every one on screen in it: so the next change applies to what Tyler is
-    /// looking at, not to the subset he happened to move before. The Mac's own folder order (`SessionGrouping.orderKey`)
-    /// stands in until the layout has one.
+    /// The order the sections are drawn in now, every one on screen in it: so the next change applies to what the user
+    /// is looking at, not to the subset he happened to move before. The Mac's own folder order
+    /// (`SessionGrouping.orderKey`) stands in until the layout has one.
     func frozen(shown: [SessionFolder], fallback: [String]) -> [String] {
         let base = sections.isEmpty ? fallback : sections
         return base + shown.map(\.id).filter { !$0.isEmpty && !base.contains($0) }
@@ -333,7 +333,7 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
 /// One entry in a row's Move to menu, and the VoiceOver action of the same name.
 public struct SidebarMove: Equatable, Sendable, Identifiable {
     public enum Kind: Equatable, Sendable {
-        /// Into one of Tyler's groups.
+        /// Into one of the user's groups.
         case group(String)
         /// Out of its group, back under the folder it runs in.
         case folder(String)
@@ -394,8 +394,8 @@ public struct SidebarMove: Equatable, Sendable, Identifiable {
 }
 
 extension SessionGrouping {
-    /// `sidebar(_:home:order:)` with Tyler's arrangement on top (2026-11-12): his groups, each with the sessions he put
-    /// in it and an empty one still drawn, as a place to drop into; then every folder with what is left in it; each
+    /// `sidebar(_:home:order:)` with the user's arrangement on top (2026-11-12): his groups, each with the sessions he
+    /// put in it and an empty one still drawn, as a place to drop into; then every folder with what is left in it; each
     /// section's sessions in the order he dragged them into, the rest after them as they arrived; and the sections in
     /// his order, or the Mac's own folder order (`order`) until he has one. A session's agents, and the sessions it
     /// started, go wherever it goes. An empty layout is the folder list exactly as before.
@@ -485,7 +485,7 @@ extension SessionGrouping {
 }
 
 extension SessionFolder {
-    /// One of Tyler's groups rather than a folder.
+    /// One of the user's groups rather than a folder.
     public var isGroup: Bool { SidebarLayout.isGroup(id) }
 }
 

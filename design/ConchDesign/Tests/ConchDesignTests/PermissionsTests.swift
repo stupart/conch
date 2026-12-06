@@ -77,8 +77,8 @@ final class PermissionsTests: XCTestCase {
 
     // MARK: Every state can be finished (2026-11-11)
 
-    /// Tyler: "it says i need to connect permissions but can't." No state that isn't already settled is left without a
-    /// button, and every button has words for its help.
+    /// The user reported being told to grant permissions with no way to do it. No state that isn't already settled is
+    /// left without a button, and every button has words for its help.
     func testEveryUnsettledStateHasAButtonThatSaysWhatItDoes() {
         let states: [ConchPermissionStatus] = [.denied, .notAsked, .needsRelaunch, .unanswered("Terminal isn't open."), .grantedToAnotherBuild]
         for permission in ConchPermission.allCases {

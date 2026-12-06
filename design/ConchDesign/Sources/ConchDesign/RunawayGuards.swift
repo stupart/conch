@@ -4,9 +4,9 @@ import Foundation
 /// something that kept failing, a worker it stopped restarting, the ceiling on its processes, sessions it stopped
 /// bringing back on its own.
 ///
-/// Tyler, 2026-10-28: "do we have protections in place to stop the daemon from going out of control and infinite
-/// looping making processes until my computer is bricked if an error is going off over and over or something?" The
-/// guards are the protection; this is how he hears that one held, in plain words, instead of finding out from a fan.
+/// 2026-10-28: the user asked what stops the daemon from running away, looping on a repeating error and spawning
+/// processes until his computer seizes up. The guards are the protection; this is how he hears that one held, in plain
+/// words, instead of finding out from a fan.
 public struct RunawayGuardTrip: Decodable, Equatable, Sendable, Identifiable {
     /// Stable key: `whisper-server`, `kokoro`, `processes`, `session-relaunch`.
     public let name: String

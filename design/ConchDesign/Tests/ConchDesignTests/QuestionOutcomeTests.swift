@@ -106,7 +106,7 @@ final class QuestionOutcomeTests: XCTestCase {
         XCTAssertEqual(QuestionOutcome.chosenPerQuestion(questions: ["Keep?"], options: [self.options], result: nil), [[]])
     }
 
-    /// Only the newest running question with nothing Tyler said after it can be answered: one he
+    /// Only the newest running question with nothing the user said after it can be answered: one he
     /// has talked past is still "running" on disk, and the daemon refuses an answer to it.
     func testOnlyTheQuestionNothingWasSaidAfterIsLive() {
         struct Row { let id: String; let user: Bool; let asking: Bool }

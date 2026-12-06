@@ -8,14 +8,14 @@ import CoreGraphics
 /// there, and the script it runs in a page is `WorkbenchScript`. Its tabs are the Workdesk's browser items
 /// (`WorkPane.browser`).
 ///
-/// Tyler, 2026-10-09: "Agents's pages should live as tabs in the deliverables plane just like the deliverables."
-/// 2026-10-16: "letting me sign-in in an in-conch browser session and letting agents use that browser in the app so i
-/// can watch them work": he opens tabs too (`Tab.openedByUser`), watches an agent's commands land (`agentWords`,
+/// 2026-10-09: the user asked for agents' pages to live as tabs in the deliverables pane, like the deliverables.
+/// 2026-10-16: he asked to sign in within a conch browser session and let agents use that browser in the app while he
+/// watches them work: he opens tabs too (`Tab.openedByUser`), watches an agent's commands land (`agentWords`,
 /// `markRect`), a tab it works in comes forward only by `follows`, and he can pause agents in a tab (`pausedRefusal`).
 ///
-/// 2026-10-18, after an agent asked him in words to sign in to Mobbin in a tab: "the tab didn't get any sort of emphasis
-/// and it was all the way on the left so i missed it. also a thing we can improve and / or showing automatically the tab
-/// in conch the agent is using?" So an agent can ask him to act in a tab (`Tab.ask`, `browser_ask`), which then takes
+/// 2026-10-18, after an agent asked him in words to sign in to Mobbin in a tab: he missed it, since the tab had no
+/// emphasis and sat at the far left, and suggested improving that or showing the agent's tab automatically. So an
+/// agent can ask him to act in a tab (`Tab.ask`, `browser_ask`), which then takes
 /// the stage (`summons`) and says so on the tab, under its address bar and on the session's row; and an agent's work
 /// comes forward over a deliverable too, unless one was just put in front of him (`follows`, `deliverableHold`).
 public enum Workbench {
@@ -230,7 +230,7 @@ public enum Workbench {
 
     /// Said under a tab's address bar when its page offers a passkey, which conch's browser can't use yet
     /// (`WorkbenchPasskeys`): WebKit lets only browsers Apple has approved use passkeys. What to do instead, beside Open
-    /// in Browser (2026-11-11, Tyler: "passkeys don't work in conch browser yet").
+    /// in Browser (2026-11-11: the user reported that passkeys didn't work in conch's browser).
     public static let passkeyWords = "Passkeys don't work in conch's browser yet · sign in with your password or another way, or open this page in your browser"
 
     /// Said under a session's tabs once conch has closed one of its agent's idle tabs to make room for a new one, at the
@@ -289,9 +289,9 @@ public enum Workbench {
     /// would only be loading afresh. A blank tab never sleeps, its address field waiting for the user; pausing agents
     /// changes nothing. A sleeping tab this leaves out wakes: shown, given a command, asked about, used.
     ///
-    /// Tyler, 2026-11-02, with 14 tabs open and one WebKit process holding 9.3 GB: "can we like pause the browser tabs of
-    /// sessions that aren't using the tabs or something to this effect? there def optimizations we can make without
-    /// interrupting the agents who are actively working in tabs right?"
+    /// 2026-11-02, with 14 tabs open and one WebKit process holding 9.3 GB: the user asked to pause the browser tabs of
+    /// sessions not using them, or something like it, as an optimisation that wouldn't interrupt agents actively
+    /// working in tabs.
     public static func asleep(_ tabs: [Tab], shown: String?, touched: [String: Date], busy: Set<String>, enabled: Bool = true, now: Date) -> Set<String> {
         guard enabled else { return [] }
         let since = now.addingTimeInterval(-sleepAfter)

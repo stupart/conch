@@ -1,12 +1,12 @@
 import SwiftUI
 
-/// Something Tyler sent through conch itself — a canvas, a Show, a video from the phone or dropped on the Mac's
+/// Something the user sent through conch itself — a canvas, a Show, a video from the phone or dropped on the Mac's
 /// composer — as the daemon sums it up (`SentReceipt` in `src/conversation.ts`).
 ///
 /// Each reaches the session as one message written for the agent: the picture's path, the files beside it, how to
 /// draw an answer back. Drawn as written, his own conversation showed him a 320 pt picture of the screen he was
-/// already looking at, under the agent's instructions. Tyler: "Don't need the image of the work I'm currently looking
-/// at to also be in the convo if I'm currently looking at it." So the row is the one line he needs: what it was, his
+/// already looking at, under the agent's instructions. The user said he didn't need a picture of the work he was
+/// looking at repeated in the conversation. So the row is the one line he needs: what it was, his
 /// own words from it, a thumbnail, and a click to see it whole.
 public struct ConchSentReceipt: Decodable, Equatable, Sendable {
     public enum Kind: String, Sendable {
@@ -69,7 +69,7 @@ public struct ConchSentReceipt: Decodable, Equatable, Sendable {
     }
 }
 
-/// A receipt, as one quiet row in Tyler's own bubble: a small thumbnail, the title, and the detail under it in
+/// A receipt, as one quiet row in the user's own bubble: a small thumbnail, the title, and the detail under it in
 /// secondary text. Nothing big — the picture is a click away (`action`), and the work itself is on his screen.
 ///
 /// The bubble is the caller's, so it matches the words beside it: the Mac's `fill` at the large radius by default, the

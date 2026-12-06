@@ -91,7 +91,7 @@ final class MarkdownTests: XCTestCase {
     }
 
     func testAPictureOnItsOwnLineIsAPicture() {
-        // Tyler: "a huge improvement would be having all content viewable and interative on phone app". A document's
+        // The user asked for all content to be viewable and interactive in the phone app. A document's
         // screenshots are content, so the phone draws one where it sits.
         XCTAssertEqual(
             MarkdownDocument.blocks("Before.\n![the hero](shots/hero.png)\n![](<shots/with space.png> \"Title\")\n  ![x](/abs/a.png)  \nAfter."),

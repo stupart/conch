@@ -1,9 +1,10 @@
 import XCTest
 @testable import ConchDesign
 
-/// Which deliverable files the viewers show as text (`DeliverableText`). Tyler clicked `starter-prompts.ts` in a published
-/// folder's tree and got "Couldn't load deliverable — Frame load interrupted": WebKit took `.ts` for an MPEG transport
-/// stream. The decision is the file's name, and where that says nothing, its bytes; never WebKit's MIME guess.
+/// Which deliverable files the viewers show as text (`DeliverableText`). The user clicked `starter-prompts.ts` in a
+/// published folder's tree and got "Couldn't load deliverable — Frame load interrupted": WebKit took `.ts` for an MPEG
+/// transport stream. The decision is the file's name, and where that says nothing, its bytes; never WebKit's MIME
+/// guess.
 final class DeliverableTextTests: XCTestCase {
     private var folder: URL!
 

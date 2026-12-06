@@ -523,8 +523,8 @@ public struct HistoryPaging: Equatable, Sendable {
 /// The daemon publishes a live window for a handful of sessions at a time — the busiest eight,
 /// and four agents — so a session on screen can have none while its record holds every message.
 /// The Mac drew its conversation only when a live window was published, and fell back to a
-/// single-reply pane that said "Nothing from … yet" over a whole conversation (Tyler, 2026-09-28:
-/// "it says there's nothing even when there's an entire convo in the terminal"). The phone had
+/// single-reply pane that said "Nothing from … yet" over a whole conversation (2026-09-28: the user
+/// reported it said nothing was there with a whole conversation in the terminal). The phone had
 /// already stopped gating on the live window (`SessionView.liveWindow`); this is that rule, in one
 /// place, for both.
 public enum ConversationSource: Equatable, Sendable {

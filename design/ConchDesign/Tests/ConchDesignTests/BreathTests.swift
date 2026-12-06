@@ -6,7 +6,7 @@ import XCTest
 
 /// Working's breath, played by Core Animation rather than a SwiftUI clock.
 ///
-/// Measured 28 Sep on the Mac app's own views over Tyler's published state (eleven working rows): the halo's
+/// Measured 28 Sep on the Mac app's own views over the user's published state (eleven working rows): the halo's
 /// `TimelineView`, one per working row at 30 frames a second, cost 11.9% of a core with nothing else happening, and
 /// kept ticking in a window that was hidden. These pin what replaced it: the same breath, handed to a layer once.
 final class BreathTests: XCTestCase {

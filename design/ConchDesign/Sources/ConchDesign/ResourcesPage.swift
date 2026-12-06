@@ -3,9 +3,9 @@ import SwiftUI
 
 // Settings › Resources (2026-11-11): what each session uses, green, yellow or red, and agents' load against a budget.
 //
-// Tyler: "long term conch should probably show in its UI with green, yellow, red what sessions are using what in some
-// view in settings or something and this can be connected to the who owns what idea … Long term u should prob be
-// setting the 'budget' for how much continuous load agents can use in conch." The figures are the daemon's
+// The user asked that, in the long run, conch show in its settings, in green, yellow and red, which sessions use what,
+// tied to the idea of who owns what, and that it set a budget for how much continuous load agents may use. The figures
+// are the daemon's
 // (src/resource-load.ts): five-minute CPU, Activity Monitor's memory, each process counted once for its nearest session.
 // Holding or lowering anything is his, here or in `conch resources`; the one thing conch may do on its own, lower a
 // heavy leftover's priority while agents are over budget, is a setting that ships off.
@@ -48,7 +48,7 @@ public enum ResourcesPage {
         return "Over: \(names.joined(separator: ", ")). Hold or lower what they run below, or stop what they left."
     }
 
-    /// "1.7 cores · 300 MB · 2 left running", and what Tyler did: lowered.
+    /// "1.7 cores · 300 MB · 2 left running", and what the user did: lowered.
     public static func sessionLine(_ session: ResourceSessionUsage) -> String {
         var parts = [String(format: "%.1f cores%@", session.cpu / 100, session.sustained ? "" : "*"), StillRunning.memory(session.memory)]
         if session.resources > 0 { parts.append("\(session.resources) left running") }
@@ -68,9 +68,9 @@ public enum ResourcesPage {
     }
 }
 
-/// The page, without its header (the Mac's `SettingsSectionHeader` sits above it). `decide` sends Tyler's word on one
-/// resource, `lowerSession` lowers or restores a whole session, `setBudget` changes the budget's settings; each answers
-/// with what to say if it failed.
+/// The page, without its header (the Mac's `SettingsSectionHeader` sits above it). `decide` sends the user's word on
+/// one resource, `lowerSession` lowers or restores a whole session, `setBudget` changes the budget's settings; each
+/// answers with what to say if it failed.
 public struct ResourcesPageView: View {
     let resources: PublishedResources?
     let now: Date

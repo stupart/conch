@@ -1,11 +1,11 @@
 import Foundation
 import SwiftUI
 
-// Still running (2026-11-11): what agent sessions started that is still running, whose it is, and Tyler's word on it,
-// from the daemon's resource ledger (src/resource-ledger.ts).
+// Still running (2026-11-11): what agent sessions started that is still running, whose it is, and the user's word on
+// it, from the daemon's resource ledger (src/resource-ledger.ts).
 //
-// Tyler: "maybe we need like a resource ledger as part of conch so things are linked to the sessions that made them or
-// are using them and we can have less loose ends for things that are meaning to run temporarily." That night his Mac
+// The user proposed a resource ledger in conch, linking things to the sessions that made or use them, so fewer meant to
+// run for a while are left as loose ends. That night his Mac
 // had about twenty dev servers, a headless Chrome two days old, a 6 GB VM up six days, a 20 GB one and three booted
 // simulators with no living owner, at a load average of 113. The sidebar's section says what is still running and
 // whose it was; a live session's row says how many of its own are ("3 still running"). conch never stops anything
@@ -115,7 +115,7 @@ public struct ResourceItem: Decodable, Equatable, Sendable, Identifiable {
     public let levelReasons: [String]?
     /// Its CPU over the last five minutes, once there are enough looks to say.
     public let cpuSustained: Double?
-    /// Paused by Tyler (SIGSTOP).
+    /// Paused by the user (SIGSTOP).
     public let held: Bool?
     /// In the background band: "you" or "auto" (`agent-auto-background`).
     public let lowered: String?
@@ -251,7 +251,7 @@ public enum ResourceAction: String, Sendable, Equatable, CaseIterable {
 }
 
 /// A whole session to the background band or back (`{kind: "resource-session", sessionId, action}`): the throttle the
-/// budget offers for a session that is over it. Tyler's alone; the daemon refuses an agent.
+/// budget offers for a session that is over it. The user's alone; the daemon refuses an agent.
 public struct ResourceSessionRequest: Encodable, Equatable, Sendable {
     public let kind = "resource-session"
     public let sessionId: String
@@ -344,7 +344,8 @@ public struct ResourceLevelDot: View {
     }
 }
 
-/// Tyler's word on one (`{kind: "resource-decide", id, action}`): the Mac app sends no pid, so the daemon knows it is him.
+/// The user's word on one (`{kind: "resource-decide", id, action}`): the Mac app sends no pid, so the daemon knows it
+/// is him.
 public struct ResourceDecideRequest: Encodable, Equatable, Sendable {
     public let kind = "resource-decide"
     public let id: String
@@ -413,7 +414,7 @@ public enum StillRunning {
         }
     }
 
-    /// "38% CPU · 6.3 GB", its five-minute CPU once it has one, then what Tyler did to it: held, lowered.
+    /// "38% CPU · 6.3 GB", its five-minute CPU once it has one, then what the user did to it: held, lowered.
     public static func costLine(_ item: ResourceItem) -> String {
         var line = "\(cpu(item.cpuSustained ?? item.cpu)) · \(memory(item.memory))"
         if item.held == true { line += " · held" }
@@ -426,8 +427,8 @@ public enum StillRunning {
         "up \(age(since: item.startedAt, now: now)) · \(cpu(item.cpu)) · \(memory(item.memory))"
     }
 
-    /// What Tyler can do from here. Asking: all three. Running for a live session: stop, or keep it past its session.
-    /// Kept, unowned or asked about later: stop. Stopping: nothing.
+    /// What the user can do from here. Asking: all three. Running for a live session: stop, or keep it past its
+    /// session. Kept, unowned or asked about later: stop. Stopping: nothing.
     public static func actions(for item: ResourceItem) -> [ResourceAction] {
         switch item.state {
         case "asking": [.stop, .keep, .later]
@@ -524,7 +525,7 @@ public enum StillRunning {
 // MARK: - The section
 
 /// The sidebar's Still running: a header, then each group as `StillRunning.groups` lays them out. Draws nothing when
-/// nothing is running. `decide` sends Tyler's word and answers with what to say if it failed.
+/// nothing is running. `decide` sends the user's word and answers with what to say if it failed.
 public struct StillRunningSection: View {
     let resources: PublishedResources
     let now: Date
@@ -654,7 +655,7 @@ public struct StillRunningSection: View {
     }
 }
 
-/// One resource: its kind's mark, its name and age; whose it is; its CPU and memory; and what Tyler can do.
+/// One resource: its kind's mark, its name and age; whose it is; its CPU and memory; and what the user can do.
 public struct StillRunningRow: View {
     let item: ResourceItem
     let now: Date
@@ -753,7 +754,7 @@ public struct StillRunningRow: View {
         }
     }
 
-    /// A stop asks first: it ends a process Tyler may still want, and a VM takes everything in it down with it.
+    /// A stop asks first: it ends a process the user may still want, and a VM takes everything in it down with it.
     private func perform(_ action: ResourceAction) {
         if action == .stop { confirmingStop = true } else { onAction(action) }
     }

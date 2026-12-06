@@ -3,9 +3,9 @@ import SwiftUI
 /// Whether conch reads a session aloud. A session conch won't read is QUIET, not paused: it keeps working.
 ///
 /// Per-session manual (P with a session selected) was drawn as a pause glyph in place of the row's status, so a
-/// session still at work read as stopped, and Tyler couldn't tell what he had done or how to undo it: "I just paused
-/// a session somehow — how do I resume?" Then: "it's not paused like not working — it's still working — it's just
-/// not speaking aloud." So the status mark always says what the session is doing, and a separate small mark says
+/// session still at work read as stopped, and the user couldn't tell what he had done or how to undo it: he asked how
+/// to resume a session he had somehow paused, then noted it wasn't stopped at all, still working, only not speaking
+/// aloud. So the status mark always says what the session is doing, and a separate small mark says
 /// conch won't read it aloud. Clicking that mark (or P on the selected row) undoes it.
 ///
 /// Three daemon facts decide it, and nothing else does:
@@ -15,7 +15,7 @@ import SwiftUI
 ///   control bar).
 ///
 /// Everything quiet subsumes one quiet session: while it is on, no row carries its own quiet mark, since every row
-/// would. Tyler: "if I switch all to manual then that one individual one shouldn't say paused anymore right?" The
+/// would. The user pointed out that with everything switched to manual, the one session shouldn't still say paused. The
 /// daemon still remembers the one quieted by name, so switching everything back to auto leaves it quiet, with its mark
 /// back to say so. Only a session let speak through the global quiet is marked then, because it is the exception.
 public struct SessionVoice: Equatable, Sendable {

@@ -3,8 +3,8 @@ import SwiftUI
 
 /// A message one agent session sent another, at either end (`PeerMessage` in `src/peer-messages.ts`).
 ///
-/// Tyler, 2026-11-12: "is there a way for agents to effectively message each other now in conch and how does it show
-/// in my convo when they do?" It showed as Claude Code's own note, tags and all, or not at all, and a message conch
+/// 2026-11-12: the user asked whether agents could message each other in conch, and how that would show in his
+/// conversation. It showed as Claude Code's own note, tags and all, or not at all, and a message conch
 /// typed in would have been his own bubble. Now the receiver's row says who it is from, the words alone, and opens the
 /// sender; the sender's says who it went to and how far it got. Neither is ever drawn as something he said.
 public struct ConchPeerMessage: Decodable, Equatable, Sendable {
@@ -193,7 +193,7 @@ public struct ConchPeerMessage: Decodable, Equatable, Sendable {
 }
 
 /// A message between sessions, as its own row in either app's conversation: left-aligned on the conversation's own
-/// ground, outlined, never filled as Tyler's bubble is. A heading says who it is from (or went to) and when; the
+/// ground, outlined, never filled as the user's bubble is. A heading says who it is from (or went to) and when; the
 /// words under it; a sent one says how far it got. When the other session is a live row, the heading opens it.
 public struct PeerMessageRow: View {
     let message: ConchPeerMessage
@@ -224,8 +224,8 @@ public struct PeerMessageRow: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: ConchSpace.x2) {
             heading
-            // Whole, always, as every message in the stack is: no "Show all" (Tyler: "those should just smooth infinite
-            // scroll").
+            // Whole, always, as every message in the stack is: no "Show all" (the user asked for smooth infinite
+            // scrolling instead).
             if !body_.isEmpty {
                 MarkdownView(text: body_, size: readingSize)
                     .foregroundStyle(ConchColor.textPrimary)
