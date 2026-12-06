@@ -64,7 +64,7 @@ enum ImageDownsampler {
     /// Not a long-edge bound: that is a box's rule, and a tall picture is drawn
     /// to a width. Bounded at 2,048 on its long edge, a 1200 x 6000 capture came
     /// out 410 pixels wide and was drawn across a 1,179-pixel screen, three times
-    /// magnified — the blur Tyler saw on tall pictures.
+    /// magnified — the blur the user saw on tall pictures.
     static func filePreview(
         at url: URL,
         maxBytes: Int,
@@ -121,11 +121,10 @@ enum ImageDownsampler {
 /// Getting a picture from your phone to an agent on your Mac, at the best
 /// quality that actually survives the trip.
 ///
-/// Tyler's concern was that resizing defeats the point: "the point of sending
-/// the images is that they're nice high resolution images". He then landed on
-/// the right rule himself — "scaling down to whatever the maximum that the AI
-/// accepts... obviously wouldn't make sense to transfer more bytes than the AI
-/// would accept".
+/// The user's concern was that resizing defeats the point: he sends images
+/// because they are high resolution. He then landed on the right rule himself:
+/// scale down to the most the model accepts, since sending more bytes than it
+/// takes makes no sense.
 ///
 /// Anthropic's docs make that exact number available, so this is not a bandwidth
 /// compromise: an image whose long edge exceeds 1568px "will first be scaled
@@ -136,7 +135,7 @@ enum ImageDownsampler {
 enum ImageUpload {
     /// The long edge each agent actually uses.
     ///
-    /// They are NOT the same, which Tyler thought to ask about before this
+    /// They are NOT the same, which the user thought to ask about before this
     /// shipped one number for both. Anthropic scales anything past 1568px on
     /// the long edge; OpenAI's tile models fit within 2048x2048 and then take
     /// the shortest side to 768 for high detail. Sizing everything to 1568

@@ -21,7 +21,7 @@ final class BridgeClient: ObservableObject {
     /// Recent connection history, so a failure away from the desk leaves
     /// evidence instead of a shrug.
     ///
-    /// Tyler took the phone out, it did not work, and the only record was on
+    /// The user took the phone out, it did not work, and the only record was on
     /// the Mac — which showed its own relay healthy the whole time and the
     /// phone simply absent for three hours. Whatever the phone was doing, it
     /// was doing it unobserved. Kept in memory and shown in Settings: enough to
@@ -158,7 +158,7 @@ final class BridgeClient: ObservableObject {
     /// Coming back to the app, a new Wi-Fi network, the Mac re-dialling the
     /// relay: each is a second or two of re-handshaking, and the banner, the
     /// dimmed rows and the hidden toolbar used to flash for every one of them.
-    /// Tyler: "the iphone app loses connection a lot".
+    /// The user reported that the iPhone app lost its connection often.
     private static let outageGrace = Duration.seconds(6)
     /// The transport's own view of the link, which `isConnected` trails.
     private var linkUp = false
@@ -297,7 +297,7 @@ final class BridgeClient: ObservableObject {
     ///
     /// "Looking for your Mac…" is right the first time and misleading every
     /// time after: once a pairing has worked, a drop is a reconnection, not a
-    /// search, and the two want different words and different advice. Tyler
+    /// search, and the two want different words and different advice. The user
     /// sat on that message unable to tell whether his pairing was wrong or his
     /// Mac was asleep.
     @Published private(set) var hasEverConnected = false
@@ -502,7 +502,7 @@ final class BridgeClient: ObservableObject {
     /// What this phone just said aloud, and why.
     ///
     /// The phone speaks through iOS's own synthesiser, so nothing it says
-    /// reaches conch's log. When Tyler asked why conch spoke in manual mode the
+    /// reaches conch's log. When the user asked why conch spoke in manual mode the
     /// honest answer was that the Mac had not — and that the phone leaves no
     /// trace either way, so the question could not be settled. Same shape as
     /// the wake nobody could attribute: unanswerable until the thing doing it

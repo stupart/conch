@@ -452,7 +452,7 @@ struct DeliverableSheet: View {
         }
     }
 
-    /// The Mac's picture of a live page, shown first (`PageSnapshotView`): Tyler (2026-10-03, item 3) tapped a page
+    /// The Mac's picture of a live page, shown first (`PageSnapshotView`): the user (2026-10-03, item 3) tapped a page
     /// behind a login here and got its sign-in page, since this phone has none of the Mac's sign-ins. Nil once the live
     /// page is asked for, and for anything but a live page.
     private var pageSnapshot: PublishedState.Row.Review.Preview? {
@@ -1089,8 +1089,8 @@ private final class PageLoadFailure: NSObject, ObservableObject, WKNavigationDel
         if view.url == nil || FigmaLink.isFile(url) { Self.load(url, in: view) } else { view.reload() }
     }
 
-    /// A page by its address; a Figma file as Figma's embed, as the Mac's deliverable pane shows it (2026-11-11, Tyler:
-    /// "Make figma show in the deliverables area instead of automatically sending me to figma"): its viewer, on the
+    /// A page by its address; a Figma file as Figma's embed, as the Mac's deliverable pane shows it (2026-11-11, the
+    /// user asked to see a Figma file there rather than be sent off to Figma): its viewer, on the
     /// link's frame, framed at figma.com's own address (`FigmaLink.embedBase`), and never the Figma app.
     static func load(_ url: URL, in view: WKWebView) {
         if let embed = FigmaLink.embedPage(for: url) {
@@ -1236,10 +1236,10 @@ enum DevPagePath {
 
 /// Serves a page, and everything it loads, from the Mac: each request is one
 /// read over whichever transport is live, LAN or relay, with the token
-/// attached by `BridgeClient`, never in an address the page can see. Tyler: "a
-/// huge improvement would be having all content viewable and interative on
-/// phone app - currently it just says to go to desktop which kinda defeats a
-/// lot of the purpose of having it."
+/// attached by `BridgeClient`, never in an address the page can see. The user
+/// asked for all content to be viewable and interactive in the phone app: it
+/// only said to go to the desktop, which defeated much of the point of having
+/// it.
 @MainActor
 final class ConchPageSchemeHandler: NSObject, WKURLSchemeHandler {
     /// One request's bytes, and their type when the Mac named one; nil for an
@@ -1488,7 +1488,7 @@ struct FolderDeliverableView: View {
 }
 
 /// A live page as conch's Mac drew it when it was published (`snapshot`, src/page-access.ts), with the Mac's sign-ins:
-/// shown before the live page, which this phone may only see as a sign-in page. Tyler (2026-10-03, feedback item 3)
+/// shown before the live page, which this phone may only see as a sign-in page. The user (2026-10-03, feedback item 3)
 /// tapped a published Vercel dashboard here and got its sign-in page. Pinch to zoom; it says whose view it is and when,
 /// says when the live page needs a sign-in this phone doesn't have (`PageAccess.phoneNote`), and opens the live page
 /// on request.
@@ -1561,8 +1561,8 @@ struct PageSnapshotView: View {
 
 /// A deliverable the phone has no way to draw (an app window, the Simulator, a Keynote deck), shown
 /// as a snapshot of it from the Mac: asked for when it is first opened here, and again on Refresh.
-/// Tyler (09-25): "it will also need other materials sent to it if there's not an equivalent on the
-/// phone". It says what it is and when it was taken; when the Mac can't take one, it says why.
+/// 09-25: the user asked that material with no equivalent on the phone be sent to it some other
+/// way. It says what it is and when it was taken; when the Mac can't take one, it says why.
 struct StandInView: View {
     @ObservedObject var bridge: BridgeClient
     let review: PublishedState.Row.Review

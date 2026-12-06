@@ -34,7 +34,8 @@ struct PublishedState: Decodable, Equatable {
     var restore: Restore?
     /// Agents on the Mac that conch has no row for (src/elsewhere.ts): the list's Not in conch, shown, never acted on here.
     var elsewhere: [ElsewhereAgent] = []
-    /// Tyler's own sidebar groups and order, arranged on the Mac (src/sidebar-groups.ts): the list draws them the same.
+    /// The user's own sidebar groups and order, arranged on the Mac (src/sidebar-groups.ts): the list draws them the
+    /// same.
     var sidebarGroups: SidebarLayout?
     /// The chief, running teams and row item ids, decoded with the shared sidebar projection.
     var phoneSidebar: PhoneSidebar?
@@ -888,11 +889,11 @@ struct ConversationItem: Decodable, Equatable, Sendable, Identifiable {
     var questions: [AgentQuestion]?
     /// Machine-authored context shown as itself rather than under the user's name.
     var material: Material?
-    /// Something Tyler sent through conch itself — a canvas, a Show, a video from this phone — summed up by the
+    /// Something the user sent through conch itself — a canvas, a Show, a video from this phone — summed up by the
     /// daemon and drawn as one quiet row. Nil from an older daemon, which keeps today's rows.
     var receipt: ConchSentReceipt?
     /// A message between agent sessions (2026-11-12): one another session sent this one (a material row), or one this
-    /// session sent (its tool row). Drawn as `PeerMessageRow`, never as Tyler's bubble. Nil from an older daemon.
+    /// session sent (its tool row). Drawn as `PeerMessageRow`, never as the user's bubble. Nil from an older daemon.
     var peer: ConchPeerMessage?
 
     private enum CodingKeys: String, CodingKey {

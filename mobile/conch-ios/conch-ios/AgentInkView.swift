@@ -5,8 +5,8 @@ import WebKit
 
 // Agent ink on the phone: the marks an agent published with a review (`scene.marks`, `features.deliverables` 3), drawn over
 // what the review sheet shows, as the Mac draws them (#412) and from the same pure pieces: `AgentInk` places a mark, and
-// `CanvasInk` builds its path, its spine and where its label goes. Tyler: "transparent canvas that both the ai and the user
-// can write to over top of what they're looking at". Where each mark goes depends on its frame:
+// `CanvasInk` builds its path, its spine and where its label goes. The user asked for a transparent canvas that both
+// the agent and he can write on over what they are looking at. Where each mark goes depends on its frame:
 //
 // - `{image}`: on the image while the sheet shows it, which is when the review's own link is that image.
 // - `{selector}` and `{quote}`: found in the sheet's page (a local page, a dev server's, a web page) by the one read-only

@@ -35,8 +35,8 @@ struct SessionView: View {
         }
     }
     /// The agent's commands offered as the first word is typed (`SlashTypeahead`, the Mac composer's rules): a tap fills
-    /// the line, and nothing goes until Send. 2026-11-04, Tyler: "can u get me access to slash commands on the mobile app
-    /// and desktop app?"
+    /// the line, and nothing goes until Send. 2026-11-04: the user asked for slash commands in the mobile and desktop
+    /// apps.
     @State private var typeahead = SlashTypeahead()
     /// The session's skills and commands, read the first time a draft begins like a command, as Commands reads them.
     @State private var commandRead: AgentCapabilities?
@@ -307,7 +307,7 @@ struct SessionView: View {
                     // The artifact, where it happened rather than above
                     // everything. It used to sit at the TOP of this scroll — and
                     // once sessions started opening at the bottom it was never
-                    // on screen at all, which is why Tyler could not find one he
+                    // on screen at all, which is why the user could not find one he
                     // had just been sent. With one artifact per session, the end
                     // is where it happened: it is the latest thing produced.
                     if let review = row?.review {
@@ -338,8 +338,8 @@ struct SessionView: View {
                 // The reported bug. A ScrollViewReader was already here and its
                 // proxy was never used once — `scroller` appeared exactly at
                 // its own declaration and nowhere else — so opening a session
-                // left you at the TOP of the conversation. Tyler: "when I open
-                // it up I often have to scroll back down to the bottom again."
+                // left you at the TOP of the conversation. The user reported
+                // often having to scroll back down to the bottom on opening it.
                 #if DEBUG
                 // `-conchFixtureTop YES`: stay at the top, so the snapshot
                 // script can photograph the start of a long conversation.
@@ -370,15 +370,14 @@ struct SessionView: View {
             // Focus used to be a trap: once the cursor entered the field there
             // was no way out short of sending or discarding, and the keyboard
             // sat over the conversation you wanted to re-read before deciding.
-            // Tyler: "i want to be able to deselect the input box ... by
-            // swiping down on it and or tapping outside of it so that i can
-            // scroll and read the content before sending or if i change my
-            // mind". Both escapes: a drag on the conversation walks the
-            // keyboard out with the finger, and a tap on it drops focus
+            // The user asked to leave the input box by swiping down on it or
+            // tapping outside it, so he could scroll and read before sending or
+            // change his mind. Both escapes: a drag on the conversation walks
+            // the keyboard out with the finger, and a tap on it drops focus
             // outright — controls in the conversation still win their tap, so
-            // only inert content defocuses. Neither touches the draft: it
-            // lives in TalkController per session, and losing focus is not on
-            // the short list of things allowed to clear it.
+            // only inert content defocuses. Neither touches the draft: it lives
+            // in TalkController per session, and losing focus is not on the
+            // short list of things allowed to clear it.
             .scrollDismissesKeyboard(.interactively)
             .contentShape(Rectangle())
             .onTapGesture { typing = false }
@@ -496,7 +495,7 @@ struct SessionView: View {
                     }
                     // How full the context is, where you look for it on
                     // purpose. It was the first line of every conversation,
-                    // and Tyler called it secondary.
+                    // and the user called it secondary.
                     if let context = row?.context, context.limitTokens > 0 {
                         Label(
                             "Context \(Int((context.proportion * 100).rounded()))% used",
@@ -858,7 +857,7 @@ struct SessionView: View {
             }
 
             // One surface holding the field AND its controls, the shape
-            // ChatGPT uses and Tyler asked for after two misses.
+            // ChatGPT uses and the user asked for after two misses.
             //
             // The first attempt put three buttons beside the field and squeezed
             // it to half the screen; the second moved them to a row underneath,
@@ -911,7 +910,8 @@ struct SessionView: View {
                 HStack(spacing: 14) {
                     // Plain glyphs on the left, weight reserved for the actions
                     // that send something.
-                    // Videos too: Tyler (09-25): "vise versa if possible", the phone's own recordings, to the Mac.
+                    // Videos too: the user (09-25) asked for the reverse direction, the phone's own recordings, to the
+                    // Mac.
                     PhotosPicker(selection: $pickedPhoto, matching: .any(of: [.images, .videos]), photoLibrary: .shared()) {
                         Image(systemName: "plus")
                             .font(.system(size: 19, weight: .medium))
@@ -1234,8 +1234,8 @@ struct SessionView: View {
 
     /// Prepare a picked photo and hold it. Nothing is sent yet.
     ///
-    /// Tyler: "it shouldnt send right away anyways it should just add it to the
-    /// input box and then I hit send after adding any text that I want". He is
+    /// The user asked that a picked photo not send at once but go into the
+    /// input box, to send with whatever text he adds. He is
     /// right, and it is also more robust — uploading at pick time meant a
     /// network failure surfaced while you were still composing, with nothing to
     /// retry. Now the picture rides the send, which already knows how to fail
@@ -1488,7 +1488,7 @@ private struct YourTurnBubble: View {
         .transition(.opacity)
         // Everything not yet proven delivered. 2026-10-05: since 2026-09-17 this asked for a state that was not terminal
         // (or staged) — and a failure IS terminal, so a "Not delivered" bubble had no menu at all, and with no button
-        // either there was no way to dismiss it (Tyler: Dismiss "didn't work per usual").
+        // either there was no way to dismiss it (the user reported Dismiss failing again).
         .contextMenu {
             if !message.state.clearsDraft {
                 Button("Try again", systemImage: "arrow.clockwise", action: onRetry)
@@ -1507,8 +1507,8 @@ private struct YourTurnBubble: View {
             Text("Sent")
                 .font(Type.caption)
                 .foregroundStyle(Palette.textFaint)
-        // The quiet mark: still "Sent", now with proof next to it. Tyler asked for exactly
-        // this — "a confirmed icon but still show as sent", so nothing jumps when it lands.
+        // The quiet mark: still "Sent", now with proof next to it. The user asked for exactly
+        // this, a confirmed icon beside a label still reading Sent, so nothing jumps when it lands.
         case .confirmed:
             Label("Sent", systemImage: "checkmark")
                 .font(Type.caption)

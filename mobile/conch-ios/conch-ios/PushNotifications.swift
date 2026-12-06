@@ -3,8 +3,8 @@ import SwiftUI
 import UIKit
 import UserNotifications
 
-// The phone's half of a notice (daemon notify-user.ts, 2026-11-10, Tyler: "we should also add a way for me to let
-// sessions send me messages on my phone via conch that ping and show notification").
+// The phone's half of a notice (daemon notify-user.ts, 2026-11-10: the user asked for a way to let sessions send him
+// messages on his phone through conch, with a sound and a notification).
 //
 // A notice reaches a phone with conch in the background or closed only through Apple, so this asks iOS for permission
 // (from the ledger's card once the Mac can push, or Settings; never at launch), registers with Apple, and gives the

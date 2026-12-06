@@ -166,9 +166,9 @@ final class TalkController: NSObject, ObservableObject {
     ///
     /// Its words stay where every unsent word lives — `committed` or `parked`,
     /// persisted — until the Mac confirms them; the composer only stops SHOWING
-    /// them, and the conversation shows them as a bubble instead. Tyler: a sent
-    /// message "dissapears and then u have to wait a long time for it to show
-    /// up", with nothing saying whether it went.
+    /// them, and the conversation shows them as a bubble instead. The user saw a
+    /// sent message vanish and take a long time to show up again, with nothing
+    /// saying whether it went.
     /// The shared type, so the phone and the Mac cannot disagree about what "sent" means.
     typealias Outgoing = ConchOutboxEntry
 
@@ -195,8 +195,8 @@ final class TalkController: NSObject, ObservableObject {
     /// `@Published` because the composer ASKS for it: `canSend` calls `hasWords(for:)`, which
     /// reads this for every session that is not the mic's current target. Without the wrapper
     /// SwiftUI was never told a keystroke landed, so `canSend` stayed stale and the send button
-    /// was never built — Tyler: "where did the send button on the mobile app go? I have to
-    /// press the audio button for it to show". Pressing the mic calls `switchTarget`, which
+    /// was never built — the user found the send button missing on the phone until he pressed
+    /// the audio button. Pressing the mic calls `switchTarget`, which
     /// assigns the published `targetSessionId` AND copies these words into the published
     /// `committed`, which is what made the button appear.
     ///
@@ -284,11 +284,11 @@ final class TalkController: NSObject, ObservableObject {
 
     /// Type into the same draft speech is dictating into.
     ///
-    /// Tyler: "i had the option to type messages... and what i said showed as
-    /// transcription in that input bar there. gives the ability to still work
-    /// when i can't make noise talking". One draft, two ways in — so a bad
-    /// transcription is fixed in place rather than re-dictated, and a room where
-    /// you cannot speak is not a room where conch stops working.
+    /// The user asked to be able to type messages too, with what he said
+    /// showing as a transcript in the same input bar, so conch still works when
+    /// he can't speak aloud. One draft, two ways in — so a bad transcription is
+    /// fixed in place rather than re-dictated, and a room where you cannot
+    /// speak is not a room where conch stops working.
     ///
     /// Writes to `committed`, the banked half, and leaves `partial` alone: an
     /// edit must not fight words still arriving from the recogniser mid-sentence.
@@ -791,7 +791,7 @@ final class TalkController: NSObject, ObservableObject {
         // Scoping this to rollover windows only was a mistake, reverted: it
         // has a SECOND job. When a resegment banks a phrase and the final for
         // that same audio then arrives in full, this is what stops the phrase
-        // being appended twice. Removing that duplicated ~40 words of Tyler's
+        // being appended twice. Removing that duplicated ~40 words of the user's
         // message straight into the session, which is far worse than the
         // deliberate-repeat case it was meant to fix (Codex #6, still open).
         guard !committed.isEmpty, !candidate.isEmpty else { return candidate }
@@ -1010,8 +1010,8 @@ final class TalkController: NSObject, ObservableObject {
     ///
     /// There was no way to do this at all: the bottom button SENDS while
     /// listening, so an accidentally-opened mic could only be resolved by
-    /// sending something you did not mean to. Tyler: "I don't think there's a
-    /// way to close the mic on the iPhone app".
+    /// sending something you did not mean to. The user found no way to close
+    /// the mic in the iPhone app.
     ///
     /// `cancel()` alone would drop the in-flight `partial` — the words spoken
     /// since the last commit — so the partial is banked first. Closing the mic

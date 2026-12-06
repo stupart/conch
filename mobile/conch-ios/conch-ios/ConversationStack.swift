@@ -19,16 +19,16 @@ struct ConversationStack: View {
     /// called; the id is checked against the live conversation before anything goes.
     let onAnswer: (String, [QuestionAnswer], String) -> Void
     /// What was sent from a question card and not refused, by the question row it answers: the
-    /// card shows "Submitted" until the row closes, as Tyler asked ("when submitted the state of
-    /// the question ui … should change").
+    /// card shows "Submitted" until the row closes, as the user asked (the question's state should
+    /// change once it is submitted).
     var submittedAnswers: [String: String] = [:]
     /// Take me to the text field — I want to answer in my own words.
     ///
     /// Claude Code's own question UI always offers an "Other" row and conch
     /// showed only the listed options, so the way out of a question was to know
-    /// the composer already worked. Tyler: "it was missing the 4th option where
-    /// i coudl just write something". This points at the composer rather than
-    /// growing a second text field inside the question.
+    /// the composer already worked. The user noticed the missing fourth option,
+    /// the one for writing his own answer. This points at the composer rather
+    /// than growing a second text field inside the question.
     var onFreeform: () -> Void = {}
     /// Why conch cannot type into this session (a closed or app-server Codex
     /// thread, a background job with no window). Answering a question IS
@@ -401,7 +401,7 @@ struct ConversationStack: View {
                 // states a choice, and guessing at a person's decision is worse
                 // than leaving the block as it was.
                 //
-                // Only the live card is a form (`liveQuestionID`). One Tyler has talked past is
+                // Only the live card is a form (`liveQuestionID`). One the user has talked past is
                 // still "running" on disk, and it stayed pressable for an answer the Mac refused.
                 let live = item.id == liveQuestionID
                 if !live, let decided = answeredSummary(questions, result: item.tool?.result) {
@@ -627,7 +627,7 @@ struct ConversationStack: View {
         QuestionOutcome.liveQuestionID(
             in: conversation.items,
             id: \.id,
-            // Another session's message starts a turn as Tyler's words do (`startsTurn` in src/conversation.ts).
+            // Another session's message starts a turn as the user's words do (`startsTurn` in src/conversation.ts).
             isUser: { $0.kind == "user" || ($0.peer?.direction == .received && $0.peer?.queued == false) },
             isRunningQuestion: { $0.question != nil && $0.tool?.status == "running" }
         )
@@ -1076,8 +1076,9 @@ struct ConversationStack: View {
     }
 }
 
-/// Something Tyler sent through conch, as his own row: `SentReceiptRow` in the bubble his words use here, its picture
-/// fetched from the Mac and decoded thumbnail-small. A tap hands the picture's path to the sheet any Mac file opens in.
+/// Something the user sent through conch, as his own row: `SentReceiptRow` in the bubble his words use here, its
+/// picture fetched from the Mac and decoded thumbnail-small. A tap hands the picture's path to the sheet any Mac file
+/// opens in.
 private struct SentReceiptBubble: View {
     @ObservedObject var bridge: BridgeClient
     let receipt: ConchSentReceipt
