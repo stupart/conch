@@ -260,7 +260,7 @@ describe("resolvers", () => {
     });
 
     test("the listener's folder, when no session started it, below the parent chain", () => {
-      // Started from Tyler's own shell, running in a's folder: the most specific folder wins.
+      // Started from the user's own shell, running in a's folder: the most specific folder wins.
       const showing = resolveScreen(page(), serving([{ pid: 900, cwd: "/Users/t/p/app/web", parents: [800, 1] }]));
       expect(showing).toMatchObject({ sessionId: "a", confidence: 0.6 });
       // The home folder names no project, as for files.
@@ -470,7 +470,7 @@ describe("the service", () => {
     expect(await waiting).toMatchObject({ sessionId: "a" });
     expect(screen.showing()?.sessionId).toBe("a");
 
-    // Tyler moves on to conch's window before the lookup answers: the late answer is not what is showing.
+    // The user moves on to conch's window before the lookup answers: the late answer is not what is showing.
     const late = screen.observe(page);
     void screen.observe(observation({ surface: { kind: "conch", sessionId: "c", view: "main" } }));
     answer([{ pid: 900, parents: [100] }]);

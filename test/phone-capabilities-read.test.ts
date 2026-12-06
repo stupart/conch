@@ -12,8 +12,8 @@ import {
 } from "../src/phone-bridge.ts";
 
 /**
- * A session's capabilities, read from the phone (2026-11-06). Tyler: "can you add my skills to / slash commands on the
- * mobile and mac app". A Claude session here reads 240 KB of skills, plugins and tools; the bridge took the daemon's
+ * A session's capabilities, read from the phone (2026-11-06). The user asked for his skills and slash commands in
+ * the phone and Mac apps. A Claude session here reads 240 KB of skills, plugins and tools; the bridge took the daemon's
  * reply only up to a control frame (64 KiB) and the relay kept a POST's reply only up to the same, so every read from the
  * phone failed and its typeahead, Commands sheet and inspector had none of the person's skills. The Mac app reads up to
  * 1 MiB, so it had them all along.

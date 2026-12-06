@@ -433,7 +433,7 @@ describe("one session, two terminals", () => {
 
   test("two windows sharing one id both stay listed, each under its own name", async () => {
     const f = fixture();
-    // Tyler had ~/morrow-site and ~/morrow-swap open in two terminals on one
+    // The user had ~/morrow-site and ~/morrow-swap open in two terminals on one
     // resumed id, working in both. Collapsing them hid a session he was using.
     f.write(39889, { sessionId: "dup", name: "morrow site", startedAt: 1_000 });
     f.write(21210, { sessionId: "dup", name: "morrow-prime", startedAt: 9_000 });

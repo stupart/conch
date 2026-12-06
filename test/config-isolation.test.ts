@@ -16,7 +16,7 @@ const root = process.env.CONCH_TEST_ROOT ?? "";
 /**
  * `homedir()` is deliberately NOT redirected — Bun caches it at process start,
  * so it still names the real home. That makes it the honest reference for
- * "would this have hit Tyler's machine?".
+ * "would this have hit the user's machine?".
  */
 describe("the suite cannot reach the real configuration", () => {
   test("the test root is a temp directory, not a home directory", () => {

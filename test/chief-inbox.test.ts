@@ -10,7 +10,7 @@ import { anyOutputOnlyDeviceRunning } from "../src/mic-claim.ts";
 import { forwardToDaemonSocket, isMacAppOnlyRequest } from "../src/phone-bridge.ts";
 import { validateRuntimeControlMessage } from "../src/settings.ts";
 
-// 2026-11-29, Tyler: "routes my exact messages to the right team lead". What makes a routed message his is that the
+// 2026-11-29: the user wants his own messages routed, word for word, to the right team lead. What makes a routed message his is that the
 // daemon filed it from his own input: these are the rules for what is filed, who holds the inbox and who may read it.
 
 /** What conch typed into the chief before a prompt, as the ledger holds it. */
@@ -54,7 +54,7 @@ test("the recorded chief is live only after a complete session read finds its se
   expect(chiefRunning("chief", [{ sessionId: "chief#42" }, { sessionId: "chief#43" }])).toBe(true);
 });
 
-describe("only Tyler's own input to the chief is filed", () => {
+describe("only the user's own input to the chief is filed", () => {
   test("typed at the keyboard, or sent by his mic, the Mac's composer or the phone's", () => {
     expect(verdict("make the hero bigger")).toEqual({ file: true, source: "terminal" });
     expect(verdict("make the hero bigger", typed(["make the hero bigger", "mic"]))).toEqual({ file: true, source: "voice" });

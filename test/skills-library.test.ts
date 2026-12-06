@@ -298,7 +298,7 @@ describe("the daemon's handler", () => {
     };
   }
 
-  test("discover marks what Tyler has; add previews, writes into the chosen account, and the next listing has it", async () => {
+  test("discover marks what the user has; add previews, writes into the chosen account, and the next listing has it", async () => {
     const homes = machine();
     const from = join(homes.root, "downloaded", "kit-skill");
     skill(from, "kit-skill");
@@ -365,7 +365,7 @@ describe("the daemon's handler", () => {
   });
 });
 
-test("an entry Tyler has under another name's case is still his", () => {
+test("an entry the user has under another name's case is still his", () => {
   expect(markInstalled([{ id: "a", index: "i", name: "PDF", url: "https://x" }], [{ id: "x", name: "pdf", origin: "user", kind: "skill", locations: [], versions: 1 }])[0]!.installed).toBe(true);
 });
 

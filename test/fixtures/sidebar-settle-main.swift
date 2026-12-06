@@ -245,7 +245,7 @@ Task { @MainActor in
     // RemoteMacGroups reads it; the test's copy never loads a pairing or dials a Mac.
     let remotes = RemoteMacStore()
     let model = LedgerModel()
-    // The sidebar's own width as Tyler dragged it, and a window short enough that the list scrolls.
+    // The sidebar's own width as the user dragged it, and a window short enough that the list scrolls.
     let width = 234.37109375
     let height = 520.0
     let window = OffscreenWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: width, height: height),

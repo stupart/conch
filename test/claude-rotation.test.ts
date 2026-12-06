@@ -9,8 +9,8 @@ import {
 import type { ClaudeWebLogin } from "../src/claude-web-login.ts";
 import { accountRequestError } from "../src/claude-accounts.ts";
 
-// 2026-10-09, Tyler: "ideally its like one account that just rotates to the next max account via logout and login when
-// one hits its limit". claude-swap switches; conch installs it, adds accounts, runs its switcher and reports it.
+// 2026-10-09: the user wants one account that rotates to the next Max account, by logging out and in, when one hits
+// its limit. claude-swap switches; conch installs it, adds accounts, runs its switcher and reports it.
 const SWITCH = JSON.stringify({ schemaVersion: 1, event: "switch", ts: "2026-10-09T10:00:00Z", trigger: "proactive",
   from: { number: 1, email: "alex@acme.dev" }, to: { number: 2, email: "sam@acme.dev" }, warnings: [], dryRun: false });
 
@@ -136,8 +136,8 @@ function fakeSignIn(email = "sam@acme.dev") {
 }
 
 describe("Claude accounts are claude-swap's list, added by signing in in the app", () => {
-  // 2026-10-11, Tyler: "we should probably have the store be in the app and be self correcting or something instead of
-  // just reading from the one im currently signed into on the device right?"
+  // 2026-10-11: the user asked for the account store to live in the app and correct itself, rather than read only the
+  // account he is signed in to on the device.
   test("adding signs in in a folder of its own, puts that account in the list, then leaves no copy behind", async () => {
     const home = mkdtempSync(join(tmpdir(), "home-"));
     const { cswap, calls } = fakeSwap();

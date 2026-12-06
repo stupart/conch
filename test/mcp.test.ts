@@ -800,7 +800,7 @@ describe("MCP dispatch", () => {
 describe("real MCP tool handlers with injected dependencies", () => {
   /**
    * Publishing used to `open` the link from the agent's own MCP process, taking the front the moment an agent filed,
-   * before Tyler asked for anything. It files and announces now; the Mac's Ready pill brings the scene forward on a click.
+   * before the user asked for anything. It files and announces now; the Mac's Ready pill brings the scene forward on a click.
    */
   test("review_to_front files and announces a review and opens nothing", async () => {
     const bun = Bun as any;
@@ -1248,8 +1248,8 @@ describe("real MCP tool handlers with injected dependencies", () => {
   });
 
   /**
-   * 2026-10-05, Tyler, after using #502: "I don't really get the point of the approve button... maybe we only show it if
-   * the AI sets some sort of flag in the review that it's asking for me to approve some work?" `approval` is that flag:
+   * 2026-10-05: after using #502 the user saw no point in an Approve button on every result, and suggested showing it
+   * only when the agent flags in the review that it is asking him to approve some work. `approval` is that flag:
    * sent only when given, its label trimmed and at most 40 characters, anything else refused before the daemon hears.
    */
   test("review_to_front asks for approval only when told to, with a trimmed label of at most 40 characters", async () => {
@@ -2202,7 +2202,7 @@ describe("review_to_front's scene", () => {
 
 /**
  * An agent could not type a deliverable, could not get its id back, could not list its own
- * without a 271 KB conch_sessions dump, and nothing could remove one: Tyler had one taken off
+ * without a 271 KB conch_sessions dump, and nothing could remove one: the user had one taken off
  * by hand-editing reviews.json.
  */
 describe("typed deliverables: filing, listing and removing your own", () => {
@@ -2895,8 +2895,9 @@ describe("the browser tools", () => {
 });
 
 /**
- * Atlas pages in the Workdesk (atlas-copies.ts). Tyler, 2026-10-16: "are u showing me the atals pages in conch?". Atlas has
- * no web view of a page, so `atlas_show` saves the Markdown the agent read or wrote where Tyler keeps copies, and files it
+ * Atlas pages in the Workdesk (atlas-copies.ts). 2026-10-16: the user asked whether conch was showing him the Atlas
+ * pages. Atlas has no web view of a page, so `atlas_show` saves the Markdown the agent read or wrote where the user keeps
+ * copies, and files it
  * as a markdown deliverable keyed by the page's path, through review_to_front's own checks.
  */
 describe("atlas_show", () => {
@@ -2982,8 +2983,8 @@ describe("atlas_show", () => {
 });
 
 /**
- * `conch_notify` (notify-user.ts, 2026-11-10, Tyler: "let sessions send me messages on my phone via conch that ping and
- * show notification"): checked here, limited and delivered by the daemon, and its answer handed back as it said it.
+ * `conch_notify` (notify-user.ts, 2026-11-10: the user asked that sessions can message his phone through conch, with a
+ * sound and a notification): checked here, limited and delivered by the daemon, and its answer handed back as it said it.
  */
 describe("conch_notify", () => {
   const config = { claudeDir: "/virtual/claude", socketPath: "/virtual/conch.sock" };

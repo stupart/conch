@@ -12,7 +12,7 @@ import { createPasteboard, runUICommand } from "../src/pasteboard.ts";
  * ("0" + "3883" + "35" + "24") and read as 38 million bytes: any clipboard with three or more
  * representations was refused, and every paste-based send failed with clipboard-unavailable.
  *
- * NEVER the general pasteboard. A uniquely named board is a separate, private board — Tyler
+ * NEVER the general pasteboard. A uniquely named board is a separate, private board — the user
  * is working, and a test that captures and restores his clipboard is a test that can lose it.
  */
 const BOARD = `com.conch.test.${process.pid}.${Date.now()}`;
@@ -44,7 +44,7 @@ const harness = (operation: string, input: object = {}) =>
   runUICommand(["osascript", "-l", "JavaScript", "-e", HARNESS, "--", BOARD, operation], JSON.stringify(input));
 
 const b64 = (value: string) => Buffer.from(value).toString("base64");
-// The exact shape of an ordinary Chrome copy, the one that broke Tyler's sends.
+// The exact shape of an ordinary Chrome copy, the one that broke the user's sends.
 const original = {
   "public.html": b64("x".repeat(3883)),
   "public.utf8-plain-text": b64("y".repeat(35)),
@@ -104,7 +104,7 @@ async function conchScriptOnPrivateBoard(lines: string[], argv: string[]) {
     .filter((line) => !/System Events|application "Terminal"|frontName|frontTty/.test(line))
     .map((line) => line.replace("generalPasteboard()", `pasteboardWithName:"${BOARD}"`));
   // If the shipped text ever stops matching, this must refuse to run rather than reach for
-  // Tyler's actual clipboard. (A guard with no clipboard line — the Return after a paste —
+  // the user's actual clipboard. (A guard with no clipboard line — the Return after a paste —
   // names no board at all.)
   expect(script.join("\n")).not.toContain("generalPasteboard");
   if (script.join("\n").includes("NSPasteboard")) expect(script.join("\n")).toContain(BOARD);

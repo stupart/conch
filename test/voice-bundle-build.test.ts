@@ -4,9 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /**
- * "Can u make sure that whatever the fix is that its bundled with the app so
- * people in the future can just download one thing and it works." (Tyler,
- * 2026-09-27.) The natural voices set themselves up with a uv the app carries:
+ * The user asked (2026-09-27) that whatever fixed the voices ship inside the
+ * app, so people can download one thing and it works. The natural voices set themselves up with a uv the app carries:
  * scripts/embed-uv.sh puts it at conch.app/Contents/Helpers/uv, signed like the
  * app, and DaemonHost hands its path to the daemon as CONCH_UV. These pin each
  * link of that chain; CI builds neither app, so the source is the check.

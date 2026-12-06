@@ -8,7 +8,7 @@ import { join } from "node:path";
  * the app's own Swift, compiled with a small harness
  * (test/fixtures/daemon-launch-main.swift) and run against a fake filesystem.
  *
- * "Download one thing and it works" (Tyler) — so a release runs the daemon it
+ * One download that just works, as the user asked — so a release runs the daemon it
  * carries, then Homebrew's `conch` on PATH, then a checkout; and "the bundled
  * binary would be stale the moment anyone edits the source" — so the dev
  * install (build-app.sh, `ConchDaemonSource=checkout`) runs the checkout first,

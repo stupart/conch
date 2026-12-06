@@ -14,10 +14,10 @@ import {
 import { conchHome } from "../src/home.ts";
 import { createPhoneBridgeApplication } from "../src/phone-bridge.ts";
 
-// What Tyler sends through conch itself — a canvas, a Show, a video from the phone — reaches the session as one
+// What the user sends through conch itself — a canvas, a Show, a video from the phone — reaches the session as one
 // message written for the agent. His own conversation drew it as written: a 320 pt picture of the screen he was
-// looking at, under the agent's instructions. Tyler: "Don't need the image of the work I'm currently looking at to also
-// be in the convo if I'm currently looking at it." These pin the receipt that replaces it, and the fallback.
+// looking at, under the agent's instructions. The user saw no need for a picture of the work he is looking at to sit
+// in the conversation as well. These pin the receipt that replaces it, and the fallback.
 
 const data = join(conchHome(), ".cache", "conch");
 const ID = "5B3F0D2E-9C41-4E7A-8F10-2D6B7A1C9E44";
@@ -63,7 +63,7 @@ const videoMessage = [
 ].join("\n");
 
 /** `VideoStoryboard.prompt(from: .mac)`, as VideoStoryboardTests pins it: the file he dropped, wherever it is. */
-const macVideo = "/Users/tyler/Desktop/Screen Recording 2026-10-11 at 1.12.58\u202fAM.mov";
+const macVideo = "/Users/alex/Desktop/Screen Recording 2026-10-11 at 1.12.58\u202fAM.mov";
 const macVideoMessage = (length = "0:04", cut = "") => [
   `[video] Tyler sent a video from his Mac (${length}).${cut}`,
   `Contact sheet: ${join(uploads, "mac-0F3C1A2B-4D5E-4F60-8A7B-9C0D1E2F3A4B.jpg")} — 2 frames, left to right and down, each stamped with its time:`,
@@ -87,10 +87,10 @@ const transcribedVideoMessage = (cut = "") => [
   `The video itself, for people (agents can't watch video): ${macVideo}`,
 ].join("\n");
 
-/** Nothing written for the agent reaches Tyler's rows. */
+/** Nothing written for the agent reaches the user's rows. */
 const AGENT_LINES = /Clean screen|To mark your answer|frame your marks|Storyboard:|Contact sheet:|for people|\/\.cache\/conch\//;
 
-describe("what Tyler sent through conch is a receipt, not the message", () => {
+describe("what the user sent through conch is a receipt, not the message", () => {
   test("a canvas: what it was, his notes, and its picture to open, with no image and no agent-facing lines", () => {
     const [row, ...rest] = rows(canvasMessage());
     expect(rest).toEqual([]);

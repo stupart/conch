@@ -7,7 +7,7 @@ import { join } from "node:path";
  * The Mac app's session list settles: after a dismiss, a restore, conch's words on a closing row and agents' activity
  * lines moving on, SwiftUI stops updating it within a second.
  *
- * Tyler's conch froze five times between 2026-10-03 and 10-05: the main thread at 80-100% CPU for good, every sample
+ * The user's conch froze five times between 2026-10-03 and 10-05: the main thread at 80-100% CPU for good, every sample
  * inside SwiftUI laying the sidebar out again and again (LazySubviewPlacements, LazyStack measureEstimates,
  * LazyLayoutViewCache.updateItemPhases, `SessionRow` copies from the ledger's ForEach), each right after a session was
  * dismissed or restored, and once (23:13) right after a deliverable was filed while agents worked. The first came the

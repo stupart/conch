@@ -17,9 +17,9 @@ import type { SessionActionsController } from "../src/session-actions-overlay.ts
 import { SessionLedger } from "../src/session-ledger.ts";
 
 /**
- * Approve only when the agent asks, and approving tells the agent (2026-10-05). Tyler, after using #502: "I don't
- * really get the point of the approve button... maybe we only show it if the AI sets some sort of flag in the review
- * that it's asking for me to approve some work?"
+ * Approve only when the agent asks, and approving tells the agent (2026-10-05). After using #502 the user saw no point
+ * in an Approve button on every result and suggested showing it only when the agent flags in the review that it is
+ * asking him to approve some work.
  *
  * - `review_to_front`'s `approval: {label?}` (test/mcp.test.ts) is filed as `asksApproval` and `approvalLabel`, and
  *   published under those names, agreed with the lagoon.

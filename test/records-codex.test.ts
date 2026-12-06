@@ -25,8 +25,8 @@ const responseMessage = (role: string, text: string, extra = {}) =>
   ({ type: "message", role, content: [{ type: role === "user" ? "input_text" : "output_text", text }], ...extra });
 
 describe("Codex durable records", () => {
-  test("Codex's injected context is not stored as Tyler's words; his own messages are", () => {
-    // Every raw user-role opening across Tyler's 140 rollouts (2026-09-23), one of each.
+  test("Codex's injected context is not stored as the user's words; his own messages are", () => {
+    // Every raw user-role opening across the user's 140 rollouts (2026-09-23), one of each.
     const injected = [
       "<environment_context>\n  <current_date>2026-09-23</current_date>",
       "<recommended_plugins>\nHere is a list of plugins",
@@ -337,12 +337,12 @@ describe("Codex durable records", () => {
   });
 });
 
-describe("Codex's echoed answer to an async question is not recorded as Tyler's own words", () => {
+describe("Codex's echoed answer to an async question is not recorded as the user's own words", () => {
   // Ground truth from a real Codex rollout (2026-09), its shape kept and its
   // words made up: answering a `request_user_input_async` question files a
   // `role: "user"` item that quotes the whole question back, then the real
   // answer after a blank line. Recording it whole put the agent's own OAuth
-  // explanation in Tyler's mouth for one word of actual reply. The record
+  // explanation in the user's mouth for one word of actual reply. The record
   // names nothing as an echo, so the guard against acting on shape alone is
   // this: only strip when the reply exactly matches an option this session
   // actually offered via `request_user_input_async` earlier.
@@ -365,11 +365,11 @@ describe("Codex's echoed answer to an async question is not recorded as Tyler's 
     expect(out.items[0]?.text).not.toContain("Acme plugin");
   });
 
-  // The blocking case: Tyler blockquotes things constantly (he opened the very
+  // The blocking case: the user blockquotes things constantly (he opened the very
   // bug report behind this fix with one). A leading "> " plus a blank line is
   // NOT enough on its own — without a matching known option, the item must be
   // recorded completely whole, quote and all.
-  test("a genuine Tyler quote-then-reply is never touched, even shaped exactly like the echo", () => {
+  test("a genuine quote-then-reply from the user is never touched, even shaped exactly like the echo", () => {
     const f = fixture();
     askAsync(f, "call_1", ["Signed in to Morrow", "I’ll do it later"]);
     const text = `> some prior assistant paragraph, quoted on purpose\n\nno, that's wrong, do it this way instead`;

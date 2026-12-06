@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { conversationImagesDir, emptyConversation, reduceClaudeLine } from "../src/conversation.ts";
 
-// 2026-10-09, Tyler: "this message sent twice and images aren't rendering properly as images in the chat". A screenshot
+// 2026-10-09: the user saw a message sent twice and its images not shown as pictures in the chat. A screenshot
 // dropped on the composer reached Claude Code as "[Image #10]" plus ~528,000 characters of base64, over the inline cap,
 // and as a queued command because the session was mid-turn: no picture, the stand-in in the words, and a bubble that
 // never matched.

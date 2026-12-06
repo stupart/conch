@@ -7,7 +7,7 @@ import { readClaudeAccounts } from "../src/claude-accounts.ts";
 import { applyMigration, describePlan, mergeMemoryIndex, planMigration, planSettings, type MigrationPaths } from "../scripts/one-account.ts";
 
 /**
- * scripts/one-account.ts folds Tyler's Blueprint profile into Default (2026-10-28). Played here on a made-up home: the
+ * scripts/one-account.ts folds the user's Blueprint profile into Default (2026-10-28). Played here on a made-up home: the
  * dry run writes nothing, the real run copies and merges with a backup first, and the folded profile's folder, sign-in
  * included, is the same afterwards, byte for byte.
  */

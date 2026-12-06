@@ -9,7 +9,7 @@ import {
  * Claude Code's usage-limit menu, as it stopped every Default session on 2026-11-12, drawn the way Claude Code draws
  * every picker (test/fixtures/session-settings/claude-picker.txt, captured from 2.1.280): a rule, the question, the
  * numbered rows with ❯ on the highlighted one, the footer, and no prompt under it. The rows are Claude Code 2.1.322's
- * words; Tyler's screen read "1. Stop and wait for limit to reset / 2. Wait here, then continue automatically at <reset
+ * words; the user's screen read "1. Stop and wait for limit to reset / 2. Wait here, then continue automatically at <reset
  * time> / 3. Add funds to continue with usage credits".
  */
 const rule = "─".repeat(100);
@@ -41,7 +41,7 @@ describe("Claude Code's usage-limit menu, word for word", () => {
     expect(CLAUDE_LIMIT_LINE.exec("You’ve reached your Fable limit.")?.[1]).toBe("Fable");
   });
 
-  test("Tyler's menu is read: three rows, the stop row first and highlighted, a weekly limit", () => {
+  test("the user's menu is read: three rows, the stop row first and highlighted, a weekly limit", () => {
     const read = readClaudeLimitMenu(menu(TYLERS));
     expect(read).toEqual({
       rows: TYLERS.map((label, index) => ({ number: index + 1, label, highlighted: index === 0 })),

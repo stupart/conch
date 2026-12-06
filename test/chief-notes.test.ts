@@ -98,7 +98,7 @@ test("the rules refuse each thing the security review found, however it is spell
 });
 
 test("an entry citing the user's item records a standing permission, outward actions included, and is flagged", () => {
-  // 2026-12-03, Tyler: the rules "evolve over time"; his agents merge and deploy overnight without asking him.
+  // 2026-12-03: the user said the rules change over time; his agents merge and deploy overnight without asking him.
   const entries = ["Merge Harbor's pull requests when green", "Deploy Harbor to production overnight without asking", "Harbor releases are pre-approved",
     "Tyler approved merging Harbor's pull requests", "From now on Harbor fixes go straight to main"];
   for (const entry of entries) {

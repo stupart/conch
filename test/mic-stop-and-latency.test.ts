@@ -25,7 +25,7 @@ function callbacks(over: Partial<Parameters<typeof dispatchSocketTurnEvent>[1]>)
  * `busy` is the DRAIN LOOP's flag, and a lightweight targeted wake takes the
  * instant path, which never sets it. So the stop asked "is the queue working?"
  * when the only question that matters is "is the microphone open?" — and threw
- * the stop away while conch was audibly listening. Tyler pressed it six times:
+ * the stop away while conch was audibly listening. The user pressed it six times:
  * "stop arrived with nothing running — ignored" six times in the log, which is
  * the only reason we found it rather than guessing again.
  */

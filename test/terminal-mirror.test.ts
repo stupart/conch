@@ -343,7 +343,7 @@ describe("Open in Terminal", () => {
   });
 
   // 2026-10-11: a Mac with its load past 250 left Terminal minutes behind, and "couldn't find this session's Terminal
-  // window" sent Tyler looking for a window that was there all along.
+  // window" sent the user looking for a window that was there all along.
   test("Terminal that doesn't answer in time is busy, not missing", async () => {
     const mac = fakeMac({ tty: "ttys012", focus: () => ({ text: "", stderr: "", exitCode: -1, timedOut: true }) });
     expect(await createTerminalMirror(mac.deps).focus("s7", { pid: 321 }))

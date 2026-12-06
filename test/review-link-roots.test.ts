@@ -277,7 +277,7 @@ describe("the socket carries a refusal's words, never a link's folders", () => {
 
 /**
  * An Atlas page's copy (atlas-copies.ts) is shown wherever the session works: a Markdown file in the copies folder
- * passes the publish rule, and nothing else there does. Tyler, 2026-10-16: "are u showing me the atals pages in conch?"
+ * passes the publish rule, and nothing else there does. 2026-10-16: the user asked to see the Atlas pages in conch.
  */
 describe("Atlas pages' copies", () => {
   test("a Markdown file in the copies folder passes from any session; another kind, a hidden one or a link out does not", async () => {

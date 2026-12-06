@@ -22,10 +22,9 @@ import {
 
 /**
  * conch hears with seashell's engine — sox, whisper.cpp, the Silero VAD — and
- * the app carries it, so a downloaded conch needs nothing installed (Tyler:
- * "we built our audio capture on seashell because we made such a great
- * transcription tool — don't go stripping that out and replacing with Apple
- * defaults"). These pin the resolution order (explicit, the app, seashell,
+ * the app carries it, so a downloaded conch needs nothing installed (the user
+ * built conch's audio capture on seashell, his transcription tool, and wants
+ * it kept rather than swapped for Apple's defaults). These pin the resolution order (explicit, the app, seashell,
  * Homebrew, conch's own downloads), the first-run model fetch (pinned sha256,
  * resumable, bounded retries across restarts) and the status it publishes.
  */

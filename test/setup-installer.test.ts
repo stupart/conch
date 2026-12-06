@@ -18,7 +18,7 @@ import {
 
 // Setup's installers, its microphone check's recording and its voice sample (review 2026-09-28, D2, D3, D5, D6).
 //
-// No real installer and no login shell runs here, ever: an e2e once ran a real `brew install --cask codex` on Tyler's
+// No real installer and no login shell runs here, ever: an e2e once ran a real `brew install --cask codex` on the user's
 // Mac, because a login shell reads /etc/zprofile and /etc/paths.d puts the real Homebrew first whatever PATH says. The
 // installers below are /bin/sh scripts that start `sleep`s in a temp folder; the real runner and probe are only ever
 // handed fakes, and the suite's own environment is checked to refuse them.

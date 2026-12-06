@@ -18,7 +18,7 @@ import { FailureDesk, fixBrief, REPORT_CLOSES, REPORT_OPENS } from "../src/failu
 import { isMacAppOnlyRequest } from "../src/phone-bridge.ts";
 
 /**
- * `conch bug` (bug-report.ts). 2026-11-11, Tyler: "Also tool for them to submit bugs if possible." A report is a record
+ * `conch bug` (bug-report.ts). 2026-11-11: the user asked for a way for agents to file bugs. A report is a record
  * like any failure's, filed by the desk at once into a ticket of origin `bug`, private to the Mac, deduped and limited
  * per session, and answered with the ticket's number.
  */

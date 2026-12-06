@@ -8,7 +8,7 @@ import { forwardToDaemonSocket } from "../src/phone-bridge.ts";
 import { STARTER_TEAM_TYPES, type TeamSummary } from "../src/teams.ts";
 import type { TeamReply, TeamRequest } from "../src/team-desk.ts";
 
-// `conch team`, as Tyler runs it in a Terminal and a lead runs it from its shell (team-cli.ts). The daemon is faked:
+// `conch team`, as the user runs it in a Terminal and a lead runs it from its shell (team-cli.ts). The daemon is faked:
 // each test answers the request lines it is sent.
 
 const TEAM: TeamSummary = {

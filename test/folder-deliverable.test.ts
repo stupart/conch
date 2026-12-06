@@ -20,8 +20,8 @@ import { checkLocalFolder, checkReviewLink, resolveReviewFocus } from "../src/sn
 
 /**
  * A deliverable that is a folder: its tree, in conch's panel and window, with the paths the agent points at
- * (`focus`). Tyler: "allow review deliverables to use the file tree tool to show files / folder structure in the
- * panel". The folder and its focus are all that is published; the apps list the folder themselves, on the Mac.
+ * (`focus`). The user asked that review deliverables can use the file tree to show files and folder structure in
+ * the panel. The folder and its focus are all that is published; the apps list the folder themselves, on the Mac.
  */
 function withTree(run: (root: string, outside: string) => Promise<void> | void): () => Promise<void> {
   return async () => {

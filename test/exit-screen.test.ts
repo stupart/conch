@@ -164,7 +164,7 @@ describe("closing a background session that asks before it stops its work (case 
     expect(second.keys).toEqual(["Enter"]);
   });
 
-  // 2026-11-29, Tyler: "def fix the gaps". An agent's unforced close must leave nothing hanging on the session's screen.
+  // 2026-11-29: the user asked for these gaps to be fixed. An agent's unforced close must leave nothing hanging on the session's screen.
   test("an agent's unforced close answers the question with Escape, so the session stays running with nothing open", async () => {
     const session = backgroundSession(4110, [CONVERSATION, CASE_A]);
     await expect(closeTerminalSession(4110, { ...session.dependencies, keepTasks: true })).rejects.toBeInstanceOf(BackgroundTasksKept);

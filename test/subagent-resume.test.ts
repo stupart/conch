@@ -16,7 +16,7 @@ import type { RecordNormalizerContext } from "../src/records-types.ts";
 import { subagentSessions, type SessionInfo } from "../src/sessions.ts";
 
 /**
- * Tyler, 2026-11-12: "conch ui shows 3 sub-agents for u but it says 2 more in the claude code ui." Two causes, in the
+ * 2026-11-12: the user saw conch show three sub-agents for a session while Claude Code showed two more. Two causes, in the
  * shapes Claude Code 2.1.309 writes (ids, names and words here are made up):
  *
  * 1. A background agent that stops with background work of its own still running (a push, a gate) sends its parent a
@@ -339,7 +339,7 @@ describe("history agrees with the live window", () => {
     return { sessionId: "s", sourceId: "claude-log", generation: 0, offset: 0, state: {}, turnForItem: () => undefined, itemForNativeId: () => undefined };
   }
 
-  test("a notification is stored as the line the live window shows, never as Tyler's words, and starts no turn", () => {
+  test("a notification is stored as the line the live window shows, never as the user's words, and starts no turn", () => {
     for (const summary of [WAITING("Push it"), LIMIT("Slim it")]) {
       const entry = notice("aaa1", summary === LIMIT("Slim it") ? "failed" : "completed", summary, 5);
       const out = normalizeClaudeRecord(entry, harness());
@@ -353,7 +353,7 @@ describe("history agrees with the live window", () => {
     }
   });
 
-  test("Tyler's own words that mention a notification are still his", () => {
+  test("the user's own words that mention a notification are still his", () => {
     const out = normalizeClaudeRecord({ type: "user", uuid: "u1", message: { role: "user", content: "why does <task-notification> show?" } }, harness());
     expect(out.items[0]).toMatchObject({ kind: "message", role: "user" });
   });

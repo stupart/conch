@@ -22,8 +22,8 @@ import {
 } from "../src/voice-env.ts";
 
 /**
- * conch's natural voices, set up by conch (voice-env.ts). Tyler, 2026-09-27:
- * "the voices are all default Mac — what happened there?" The environment the
+ * conch's natural voices, set up by conch (voice-env.ts). 2026-09-27: the user
+ * found every voice was the Mac's default and asked why. The environment the
  * README had people build by hand ran on Python 3.9 without loguru, and the
  * worker's DLPack conversion then failed on the GPU; the daemon said "using
  * say" 53 times. These pin the rules that make that impossible to repeat

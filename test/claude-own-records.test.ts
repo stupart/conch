@@ -4,7 +4,7 @@ import { buildConversation } from "../src/conversation.ts";
 /**
  * Claude Code files some of its own records under the user's name, flagged: the compaction
  * summary (`isCompactSummary`) and meta records (`isMeta`) — command caveats, "continued
- * from another machine", a loaded skill's whole instructions. Shapes as measured in Tyler's
+ * from another machine", a loaded skill's whole instructions. Shapes as measured in the user's
  * transcripts, 2026-09-23.
  */
 const rows = (...records: object[]) => {
@@ -16,7 +16,7 @@ const rows = (...records: object[]) => {
 };
 const user = (content: string, extra: object = {}) => ({ type: "user", uuid: Math.random().toString(36), message: { role: "user", content }, ...extra });
 
-describe("Claude Code's own records are notes, not Tyler's words", () => {
+describe("Claude Code's own records are notes, not the user's words", () => {
   test("the compaction summary", () => {
     expect(rows(user("This session is being continued from a previous conversation that ran out of context.", { isCompactSummary: true })))
       .toEqual([["material", "Earlier conversation summarised", "This session is being continued from a p"]]);
@@ -34,7 +34,7 @@ describe("Claude Code's own records are notes, not Tyler's words", () => {
     ]);
   });
 
-  test("what Tyler typed is still his, and a known wrapper keeps its own kind", () => {
+  test("what the user typed is still his, and a known wrapper keeps its own kind", () => {
     expect(rows(
       user("fix the header please"),
       user("<system-reminder>Plan mode is active.</system-reminder>", { isMeta: true }),

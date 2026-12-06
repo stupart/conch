@@ -4,7 +4,7 @@ import { validateSocketTurnEvent } from "../src/control-server.ts";
 
 /**
  * A permission prompt ("confirm") showed only as the red needs mark: the Mac had nothing to
- * answer it with. Tyler: "it was a confirm thing but it wasn't surfacing in conch".
+ * answer it with: the user had a confirm prompt that never surfaced in conch.
  */
 describe("the permission prompt on the published row", () => {
   const publish = (registry: string, asked: string[], approval = { id: "tu_1", name: "Bash", summary: "git push origin main" } as any) => {

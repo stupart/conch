@@ -6,9 +6,8 @@ import { awaitForkStart, forkRequest, inheritedState, pendingForkFor, type Pendi
 import { terminalSessionCommand } from "../src/session-lifecycle.ts";
 import { validateControlMessage, validateControlResponse } from "../src/settings.ts";
 
-// 2026-10-09, Tyler: "we should make it easier to fork sessions in app and have them bring over a snapshot of the current
-// conch plugin review / deliverables that the last session had when u fork. (just did a bunch of forks but had to do it
-// through terminal)".
+// 2026-10-09: the user asked for forking in the app to be easier, with each fork bringing over the deliverables the
+// session had in conch; he had just made several forks and had to do it through the terminal.
 const ID = "11111111-2222-4333-8444-555555555555";
 const session = { sessionId: ID, backend: "claude" as const, cwd: "/Users/alex/acme-web" };
 
@@ -91,7 +90,7 @@ describe("the fork holds its parent's deliverables", () => {
 
 /**
  * 2026-10-18 review: an agent asked to fork had no conch tool for it, ran `conch start --resume … --fork-session`, was told
- * "opened" for a Claude Code that died at once, and told Tyler the fork was open. An agent's fork (`conch_fork`) goes
+ * "opened" for a Claude Code that died at once, and told the user the fork was open. An agent's fork (`conch_fork`) goes
  * through the daemon's own and waits until conch has seen it running, or says why it didn't start.
  */
 describe("an agent's fork, waited on", () => {

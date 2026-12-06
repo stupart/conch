@@ -19,8 +19,8 @@ import {
 } from "../src/voice-heal.ts";
 
 /**
- * The natural voices' heal rules (voice-heal.ts), as a pure function of what was observed. Tyler, 2026-09-28: "Please
- * add the visible thing but also it should 'just work'." These pin every way the voices could end up on `say` without
+ * The natural voices' heal rules (voice-heal.ts), as a pure function of what was observed. 2026-09-28: the user
+ * asked for the visible status, but above all for the voices to just work. These pin every way the voices could end up on `say` without
  * healing: what waits (the network, room), what is retried and how often, what is counted and when the count starts
  * over, what is said once as a limit of this Mac, and what the status says meanwhile.
  */

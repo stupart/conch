@@ -20,7 +20,7 @@ import { SessionLedger } from "../src/session-ledger.ts";
 import { theaterStatusHeader } from "../src/status.ts";
 
 /**
- * Approving a published result (2026-10-05, Tyler's decision): it is done, so it leaves the review queue on every
+ * Approving a published result (2026-10-05, the user's decision): it is done, so it leaves the review queue on every
  * surface; it earns one piece of sea glass. Idempotent; undoable within 10 s and not after; on the record, so it
  * outlives a restart. Since later that day only a result whose agent asked can be approved, and approving tells the
  * agent (test/approve-when-asked.test.ts): these deliverables asked, unless a test says otherwise.

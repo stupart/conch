@@ -23,8 +23,8 @@ import {
 import type { PublishedSessionRow, PublishedState } from "../src/panel.ts";
 
 /**
- * The live activity line under a working row (live-activity.ts, 2026-10-03): Tyler, "Could also be cool to see an
- * agent work live in the side bar." What it says, when it says nothing, what it costs to read, and how often it moves.
+ * The live activity line under a working row (live-activity.ts, 2026-10-03): the user suggested
+ * watching an agent work live in the sidebar. What it says, when it says nothing, what it costs to read, and how often it moves.
  */
 
 const T0 = Date.parse("2026-10-03T10:00:00.000Z");
