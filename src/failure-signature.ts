@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
  * what went wrong, said without anything that changes from one occurrence to the next.
  *
  * A record's message names the things it happened to: a session's label, a file, a folder, a conversation id, how many
- * seconds it waited. Grouped on the raw text, Tyler's 30 "Couldn't find <file>" records from the review pane were 14
+ * seconds it waited. Grouped on the raw text, the user's 30 "Couldn't find <file>" records from the review pane were 14
  * tickets, one per file, and the 32 recovered drafts were 32. Grouped on what is left once those are taken out, each is
  * one ticket that says how often.
  *

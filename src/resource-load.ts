@@ -1,9 +1,9 @@
 /**
  * Load: green, yellow and red for what each session is using, and the budget agents may use together.
  *
- * Tyler, 2026-11-11: "long term conch should probably show in its UI with green, yellow, red what sessions are using what
- * in some view in settings or something and this can be connected to the who owns what idea … Long term u should prob
- * be setting the 'budget' for how much continuous load agents can use in conch."
+ * 2026-11-11: the user asked that, in time, conch show in its UI (a view in Settings, perhaps) green, yellow and red
+ * for what each session is using, tied to the idea of who owns what, and that in time an agent set the budget for how
+ * much continuous load agents may use in conch.
  *
  * Every figure here is sustained: CPU is the mean of the looks in the last five minutes (`SUSTAIN_WINDOW_MS`), never
  * one look, so a test run that pegs a core for twenty seconds stays green and a dev server that idles at 90% for an hour
@@ -133,8 +133,8 @@ export interface Machine {
 // MARK: the budget's settings, as a share or as an amount
 
 /**
- * A budget is a share of this Mac or an amount of it (2026-11-12). Tyler: "should we make it 14 cores and 100GB just to
- * be cleaner?" conch runs on other Macs too, so the defaults stay shares (75% and 60%), and either form is taken:
+ * A budget is a share of this Mac or an amount of it (2026-11-12). The user asked whether 14 cores and 100 GB would be
+ * cleaner. conch runs on other Macs too, so the defaults stay shares (75% and 60%), and either form is taken:
  * `agent-budget-cpu` 75% or 14 (14 cores), `agent-budget-memory` 60% or 100 GB. A GB is a GiB, 1024³ bytes, as
  * Activity Monitor counts memory. Kept as written, canonical ("14 cores", "100 GB"), so it reads back in its own unit.
  */
@@ -242,7 +242,7 @@ export interface SessionUsage {
   reasons: string[];
   /** Over the budget: one of the sessions that together make up what is over it. */
   over?: true;
-  /** Its processes are in the background band (`taskpolicy -b`), by Tyler's word. */
+  /** Its processes are in the background band (`taskpolicy -b`), by the user's word. */
   lowered?: true;
 }
 

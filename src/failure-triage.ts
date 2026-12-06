@@ -4,11 +4,12 @@ import type { FailureOrigin } from "./failure-signature.ts";
  * Whose failure a ticket is (docs/failure-tickets.md, "Triage"): conch's own, or an agent's call to one of conch's
  * tools that conch answered correctly.
  *
- * 2026-11-11, Tyler, of Settings › Failures: "what are we doing that the issues pile up? … do u see the issues in the
- * settings of the app?" 47 tickets were open, none being fixed. 25 of them were agents calling a tool wrong (an argument
- * it rejected, a selector that matched nothing, a seventh tab) in the same list, with the same Fix button and the same
- * dot on the gear, as the 22 that were conch letting him down. Those 25 are real signal, but for the tools' descriptions
- * and the agent CLI, not for him: they are listed apart, grouped by tool, and never light the gear or start an auto-fix.
+ * 2026-11-11: the user, of Settings › Failures, asked why the issues were piling up and whether an agent could see them
+ * in the app's settings. 47 tickets were open, none being fixed. 25 of them were agents calling a tool wrong (an
+ * argument it rejected, a selector that matched nothing, a seventh tab) in the same list, with the same Fix button and
+ * the same dot on the gear, as the 22 that were conch letting him down. Those 25 are real signal, but for the tools'
+ * descriptions and the agent CLI, not for him: they are listed apart, grouped by tool, and never light the gear or
+ * start an auto-fix.
  *
  * By the ticket's identity (origin, operation, normalized title), never its evidence, so a rule changed here re-sorts
  * the tickets already in the store the next time it is read.
@@ -59,7 +60,7 @@ export function failureBlame(ticket: { origin: FailureOrigin; operation: string;
   return AGENT_FAILED.some((rule) => rule.test(title)) ? "agent" : "conch";
 }
 
-/** Operations whose failure means something Tyler said or tapped never reached its session. */
+/** Operations whose failure means something the user said or tapped never reached its session. */
 const DELIVERY_OPERATIONS: ReadonlySet<string> = new Set(["inject", "permission-answer", "question-answer", "session-start", "hook"]);
 /** A conch ticket seen this many times is worth telling him about, whatever it is. */
 export const ALERT_AT_COUNT = 3;
