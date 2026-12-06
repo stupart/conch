@@ -87,7 +87,7 @@ describe("images arriving from the phone in pieces", () => {
   });
 });
 
-// Tyler (09-25): "vise versa if possible": the phone's own recordings, to the Mac. A video and the contact sheet of its
+// The user (09-25) asked for the reverse too: the phone's own recordings, to the Mac. A video and the contact sheet of its
 // frames arrive by the same pieces as a picture; every rule that keeps that safe is here.
 describe("videos and their contact sheets, by the same pieces", () => {
   const { chmodSync, existsSync, lstatSync, readdirSync, statSync, symlinkSync, writeFileSync } = require("node:fs") as typeof import("node:fs");
@@ -134,8 +134,8 @@ describe("videos and their contact sheets, by the same pieces", () => {
     }
   });
 
-  // A video's sound went up as a WAV for whisper until Tyler, 2026-11-12: "maybe we remove that functionality? its not v
-  // useful and it feels concerning". A recording is no longer anything the Mac takes, even one shaped as whisper's was;
+  // A video's sound went up as a WAV for whisper until 2026-11-12, when the user asked to remove it: of little use, and
+  // it felt concerning. A recording is no longer anything the Mac takes, even one shaped as whisper's was;
   // an older phone that sends one gets this, and sends its video without words, as it does when whisper is busy.
   test("a recording is refused, whatever its shape", async () => {
     const dir = scratch();

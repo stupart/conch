@@ -2,8 +2,8 @@ import SwiftUI
 
 // Not in conch: the agents running on this Mac that conch has no row for (2026-11-12).
 //
-// Tyler: "is there a way to see ones that are active but not in conch and then move them in? maybe new section at
-// bottom of left sidebar that's usually collapsed?" The daemon finds them (src/elsewhere.ts) and says, for each, why
+// The user asked to see sessions active outside conch and move them in, perhaps from a usually collapsed section at the
+// bottom of the sidebar. The daemon finds them (src/elsewhere.ts) and says, for each, why
 // conch can't watch it and the one thing that would bring it in. What that sounds like lives here, so the Mac's section
 // and the phone's say it the same way: the daemon sends codes, never sentences.
 

@@ -8,9 +8,9 @@ import type { SessionBackend } from "./agent-adapter.ts";
 /**
  * An agent closes the sessions it started: `conch agent started` and `conch agent close`.
  *
- * 2026-11-24, Tyler, after an agent that had finished four fix rounds told him "I can't close sessions from here because
- * conch gives agents no command for it, so that one is yours in the app": "the add is tools for agents to close sessions
- * they've started ect".
+ * 2026-11-24: after an agent that had finished four fix rounds told the user "I can't close sessions from here because
+ * conch gives agents no command for it, so that one is yours in the app", he asked for tools that let agents close the
+ * sessions they started.
  *
  * Whose a session is: the one that started it through conch (`conch agent start`, kept here since the daemon launches it
  * and no process tree says so), or whose process started it (`SessionInfo.startedBySessionId`), and so on up. An agent
@@ -269,7 +269,7 @@ function startersOf(live: readonly LiveSession[], store: StartedSessions): (sess
 
 /**
  * A session a close may close, and what the close does: `end` its process (not one that has already ended), and
- * `dismiss` its row (2026-12-01, Tyler: "don't forget for u and your agents to close old sessions in conch when done"),
+ * `dismiss` its row (2026-12-01: the user asked that agents and their sub-agents close their old sessions when done),
  * as the Mac's Dismiss does, so it leaves the sidebar and the phone at once and its conversation stays resumable. A
  * restart ends it and opens it again, and keeps its row.
  */

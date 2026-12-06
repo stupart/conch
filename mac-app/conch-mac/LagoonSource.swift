@@ -13,7 +13,7 @@ import ConchDesign
 /// app's own conversation pane reads them (`LagoonRecords`, 2026-10-13): a session's published window wins, and the record
 /// fills in for one without.
 ///
-/// `folderOrder` is the order Tyler dragged the sidebar's folders into (`SessionGrouping.orderKey`), so the lagoon's
+/// `folderOrder` is the order the user dragged the sidebar's folders into (`SessionGrouping.orderKey`), so the lagoon's
 /// `folders` come in the sidebar's order (2026-10-13).
 extension LagoonSnapshot.Source {
     init(_ state: PublishedState, recorded: [String: [Item]] = [:], folderOrder: [String] = []) {

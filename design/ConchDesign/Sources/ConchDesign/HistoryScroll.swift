@@ -3,8 +3,8 @@ import Foundation
 
 // Infinite scroll for recorded history, as logic rather than as a view.
 //
-// Tyler: "Why do I keep seeing 'show all' or 'show more' in the convo on the Mac app and iPhone app —
-// those should just smooth infinite scroll via a skillful implementation that doesn't blow up memory."
+// The user asked why the conversation on the Mac and the iPhone kept showing "Show all" or "Show more", and
+// wanted smooth infinite scrolling instead, built so that it doesn't blow up memory.
 //
 // So scrolling up reads the page before on its own, a long message is read whole as it comes into
 // view, and only the rows near the viewport are real views. What can go wrong with that is mostly

@@ -294,9 +294,8 @@ struct ConversationTextView: NSViewRepresentable {
     /// column exactly — so the page looked like it STOPPED at the card's top edge
     /// instead of running behind it. The 120 pt difference leaves 60 pt of every line
     /// visible either side, which is the whole tell that the text continues underneath.
-    /// Tyler: "see the line created in the text to the right and left of the inpt box
-    /// top... we should just be able to see the content where its not covered by the
-    /// input box."
+    /// The user pointed out the line the text made either side of the input box's top,
+    /// and asked to see the content wherever the input box doesn't cover it.
     static let composerMeasure: CGFloat = 580
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {

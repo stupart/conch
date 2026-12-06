@@ -9,7 +9,7 @@ const root = join(import.meta.dir, "..");
 /**
  * What the phone makes of the Mac's answer to a send (InjectReceipt.swift, which has no test target of its own).
  *
- * On 2026-09-16 a modal dialog was open on Tyler's Mac and three messages from his phone showed a bare failure, though
+ * On 2026-09-16 a modal dialog was open on the user's Mac and three messages from his phone showed a bare failure, though
  * the daemon knew exactly why. The sentences themselves are pinned in ConchDesign's SendFailureTests; this holds every
  * reason the daemon can name to one of them, and the draft to the rule that only a proven delivery clears it.
  */
@@ -72,7 +72,7 @@ for text in [${unconfirmed}] {
 }
 // Accepted is NOT sent. The daemon answers it after twenty seconds with the delivery still
 // running, so the words have to stay exactly where an unsent word lives until something
-// PROVES they landed. Clearing them here is the lie Tyler hit: a message that never arrived,
+// PROVES they landed. Clearing them here is the lie the user hit: a message that never arrived,
 // reported as delivered, with the draft already gone.
 precondition(InjectReceipt.accepted.remainingDraft("fixture words plus new words", sent: "fixture words")
   == "fixture words plus new words")

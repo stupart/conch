@@ -109,9 +109,9 @@ export function takeNextQueuedEvent(
 
 /**
  * A session's place in the hand-off, lower first: its project team's tier (sidebar-groups.ts `FOCUS_RANK`: top, working,
- * shelf), then ★ prioritized ahead of the rest of its tier. 2026-11-23, Tyler: "it would always return me to any top
- * ones first and then working if all top is busy". So a ★ on a shelf session lifts it within the shelf, not above
- * working: the group is the coarser choice, and the one he makes for a whole project at once.
+ * shelf), then ★ prioritized ahead of the rest of its tier. 2026-11-23: the user wanted to be returned to top sessions
+ * first, and to working ones only when every top one is busy. So a ★ on a shelf session lifts it within the shelf, not
+ * above working: the group is the coarser choice, and the one he makes for a whole project at once.
  */
 export function handoffRank(tier: (sessionId: string) => number, prioritized: ReadonlySet<string>): (sessionId: string) => number {
   return (sessionId) => tier(sessionId) * 2 + (prioritized.has(sessionId) ? 0 : 1);

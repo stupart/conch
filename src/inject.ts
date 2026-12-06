@@ -38,7 +38,7 @@ export interface InjectTextResult {
  * A delivery that did not land, as the caller waiting on it is told.
  *
  * The reasons above were known here and nowhere else: the daemon spoke them aloud on the
- * Mac and told the phone only "failed". A dialog open on Tyler's Mac ate three sends from
+ * Mac and told the phone only "failed". A dialog open on the user's Mac ate three sends from
  * his phone on 2026-09-16 and nothing he could see said so. This is how the cause leaves
  * the Mac — an `InjectTextResult["reason"]`, or a delivery-level code from the voice loop
  * (`delivery-unconfirmed`, `delivery-unattributed`, `transport-error`), whichever named
@@ -216,8 +216,8 @@ async function injectKeysInTransaction(
   if (ready === "interrupted") return interrupted();
   if (ready !== "ready") return failed(ready);
   // Words longer than PASTE_OVER_CHARS are pasted, in a step of their own: typing them takes
-  // long enough for a window to come to the front partway (see PASTE_OVER_CHARS). Tyler's own
-  // answers run to ~400 characters.
+  // long enough for a window to come to the front partway (see PASTE_OVER_CHARS). The user's
+  // own answers run to ~400 characters.
   const pasteboard = options.pasteboard ?? createPasteboard();
   const steps: Array<AnswerKey[] | string> = [];
   for (const key of keys) {
@@ -290,8 +290,8 @@ const sendTmuxKeys = (pane: string, text: string, literal: boolean) => {
  *
  * `send-keys -l` hands the pane one unmarked burst, and tmux writes it to the pty in 1,022-byte reads
  * (measured, tmux 3.7c). Claude Code 2.1.280 takes any single unmarked read over 800 characters as a paste
- * of its own, so a long message reaches it as several pastes and some typing. 2026-10-05, Tyler: "part of
- * my message sent somehow and i had to go to the terminal and send the full one": a 3,580-character
+ * of its own, so a long message reaches it as several pastes and some typing. 2026-10-05: the user reported
+ * that only part of his message was sent and he had to send all of it from the terminal. A 3,580-character
  * message went in as 1,022 + 1,022 + 1,022 + 514, and the prompt Claude Code recorded was exactly the last
  * 514 characters. Codex has its own burst detection for unmarked keys too (`TMUX_SUBMIT_GAP_MS`).
  *
@@ -345,7 +345,7 @@ export async function pasteIntoTmuxPane(
  *
  * System Events types one keystroke at a time. A long message outlives the AppleScript bound, and a timed-out
  * `keystroke` carries on typing after conch has given up, into whatever is in front, beeping at every character
- * nothing takes: Tyler sent a long reply to a Codex session and had to force-quit out of the noise (2026-09-14). A
+ * nothing takes: the user sent a long reply to a Codex session and had to force-quit out of the noise (2026-09-14). A
  * typed newline is also a Return, which sent multi-line messages in pieces. A paste arrives whole, in one event.
  */
 export const PASTE_OVER_CHARS = 280;

@@ -26,7 +26,7 @@ describe("reading a Claude transcript as a conversation", () => {
   test("a tool result attaches to its call instead of becoming a user message", () => {
     // The trap: Claude Code records tool results as entries of type "user". In
     // a live transcript sampled while building this, 75 of 80 "user" entries
-    // were tool results and only 5 were things Tyler typed. Rendering those as
+    // were tool results and only 5 were things the user typed. Rendering those as
     // user messages turns a conversation into machine noise.
     const conversation = buildConversation("s", lines(
       { type: "user", uuid: "u1", message: { content: [{ type: "text", text: "run the tests" }] } },
@@ -320,8 +320,8 @@ describe("the window always contains what was said", () => {
 describe("machine messages filed as 'user' are not you", () => {
   // Claude Code writes these under type:"user", the same disguise as tool
   // results. A <task-notification> saying a background command was killed
-  // rendered as a message Tyler had sent: "why is it showing that I'm sending
-  // messages like <task-notification> ... when im not??"
+  // rendered as a message the user had sent, and he asked why conch showed him
+  // sending messages like that when he wasn't.
   const notification = [
     "<task-notification>",
     "<task-id>b6aog19q7</task-id>",
@@ -367,7 +367,7 @@ describe("machine messages filed as 'user' are not you", () => {
 describe("types found by indexing every transcript, not by noticing one", () => {
   test("an image you sent is a message, not nothing", () => {
     // 14 `user:image` parts were being dropped across the machine's
-    // transcripts, so a turn where Tyler sent a screenshot rendered as whatever
+    // transcripts, so a turn where the user sent a screenshot rendered as whatever
     // text happened to accompany it — or as nothing.
     const conversation = buildConversation("s", lines({
       type: "user",
@@ -404,7 +404,7 @@ describe("types found by indexing every transcript, not by noticing one", () => 
 describe("Codex says everything twice", () => {
   // A rollout records one message as BOTH `response_item:message` and
   // `event_msg:agent_message`. Keyed on file position those became two rows,
-  // so the stack showed every reply — and every one of Tyler's own messages —
+  // so the stack showed every reply — and every one of the user's own messages —
   // repeated back to back.
   test("one reply mirrored across both streams renders once", () => {
     const conversation = emptyConversation("s");
@@ -474,12 +474,12 @@ describe("Codex says everything twice", () => {
   });
 });
 
-describe("Codex's echoed answer to an async question is not Tyler's own words", () => {
+describe("Codex's echoed answer to an async question is not the user's own words", () => {
   // Ground truth from a real Codex rollout (2026-09), its shape kept and its
   // words made up: Codex answers a `request_user_input_async` question by
   // filing a `role: "user"` message that quotes the whole question back, then
   // the actual answer after a blank line. Rendering it whole put the agent's
-  // own OAuth explanation in Tyler's mouth for one word of real reply. The
+  // own OAuth explanation in the user's mouth for one word of real reply. The
   // record names nothing as an echo, so the guard against acting on shape
   // alone is this: only strip when the reply exactly matches an option the
   // SAME conversation actually offered via `request_user_input_async` earlier.
@@ -531,11 +531,11 @@ describe("Codex's echoed answer to an async question is not Tyler's own words", 
     expect(item.text).toBe("Signed in to Morrow");
   });
 
-  // The blocking case: Tyler blockquotes things constantly (he opened the very
+  // The blocking case: the user blockquotes things constantly (he opened the very
   // bug report behind this fix with one). A leading "> " plus a blank line is
   // NOT enough on its own — without a matching known option, the message must
   // survive completely whole, quote and all.
-  test("a genuine Tyler quote-then-reply is never touched, even shaped exactly like the echo", () => {
+  test("a genuine quote-then-reply from the user is never touched, even shaped exactly like the echo", () => {
     const conversation = emptyConversation("s");
     askAsync(conversation, "call_1", ["Signed in to Morrow", "I’ll do it later"]);
     const text = `> some prior assistant paragraph, quoted on purpose\n\nno, that's wrong, do it this way instead`;
@@ -600,7 +600,7 @@ describe("Codex's echoed answer to an async question is not Tyler's own words", 
 
 describe("telling one kind of tool call from another", () => {
   // Every tool call was filed under one `tool` kind, so a session rendered as
-  // an undifferentiated stripe — Tyler's "i just see a string of tools calls".
+  // an undifferentiated stripe: the user saw only a string of tool calls.
   // The two agents also name identical operations differently, which is why
   // the mapping lives in the daemon and not in a renderer.
   test("both agents' names for running a command agree", () => {
@@ -846,9 +846,9 @@ describe("a file change shows what changed", () => {
 
 describe("machine text never wears the user's voice", () => {
   // Claude Code files tool results and its own notes under type:"user", so
-  // anything that lands there has to be classified rather than trusted. Tyler
+  // anything that lands there has to be classified rather than trusted. The user
   // has now seen two of these quoted back at him as things he said.
-  test("an image-dimensions note is a material, not something Tyler said", () => {
+  test("an image-dimensions note is a material, not something the user said", () => {
     expect(classifyInjectedUserText(
       "[Image: original 2880x1640, displayed at 2000x1139. Multiply coordinates by 1.44 to map to original image.]",
     )).toEqual({

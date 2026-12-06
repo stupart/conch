@@ -21,10 +21,11 @@ import { dirname, join } from "node:path";
  * What an upload may be, and how big, each told by its first bytes rather than its name: a file
  * that says `.png` and is anything else is refused. Images are what Claude accepts (HEIC, which is
  * what an iPhone shoots, is not among them). A video is what the phone transcodes to, H.264 in an
- * MP4. Tyler (09-25): "vise versa if possible": the phone's own recordings, to the Mac.
+ * MP4. 09-25: the user asked for the other direction too, where possible: the phone's own
+ * recordings, to the Mac.
  *
- * No WAV: a video's sound went up as one for whisper until Tyler, 2026-11-12: "maybe we remove that
- * functionality? its not v useful and it feels concerning". A video now goes as its frames.
+ * No WAV: a video's sound went up as one for whisper until 2026-11-12, when the user suggested
+ * removing it as not very useful and somewhat concerning. A video now goes as its frames.
  */
 interface UploadKind {
   noun: string;
@@ -115,9 +116,9 @@ export function sanitizeExtension(raw: string): string | null {
 /**
  * A file in conch's uploads folder, as its real path, or null: one the phone sent (conch named and wrote it, above), or
  * one the Mac app wrote there beside them for a video dropped on its composer (its contact sheet,
- * `ComposerVideo.swift`). A hidden folder the publish rule refuses, so under that rule alone every picture Tyler sends
- * from the phone would vanish from his own side of the conversation. Directly in the folder, a plain file, nothing
- * executable, and never a link out of it.
+ * `ComposerVideo.swift`). A hidden folder the publish rule refuses, so under that rule alone every picture the user
+ * sends from the phone would vanish from his own side of the conversation. Directly in the folder, a plain file,
+ * nothing executable, and never a link out of it.
  */
 export async function ownUpload(requested: string, uploads: string): Promise<string | null> {
   const [real, folder] = await Promise.all([realpath(requested).catch(() => null), realpath(uploads).catch(() => null)]);

@@ -95,9 +95,9 @@ export function pendingApprovalFromLines(linesNewestFirst: Iterable<string>): Pe
  * the call input, beside a `justification` written for a person, when and only
  * when it needs you to allow the command.
  *
- * Captured from Tyler's own rollout at 2026-09-19T11:51:31Z — a thread that sat
- * on an unanswered `bun install` escalation for hours while conch reported it
- * as working, which is the bug this exists to close.
+ * Captured from the user's own rollout at 2026-09-19T11:51:31Z — a thread that
+ * sat on an unanswered `bun install` escalation for hours while conch reported
+ * it as working, which is the bug this exists to close.
  *
  * ponytail: `require_escalated` is the only spelling any rollout on this
  * machine uses. Upstream Codex's shell tool spells it

@@ -3,10 +3,10 @@ import Foundation
 import Security
 import WebKit
 
-/// Chrome's sign-ins, copied into conch's browser in one go (Settings › Browser, 2026-10-11). Tyler chose "Everything,
-/// once": each Chrome profile's cookies go into a conch browser profile of its own, after he allows macOS's Keychain prompt
-/// for "Chrome Safe Storage". Reading and decrypting is ConchDesign's (`ChromeCookies`, tested on fixtures); this is the
-/// Keychain, the daemon's profiles, and WebKit's cookie stores.
+/// Chrome's sign-ins, copied into conch's browser in one go (Settings › Browser, 2026-10-11). The user chose
+/// "Everything, once": each Chrome profile's cookies go into a conch browser profile of its own, after he allows
+/// macOS's Keychain prompt for "Chrome Safe Storage". Reading and decrypting is ConchDesign's (`ChromeCookies`, tested
+/// on fixtures); this is the Keychain, the daemon's profiles, and WebKit's cookie stores.
 ///
 /// Cookie values are secrets. They go from Chrome's database into a `WKWebsiteDataStore`'s cookie store and nowhere else:
 /// never logged, never written anywhere else, never sent to the daemon. What is kept and shown is counts.

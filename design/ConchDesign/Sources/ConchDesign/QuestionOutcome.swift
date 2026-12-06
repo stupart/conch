@@ -73,8 +73,8 @@ public enum QuestionOutcome {
     /// `"<question>"="<answer>"` (2.1.280); when that answer is exactly the options it names it
     /// reads "you chose …", and when it carries words of your own — alone, or beside ticked
     /// options ("G1, G3, plus my words") — it is quoted as recorded. A lone question answered in
-    /// words used to stay drawn in full, every option still looking pressable (Tyler's "Ship
-    /// tonight", answered in the terminal, 2026-09-28). A result with no recorded answer falls
+    /// words used to stay drawn in full, every option still looking pressable (an answer the user
+    /// typed in his own words in the terminal, 2026-09-28). A result with no recorded answer falls
     /// back to the options named anywhere in it; nothing recognisable says nothing.
     public static func summary(header: String, question: String, options: [String], result: String?) -> String? {
         guard let recorded = answers(to: [question], in: result)?.first else {
@@ -99,7 +99,7 @@ public enum QuestionOutcome {
     }
 
     /// The one question row a session can still be answering: the newest running question with
-    /// nothing Tyler said after it. The daemon's own rule (`pendingQuestion`, src/conversation.ts):
+    /// nothing the user said after it. The daemon's own rule (`pendingQuestion`, src/conversation.ts):
     /// a question he has talked past is still "running" on disk, and a card that stayed pressable
     /// for it offered an answer the daemon then refused. Nil when none is.
     public static func liveQuestionID<Item>(

@@ -4,11 +4,11 @@ import { failureIdentity, FAILURE_ORIGINS, type FailureOrigin } from "./failure-
 import { alertWorthy, failureBlame, failureTool, notAFailure, retiredByRule, sendFailureMessage, type FailureBlame } from "./failure-triage.ts";
 
 /**
- * Failure tickets (docs/failure-tickets.md): every time an agent or conch lets Tyler down, one ticket per kind of
+ * Failure tickets (docs/failure-tickets.md): every time an agent or conch lets the user down, one ticket per kind of
  * failure, kept in `~/.config/conch/failure-tickets.json`, with a Fix that starts a Claude session on it.
  *
- * 2026-10-28, right after an Allow he tapped never reached its session and said so only in the daemon's log: "there
- * should prob be a loop where a ticket is opened for any agent fail or something".
+ * 2026-10-28, right after an Allow he tapped never reached its session and said so only in the daemon's log, the user
+ * suggested a loop that opens a ticket for any agent failure.
  *
  * The desk reads the two records conch keeps of what went wrong — `errors.jsonl` (`appendConchError`: the daemon's,
  * the apps', the hook's) and `mcp-usage.jsonl` (each agent's MCP server's, one line a call) — from where it last
@@ -71,7 +71,7 @@ export interface TicketPr extends FailurePr {
 }
 
 export interface FailureFix {
-  /** Tyler pressing Fix, the auto-fix setting, or a PR that said it fixes the ticket (`ticketRefs`). */
+  /** The user pressing Fix, the auto-fix setting, or a PR that said it fixes the ticket (`ticketRefs`). */
   by: "you" | "auto" | "pr";
   startedAt: number;
   /** The fix session's background terminal (`conch-<uuid>` on conch's tmux server). */
@@ -96,7 +96,7 @@ export interface FailureTicket {
   status: FailureTicketStatus;
   /** When the status last changed. */
   statusAt: number;
-  /** Why conch changed it, when conch did ("The PR was closed without merging."); cleared when Tyler acts. */
+  /** Why conch changed it, when conch did ("The PR was closed without merging."); cleared when the user acts. */
   note?: string;
   firstSeen: number;
   lastSeen: number;
@@ -110,13 +110,15 @@ export interface FailureTicket {
   autoFixPending?: boolean;
   fix?: FailureFix;
   fixedAt?: number;
-  /** A merged PR, or Tyler's Mark fixed: his is taken as live at once, a PR only once the code running is newer. */
+  /** A merged PR, or the user's Mark fixed: his is taken as live at once, a PR only once the code running is newer. */
   fixedBy?: "pr" | "you";
   /** How many times it came back after it was fixed. */
   reopened?: number;
   /** conch's own, or an agent's call conch answered correctly (failure-triage.ts): set whenever the store is read. */
   blame?: FailureBlame;
-  /** When an open ticket went quiet (`STALE_AFTER_MS` with no occurrence); cleared when it comes back or Tyler acts. */
+  /**
+   * When an open ticket went quiet (`STALE_AFTER_MS` with no occurrence); cleared when it comes back or the user acts.
+   */
   staleAt?: number;
   /** When it was last alerted (`alertWorthy`): once for each time it opens. */
   alertedAt?: number;
@@ -164,7 +166,7 @@ export const BRIEF_MAX = 7_000;
 /**
  * An open ticket with no occurrence for this long goes quiet (`staleAt`): out of the open count and auto-fix's queue,
  * folded in Settings › Failures, and open again, unseen, the moment it comes back. 2026-11-11: the biggest ticket had
- * been silent for nineteen days and still led the list, and nothing ever took a ticket off it but Tyler.
+ * been silent for nineteen days and still led the list, and nothing ever took a ticket off it but the user.
  */
 export const STALE_AFTER_MS = 14 * 24 * 60 * 60 * 1_000;
 /** How often the checkout's PRs are read for the tickets they say they fix (`ticketRefs`). */
@@ -351,7 +353,7 @@ function exampleOf(occurrence: FailureOccurrence): FailureExample {
  * File one occurrence under its ticket, making the ticket if it is the first. `codeSince` is when the code that saw it
  * started (the daemon's start): a ticket a PR fixed opens again only for a failure seen by code from after the merge,
  * since a merged fix is not running until conch is deployed and restarted, and the same failure in between is the old
- * code's, not the fix's. One Tyler marked fixed himself opens again on the next failure after he did.
+ * code's, not the fix's. One the user marked fixed himself opens again on the next failure after he did.
  */
 export function fileOccurrence(
   store: FailureTicketStore,
@@ -378,7 +380,8 @@ export function fileOccurrence(
       example: exampleOf(occurrence),
       unseen: true,
       blame,
-      // An agent's call is the tools' to fix, on their own branch, not a session's of Tyler's to start (failure-triage.ts).
+      // An agent's call is the tools' to fix, on their own branch, not a session's of the user's to start
+      // (failure-triage.ts).
       ...(options.autoFix && autoFixable(blame, identity) ? { autoFixPending: true } : {}),
     };
     store.tickets.push(ticket);
@@ -418,7 +421,7 @@ export function fileOccurrence(
     ticket.alertedAt = undefined;
     ticket.reopened = (ticket.reopened ?? 0) + 1;
     ticket.note = ticket.fix?.pr ? `Came back after #${ticket.fix.pr.number ?? "?"} was merged.` : "Came back after it was marked fixed.";
-    // One an auto-fix "fixed" that came back waits for Tyler: two machines agreeing it's fixed proved nothing.
+    // One an auto-fix "fixed" that came back waits for the user: two machines agreeing it's fixed proved nothing.
     if (options.autoFix && autoFixable(ticket.blame, ticket) && ticket.fix?.by !== "auto") ticket.autoFixPending = true;
     return { ticket, outcome: "reopened" };
   }
@@ -527,7 +530,7 @@ export function localDay(ms: number): string {
 // MARK: The mirror seam
 
 /**
- * A private place tickets could also be filed — Linear, say — once Tyler picks one. **None is built, and none is on.**
+ * A private place tickets could also be filed (Linear, say) once the user picks one. **None is built, and none is on.**
  *
  * A mirror, when there is one, must be: opt-in (a setting that ships off); private (never GitHub: conch's repository
  * is public, and so would be its issues); given what it needs and no more (the title, counts and status, never the
@@ -572,8 +575,8 @@ export interface FailureDeskOptions {
   /** The checkout's recent PRs that say which tickets they fix (`ghTicketPrs`); undefined when it can't be told. */
   findTicketPrs?(folder: string): Promise<readonly TicketPr[] | undefined>;
   /**
-   * Tell Tyler about a conch ticket worth more than the gear's dot (`alertWorthy`), at most `ALERTS_DAILY_CAP` a day.
-   * The daemon wires it; the banner in the Mac's window comes from `digest().alert` whether or not this is.
+   * Tell the user about a conch ticket worth more than the gear's dot (`alertWorthy`), at most `ALERTS_DAILY_CAP` a
+   * day. The daemon wires it; the banner in the Mac's window comes from `digest().alert` whether or not this is.
    */
   alert?(ticket: Readonly<FailureTicket>): void;
   /** Record a failure of the loop itself (`failure-fix`), which comes back here as a ticket like any other. */
@@ -594,7 +597,10 @@ export interface FailureDigest {
   open: number;
   fixing: number;
   unseen: number;
-  /** Open tickets that are an agent's call conch answered correctly (failure-triage.ts): the tools' work, not Tyler's. */
+  /**
+   * Open tickets that are an agent's call conch answered correctly (failure-triage.ts): the tools' work, not the
+   * user's.
+   */
   agents: number;
   /** The newest unseen conch ticket worth telling him about (`alertWorthy`): the Mac window's banner. */
   alert?: { id: string; number: number; title: string; operation: string; count: number };
@@ -726,7 +732,7 @@ export class FailureDesk {
     });
   }
 
-  /** One of Tyler's actions on a ticket, or on every ticket for `seen` with id "all". */
+  /** One of the user's actions on a ticket, or on every ticket for `seen` with id "all". */
   async act(id: string, action: FailureTicketAction): Promise<FailureTicketReply> {
     if (action === "seen") {
       let changed = false;
@@ -1151,8 +1157,8 @@ export async function ghBranchPr(folder: string, branch: string, gh = ghPath(), 
 
 /**
  * What a PR's description says it fixes: `Fixes ticket #12`, `Fixes tickets #1, #4 and #36`, `fixed failure ticket
- * 1a2b3c4d5e6f`. Numbers are Tyler's store's (`#12`, as Settings says them); ids are the signature's hash, the same in
- * any store. Nothing else in a description counts: a "#12" alone is a GitHub link to PR 12, not a ticket.
+ * 1a2b3c4d5e6f`. Numbers are the user's store's (`#12`, as Settings says them); ids are the signature's hash, the same
+ * in any store. Nothing else in a description counts: a "#12" alone is a GitHub link to PR 12, not a ticket.
  */
 export function ticketRefs(body: string): Array<number | string> {
   const refs: Array<number | string> = [];

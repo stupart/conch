@@ -2,8 +2,8 @@
  * The census `conch evals` loads into the test daemon it starts (`bun --preload`): it counts every file-system call and
  * every process the daemon starts, by what it touched, and writes the counts, its CPU and its memory to a file twice a
  * second, so the harness can say what a poll costs ("a registry read, 3 stats a session, a `ps`, the published state
- * rewritten") rather than only that the daemon is busy. 2026-11-11, Tyler: "performance benchmarks evals on conch for
- * token efficiency, computer efficiency, etc."
+ * rewritten") rather than only that the daemon is busy. 2026-11-11: the user asked for performance benchmark evals on
+ * conch, for token efficiency, computer efficiency and the like.
  *
  * A preload, never imported by the daemon itself: the live daemon never runs it. Only conch's own `src/` modules are
  * rewritten to import counted copies of `node:fs` and `node:fs/promises`; `Bun.spawn`, `Bun.spawnSync`, `Bun.file` and

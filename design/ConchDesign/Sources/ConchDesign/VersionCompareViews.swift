@@ -180,9 +180,9 @@ public struct VersionCompareSlider: View {
 /// Two versions each whole, captioned, beside each other or one above the other: `axis`. Any content, so the Mac can
 /// put two pages or two PDFs here as readily as two pictures.
 ///
-/// Beside each other on the Mac, with `split`, the gap between them is a divider you drag (2026-10-12, Tyler: "i want
-/// ot be able to control the size of that plane as well"): `split` is the before's share of the width, remembered by
-/// the host (`PaneFraction.compare`). Without it, or stacked, or on the phone, they share the room equally as before.
+/// Beside each other on the Mac, with `split`, the gap between them is a divider you drag (2026-10-12: the user asked
+/// to control the size of each side too): `split` is the before's share of the width, remembered by the host
+/// (`PaneFraction.compare`). Without it, or stacked, or on the phone, they share the room equally as before.
 public struct VersionPanes<Before: View, After: View>: View {
     private let beforeLine: String
     private let afterLine: String

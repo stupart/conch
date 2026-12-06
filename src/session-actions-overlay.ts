@@ -57,7 +57,7 @@ export interface SessionActionsController {
   removeReview?(target: Readonly<SessionActionsTarget>, which: { review: string } | { artifact: string }): boolean | void;
   /**
    * Approve one of this session's deliverables: done, out of the review queue, one piece of sea glass (2026-10-05,
-   * Tyler's decision), and, since later that day, only one its agent asked about, whose agent is sent `Approved: …`
+   * the user's decision), and, since later that day, only one its agent asked about, whose agent is sent `Approved: …`
    * once the 10 s undo window closes (review-approval.ts). `changed: false` when it was approved already, which earns
    * and sends nothing.
    */

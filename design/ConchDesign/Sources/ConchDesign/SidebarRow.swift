@@ -2,8 +2,8 @@ import SwiftUI
 
 // The Mac sidebar's session rows, as a name first (2026-09-28).
 //
-// Tyler, beside ChatGPT's recents: "we should show as much of the beginning of the name as we can. There's probably a
-// lot more space than we need and random details on the right side that could be shown better." The row was one line of
+// The user, pointing at ChatGPT's recents, asked for as much of the start of the name as fits, since there was spare
+// room and stray details on the right that could be shown better. The row was one line of
 // mark, name, agent mark, a summary and an age, and the name had the least room of any of them: "Co…egy" for "Conch UI
 // strategy", beside a summary cut to "Screen…". Now the name has the line, and ends in a fade rather than an ellipsis;
 // the summary moves to the tooltip, and only what asks something of you earns a second line under it.
@@ -147,7 +147,7 @@ public enum SidebarRowText {
 
 /// What a working agent is doing right now, as its row's second line (2026-10-03).
 ///
-/// Tyler: "Could also be cool to see an agent work live in the side bar." The daemon publishes `rows[].activity` for a
+/// The user suggested seeing an agent work live in the sidebar. The daemon publishes `rows[].activity` for a
 /// row working on its own turn, a live sub-agent's included (src/live-activity.ts): its running step said as what is
 /// happening ("Running the test suite", "Editing src/voice-loop.ts", "Reading 3 files"), else its words from the last
 /// minute. This decides when a row draws it and keeps it to one line, on the Mac and the phone alike.

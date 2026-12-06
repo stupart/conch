@@ -3,13 +3,13 @@ import { dirname, join } from "node:path";
 import { conchHome } from "./home.ts";
 
 /**
- * Atlas pages in the Workdesk. Tyler, 2026-10-16: "are u showing me the atals pages in conch? if not please do".
+ * Atlas pages in the Workdesk. 2026-10-16: the user asked whether Atlas pages were shown in conch, and for them to be.
  *
- * Atlas, the user's shared wiki, has no web view of a page, so a page an agent read or wrote is shown the way a document
- * is: its Markdown, saved under `~/Documents/conch-notes/atlas/<atlas path>` (the folder Tyler already keeps copies of
- * Atlas pages in), and filed as a `markdown` deliverable keyed `atlas:<path>`, so each later copy of the page is that
- * artifact's next version. `atlas_show` (mcp.ts) does both in one call; an agent may also write the copy and file it
- * with `review_to_front` itself.
+ * Atlas, the user's shared wiki, has no web view of a page, so a page an agent read or wrote is shown the way a
+ * document is: its Markdown, saved under `~/Documents/conch-notes/atlas/<atlas path>` (the folder the user already
+ * keeps copies of Atlas pages in), and filed as a `markdown` deliverable keyed `atlas:<path>`, so each later copy of
+ * the page is that artifact's next version. `atlas_show` (mcp.ts) does both in one call; an agent may also write the
+ * copy and file it with `review_to_front` itself.
  *
  * conch never talks to Atlas: the agent read the page with its own Atlas tools and hands conch the words, so no
  * credential of Atlas's ever passes through here. The only Atlas credentials on the Mac are the Claude Code and Codex

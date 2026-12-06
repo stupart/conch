@@ -4,7 +4,7 @@ import ConchDesign
 import SwiftUI
 
 /// The floating pill's window: borderless, over every app and on every space, full-screen ones too, and out of the window
-/// cycle. Non-activating and never key: a click in it leaves Tyler where he was, and his keys where they were.
+/// cycle. Non-activating and never key: a click in it leaves the user where he was, and his keys where they were.
 ///
 /// Every press on the pill itself is handled here, before SwiftUI sees it, because the window moves under the pointer
 /// while it is dragged and a SwiftUI gesture is cancelled by that (#205). A press on one of its buttons goes on to
@@ -438,7 +438,7 @@ final class FloatingPillController {
         }
     }
 
-    /// A button: asked of the daemon, as the window's own controls ask it. Talk and the mode leave Tyler where he is.
+    /// A button: asked of the daemon, as the window's own controls ask it. Talk and the mode leave the user where he is.
     private func act(_ action: FloatingPill.Action) {
         guard let store else { return }
         switch action {

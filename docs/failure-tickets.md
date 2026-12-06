@@ -1,7 +1,7 @@
 # Failure tickets
 
-Tyler, 2026-10-28, right after an Allow he tapped silently failed to reach its session: *"there should prob be a loop
-where a ticket is opened for any agent fail or something"*. That Allow left one line in `/tmp/conch-daemon.log`
+The user, 2026-10-28, right after an Allow he tapped silently failed to reach its session: there should be a loop that
+opens a ticket for any agent failure. That Allow left one line in `/tmp/conch-daemon.log`
 (`error handling inject "…": Error: Account profiles must have separate directories`) and nothing anywhere else.
 
 The loop is **failure → record → ticket → Fix → PR → fixed**, and back to open if it comes again. The code is
@@ -9,20 +9,20 @@ The loop is **failure → record → ticket → Fix → PR → fixed**, and back
 
 ## The journey
 
-1. Something lets Tyler down: an Allow that never reached its session, a message on the clipboard, a background
+1. Something lets the user down: an Allow that never reached its session, a message on the clipboard, a background
    session that never checked in, a `conch_capture` that failed. conch writes one structured record of it.
 2. The daemon's desk reads the record within a few seconds and files it under a ticket: a new one, or the ticket that
    already holds the same failure (count + 1, the session added, the example replaced by this newer one).
 3. A new ticket of conch's own puts a small dot on the header's gear and beside Settings › Failures. One that matters
    (a delivery that failed, one seen a third time, one back after its fix) also gets a line in the Mac's window until
    it is seen (see "Showing it"). Opening Failures clears both.
-4. Tyler reads the ticket (what failed, how often, in which sessions, the latest example with its evidence) and
+4. The user reads the ticket (what failed, how often, in which sessions, the latest example with its evidence) and
    presses **Fix**, or **Ignore**.
 5. Fix starts a background Claude session in the conch checkout, on the Default account, through the daemon's own
    session-start path. Its first message is a brief built from the ticket. The ticket shows *Fixing*.
 6. The session works in a worktree on `fix/ticket-<n>`, adds a regression test and opens a PR. The desk finds the PR
    by its branch and links it. It never merges.
-7. Tyler merges. The desk sees the PR merged and marks the ticket *Fixed*. If the same failure is seen again by a
+7. The user merges. The desk sees the PR merged and marks the ticket *Fixed*. If the same failure is seen again by a
    daemon started after the merge (that is, after the deploy), the ticket reopens, with its old PR still linked.
    Any PR, from a fix session or not, that says `Fixes ticket #12` in its description does the same for #12.
 8. A ticket nothing happens to goes quiet after two weeks with no occurrence, and opens again if it comes back.
@@ -61,7 +61,7 @@ Not captured, on purpose:
 - **Agents' own tool calls** (Bash, Edit, …): they live in each agent's transcript, not in conch.
 - **The phone's own uncovered paths** (a control post that fails, a delivery whose outcome is unknown): iOS is out of
   this cut.
-- **Deliberate non-deliveries**: a send interrupted by Tyler himself, text staged for an explicit send.
+- **Deliberate non-deliveries**: a send interrupted by the user himself, text staged for an explicit send.
 - **Outcomes that are told, and are no failure of conch's** (2026-11-11; a quarter of conch's own tickets were these).
   The record stays in `errors.jsonl` for diagnosis; the desk files no ticket (`notAFailure` in `src/failure-triage.ts`):
   - a send that went in after all: a Return re-sent, a Codex turn started before its prompt was written down, a new
@@ -75,7 +75,7 @@ Not captured, on purpose:
 - **Refusals the daemon tells on the row and doesn't file**: a model change refused because the session was busy,
   waiting on its user, or had unsent words in its prompt (`declined`). A model the session's picker doesn't list is
   still filed: conch offered it. The Terminal button's refusal is filed once for each session and reason.
-- **Voice, TTS, mic and relay noise** (disconnects, engine warm-ups): none of it is an agent letting Tyler down.
+- **Voice, TTS, mic and relay noise** (disconnects, engine warm-ups): none of it is an agent letting the user down.
 - A hook that finds **no socket** (conch is off): that is a choice, not a failure.
 
 ## Tickets and signatures
@@ -97,8 +97,8 @@ For the same reason a send's generic `Could not deliver the prompt.` is filed wi
 
 ## Triage
 
-Tyler, 2026-11-11, of the 47 tickets open and none being fixed: *"what are we doing that the issues pile up? … do u see
-the issues in the settings of the app?"* 25 of them were agents calling one of conch's tools wrong, listed with the 22
+The user, 2026-11-11, of the 47 tickets open and none being fixed: he asked why the issues were piling up, and whether
+agents could see them in the app's settings. 25 of them were agents calling one of conch's tools wrong, listed with the 22
 that were conch's own, under the same Fix and the same dot.
 
 Each ticket has a **blame** (`src/failure-triage.ts`), worked out from its identity whenever the store is read, so a
@@ -110,7 +110,7 @@ rule changed there re-sorts the tickets already filed:
 - **conch**: everything else: every record from the daemon, the apps and the hook, and an MCP call that failed any
   other way (a daemon that didn't answer, a target conch found and couldn't scroll to).
 
-Agents' calls are the tools' to fix (their descriptions, the agent CLI), not Tyler's: they are listed after conch's
+Agents' calls are the tools' to fix (their descriptions, the agent CLI), not the user's: they are listed after conch's
 own, **grouped by tool**, never light the gear or the banner, are left out of the open count, and never start an
 auto-fix. `conch failures` prints them the same way, and `--json` carries `blame` for each ticket.
 
@@ -132,7 +132,7 @@ not a fifth status, so an older Mac app still reads the list.
 | fixed | → **open, unseen**, if seen by a daemon started after the fix merged; otherwise count + 1 | | | | |
 | ignored | count + 1, stays quiet | → fixing | | | |
 
-Tyler can also **Reopen** (ignored or fixing → open) and **Mark fixed** (no PR needed).
+The user can also **Reopen** (ignored or fixing → open) and **Mark fixed** (no PR needed).
 
 **The store** is `~/.config/conch/failure-tickets.json`, mode 0600, written whole through a temporary file and a
 rename. On its first run the desk reads back 14 days of records, so the list starts with what is happening now, not
@@ -140,18 +140,18 @@ September.
 
 ## Bugs filed by hand
 
-Tyler, 2026-11-11: *"Also tool for them to submit bugs if possible."* What conch records is what conch saw; an agent
+The user, 2026-11-11: agents should also have a tool to submit bugs, if possible. What conch records is what conch saw; an agent
 sees more (a pill that never lit, a tab that opened under the wrong session, an answer that contradicts the page).
 `conch bug "<title>" --happened "<what you saw>" --expected "<what should have>" [--area <word>] [--evidence <path or
 line>]...` files it (`src/bug-report.ts`), from an agent's shell (`conch agent bug`, or the `conch_run` tool) or
-Tyler's terminal.
+the user's terminal.
 
 - The CLI sends `bug-report` to the daemon, which writes the record through `appendConchError` (source `bug`: the
   title is its message, the area its operation, what happened, what was expected and the evidence its `state`) and
   polls the desk at once. So it is one record path like every other, and the answer gives the ticket's number:
   `opened` (a new ticket), `counted` (the same bug from another session, count + 1), `reopened` (a fixed one, back).
 - Its session is the one conch verifies from the shell's process tree (`conch agent whoami`); a report from a shell
-  conch can't tie to a session (Tyler's terminal) is filed under none, and says so.
+  conch can't tie to a session (the user's terminal) is filed under none, and says so.
 - **Limits**, kept by who filed it, as `conch_notify`'s are: the same bug again within the hour is answered
   `duplicate` with its ticket, and more than 5 in an hour is refused.
 - The daemon down: the CLI writes the record itself, as a hook does, and the desk files it at its next start; the
@@ -173,7 +173,7 @@ example's time, message, session and evidence, the PR, and Ignore / Mark fixed /
 section list with the open count. Showing Failures marks every ticket seen.
 
 **The banner** (2026-11-11). A dot on a gear was all a failure ever made, and 47 piled up behind it. A conch ticket
-that matters (`alertWorthy`: a failure to deliver what Tyler said or tapped, one seen a third time, or one back after
+that matters (`alertWorthy`: a failure to deliver what the user said or tapped, one seen a third time, or one back after
 its fix) is alerted once each time it opens: a line in the Mac's window, *conch bug #12: …*, with Show (Settings ›
 Failures) and Later (seen). The desk also calls the daemon's `alert`, at most three a day, which writes the daemon's
 log and sends *conch bug #12* with the ticket's title through `notifier` (notify-user.ts): a Mac notification, and a
@@ -216,15 +216,15 @@ at work on, and a number only from a PR opened after the ticket was first seen (
 again). A bare `#12` is a GitHub link and names no ticket. The fix brief asks for the line.
 
 **Auto-fix** is the setting `failure-autofix`, **off by default**. When on, a ticket that opens (new, or reopened)
-while it is on gets a fix session without Tyler pressing Fix, but only:
+while it is on gets a fix session without the user pressing Fix, but only:
 
 - conch's own tickets only (`blame` conch), never one gone quiet;
 - one at a time: none while any ticket is fixing without a PR yet;
 - at most **3 a day** (local day);
 - never for the loop's own failures (`failure-fix`), and never for a ticket an auto-fix already "fixed" that came back:
-  that one waits for Tyler.
+  that one waits for the user.
 
-The backlog that was open before auto-fix was turned on is left for Tyler.
+The backlog that was open before auto-fix was turned on is left for the user.
 
 A Fix that can't start (no checkout, Claude not installed, tmux missing) is itself recorded as `failure-fix`, and the
 ticket stays open.

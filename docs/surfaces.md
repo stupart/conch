@@ -1111,7 +1111,7 @@ meaning of the read-only attached view.
    version, enabled/configured state, components, validation and skill
    descriptions; link observed invocations. Offer install/update/remove and
    **next-session** enable/disable first. Replace the current one-bit, one-time
-   presence guess. This directly answers Tyler's request without promising live
+   presence guess. This directly answers the user's request without promising live
    state conch cannot see. — **partly shipped**: plugin and skill rows in the
    inspector (2026-08-20, #88), next-session enable/disable of an existing
    plugin or MCP server with its diff (2026-09-11, #166), and Settings › Skills,

@@ -15,7 +15,7 @@ import {
 import type { Level } from "./resource-load.ts";
 
 /**
- * `conch resources`: what agent sessions started that is still running, whose it is, and Tyler's word on it, from a
+ * `conch resources`: what agent sessions started that is still running, whose it is, and the user's word on it, from a
  * terminal (resource-ledger.ts). The same list the Mac app's Still running shows; the daemon holds it.
  *
  * ponytail: its own command until `conch agent` (PR #610) lands; then `conch agent resources …` should route here too,

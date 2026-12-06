@@ -1,7 +1,7 @@
 /**
  * What a working session is doing right now, as one line under its name in both apps' sidebars (2026-10-03).
  *
- * Tyler: "Could also be cool to see an agent work live in the side bar." A working row was a blue dot and a name, so
+ * The user suggested watching an agent work live in the sidebar. A working row was a blue dot and a name, so
  * the only way to see whether an agent was running its tests, editing a file or thinking aloud was to open it. Each
  * working row (and each live sub-agent) now carries `activity`: the step its agent is running, phrased the way a
  * person would say it ("Running the test suite", "Editing src/voice-loop.ts", "Reading 3 files"), else the newest
@@ -47,7 +47,7 @@ export const ACTIVITY_MAX_CHARS = 90;
 /** A row's line changes at most this often. */
 export const ACTIVITY_MIN_INTERVAL_MS = 1_000;
 /**
- * How much of a transcript's end is read. Measured on Tyler's live transcripts (2026-10-03): the last 40 entries
+ * How much of a transcript's end is read. Measured on the user's live transcripts (2026-10-03): the last 40 entries
  * took 47-252 KB in 12 of 14, and single lines run to 1.3 MB (a screenshot read back). A running step and the newest
  * words are within the last few entries, so the deep read is only for a tail one image line swallowed.
  */

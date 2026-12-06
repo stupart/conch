@@ -289,10 +289,10 @@ export function isPhoneHistoryRead(path: string, bytes: Uint8Array): boolean {
  * What one session's capabilities read may bring back to the phone: the Mac app's own ceiling for a reply
  * (ConchSocketClient's `maximumReplyLineBytes`), and half what the phone holds of one in memory.
  *
- * A Claude session on Tyler's Mac reads 240 KB of skills, plugins, MCP servers and tools, where a control frame is
+ * A Claude session on the user's Mac reads 240 KB of skills, plugins, MCP servers and tools, where a control frame is
  * 64 KiB. Every read from the phone failed ("Could not read session capabilities", 2026-11-04), so its
- * slash typeahead, Commands sheet and inspector had none of the person's skills (2026-11-06, Tyler: "can you add my
- * skills to / slash commands on the mobile and mac app").
+ * slash typeahead, Commands sheet and inspector had none of the person's skills (2026-11-06: the user asked for his
+ * skills in the slash commands of the phone and Mac apps).
  */
 export const PHONE_READ_REPLY_MAX_BYTES = 1024 * 1024;
 
@@ -869,8 +869,8 @@ const LOCALHOST_RESOLVER = SCREEN_RESOLVERS.filter((resolver) => resolver.id ===
 
 /**
  * A page a session published at its Mac's own localhost (`http://localhost:5173`), read for the
- * phone. Tyler, 09-25: "Phone will need viewing of dev server ones". On a phone, localhost is the
- * phone.
+ * phone. 09-25: the user said the phone would need to show dev server pages too. On a phone,
+ * localhost is the phone.
  *
  * Only a server a held review names, by that review's id, and only while it belongs to that
  * review's session: the session started it (its process is up the listener's parent chain) or it
@@ -976,8 +976,9 @@ interface ServableState {
 
 /**
  * What a published page or document loads from its own folder: styles, scripts, data, pictures,
- * fonts, media. Tyler: "a huge improvement would be having all content viewable and interative on
- * phone app". A page that arrived without these rendered unstyled and imageless, or not at all.
+ * fonts, media. The user said it would be a big improvement for all content to be viewable and
+ * interactive in the phone app. A page that arrived without these rendered unstyled and imageless,
+ * or not at all.
  */
 const WEB_ASSET = /\.(css|js|mjs|json|png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|mp4|webm|mov|m4v|mp3|m4a|wav|ogg|wasm)$/i;
 /** A deliverable whose folder is read with it: a page, or a document with pictures beside it. */
@@ -997,10 +998,10 @@ async function neverWidened(folder: string): Promise<boolean> {
 }
 
 /**
- * The picture on a receipt of something Tyler sent (`SentReceipt.thumb`): a canvas's flat.png or a Show's first frame,
- * in the canvas folder conch keeps beside the phone's uploads (`CanvasFolder`, `~/.cache/conch/canvas/<uuid>/`), or a
- * video's contact sheet, which is one of those uploads. Hidden folders both, so the publish rule alone would refuse
- * the phone the one picture its receipt row shows.
+ * The picture on a receipt of something the user sent (`SentReceipt.thumb`): a canvas's flat.png or a Show's first
+ * frame, in the canvas folder conch keeps beside the phone's uploads (`CanvasFolder`, `~/.cache/conch/canvas/<uuid>/`),
+ * or a video's contact sheet, which is one of those uploads. Hidden folders both, so the publish rule alone would
+ * refuse the phone the one picture its receipt row shows.
  */
 async function ownReceiptPicture(requested: string, uploads: string): Promise<string | null> {
   const upload = await ownUpload(requested, uploads);
@@ -1028,7 +1029,7 @@ async function ownReceiptPicture(requested: string, uploads: string): Promise<st
  *   page-access.ts), in conch's capture folder, which the publish rule lets through;
  * - a file on its own line in a conversation (`material.path`), which used to be served with no
  *   rule at all: any absolute image, PDF or text path an agent wrote became readable;
- * - the picture on a receipt of something Tyler sent (`receipt.thumb`), from conch's own folders
+ * - the picture on a receipt of something the user sent (`receipt.thumb`), from conch's own folders
  *   alone (`ownReceiptPicture`);
  * - a web asset under the folder of a held page or markdown document, which is what lets a page
  *   bring its styles and pictures (`WEB_ASSET`, never at a `neverWidened` folder).

@@ -2,12 +2,12 @@ import { connect, type ClientHttp2Session } from "node:http2";
 import { createPrivateKey, randomUUID, sign, type KeyObject } from "node:crypto";
 
 /**
- * Apple Push Notification service, spoken straight from this Mac (2026-11-10, Tyler: "we should also add a way for me to
- * let sessions send me messages on my phone via conch that ping and show notification").
+ * Apple Push Notification service, spoken straight from this Mac (2026-11-10: the user asked for a way for sessions to
+ * send him messages on his phone through conch, as notifications that ping).
  *
  * The phone shows a notice with the app closed only if Apple delivers it: nothing conch runs can wake a suspended app.
  * So the daemon is its own APNs provider. HTTP/2 to api.push.apple.com (or the sandbox, for a phone running a
- * development build), token auth: an ES256 JWT signed with the `.p8` key Tyler makes in his Apple Developer account
+ * development build), token auth: an ES256 JWT signed with the `.p8` key the user makes in his Apple Developer account
  * (push-key.ts keeps it in the Keychain). No third-party push service, and the relay never sees a notice.
  *
  * `node:http2` and `node:crypto`, as Bun provides them, and nothing from npm (CLAUDE.md).

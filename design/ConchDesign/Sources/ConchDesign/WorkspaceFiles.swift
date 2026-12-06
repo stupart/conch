@@ -254,9 +254,10 @@ public struct ConchFileFocus: Equatable, Sendable {
 
     // MARK: Seen
 
-    /// The paths pointed at that Tyler has seen: opened in the viewer (`seen`, by key, epoch-ms, as the daemon keeps it
-    /// for this filing), and not changed on the disk since (`modified`, by path; a path whose time isn't known counts as
-    /// unchanged). A newer filing that points at a path again is a new record with nothing seen, so it is unseen again.
+    /// The paths pointed at that the user has seen: opened in the viewer (`seen`, by key, epoch-ms, as the daemon keeps
+    /// it for this filing), and not changed on the disk since (`modified`, by path; a path whose time isn't known
+    /// counts as unchanged). A newer filing that points at a path again is a new record with nothing seen, so it is
+    /// unseen again.
     public func seen(_ seen: [String: Double], modified: [String: Date] = [:]) -> Set<String> {
         var out: Set<String> = []
         for (path, key) in zip(paths, keys) {
@@ -308,7 +309,7 @@ public struct ConchFileFocus: Equatable, Sendable {
 /// one it started in, never the home folder itself.
 ///
 /// A session started in `~` has no project, and a tree of everything you own beside its first message read as broken
-/// (Tyler, 2026-09-24). But once its agent says where it works, that is a project: a session started in `~` that
+/// (the user, 2026-09-24). But once its agent says where it works, that is a project: a session started in `~` that
 /// declared `~/Projects/X` shows Files for X. A declared folder that is itself the home folder is skipped the same way.
 public enum ConchWorkFolder {
     public static func pick(cwd: String?, workDirs: [String]?, home: String) -> String? {

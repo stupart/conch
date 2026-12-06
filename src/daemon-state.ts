@@ -10,7 +10,7 @@ import { join } from "node:path";
  * into a short-lived process. That gap had a voice: with no daemon running,
  * every Claude Code hook fell back to speaking for itself, and since manual
  * mode was daemon state, it announced turns aloud on a Mac whose owner had
- * explicitly asked for silence. Tyler heard conch talking with the app closed.
+ * explicitly asked for silence. The user heard conch talking with the app closed.
  *
  * It is one boolean in one file. Both sides read it from here now.
  *

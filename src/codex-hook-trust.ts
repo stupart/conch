@@ -9,8 +9,8 @@ import { withCodexAppServer, type CodexAccount } from "./codex-accounts.ts";
  * on "Hooks need review · 3 hooks are new or changed · 1. Review hooks 2. Trust all and continue 3. Continue without
  * trusting". conch wires its own three into hooks.json on a Codex start (`runCodexInstall`), so from then on every
  * Codex session asks. In Terminal someone is there to answer. In a background session nobody is, and it sat there:
- * Tyler's "budget app and api", resumed in the background on 2026-10-28, never checked in, its pane on that screen for
- * as long as anyone left it ("having trouble with resuming a codex session 'budget app and api'").
+ * the user's "budget app and api", resumed in the background on 2026-10-28, never checked in, its pane on that screen
+ * for as long as anyone left it (the user reported trouble resuming that Codex session).
  *
  * So a background start trusts conch's OWN hooks, for that one launch: the ones in this home's hooks.json whose
  * command is exactly the one conch wrote there, at the hash Codex itself gives them (`hooks/list`). It goes on the
@@ -115,8 +115,9 @@ export function decodeHooksList(raw: unknown): CodexHookListing[] | null {
 
 /**
  * Ask Codex, in `account`'s home, which hooks a session in `cwd` would load and whether each is trusted. Null when it
- * couldn't be asked: a Codex from before hooks needed trust has no `hooks/list`, and asks nothing either. A third of a
- * second on Tyler's Mac; bounded well inside the 8 s a phone's start waits for its reply (daemon.ts `injectTimeoutFor`).
+ * couldn't be asked: a Codex from before hooks needed trust has no `hooks/list`, and asks nothing either. A third of
+ * a second on the user's Mac; bounded well inside the 8 s a phone's start waits for its reply (daemon.ts
+ * `injectTimeoutFor`).
  */
 export async function readCodexHooks(
   account: CodexAccount,

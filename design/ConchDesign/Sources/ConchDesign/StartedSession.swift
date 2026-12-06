@@ -66,8 +66,8 @@ public struct StartedSessionWatch: Equatable, Sendable {
 /// still has: the Mac's home for a blank folder field, conch's own for Help. The phone looked its yes up by the
 /// folder it sent, so a start naming none never carried one, and the daemon would have asked again forever; before
 /// the daemon asked at all, Claude sat on its own prompt in the home folder while the sheet waited (2026-10-05,
-/// Tyler: "trying to start a new session (background session with claude account) and it didn't start … and the
-/// modal didn't close"). So the folder the Mac named is remembered for the start that named none.
+/// the user reported that a new background session on a Claude account didn't start, and the sheet didn't close). So
+/// the folder the Mac named is remembered for the start that named none.
 public struct StartTrustAnswers: Equatable, Sendable {
     private var trusted: Set<String> = []
     /// The folder the Mac said a start naming none runs in: a blank field's, and Help's.

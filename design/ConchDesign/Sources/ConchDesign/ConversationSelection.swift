@@ -3,8 +3,8 @@ import Foundation
 
 // Selecting across the whole conversation, as in a document.
 //
-// Tyler: "I would also like to drag to select areas for copying in our conversation panel — it currently only lets me
-// do 1 line at a time." The conversation is many SwiftUI `Text`s — a bubble, a reply's paragraphs, each list item and
+// The user asked to drag-select across the conversation panel for copying, since it only selected one line at a time.
+// The conversation is many SwiftUI `Text`s — a bubble, a reply's paragraphs, each list item and
 // code block and table cell — and a SwiftUI text selection cannot cross from one `Text` into the next, so every
 // paragraph was an island. Older rows are also only views while they are near the screen (`HistoryRegion`).
 //

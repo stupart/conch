@@ -7,10 +7,10 @@ import XCTest
 ///
 /// They were `TimelineView(.periodic(by: 10))`s, and a timeline's content hangs off the window's frame clock: every frame
 /// of an animation anywhere in the window, a status mark's quarter-second crossfade or a scroll, dirtied the whole list
-/// under it and SwiftUI walked it all again to find nothing had moved. Offscreen on the app's own window over Tyler's
-/// sessions file, a session's turn ending or starting cost ~115 ms of main thread, ~50 on this clock (the PR's numbers;
-/// the frame clock's share is too timing-bound to hold here). These hold it to ticking, and to stopping where it can't be
-/// seen.
+/// under it and SwiftUI walked it all again to find nothing had moved. Offscreen on the app's own window over the
+/// user's sessions file, a session's turn ending or starting cost ~115 ms of main thread, ~50 on this clock (the PR's
+/// numbers; the frame clock's share is too timing-bound to hold here). These hold it to ticking, and to stopping where
+/// it can't be seen.
 @MainActor
 final class PeriodicClockTests: XCTestCase {
     private final class Seen {

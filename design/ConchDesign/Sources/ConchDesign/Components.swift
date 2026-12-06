@@ -166,7 +166,8 @@ public struct VoiceStateLabel: View {
 // MARK: - ReviewScene
 
 /// What opening a review brings forward (the menu's Ready for you, the floating pill, the phone's Next): the agents
-/// showing you their work, rather than you going to find it (Tyler: "it's like the agents are messaging me 'look at this' and showing me stuff").
+/// showing you their work, rather than you going to find it (the user likened it to agents messaging him to come and
+/// look at something they made).
 public enum ReviewScene: Equatable {
     /// The deliverable itself, in whatever app macOS opens it with.
     case open(URL)
@@ -222,9 +223,9 @@ public enum ReviewScene: Equatable {
     /// app: one with marks (drawn only where conch shows the work), and a folder, whose tree with what the agent pointed at
     /// (`focus`) is conch's; Finder would show the folder and none of it.
     ///
-    /// And a Figma file (`FigmaLink`, 2026-11-11). Tyler: "Make figma show in the deliverables area instead of
-    /// automatically sending me to figma." It shows as Figma's embed in conch's deliverable pane; "Open in Figma" (⌘3) is
-    /// the way to the app.
+    /// And a Figma file (`FigmaLink`, 2026-11-11). The user asked for Figma to show in the deliverables area rather
+    /// than sending him to Figma. It shows as Figma's embed in conch's deliverable pane; "Open in Figma" (⌘3) is the
+    /// way to the app.
     public static func opensOnlyInConch(deliverable: String?, marked: Bool, link: URL? = nil) -> Bool {
         marked || deliverable == "folder" || link.map(FigmaLink.isFile) == true
     }

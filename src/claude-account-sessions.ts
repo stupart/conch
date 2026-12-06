@@ -126,8 +126,8 @@ export function findAccountTranscript(defaultDir: string, id: string): string | 
  * An account's folder is looked in directly, never handed to `findAccountTranscript` as the default one: that
  * reads the account list again with this folder as the default, finds it listed twice, and throws "Account
  * profiles must have separate directories". It did on 2026-10-05, for the first message to a new session on
- * a second Claude account, after the words were already typed; the send errored halfway. Tyler: "part of my
- * message sent somehow and i had to go to the terminal and send the full one".
+ * a second Claude account, after the words were already typed; the send errored halfway. The user reported that only
+ * part of the message was sent, and he had to go to the terminal and send it whole.
  */
 export function sessionTranscript(
   defaultDir: string, sessionId: string, row?: { transcriptPath?: string; claudeConfigDir?: string },

@@ -15,7 +15,7 @@ describe("installing conch leaves the user's own instruction files alone", () =>
   // `conch install` used to splice a managed review-contract block into the
   // GLOBAL ~/.claude/CLAUDE.md (and ~/.codex/AGENTS.md), so installing a voice
   // tool silently edited the standing prompt of every session on the machine.
-  // On Tyler's Mac it had CREATED that file, whose entire contents were conch's
+  // On the user's Mac it had CREATED that file, whose entire contents were conch's
   // block. The contract belongs to the plugin, which ships and updates with the
   // thing it describes and uninstalls cleanly.
   //

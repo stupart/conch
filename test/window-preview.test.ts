@@ -10,8 +10,8 @@ import type { SessionReview } from "../src/panel.ts";
 /**
  * An app's window, snapshotted for the phone by the Mac app: the daemon names what it wants on the published state and
  * the app answers over the socket. The app's answer is trusted for nothing, and the app takes only the window of the
- * app the session built, only while Screen Recording is already granted. Tyler (09-25): "it will also need other
- * materials sent to it if there's not an equivalent on the phone".
+ * app the session built, only while Screen Recording is already granted. The user (09-25): the phone
+ * needs other materials sent to it when it has no equivalent of its own.
  */
 const scratch = mkdtempSync(join(tmpdir(), "conch-window-preview-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));

@@ -1,7 +1,7 @@
 import XCTest
 @testable import ConchDesign
 
-/// A receipt of something Tyler sent through conch, as both apps read it off the wire: decoded tolerantly, since an
+/// A receipt of something the user sent through conch, as both apps read it off the wire: decoded tolerantly, since an
 /// older daemon sends none and a newer one may send more, and matched to the bubble it replaces by the file it names.
 final class SentReceiptTests: XCTestCase {
     private func decode(_ json: String) -> ConchSentReceipt? {

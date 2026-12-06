@@ -5,8 +5,8 @@ import type { ClaudeAccount } from "./claude-accounts.ts";
 import { conchHome } from "./home.ts";
 
 /**
- * Claude Code's workflows (2026-11-11), for Settings › Workflows. Tyler wanted skills and workflows "much more pleasurable
- * to use", and conch had no notion of a workflow beyond the tool call it draws in a conversation.
+ * Claude Code's workflows (2026-11-11), for Settings › Workflows. The user wanted skills and workflows far more
+ * pleasant to use, and conch had no notion of a workflow beyond the tool call it draws in a conversation.
  *
  * What Claude Code means by one, read from Claude Code 2.1.322 itself (its Workflow tool's schema, its loader and its
  * `/workflows` command): a workflow is a plain JavaScript script that orchestrates subagents (`agent()`, `parallel()`,

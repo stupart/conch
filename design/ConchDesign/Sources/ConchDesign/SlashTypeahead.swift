@@ -1,7 +1,7 @@
 import Foundation
 
 /// The agent's commands, offered in the message box as they are typed, on the Mac and the phone alike (2026-11-04).
-/// Tyler: "can u get me access to slash commands on the mobile app and desktop app?" The catalog was only in the
+/// The user asked for slash commands in the phone and Mac apps. The catalog was only in the
 /// palettes (⌘K, the phone's Commands sheet); this puts it where the words go. When it shows, what it lists and what
 /// choosing does are decided here, once, so the two composers cannot come to disagree: they draw it and hand it the keys.
 ///

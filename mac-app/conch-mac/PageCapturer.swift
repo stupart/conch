@@ -8,7 +8,7 @@ import ConchDesign
 
 /// `conch_capture`'s drawing (src/page-capture.ts is the daemon's half): a page drawn in a web view of conch's own, at
 /// the size the agent asked, settled, its target scrolled to the middle, and captured with `takeSnapshot`, which needs no
-/// Screen Recording. Tyler (2026-10-02, item 2): agents were driving Chrome to a section, waiting, re-scrolling after
+/// Screen Recording. The user (2026-10-02, item 2): agents were driving Chrome to a section, waiting, re-scrolling after
 /// the layout shifted, screenshotting and guessing the box by eye.
 ///
 /// Its website data store is the default one, the same one the review pane's web view uses (WebView.swift makes its

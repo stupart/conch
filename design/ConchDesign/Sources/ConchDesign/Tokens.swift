@@ -113,9 +113,8 @@ public enum ConchColor {
     /// stands.
     public static let attention = ConchColorToken("attention", .init(0xCA321B), .init(0xFF6A55))
 
-    /// An agent at work: a session, or one of its sub-agents, running. Tyler: "could maybe generally
-    /// replace the gray color for work with a blue or yea idk some other color that feels more like
-    /// 'active' and 'positive'".
+    /// An agent at work: a session, or one of its sub-agents, running. The user suggested replacing
+    /// the grey for work with blue, or another colour that feels more active and positive.
     ///
     /// Apple's system blue, a step brighter than a link on each ground: the dark scheme's #0A84FF
     /// in light (a link there is #0068DA to #007AFF), and in dark the accessible dark blue #409CFF
@@ -158,10 +157,10 @@ public enum ConchColor {
     /// switcher's dot, the phone's waiting and review.
     ///
     /// A mark needs 3:1, and #30B35A, the same in both schemes, failed it on every light surface it marks something that
-    /// needs Tyler: 2.41 on the ground, 2.72 on white, about 2.4 in the menu, and 2.72 for the orb's white check. Light
-    /// is #279B4C, the green the Mac's waiting mark already moved to for the same reason: 3.16 on the ground, 3.39 on the
-    /// fog, 3.57 on surface and raised, about 3.1 in the menu, and the white check 3.57. Dark keeps #30B35A, which clears
-    /// it everywhere: 5.14 at worst on raised, 3.14 on the switcher's glass (ActiveMarkTests).
+    /// needs the user: 2.41 on the ground, 2.72 on white, about 2.4 in the menu, and 2.72 for the orb's white check.
+    /// Light is #279B4C, the green the Mac's waiting mark already moved to for the same reason: 3.16 on the ground,
+    /// 3.39 on the fog, 3.57 on surface and raised, about 3.1 in the menu, and the white check 3.57. Dark keeps
+    /// #30B35A, which clears it everywhere: 5.14 at worst on raised, 3.14 on the switcher's glass (ActiveMarkTests).
     public static let ready = ConchColorToken("ready", .init(0x279B4C), .init(0x30B35A))
     public static let listeningRing = ConchColorToken("listeningRing", both: .init(0xFF9F0A, alpha: 0.22))
     public static let onVoice = ConchColorToken("onVoice", both: .init(0xFFFFFF))

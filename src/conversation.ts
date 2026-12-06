@@ -7,8 +7,8 @@
  * previous reply vanishes when a new turn starts, and why "show work" is a list
  * of dead links rather than the tool calls it describes.
  *
- * Shape (Tyler's, and it is the right one): an ordered stack of keys plus a map
- * from key to content.
+ * Shape (the user's, and it is the right one): an ordered stack of keys plus a
+ * map from key to content.
  *
  *     order: ["a", "b", "c"]          items: { a: …, b: …, c: … }
  *
@@ -143,11 +143,11 @@ export interface ConversationItem {
   /** Machine-authored context rendered as itself rather than as something the user said. */
   material?: ConversationMaterial;
   review?: { summary: string; link?: string };
-  /** Present when this row is something Tyler sent through conch itself, summed up (`SentReceipt`). */
+  /** Present when this row is something the user sent through conch itself, summed up (`SentReceipt`). */
   receipt?: SentReceipt;
   /**
    * Present when this row is a message between agent sessions (peer-messages.ts): one another session sent this
-   * one (a `material` row, never `user`, so nothing reads it as Tyler's), or one this session sent (its `tool` row).
+   * one (a `material` row, never `user`, so nothing reads it as the user's), or one this session sent (its `tool` row).
    */
   peer?: PeerMessage;
 }
@@ -239,8 +239,8 @@ function textFromClaudeParts(parts: any[], type: string): string {
  *
  * The same disguise as tool results, and just as misleading: a
  * `<task-notification>` telling you a background command was killed rendered as
- * a message YOU had sent — Tyler: "why is it showing that I'm sending messages
- * like <task-notification> ... when im not??"
+ * a message YOU had sent: the user asked why conch showed them sending
+ * messages like <task-notification> that they never sent.
  *
  * Returns an explicit material shape. Renderers can now distinguish an image,
  * interruption, system note, command output, and task without either assigning
@@ -256,7 +256,7 @@ export function unwrapPastedContent(text: string): string {
 }
 const PASTED_CONTENT = /<pasted_content id="([^"]*)">\n?([\s\S]*?)\n?<\/pasted_content id="\1">/g;
 
-/** A compaction summary or a meta record, as the note it is; null for anything Tyler said. */
+/** A compaction summary or a meta record, as the note it is; null for anything the user said. */
 function claudeOwnRecord(entry: any, text: string): ConversationMaterial | null {
   const detail = text.replace(/^\s*<local-command-caveat>([\s\S]*?)<\/local-command-caveat>/, "$1").trim();
   if (entry.isCompactSummary === true) return { kind: "system_note", title: "Earlier conversation summarised", detail };
@@ -299,12 +299,11 @@ export function classifyInjectedUserText(
   if (/^\[Request interrupted by user/.test(head)) {
     return { kind: "interruption", title: "Request interrupted", detail: head };
   }
-  // The note Claude Code attaches after an agent READS an image — it describes
-  // the file that was just looked at, and is filed under the user's name
-  // because that is where tool results live. Tyler saw his own conversation
-  // claiming he had said "[Image: original 2880x1640, displayed at 2000x1139...]".
-  // Same shape as the task-notification bug: machine text wearing a person's
-  // voice.
+  // The note Claude Code attaches after an agent READS an image — it describes the
+  // file that was just looked at, and is filed under the user's name because that
+  // is where tool results live. The user saw their own conversation claiming they
+  // had said "[Image: original 2880x1640, displayed at 2000x1139...]". Same shape
+  // as the task-notification bug: machine text wearing a person's voice.
   if (/^\[Image: /.test(head)) {
     return { kind: "image", title: "Image", detail: head };
   }
@@ -342,15 +341,15 @@ function splitMaterialPaths(text: string): { text: string; materials: Conversati
 }
 
 /**
- * Something Tyler sent through conch itself, as the one line he needs to see.
+ * Something the user sent through conch itself, as the one line they need to see.
  *
  * A canvas, a Show and a video from the phone or the Mac each reach the session as one message written for the agent:
- * the picture's path, the files beside it, how to draw an answer back. Rendered as it was written, his own conversation
- * showed him a 320 pt picture of the screen he was already looking at, under the agent's instructions. Tyler: "There's
- * an image of the work in the convo and then you see the work itself behind. Don't need the image of the work I'm
- * currently looking at to also be in the convo if I'm currently looking at it." And: "It's repetitive."
+ * the picture's path, the files beside it, how to draw an answer back. Rendered as it was written, their own
+ * conversation showed them a 320 pt picture of the screen they were already looking at, under the agent's instructions.
+ * The user said there was no need for a picture, in the conversation, of the work they could already see behind it,
+ * and that it was repetitive.
  *
- * So the apps get this instead: what it was, his own words from it, a thumbnail, and what a click opens. The
+ * So the apps get this instead: what it was, their own words from it, a thumbnail, and what a click opens. The
  * transcript is untouched; the agent still reads every line.
  */
 export interface SentReceipt {
@@ -532,9 +531,9 @@ function sentVideo(lines: readonly string[], start: number): ReceiptBlock | null
 }
 
 /**
- * Take what conch sent out of a message of Tyler's: each canvas, Show and video it carries becomes a receipt,
- * and the lines around them — his own words, a picture he pasted — are left as they were. A block that is not exactly
- * conch's format is left as it was too, so the worst a changed format can do is show what it always showed.
+ * Take what conch sent out of a message of the user's: each canvas, Show and video it carries becomes a receipt,
+ * and the lines around them — their own words, a picture they pasted — are left as they were. A block that is not
+ * exactly conch's format is left as it was too, so the worst a changed format can do is show what it always showed.
  */
 export function splitSentReceipts(text: string): { text: string; receipts: SentReceipt[] } {
   if (!text.includes("[canvas] Tyler ") && !text.includes("[video] Tyler ")) return { text, receipts: [] };
@@ -560,8 +559,8 @@ function receiptText(receipt: SentReceipt): string {
 }
 
 /**
- * A message's receipts as rows of Tyler's. A message that is nothing but one is that row, under the message's own
- * id; beside his words, each is its own row after them, as a picture he pasted is.
+ * A message's receipts as rows of the user's. A message that is nothing but one is that row, under the message's own
+ * id; beside their words, each is its own row after them, as a picture they pasted is.
  */
 function upsertReceipts(
   conversation: Conversation,
@@ -581,12 +580,12 @@ function upsertReceipts(
   }
 }
 
-/** Tyler's own marks on a canvas he sent, read from its canvas.json once (`attachCanvasCounts`). */
+/** The user's own marks on a canvas they sent, read from its canvas.json once (`attachCanvasCounts`). */
 const canvasCounts = new Map<string, { marks: number; notes: number } | null>();
 const MAX_CANVAS_COUNTS = 256;
 
 /**
- * Put the count of Tyler's marks on each canvas receipt: "2 marks · 1 note". The message names only the notes with
+ * Put the count of the user's marks on each canvas receipt: "2 marks · 1 note". The message names only the notes with
  * words in them, so the rest are counted from the canvas.json beside the picture — once, since a sent canvas does
  * not change. The reducer reads lines, never files, so this runs once per read, as `attachSidechainPaths` does.
  *
@@ -621,9 +620,9 @@ export async function attachCanvasCounts(conversation: Conversation): Promise<vo
 /**
  * Where a picture too big to send inline is kept, so the conversation can still show it: a file the Mac draws from its
  * path and the phone fetches through the bridge, as any material with a path. A screenshot dropped on the composer is
- * ~0.5 MB of base64 and more, over MAX_INLINE_IMAGE_BASE64, and showed as "Image attachment" with no picture (2026-10-09,
- * Tyler: "images aren't rendering properly as images in the chat"). Named by the picture's own hash, so a transcript
- * read again writes nothing new; the oldest go past MAX_CACHED_IMAGES.
+ * ~0.5 MB of base64 and more, over MAX_INLINE_IMAGE_BASE64, and showed as "Image attachment" with no picture
+ * (2026-10-09: the user reported images not showing as images in the chat). Named by the picture's own hash, so a
+ * transcript read again writes nothing new; the oldest go past MAX_CACHED_IMAGES.
  */
 export function conversationImagesDir(): string {
   return process.env.CONCH_CONVERSATION_IMAGES_DIR
@@ -705,7 +704,7 @@ function upsertMaterials(conversation: Conversation, key: string, materials: rea
 
 /**
  * A message another session sent this one, as its own row (peer-messages.ts). A material, not a `user` row: every
- * reader that asks "did Tyler say something" asks `kind === "user"`, and this was never him (`startsTurn` is the
+ * reader that asks "did the user say something" asks `kind === "user"`, and this was never them (`startsTurn` is the
  * question for "did a turn start here"). The words are the row's text, so an app too old to know `peer` still shows
  * them, under the title.
  */
@@ -795,7 +794,7 @@ function noteDelivery(conversation: Conversation, notice: { msgId: string; deliv
 }
 
 /**
- * Whether a turn starts at this row: something Tyler said, or a message another session sent, which Claude Code
+ * Whether a turn starts at this row: something the user said, or a message another session sent, which Claude Code
  * and Codex both answer as a turn of its own. What a turn boundary means (a question no longer pending, where the
  * reply being read starts) is the same for both; who said it is not. A peer message that arrived mid-turn joins
  * that turn instead.
@@ -833,9 +832,10 @@ export function withPeerSessions(conversation: Conversation, directory: PeerDire
  *
  * The trap this exists to avoid: Claude Code records TOOL RESULTS as entries of
  * `type: "user"`. In a live transcript sampled while building this, 75 of 80
- * "user" entries were tool results and only 5 were things Tyler actually typed.
- * Treating them alike turns a conversation into machine noise, and treating one
- * as a turn boundary is the bug that made a backward scan stop immediately.
+ * "user" entries were tool results and only 5 were things the user actually
+ * typed. Treating them alike turns a conversation into machine noise, and
+ * treating one as a turn boundary is the bug that made a backward scan stop
+ * immediately.
  */
 export function reduceClaudeLine(conversation: Conversation, entry: any): void {
   if (!entry || typeof entry !== "object") return;
@@ -850,8 +850,8 @@ export function reduceClaudeLine(conversation: Conversation, entry: any): void {
   const notice = taskNotificationText(entry);
   if (notice) noteSubagent(conversation, notice, at);
 
-  // A message from another session that arrived while this one was busy, queued as one of Tyler's would be but
-  // with `origin.kind: "peer"` (2.1.280–2.1.309). Only his were read, so these were never shown at all. Keyed by
+  // A message from another session that arrived while this one was busy, queued as one of the user's would be but
+  // with `origin.kind: "peer"` (2.1.280–2.1.309). Only theirs were read, so these were never shown at all. Keyed by
   // the record's own uuid, as the record store keys it, so the two copies are recognised as one.
   const queuedPeer = entry.type === "attachment" && entry.attachment?.type === "queued_command"
     && entry.attachment.origin?.kind === "peer" ? entry.attachment : null;
@@ -867,8 +867,8 @@ export function reduceClaudeLine(conversation: Conversation, entry: any): void {
     return;
   }
 
-  // What Tyler sent while the session was busy. Claude Code records it only as a queued
-  // command (`origin.kind: "human"`), never as a user record: across his transcripts from
+  // What the user sent while the session was busy. Claude Code records it only as a queued
+  // command (`origin.kind: "human"`), never as a user record: across their transcripts from
   // three days, 107 such messages, none written again as a normal one. So a message sent
   // mid-turn never appeared in the conversation, and its pending bubble never cleared.
   const queued = entry.type === "attachment" && entry.attachment?.type === "queued_command"
@@ -930,7 +930,7 @@ export function reduceClaudeLine(conversation: Conversation, entry: any): void {
       : textFromClaudeParts(parts, "text"));
     // Another session's message, from Claude Code's SendMessage (a meta turn, `origin.kind: "peer"`) or typed in by
     // `conch message`: its own row. It was Claude Code's note, tags and all, under "Added by Claude Code"; conch's
-    // would have been Tyler's own bubble.
+    // would have been the user's own bubble.
     const received = rawText ? receivedPeerMessage(rawText, entry.origin) : null;
     if (received) {
       upsertReceivedPeer(conversation, id ?? `peer:${conversation.order.length}`, received, at);
@@ -1069,8 +1069,8 @@ function subagentLaunch(toolUseResult: unknown): { id: string; async: boolean } 
 /**
  * A task notification on the subagent block it names, whichever form it arrives in. One that ends the agent ends a
  * running block once, and says why when it did not finish ("stopped: usage limit"). One that says it is waiting on its
- * own background work leaves it running: Tyler, 2026-11-12, "conch ui shows 3 sub-agents for u but it says 2 more in
- * the claude code ui" — that notification says `completed`, and conch took the word for the agent finishing.
+ * own background work leaves it running: on 2026-11-12 the user saw conch show three subagents where Claude Code's own
+ * UI said two more were running. That notification says `completed`, and conch took the word for the agent finishing.
  *
  * A copy queued before a SendMessage resumed the agent can be filed after it; it is about the agent's last run, not
  * this one, so it changes nothing.
@@ -1158,8 +1158,8 @@ function claudeResultText(content: unknown): string {
  * What KIND of thing a tool call is, independent of which agent ran it.
  *
  * conch filed every tool call under one `tool` kind, so a session rendered as
- * an undifferentiated stripe of rows — Tyler's "i just see a string of tools
- * calls on them". A shell command, a file edit and a web search are not the
+ * an undifferentiated stripe of rows: the user saw nothing but a string of
+ * tool calls. A shell command, a file edit and a web search are not the
  * same event and should not look the same: only once they are told apart can an
  * edit render as a diff and a command as a terminal line.
  *
@@ -1192,9 +1192,9 @@ const TOOL_KINDS: ReadonlyArray<readonly [ToolKind, RegExp]> = [
   // `write_stdin` is the ChatGPT app's Codex talking to a process it spawned —
   // in practice a nested agent, and what comes back is that agent's prose. It
   // used to fall through to command_execution, so a reply full of markdown
-  // rendered as a raw monospace log with its asterisks showing. Tyler, side by
-  // side with Codex's own terminal, which draws it as a table with bold and
-  // links: "can we fix the formatting here?"
+  // rendered as a raw monospace log with its asterisks showing. The user, side
+  // by side with Codex's own terminal, which draws it as a table with bold and
+  // links, asked for the formatting to be fixed.
   ["subagent", /^(task|agent|workflow|dispatch_agent|write_stdin)$/i],
   ["plan", /^(todowrite|update_plan|exit_plan_mode|todoread)$/i],
   ["question", /^(askuserquestion|ask_user_question|user_input)$/i],
@@ -1284,7 +1284,7 @@ export type QuestionAnswer = { choices: number[] } | { text: string; choices?: n
  * option they name (options, comma-separated, on a multiSelect question), or
  * words of your own. Every question takes those: Claude Code's picker offers
  * "Type something" on a multiSelect question too, and refusing them there is
- * how Tyler's typed answer to "Ship tonight" failed twice from the phone
+ * how the user's typed answer to "Ship tonight" failed twice from the phone
  * (2026-09-28). A reason instead only when there are several questions at
  * once, where there is no telling which one the words are for.
  */
@@ -1576,10 +1576,10 @@ export function summariseToolInput(input: unknown): string {
 /**
  * One id for one thing Codex said, wherever it says it.
  *
- * A rollout records the same message twice: once as `response_item:message`
- * and again as `event_msg:agent_message`. Keying those on their position in
- * the file gave them two different ids, so every Codex reply and every one of
- * Tyler's own messages rendered TWICE in the stack — visible on screen as the
+ * A rollout records the same message twice: once as `response_item:message` and
+ * again as `event_msg:agent_message`. Keying those on their position in the
+ * file gave them two different ids, so every Codex reply and every one of the
+ * user's own messages rendered TWICE in the stack — visible on screen as the
  * same paragraph repeated back to back.
  *
  * Deriving the id from the text collapses the mirror without having to pick a
@@ -1665,21 +1665,21 @@ function upsertCodexMessage(
  * delay, maybe from a different device) by filing a fresh `role: "user"`
  * turn that quotes the WHOLE question back first, verbatim: `"> " + the
  * question + "\n\n" + whichever option was picked`. The quoted half is the
- * agent's own prior words, not anything Tyler typed — rendering it whole
- * put an agent's paragraph in Tyler's mouth (the "Asset Generator" session,
- * 2026-09-21: a Blueprint OAuth explanation attributed to him for one word
+ * agent's own prior words, not anything the user typed — rendering it whole
+ * put an agent's paragraph in the user's mouth (the "Asset Generator" session,
+ * 2026-09-21: a Blueprint OAuth explanation attributed to them for one word
  * of actual reply, "Signed in to Morrow").
  *
  * The record carries no field naming this as an echo — Codex files it as
- * ordinary `role: "user"` text, same as anything typed by hand, and Tyler
- * himself blockquotes things constantly. A leading "> " is not enough to
+ * ordinary `role: "user"` text, same as anything typed by hand, and the user
+ * blockquotes things constantly. A leading "> " is not enough to
  * tell the two apart on its own, so this does not act on shape alone: it
  * only strips when the text AFTER the blank line exactly matches one of
  * the option labels `request_user_input_async` actually offered earlier in
  * this same conversation (tracked below, as each question is asked). A
- * genuine Tyler quote never collides with those labels, so it always
+ * genuine quote by the user never collides with those labels, so it always
  * survives whole; only the real echo — verified against what was actually
- * asked — gets shortened to the word he picked.
+ * asked — gets shortened to the word they picked.
  */
 function stripEchoedQuestion(text: string, knownOptions: ReadonlySet<string> | undefined): string {
   if (!knownOptions?.size || !text.startsWith("> ")) return text;
@@ -1722,8 +1722,8 @@ function rememberCodexQuestionOptions(conversation: Conversation, options: strin
 /**
  * Why a Codex turn failed, from its `task_complete`; undefined for one that didn't.
  * Codex writes no reply for it and does not keep the error event itself, only this:
- * 31 such turns across Tyler's rollouts (usage limit, a bad API key, a policy flag),
- * each of which just went quiet in conch.
+ * 31 such turns across the user's rollouts (usage limit, a bad API key, a policy
+ * flag), each of which just went quiet in conch.
  */
 export function codexTurnError(payload: any): string | undefined {
   const message = payload?.error?.message;
@@ -1743,7 +1743,8 @@ export function reduceCodexLine(conversation: Conversation, entry: any): void {
       return;
     }
     // A turn that failed or was stopped leaves no reply, so without a row the session
-    // just went quiet: Tyler couldn't tell a usage limit from a turn still thinking.
+    // just went quiet: the user couldn't tell a usage limit from a turn still
+    // thinking.
     const failed = payload.type === "task_complete" ? codexTurnError(payload) : undefined;
     if (failed || payload.type === "turn_aborted") {
       const material: ConversationMaterial = failed
@@ -1758,7 +1759,7 @@ export function reduceCodexLine(conversation: Conversation, entry: any): void {
       });
       return;
     }
-    // What Tyler said and what Codex replied, as Codex itself records them. Current
+    // What the user said and what Codex replied, as Codex itself records them. Current
     // rollouts (0.151+) write `item_completed` UserMessage / AgentMessage and no longer the
     // `user_message` / `agent_message` events below; older ones write only those.
     if (payload.type === "item_completed") {
@@ -1799,7 +1800,7 @@ export function reduceCodexLine(conversation: Conversation, entry: any): void {
   switch (payload.type) {
     case "agent_message": {
       // One agent of a team messaging another ("Message Type: NEW_TASK / Sender: /root"):
-      // their traffic, not a reply to Tyler.
+      // their traffic, not a reply to the user.
       if (payload.author || payload.recipient) return;
       const text = typeof payload.text === "string"
         ? payload.text
@@ -1812,13 +1813,13 @@ export function reduceCodexLine(conversation: Conversation, entry: any): void {
     // The one that carries what Codex actually SAID. Sampled on a live rollout,
     // a Codex turn contains `message` items and often no `agent_message` at all
     // — so ignoring this type left a session rendering as nothing but a string
-    // of tool calls, which is exactly what Tyler saw.
+    // of tool calls, which is exactly what the user saw.
     case "message": {
       // Only the assistant's. This raw stream is also where Codex puts what it injects:
       // developer instructions, `<skills_instructions>`, `<turn_aborted>`, `<model_switch>`
       // as developer messages, and `<environment_context>` / `<recommended_plugins>` as
       // user ones. Measured on one rollout: 24 of its 67 user-role messages were not
-      // Tyler's. What he said comes from the user_message event or the UserMessage item.
+      // the user's. What they said comes from the user_message event or the UserMessage item.
       if (payload.role !== "assistant") return;
       const text = Array.isArray(payload.content)
         ? codexItemText(payload.content)
@@ -1854,7 +1855,7 @@ export function reduceCodexLine(conversation: Conversation, entry: any): void {
       const steps = planSteps(raw);
       const asked = agentQuestion(parsed);
       // Remembered so a much-later echoed answer (see `stripEchoedQuestion`)
-      // can be told apart from a genuine quote of Tyler's own.
+      // can be told apart from a genuine quote of the user's own.
       rememberCodexQuestionOptions(conversation, codexAsyncQuestionOptions(payload.name, parsed));
       const sent = asked ? null : sentPeerOf(conversation, String(payload.name ?? ""), parsed);
       upsertConversationItem(conversation, {
@@ -1974,7 +1975,7 @@ export function latestAnswerableQuestions(conversation: Conversation): AgentQues
 
 /**
  * The question row the session is waiting on, and its questions; null when none is.
- * Only while nothing Tyler said comes after it: a question from a turn that has since moved
+ * Only while nothing the user said comes after it: a question from a turn that has since moved
  * on (answered in the terminal, abandoned, its turn aborted) is still "running" in the
  * transcript, and answering it would type into whatever is on screen now.
  */
@@ -2018,7 +2019,7 @@ const DEFAULT_TAIL_BYTES = 512 * 1024;
  *
  * A Codex rollout runs to hundreds of megabytes, with single event lines of a megabyte (an image, a large tool
  * result). The last 512 KB of one 243 MB rollout held three tool calls and nothing said, so the overlay showed that
- * session hours out of date (Tyler, 2026-09-14). Measured on that file: 8 MB reads in 8 ms and holds 3 of your
+ * session hours out of date (the user, 2026-09-14). Measured on that file: 8 MB reads in 8 ms and holds 3 of your
  * messages and 7 replies; 32 MB reads in 19 ms.
  */
 const MAX_TAIL_BYTES = 32 * 1024 * 1024;
@@ -2075,8 +2076,8 @@ interface ParsedTail {
  * Every render re-read and re-parsed the tail of all thirteen published conversations whether or not they had moved:
  * 41% of the daemon's JavaScript time in a 60 s profile with 15 sessions (2026-11-02), nearly all of it `JSON.parse`,
  * with most of the 41% of CPU spent off that thread being the collector clearing up after it. Kept, an unchanged
- * transcript costs an `fstat`, and one that grew costs parsing what was appended and folding its tail again. On
- * Tyler's thirteen, a render's conversations went from 24 ms (32 ms of CPU, the collector's included) to 0.4 ms, with
+ * transcript costs an `fstat`, and one that grew costs parsing what was appended and folding its tail again. On the
+ * user's thirteen, a render's conversations went from 24 ms (32 ms of CPU, the collector's included) to 0.4 ms, with
  * nothing new and with one transcript grown alike. The memory is the parsed tails themselves, about 50 MB for those
  * thirteen, as deep as each was read (512 KB for most, 16 and 32 MB for the two full of screenshots): what every
  * render used to allocate afresh and throw away. `MAX_KEPT_TAIL_BYTES` bounds it.
@@ -2261,7 +2262,7 @@ function parsedTail(
 }
 
 /**
- * The most file the kept lines may span, every transcript together. Tyler's thirteen published tails span 48 MB, two
+ * The most file the kept lines may span, every transcript together. The user's thirteen published tails span 48 MB, two
  * of them 16 and 32 MB of screenshots (2026-11-02); thirteen tails at the 32 MB cap would hold 400 MB. Past this the
  * widest let their lines go: an unchanged one is still answered from its build, and one that grew is read afresh.
  */
@@ -2594,8 +2595,8 @@ export function publishedConversation(
   //
   // A plain "last N items" window is wrong for an agent mid-task: one Codex
   // session ran a Playwright loop that filled the entire window with tool
-  // calls, so the pane showed a wall of commands and none of the replies —
-  // Tyler: "i just see a string of tools calls on them". The newest few
+  // calls, so the pane showed a wall of commands and none of the replies: the
+  // user saw nothing but a string of tool calls. The newest few
   // messages are pulled in even when they have scrolled past N, so a session
   // always shows its conversation and its work, not just its work.
   const recent = conversationWindow(conversation, windowSize);

@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
- * conch's natural voices heal themselves, end to end. Tyler, 2026-09-28: "Please add the visible thing but also it
- * should 'just work'."
+ * conch's natural voices heal themselves, end to end. The user, 2026-09-28: show the repair visibly, but it should also
+ * work without him having to do anything.
  *
  * A real daemon (`src/cli.ts daemon`), headless, in a temporary home with its own socket and sessions file, building its
  * voice environment in a temp dir with a stand-in uv (scripts/voice-heal-e2e/fake-uv.ts), fetching Kokoro from a local

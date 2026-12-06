@@ -741,15 +741,15 @@ switch (command) {
     break;
   }
   case "resources": {
-    // The resource ledger (resource-ledger.ts): what sessions started that is still running, and Tyler's word on it.
+    // The resource ledger (resource-ledger.ts): what sessions started that is still running, and the user's word on it.
     const { runResourcesCli } = await import("./resources-cli.ts");
     process.exitCode = await runResourcesCli(rest, cfg.socketPath);
     break;
   }
   case "team":
   case "teams": {
-    // Teams (teams.ts, team-desk.ts): start one on a task, pass it another, ask conch for a member. From Tyler's Terminal
-    // or from an agent's shell, which the daemon walks up to its session.
+    // Teams (teams.ts, team-desk.ts): start one on a task, pass it another, ask conch for a member. From the user's
+    // Terminal or from an agent's shell, which the daemon walks up to its session.
     const { runTeamCommand, runsInsideAgent } = await import("./team-cli.ts");
     const { forwardToDaemonSocket } = await import("./phone-bridge.ts");
     const { teamsConfigDir } = await import("./team-desk.ts");
@@ -805,7 +805,7 @@ switch (command) {
     //
     // `--window` is for when the window is occluded or offscreen, where a screen
     // grab cannot reach it, or when the question did not need a picture of the
-    // rest of Tyler's desk pulled into an agent's context.
+    // rest of the user's desk pulled into an agent's context.
     //
     // Both write <path>.json beside the picture: every conch window's LIVE frame,
     // which window is which, where each one lands inside a full-screen shot

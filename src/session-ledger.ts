@@ -250,7 +250,8 @@ export class SessionLedger {
   #savedReviews = "";
   /**
    * How many pieces of sea glass approving results has earned, ever: one per approval, one back for an approval undone
-   * within `UNAPPROVE_WINDOW_MS` (2026-10-05, Tyler's decision). Published as `seaGlass`, which the lagoon's jar shows.
+   * within `UNAPPROVE_WINDOW_MS` (2026-10-05, the user's decision). Published as `seaGlass`, which the lagoon's jar
+   * shows.
    *
    * Kept in its own small file beside reviews.json (`seaGlassPath`), not inside it. reviews.json is a map of session id
    * to what that session holds: it drops a session when it ends, leaves out whatever is over `MAX_REVIEWS_BYTES`, and a
@@ -671,19 +672,19 @@ export class SessionLedger {
   }
 
   /**
-   * Approve one held deliverable (`approveReview`) and earn its piece of sea glass, both written out at once, so neither
-   * comes undone with a restart. Approving one already approved changes nothing and earns nothing (`changed: false`):
-   * 2026-10-05, Tyler's decision, approving is idempotent. One this session doesn't hold, or one its agent didn't ask
-   * about (`asksApproval`), is refused in words. Telling the agent is `reviewApprovalActions`' (review-approval.ts),
-   * which holds the message for the undo window; the ledger keeps the record.
+   * Approve one held deliverable (`approveReview`) and earn its piece of sea glass, both written out at once, so
+   * neither comes undone with a restart. Approving one already approved changes nothing and earns nothing (`changed:
+   * false`): 2026-10-05, the user's decision, approving is idempotent. One this session doesn't hold, or one its agent
+   * didn't ask about (`asksApproval`), is refused in words. Telling the agent is `reviewApprovalActions`'
+   * (review-approval.ts), which holds the message for the undo window; the ledger keeps the record.
    */
   approveDeliverable(sessionId: string, review: string, now: number): ReviewApprovalOutcome {
     const state = this.sessionStates.get(sessionId);
     const held = state?.reviews ?? (state?.review ? [state.review] : undefined);
     const one = held?.find((filed) => filed.id === review);
     if (!state || !one) return { ok: false, reason: this.#notHeld(sessionId, review) };
-    // Only a result its agent asked about (2026-10-05, Tyler, after using #502: "maybe we only show it if the AI sets some
-    // sort of flag in the review that it's asking for me to approve some work?"). Refused in words, whatever asked.
+    // Only a result its agent asked about (2026-10-05: after using #502, the user suggested showing Approve only when
+    // the agent flags the result as asking him to approve some work). Refused in words, whatever asked.
     if (!one.asksApproval) return { ok: false, reason: "that result didn't ask for your approval" };
     const next = approveReview(held, review, now);
     if (!next) return { ok: true, changed: false };

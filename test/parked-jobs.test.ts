@@ -16,7 +16,7 @@ import {
 import type { SessionInfo } from "../src/sessions.ts";
 
 /**
- * Claude Code background agents parked waiting on you (parked-jobs.ts). On 2026-10-24 Tyler found two that had waited
+ * Claude Code background agents parked waiting on you (parked-jobs.ts). On 2026-10-24 the user found two that had waited
  * on him since Oct 21: Claude Code stops a background agent's process when it asks, and conch listed only sessions
  * with a live process. The records below are shaped like those two (`~/.claude/jobs/<shortId>/state.json`).
  */

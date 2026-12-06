@@ -339,7 +339,7 @@ describe("VMs and simulators", () => {
   });
 });
 
-describe("declared lifetimes and Tyler's word", () => {
+describe("declared lifetimes and the user's word", () => {
   function declaredSetup() {
     const ledger = new ResourceLedger();
     const claude = proc("claude", 1);

@@ -151,8 +151,8 @@ export interface TurnEvent {
    * Who asked for this wake.
    *
    * The mic opened by itself in manual mode and the log could only say
-   * `wake -> "conch"` — Tyler: "why did the app just change to 'listening'
-   * state when im in manual mode and didn't hit the mic button?" Five different
+   * `wake -> "conch"` — the user asked why the app had switched to listening
+   * in manual mode when he hadn't pressed the mic button. Five different
    * things enqueue an identical bare wake (the Mac button, the phone, the TUI
    * spacebar, `conch wake`, and the `conch_wake` MCP tool an agent can call),
    * so an unexplained one was unattributable after the fact.
@@ -193,7 +193,7 @@ export interface TurnEvent {
   /**
    * An inject that is another agent session's message (`conch message`, peer-message-send.ts), framed, named and
    * limited by the daemon itself. Never from the socket: `validateSocketTurnEvent` refuses it, so no client can skip
-   * the framing or the limits. Delivered without touching what Tyler is doing (voice-loop `deliverPeerMessage`).
+   * the framing or the limits. Delivered without touching what the user is doing (voice-loop `deliverPeerMessage`).
    */
   peer?: true;
   /**
@@ -629,8 +629,8 @@ export async function runHook(cfg: Config): Promise<void> {
   if (!handedOff) {
     // Manual mode is a promise the daemon normally keeps, and with no daemon
     // there was nobody keeping it: every hook announced its own turn aloud on a
-    // Mac explicitly set to silent. Tyler heard conch talking with the app shut
-    // and nothing running. The mode is one boolean on disk, so read it — a
+    // Mac explicitly set to silent. The user heard conch talking with the app
+    // shut and nothing running. The mode is one boolean on disk, so read it — a
     // process speaking on conch's behalf answers to conch's mode.
     if (readState().paused) return;
     // A reclassified Stop is visual-only by default. The opt-in can still bell

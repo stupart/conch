@@ -1,8 +1,8 @@
 import XCTest
 @testable import ConchDesign
 
-/// Tyler, 2026-09-28: "conversations have been disappearing from the Mac app sometimes and it says
-/// there's nothing even when there's an entire convo in the terminal."
+/// 2026-09-28: the user reported that conversations sometimes vanished from the Mac app, which then
+/// said there was nothing even when the terminal held a whole conversation.
 ///
 /// The daemon publishes a live window for a handful of sessions, so a session on screen can have
 /// none; the Mac then drew a single-reply pane that said "Nothing from … yet" whether or not the

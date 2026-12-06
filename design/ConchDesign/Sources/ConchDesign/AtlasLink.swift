@@ -2,7 +2,7 @@ import Foundation
 
 /// A link between Atlas pages: `[[projects/index|Projects]]`, or `[[projects/index]]`, in the page's own Markdown.
 ///
-/// Tyler, 2026-10-28: "looks like the '← Back to [[projects/index|Projects]]' button doesn't work." Atlas, the user's
+/// 2026-10-28: the user reported that the "Back to Projects" link on an Atlas page did nothing. Atlas, the user's
 /// wiki, links its pages the way wikis do, by path from the wiki's root in double brackets, and `atlas_show` hands conch
 /// a page's Markdown exactly as it is stored (src/atlas-copies.ts). CommonMark has no wiki links, so every renderer showed
 /// the brackets as literal text that only looked like something to click.

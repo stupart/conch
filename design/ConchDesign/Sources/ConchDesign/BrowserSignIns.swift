@@ -1,9 +1,9 @@
 import Foundation
 
 /// Which sites a conch browser profile is signed in to (2026-10-17), told from its cookies' names, domains and expiry
-/// alone. Tyler: "this is a perfect test of our in-conch-browser login / token cache system tho. hillclimb improving
-/// this". A profile was a name and "who it's signed in as stays in its cookies"; now Settings › Browser lists the sites
-/// with a way to sign out of each, and `conch logins` says which sites a profile has.
+/// alone. The user called this a good test of conch's in-browser sign-in and token cache, and asked for it to be
+/// improved. A profile was a name and "who it's signed in as stays in its cookies"; now Settings › Browser lists the
+/// sites with a way to sign out of each, and `conch logins` says which sites a profile has.
 ///
 /// A cookie's value is a secret and is never read here: `Cookie` has no value to read. What leaves the Mac app is the
 /// report (`Report`), site names and times, in conch's config folder for the daemon's logins inventory

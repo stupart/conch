@@ -18,12 +18,12 @@ import type { SessionReview } from "./panel.ts";
 import { parseWindowKey } from "./window-key.ts";
 
 /**
- * The chief of staff's routes: one of Tyler's inbox items, typed into the session that should do it (2026-11-29).
+ * The chief of staff's routes: one of the user's inbox items, typed into the session that should do it (2026-11-29).
  *
- * Tyler: "routes my exact messages to the right team lead". The authority is the inbox, not the frame around the
- * words: a route names an item and a session, never text, and only the daemon delivers, copying the item's own words
- * byte for byte (`routedFrame`). No request, field or handler supplies words that are typed as his; what the chief or a
- * lead writes (a why, a note, a link) is kept on the item as an agent's, one line each.
+ * The user wanted his messages passed word for word to the right team lead. The authority is the inbox, not the frame
+ * around the words: a route names an item and a session, never text, and only the daemon delivers, copying the item's
+ * own words byte for byte (`routedFrame`). No request, field or handler supplies words that are typed as his; what the
+ * chief or a lead writes (a why, a note, a link) is kept on the item as an agent's, one line each.
  *
  * A route is shown before it is sent: it waits `chief-route-delay` seconds (never less than `CHIEF_ROUTE_DELAY.min`),
  * so the chief can tell him where it is going and "no" stops it. A try that is held for a reason that passes (the Mac
@@ -355,7 +355,7 @@ export class ChiefRouter {
     this.#pending.delete(id);
     this.#save(id, change);
   }
-  /** A route read back is held, not sent: the item says why, and the chief and Tyler are told. */
+  /** A route read back is held, not sent: the item says why, and the chief and the user are told. */
   #hold(id: string, pending: Pending, why: string, tries?: number): void {
     pending.cancel();
     this.#pending.delete(id);
@@ -1080,8 +1080,8 @@ export interface Roster {
 }
 
 /**
- * What the chief routes from, read for every item, so small: each project team in Tyler's order with its priority, its
- * lead and its other live sessions, then the sessions in no group by folder, then the sign-ins. No transcript, no
+ * What the chief routes from, read for every item, so small: each project team in the user's order with its priority,
+ * its lead and its other live sessions, then the sessions in no group by folder, then the sign-ins. No transcript, no
  * reply: a line a session. The chief itself and conch's help session are no one to route to, and aren't in it.
  */
 export function buildRoster(world: {

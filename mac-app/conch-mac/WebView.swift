@@ -242,7 +242,7 @@ struct DeliverableWebView: NSViewRepresentable {
 
             switch scheme {
             case "http", "https":
-                // The pane browses rather than refuses (Tyler's call, 2026-09-20). The
+                // The pane browses rather than refuses (the user's call, 2026-09-20). The
                 // boundary moves from ENFORCED to DISCLOSED: anywhere on the web is
                 // reachable, and the bar above always says where you actually are. That is
                 // only true because the bar reads the LIVE url — relaxing this without that
@@ -263,7 +263,7 @@ struct DeliverableWebView: NSViewRepresentable {
             // A web app builds frames inside itself at about:blank and about:srcdoc: an empty
             // document, or markup the page wrote. Neither loads anything from anywhere. Refusing
             // them put "Link blocked · about:blank" over a Figma design and blanked the pane
-            // (Tyler, 2026-09-25). Only those two: the rest of about: is the browser's own
+            // (the user, 2026-09-25). Only those two: the rest of about: is the browser's own
             // pages, which nobody asked for.
             case "about" where ["about:blank", "about:srcdoc"].contains(destination.absoluteString.lowercased()):
                 return .allow
@@ -316,7 +316,7 @@ struct DeliverableWebView: NSViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
-        // In a pane that annotates, the page script that finds what Tyler points at, in every page this view loads.
+        // In a pane that annotates, the page script that finds what the user points at, in every page this view loads.
         let annotator = context.environment.deliverableAnnotator
         if annotator != nil { context.coordinator.annotate = AnnotateWebBridge.install(in: configuration) }
 
@@ -397,7 +397,7 @@ struct DeliverableWebView: NSViewRepresentable {
     private func load(_ link: String, in webView: WKWebView) -> WKNavigation? {
         let url = DeliverableLink.url(for: link)
         // A Figma file is shown here, as Figma's embed on the link's frame, signed in as this view's store is (2026-11-11,
-        // Tyler: "Make figma show in the deliverables area instead of automatically sending me to figma"): Figma's viewer
+        // the user asked for Figma to show in the deliverables area rather than sending him to Figma): Figma's viewer
         // for the file, where the file's own address is its whole editor.
         if let embed = FigmaLink.embedPage(for: url) {
             return webView.loadHTMLString(embed, baseURL: FigmaLink.embedBase)
@@ -408,7 +408,7 @@ struct DeliverableWebView: NSViewRepresentable {
 
         // Every file it links to, as a browser opening the same page allows. Scoped to the page's
         // own folder, a page with `../scenes/shore-hero.png` showed broken images here and full
-        // ones outside (Tyler, 2026-09-24: the brand session's characters page, 6 of 52 images).
+        // ones outside (the user, 2026-09-24: the brand session's characters page, 6 of 52 images).
         return webView.loadFileURL(
             url,
             allowingReadAccessTo: URL(fileURLWithPath: "/", isDirectory: true)

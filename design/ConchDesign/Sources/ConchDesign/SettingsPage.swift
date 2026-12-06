@@ -1,8 +1,8 @@
 import CoreGraphics
 
 /// Settings, as a page of conch's window (2026-10-11). It was a window of its own, SwiftUI's `Settings` scene, at most 840 by
-/// 620 beside the window it set up. Tyler: "why is the settings thing so small and a seperate window?" It takes the whole
-/// window now, in place of the sessions, and gives it back with its own back control, Esc, and ⌘, again.
+/// 620 beside the window it set up. The user asked why settings were so small and in a separate window. It takes the
+/// whole window now, in place of the sessions, and gives it back with its own back control, Esc, and ⌘, again.
 ///
 /// This file is the page without a window, so it can be tested: which sections there are, which one shows, whether the page
 /// shows at all, and how wide a section runs. The Mac's `SettingsRouter` holds the one state for the app, and every way in
@@ -13,11 +13,11 @@ import CoreGraphics
 /// add and try, and the benchmark catalog (SkillsLibrary.swift). The header's sparkles opens Skills.
 ///
 /// Workflows (2026-11-11) sit beside Skills: Claude Code's saved multi-agent scripts and the runs in open sessions
-/// (LibraryUse.swift, src/workflows.ts). Tyler: "making the rest of the app like skills, workflows, etc much more
-/// pleasurable to use."
-/// Teams (2026-11-12) after Environments: who runs, where, then which agents work together (Teams.swift). Tyler: "would be
-/// nice to add 'teams' to conch settings to where we can set up team structures with specialized agents, rules for how
-/// they'll work together, and a hierarchy and then i can spin up or pass tasks to team types."
+/// (LibraryUse.swift, src/workflows.ts). The user asked for skills, workflows and the like to be much more pleasant to
+/// use.
+/// Teams (2026-11-12) after Environments: who runs, where, then which agents work together (Teams.swift). The user
+/// asked for teams in conch's settings: team structures of specialised agents, rules for how they work together and a
+/// hierarchy, so he could start a team type or pass it tasks.
 public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     case providers, environments, teams, tools, skills, workflows, benchmarks, browser, logins, general, phone, permissions, setup
     /// What each session uses, green, yellow or red, and agents' load against a budget (2026-11-11, ResourcesPage.swift).

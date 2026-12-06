@@ -42,7 +42,7 @@ struct ResumableSession: Decodable, Identifiable, Hashable, Sendable {
 ///
 /// conch could already restart one — `resumeSessionId` runs all the way to
 /// `claude --resume <id>` — but the only way to fill that field was to know the
-/// id, so Tyler had to open Codex to find it and copy it back. The machinery
+/// id, so the user had to open Codex to find it and copy it back. The machinery
 /// was there; the list was missing.
 ///
 /// Two things this deliberately does NOT ask you:

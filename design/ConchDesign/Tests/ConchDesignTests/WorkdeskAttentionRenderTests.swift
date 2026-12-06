@@ -3,8 +3,8 @@ import SwiftUI
 import XCTest
 @testable import ConchDesign
 
-/// A tab that needs the user, drawn and measured (2026-10-18). Tyler, after an agent asked him in words to sign in in a
-/// tab: "the tab didn't get any sort of emphasis and it was all the way on the left so i missed it". Now its agent asks in
+/// A tab that needs the user, drawn and measured (2026-10-18). After an agent asked him in words to sign in in a tab,
+/// the user missed it: the tab had no emphasis and sat far off at the left of the strip. Now its agent asks in
 /// the tab (`browser_ask`): it comes to the front with "Needs you" on it; one that waits for the user to stop reading is
 /// scrolled into view in the strip all the same; and a page whose passkey conch's browser can't give says so in a strip
 /// whose button never runs into its ×. At the two widths the Workdesk is used at.
@@ -84,8 +84,8 @@ final class WorkdeskAttentionRenderTests: XCTestCase {
 
     // MARK: - Passkeys
 
-    /// 2026-11-11 (Tyler: "passkeys don't work in conch browser yet"): the line offers the page in his own browser, where
-    /// his passkeys work. Open in Browser sits before the ×, clear of it.
+    /// 2026-11-11 (the user found passkeys don't work in conch's browser yet): the line offers the page in his own
+    /// browser, where his passkeys work. Open in Browser sits before the ×, clear of it.
     func testThePasskeyLineOffersHisOwnBrowser() throws {
         for width in Self.widths {
             let label = "\(Int(width))"

@@ -217,8 +217,8 @@ final class LagoonSnapshotTests: XCTestCase {
                      "a time that isn't finite is none, as sanitize.mjs's num() reads it")
     }
 
-    /// Agreed with the brand repo on 2026-10-05 (after Tyler, using #502: "maybe we only show it if the AI sets some sort
-    /// of flag in the review that it's asking for me to approve some work?"): `asksApproval: true` on a review whose agent
+    /// Agreed with the brand repo on 2026-10-05 (after the user, trying #502, suggested showing it only when the agent
+    /// flags in the review that it is asking him to approve work): `asksApproval: true` on a review whose agent
     /// asked, absent otherwise, never false; `approvalLabel` only beside it, trimmed and 1 to 40 characters, else none
     /// (sanitize.mjs v4.12c `approvalLabelOf`: never cut).
     func testAsksApprovalAndItsLabelAsAgreed() throws {
@@ -280,7 +280,7 @@ final class LagoonSnapshotTests: XCTestCase {
                 .init(id: "sixty", cwd: "/Users/someone/Projects/" + String(repeating: "s", count: 60)),
             ],
             conversations: [:], dismissed: [],
-            // Tyler dragged the second checkout to the top.
+            // The user dragged the second checkout to the top.
             folderOrder: ["/Users/someone/scratch/kite"]
         )
         let snapshot = LagoonSnapshot(source, home: "/Users/someone")

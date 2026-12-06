@@ -5,9 +5,9 @@ import Foundation
 /// The daemon publishes a live conversation window for the eight most recently active sessions and four agents
 /// (`sessionsToPublish`, src/daemon.ts); the app draws every other session from conch's record store (`ConversationSource`,
 /// `HistoryStore`). The lagoon was sent the published windows only, so a session outside the eight came to its panel
-/// with no conversation at all: "Nothing said yet" over a session with four results and a draft PR in it (Tyler, from his
-/// live app). And the page reads your replies in that conversation to tell whether a result still waits on you (its
-/// v4.12h), so every such session's results waited forever.
+/// with no conversation at all: "Nothing said yet" over a session with four results and a draft PR in it (the user,
+/// from his live app). And the page reads your replies in that conversation to tell whether a result still waits on you
+/// (its v4.12h), so every such session's results waited forever.
 ///
 /// So the lagoon's snapshot takes a session's published window when there is one, and its record's newest page when there
 /// isn't, read as the app reads it. Nothing about the snapshot's shape changes: the items are the same `user`,
@@ -16,7 +16,7 @@ import Foundation
 /// This is the bookkeeping: which sessions to read, what a recorded page becomes, and when a session is read again (its
 /// row changed: a status, a result). The socket is the app's (`LagoonModel`).
 public struct LagoonRecords: Equatable, Sendable {
-    /// A page of the record, at the API's largest. Its 28 KiB budget holds about twenty items (2026-10-13, Tyler's
+    /// A page of the record, at the API's largest. Its 28 KiB budget holds about twenty items (2026-10-13, the user's
     /// record: 19 to 23 a page), most of them a turn's steps and context, so a page is one to four messages.
     public static let pageLimit = 100
     /// Read back until a session has this many messages, as the daemon's live window always carries (`live.js`: "at

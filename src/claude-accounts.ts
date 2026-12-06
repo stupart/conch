@@ -148,9 +148,10 @@ export function removeClaudeAccount(id: string, file = accountStorePath(), defau
 }
 
 /**
- * Stop offering a profile, or offer it again (`retired` false). 2026-10-28, Tyler: "we should have one account for all
- * of conch I thought? (at least for mine)". Like removal it changes only conch's registration, never Claude's files or
- * sign-in; unlike removal its live sessions stay seen until they move, and its conversations stay resumable, in Default.
+ * Stop offering a profile, or offer it again (`retired` false). 2026-10-28: the user understood conch to use one
+ * account for everything, at least on their own Mac. Like removal it changes only conch's registration, never
+ * Claude's files or sign-in; unlike removal its live sessions stay seen until they move, and its conversations stay
+ * resumable, in Default.
  */
 export function retireClaudeAccount(id: string, retired = true, file = accountStorePath(), defaultDir = defaultClaudeDir()): ClaudeAccount {
   if (id === "default") throw new Error("The default account cannot be retired");
@@ -207,9 +208,9 @@ const statusRuns = new Map<string, Promise<ClaudeAccountStatus>>();
  * Never killed, and never two at once for one profile. `claude auth status` refreshes an expired sign-in before it
  * answers (measured on 2.1.309: a fake expired one sent it to platform.claude.com first), and a refresh uses up the
  * refresh token it was given. Killed after 5 s, as it was, on a Mac under load, the new token was never saved: every
- * session in the profile said "Login expired · Please run /login", Blueprint's about once a day from 2026-10-26 (Tyler,
- * 2026-11-02: "my login expires every day for some in the anthropic terminals"). Two at once would each refresh with the
- * same token, which loses one the same way. Past `timeoutMs` the caller hears "unavailable" and the check runs on.
+ * session in the profile said "Login expired · Please run /login", Blueprint's about once a day from 2026-10-26 (on
+ * 2026-11-02 the user reported the login expiring daily in some Claude terminals). Two at once would each refresh with
+ * the same token, which loses one the same way. Past `timeoutMs` the caller hears "unavailable" and the check runs on.
  */
 export function readClaudeAccountStatus(account: ClaudeAccount, isolate = false, timeoutMs = 5_000): Promise<ClaudeAccountStatus> {
   const key = JSON.stringify([account.configDir, isolate]);

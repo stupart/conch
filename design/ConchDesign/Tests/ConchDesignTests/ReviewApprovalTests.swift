@@ -1,10 +1,10 @@
 import XCTest
 @testable import ConchDesign
 
-/// Approving a result (ReviewApproval.swift, 2026-10-05, Tyler's decision): the session bar's control, its words at
+/// Approving a result (ReviewApproval.swift, 2026-10-05, the user's decision): the session bar's control, its words at
 /// every width, ⌘Z's ten seconds, and when Return approves. Since later that day, only for a result whose agent asked
-/// (Tyler, after using #502: "maybe we only show it if the AI sets some sort of flag in the review that it's asking for
-/// me to approve some work?"), and in the agent's own words.
+/// (the user, after trying #502, suggested showing it only when the agent flags in the review that it is asking him to
+/// approve work), and in the agent's own words.
 final class ReviewApprovalTests: XCTestCase {
     private func control(showing: Bool = true, daemon: Bool = true, asks: Bool = true, approvedAt: Double? = nil,
                          confirming: Bool = false) -> ReviewApproval.Control {

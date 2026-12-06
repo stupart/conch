@@ -3,8 +3,8 @@ import Foundation
 /// Whether a deliverable file is text to a person: source, config, data, a log, a LICENSE. Decided by what the file is
 /// called and, where the name says nothing, by its first bytes. Never by WebKit's MIME guess: WebKit calls `.ts` an MPEG
 /// transport stream (video/mp2t), so a TypeScript file clicked in a published folder's tree came back as "Couldn't
-/// load deliverable — Frame load interrupted" (Tyler, 30 Sep, `5-agent-experience/starter-prompts.ts`). Every name the
-/// viewers didn't know fell to the web view, and a source file with an unknown extension or none at all failed or
+/// load deliverable — Frame load interrupted" (the user, 30 Sep, `5-agent-experience/starter-prompts.ts`). Every name
+/// the viewers didn't know fell to the web view, and a source file with an unknown extension or none at all failed or
 /// downloaded the same way.
 ///
 /// The Mac reads the bytes of the file on its own disk (`isText(path:)`); the phone decides from the name alone

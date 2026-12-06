@@ -2,9 +2,9 @@ import CommonCrypto
 import Foundation
 import SQLite3
 
-/// Chrome's sign-ins, read so conch's own browser can have them (2026-10-11). Tyler chose "Everything, once": every Chrome
-/// profile's cookies, copied in one go into a conch browser profile each, after he allows macOS's Keychain prompt for
-/// "Chrome Safe Storage".
+/// Chrome's sign-ins, read so conch's own browser can have them (2026-10-11). The user chose "Everything, once": every
+/// Chrome profile's cookies, copied in one go into a conch browser profile each, after he allows macOS's Keychain
+/// prompt for "Chrome Safe Storage".
 ///
 /// This file is the part that can be tested without Chrome or the Keychain: finding Chrome's profiles in a folder, reading
 /// and decrypting one profile's cookies given the Safe Storage password, and turning a cookie into `HTTPCookie`'s

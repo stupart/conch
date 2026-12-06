@@ -20,8 +20,8 @@ import {
 /**
  * `conch_capture`: conch draws a page itself and hands back a picture of the part that matters, boxed.
  *
- * Tyler's feedback (2026-10-02, item 2): an agent showing one section of a live page drove Chrome to it, waited on lazy
- * images, scrolled again after the layout shifted, screenshotted, copied the file somewhere publishable, and then
+ * The user's feedback (2026-10-02, item 2): an agent showing one section of a live page drove Chrome to it, waited on
+ * lazy images, scrolled again after the layout shifted, screenshotted, copied the file somewhere publishable, and then
  * guessed the box's 0-1 numbers by eye. Every step of that was a place to go wrong, and the box usually was.
  *
  * The daemon can't draw a page, so it asks the Mac app, the way it asks for a window snapshot (review-preview.ts

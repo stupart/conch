@@ -7,7 +7,7 @@ import type { FailureTicket } from "./failure-tickets.ts";
  * `conch bug`: a bug about conch, filed by an agent (or the owner, from a terminal) as a failure ticket of its own
  * origin, `bug` (docs/failure-tickets.md).
  *
- * 2026-11-11, Tyler: "Also tool for them to submit bugs if possible." conch already files what its own records show (a
+ * 2026-11-11: the user asked for a tool that lets agents file bugs. conch already files what its own records show (a
  * tool that failed, an inject the daemon refused); what an agent sees go wrong that no record holds (a pill that never
  * lit, a tab that opened under the wrong session, a wrong answer from a command) had nowhere to go but the agent's reply.
  *

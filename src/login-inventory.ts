@@ -11,8 +11,8 @@ import { conchHome } from "./home.ts";
 
 /**
  * The logins inventory (phase 2 of accounts and logins, 2026-10-14): which CLIs, agents, MCP servers, plugins and
- * browser profiles this Mac has, and which are signed in, as whom. Tyler, 2026-10-09: "all logins are annoying; it
- * should know which CLIs, plugins and MCPs are installed and logged in."
+ * browser profiles this Mac has, and which are signed in, as whom. 2026-10-09: the user found logins a chore and
+ * wanted conch to know which CLIs, plugins and MCPs are installed and signed in.
  *
  * Read only. Nothing here signs in, signs out or changes a setting. Each record is shaped so it can later be reported to
  * Atlas as a row of its `logins` table (`account`, `device`, `surface`, `state`, `checked_at`): `kind` and `configDir`,

@@ -9,9 +9,9 @@ import { oneLine } from "./one-line.ts";
 import { parseWindowKey } from "./window-key.ts";
 
 /**
- * Tyler's own sidebar groups, and the order he dragged sessions and sections into (2026-11-12).
+ * The user's own sidebar groups, and the order he dragged sessions and sections into (2026-11-12).
  *
- * Tyler: "would also love to drag and drop for organization." The sidebar grouped sessions by the folder each runs in,
+ * The user asked for drag and drop to organize it. The sidebar grouped sessions by the folder each runs in,
  * and only the folders could be dragged, their order kept in the Mac app alone. Now he can make groups of his own (by
  * project, say), drag a session into one, and order sessions within any section. A session he hasn't placed stays
  * under its folder, as before.
@@ -25,9 +25,9 @@ import { parseWindowKey } from "./window-key.ts";
  * (event-queue.ts `takeNextQueuedEvent`). `conch agent teams` edits them here through the daemon (`editSidebarGroups`),
  * as the Mac's save does, so the Mac and the phone redraw at once.
  *
- * 2026-11-29, Tyler: "routes my exact messages to the right team lead who then does the work or continues to route it".
- * A project team may have a lead: the session the chief of staff routes the group's work to when no session is on it
- * already (chief-route.ts). One lead a group, and a session leads one group at most.
+ * 2026-11-29: the user asked for his messages to go, unchanged, to the right team lead, who does the work or routes it
+ * on. A project team may have a lead: the session the chief of staff routes the group's work to when no session is on
+ * it already (chief-route.ts). One lead a group, and a session leads one group at most.
  */
 export interface SidebarGroups {
   v: 1;
@@ -411,7 +411,7 @@ function noSuchGroup(layout: SidebarGroups, ref: string): { ok: false; error: st
  * The result is checked again as a save is (`validateSidebarGroups`) before it is kept.
  *
  * - **new**: at the top of the list, as the Mac's New project team puts one, when the list has an order of its own.
- *   When it has none yet (`sections` empty: Tyler never arranged anything) the order is left alone, so the Mac's own
+ *   When it has none yet (`sections` empty: the user never arranged anything) the order is left alone, so the Mac's own
  *   folder order, which only it keeps until then, isn't replaced by one the daemon can't see; the Mac draws the group
  *   after the folders that order names.
  * - **add**: only a session at the top of its family, as the Mac moves only those; a subagent or a started session
@@ -538,9 +538,9 @@ export interface FocusGroupListing {
 }
 
 /**
- * The project teams in Tyler's order (the sidebar's sections, then any not placed in it), each with the sessions running
- * in it; and how many running sessions are in none, which are handed off as working. `running` is the live sessions at
- * the top of their families, as the sidebar lists them.
+ * The project teams in the user's order (the sidebar's sections, then any not placed in it), each with the sessions
+ * running in it; and how many running sessions are in none, which are handed off as working. `running` is the live
+ * sessions at the top of their families, as the sidebar lists them.
  */
 export function listFocusGroups(layout: SidebarGroups, running: ReadonlyArray<{ id: string; label: string }>): { groups: FocusGroupListing[]; ungrouped: number } {
   const slot = new Map(layout.sections.map((section, index) => [section, index]));

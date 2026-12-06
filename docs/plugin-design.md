@@ -49,7 +49,7 @@ DEFERRED tools (need a socket-protocol extension AND answers to open questions â
   shipped as `conch_start` (the daemon's start, in Terminal or conch's background host, in the caller's cwd unless it
   names a folder, on a sign-in when asked); `conch_close` is still open.
 
-## Open questions (for Tyler)
+## Open questions (for the user)
 
 1. MCP framing: hand-roll stdio JSON-RPC (zero-dep, default) vs allow the official SDK as first runtime dep?
 2. Packaging: conch repo ships `.claude-plugin/` itself vs a separate plugin repo?

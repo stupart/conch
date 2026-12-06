@@ -62,18 +62,18 @@ const TRUST_KEY_SETTLE_MS = 500;
 /**
  * Only the exact Claude trust prompt, and only after the user agreed in Conch.
  *
- * 2026-10-05, Tyler: "trying to start a new session (background session with claude account) and it didn't start …
- * and the modal didn't close". This gave up on the first capture that failed — under load, a probe past its 2 s — and
+ * 2026-10-05: the user reported that a new background session on a Claude account didn't start, and the modal didn't
+ * close. This gave up on the first capture that failed — under load, a probe past its 2 s — and
  * after 30 s, and said so to no one: the session sat on the prompt. A failed look is a reason to look again; only the
  * pane being gone ends the wait early. 60 s: a resumed conversation can take far longer than a fresh one to reach
  * the prompt (2026-10-02, a resume left waiting). `waitMs` and `intervalMs` are for tests.
  *
- * One key at a time, from what the screen shows, and answered only once the prompt has gone (2026-11-09, Tyler: "Making a
- * new claude session just failed"). Down and Enter went in one breath the moment the prompt was drawn, and the answer
- * was taken as given: Claude Code draws its menu before it is listening, so both could be lost, conch logged "answered",
- * and the session sat on the prompt until the app gave up on it. One restored on 2026-11-05 sat there for four days. A
- * lost Down with a heard Enter would have been worse, "No, exit" being the default. So Enter goes only with Yes
- * highlighted on two looks running, which a Down landing late cannot get past.
+ * One key at a time, from what the screen shows, and answered only once the prompt has gone (2026-11-09: the user
+ * reported that making a new Claude session had just failed). Down and Enter went in one breath the moment the prompt
+ * was drawn, and the answer was taken as given: Claude Code draws its menu before it is listening, so both could be
+ * lost, conch logged "answered", and the session sat on the prompt until the app gave up on it. One restored on
+ * 2026-11-05 sat there for four days. A lost Down with a heard Enter would have been worse, "No, exit" being the
+ * default. So Enter goes only with Yes highlighted on two looks running, which a Down landing late cannot get past.
  */
 export async function acceptBackgroundTrust(
   pane: string,

@@ -14,7 +14,7 @@ final class SendFailureTests: XCTestCase {
     }
 
     /// A question the daemon could not answer says why in its own words, and those words are
-    /// shown: read as an unknown code they were a bare "Not delivered." on Tyler's phone, twice,
+    /// shown: read as an unknown code they were a bare "Not delivered." on the user's phone, twice,
     /// for an answer that was simply refused (2026-09-28).
     func testAReasonTheDaemonWroteAsASentenceIsShown() {
         XCTAssertEqual(

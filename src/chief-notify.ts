@@ -4,13 +4,13 @@ import { MissingClock } from "./session-ledger.ts";
 import { parseWindowKey } from "./window-key.ts";
 
 /**
- * What conch tells the chief of staff, and Tyler, when an inbox item changes (setting `chief-notify`).
+ * What conch tells the chief of staff, and the user, when an inbox item changes (setting `chief-notify`).
  *
  * The chief hears of what it didn't do itself: a route held, given up or resumed after a restart, a take-back's note
- * not landed, a lead's needs-you or done, an owner closed. Never of an item Tyler just said to it: that prompt is its
- * turn already. Each notice is one line typed into the chief's own session, ids and conch's words only, never an item's
- * text, a note or a label (`ChiefNotice`), and only when the chief can take it: its row shows waiting, as the apps
- * show it (Claude Code's registry corrects a turn that ended with no Stop), and its input box reads as empty, so a
+ * not landed, a lead's needs-you or done, an owner closed. Never of an item the user just said to it: that prompt is
+ * its turn already. Each notice is one line typed into the chief's own session, ids and conch's words only, never an
+ * item's text, a note or a label (`ChiefNotice`), and only when the chief can take it: its row shows waiting, as the
+ * apps show it (Claude Code's registry corrects a turn that ended with no Stop), and its input box reads as empty, so a
  * notice never joins a message he has started (`clear`). A box conch can't read is not empty. At most one a minute,
  * reserved on the file before it is typed (a crash can't prove none landed), and one that may have landed is never
  * typed again. What waits is kept, the newest `NOTICE_EVENTS` by name and the rest as a count, and tried every
@@ -20,7 +20,7 @@ import { parseWindowKey } from "./window-key.ts";
  * A route read back after a restart is sent only once its "route resumed" line has landed (`ChiefWakeDeps.landed`,
  * chief-route.ts `noticeLanded`): delivered, not queued or uncertain.
  *
- * Tyler hears, on the Mac and the phone, of a needs-you (once per item and delivery: again only after the chief has
+ * The user hears, on the Mac and the phone, of a needs-you (once per item and delivery: again only after the chief has
  * set it working or done, or it is routed again), of a route that wasn't typed, and of routes that resumed after a
  * restart, in conch's words, with the session's label at most quoted in the body. A lead can't make that a flood: `USER_NOTICES.perHour` an hour in all,
  * and the rest counted into the next.
@@ -31,11 +31,11 @@ export type ChiefEventKind = "route-held" | "route-gave-up" | "route-resumed" | 
 export interface ChiefEvent {
   id: string;
   kind: ChiefEventKind;
-  /** The session it is with, or was going to: quoted in Tyler's notice, never in the chief's. */
+  /** The session it is with, or was going to: quoted in the user's notice, never in the chief's. */
   label?: string;
   /** Who set the status: the chief's own changes are no news to it. */
   by?: "chief" | "owner" | "user";
-  /** When the item's current delivery was made: a needs-you is said to Tyler once per delivery. */
+  /** When the item's current delivery was made: a needs-you is said to the user once per delivery. */
   delivery?: number;
   /** The route may have gone in. */
   uncertain?: true;
@@ -125,7 +125,7 @@ export class ChiefWake {
   #cancel: (() => void) | undefined;
   #due: number | undefined;
   #sending = false;
-  /** The items Tyler was told need him, by the delivery he was told of. */
+  /** The items the user was told need him, by the delivery he was told of. */
   readonly #toldNeedsYou = new Map<string, number>();
   /** When his notices of the last hour went, how many weren't sent since, and the try that says so if nothing else does. */
   #userSent: number[] = [];
@@ -171,7 +171,7 @@ export class ChiefWake {
     this.poke();
   }
 
-  /** Routes read back after a restart that resumed: Tyler is told once, and the chief by name, before any is sent. */
+  /** Routes read back after a restart that resumed: the user is told once, and the chief by name, before any is sent. */
   resumed(ids: string[]): void {
     const safe = ids.filter((id) => SAFE_ID.test(id));
     if (!safe.length) return;
@@ -181,7 +181,7 @@ export class ChiefWake {
   }
 
   /**
-   * A notice to Tyler, within `USER_NOTICES`. One over is counted into the next, and when an hour's room comes back
+   * A notice to the user, within `USER_NOTICES`. One over is counted into the next, and when an hour's room comes back
    * with none sent, a notice says how many there were.
    */
   #tellUser(title: string, body: string): void {

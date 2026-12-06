@@ -433,7 +433,7 @@ export const SETTING_DESCRIPTORS = [
     help: "software gain in dB added to mic capture; lifts a quiet mic without touching the system input; 0 = off",
   },
   {
-    // 2026-11-11, Tyler: "does it mess with my audio or mic and make it crackle or anything?" sox's CoreAudio
+    // 2026-11-11: the user asked whether it interferes with his audio or mic, making it crackle. sox's CoreAudio
     // driver sets the input device's IO buffer size at every capture and drops what its ring cannot hold; conch
     // Microphone (seashell's native recorder, microphone-helper.ts) touches no device property. sox stays one
     // setting away, as seashell keeps it behind SEASHELL_MICROPHONE_RECORDER=sox, and conch uses it by itself
@@ -531,8 +531,8 @@ export const SETTING_DESCRIPTORS = [
     help: "start sessions with all permission prompts skipped (claude --dangerously-skip-permissions, codex --dangerously-bypass-approvals-and-sandbox)",
   },
   {
-    // Tyler, 2026-10-09: "even tho the terminals everywhere problem was solved I now have browser windows and tabs
-    // everywhere". On: the sessions conch starts get its `open` first on PATH and $BROWSER (browser-open.ts), so a
+    // 2026-10-09: the user reported that with terminals everywhere solved, he now had browser windows and tabs
+    // everywhere. On: the sessions conch starts get its `open` first on PATH and $BROWSER (browser-open.ts), so a
     // link they open lands in conch's Workbench. A session takes it as it starts; turning it off also sends the links
     // of sessions already running back to the default browser (the shim folder's off marker).
     key: "browser-open-in-conch",
@@ -568,10 +568,10 @@ export const SETTING_DESCRIPTORS = [
     kind: "number",
     // ON by default. With this at 0 the away check is skipped entirely, and
     // conch opened the mic and injected what the ROOM said into a live session
-    // while Tyler was not there — a stray conversation became a prompt an agent
-    // then acted on. Five minutes with no keyboard or mouse means you are not
-    // at this machine. `conch wake` and the spacebar are exempt, so deliberately
-    // talking always works, and 0 remains the documented "never".
+    // while the user was not there — a stray conversation became a prompt an
+    // agent then acted on. Five minutes with no keyboard or mouse means you are
+    // not at this machine. `conch wake` and the spacebar are exempt, so
+    // deliberately talking always works, and 0 remains the documented "never".
     default: 300,
     parse: numberParser(zeroable, "a number of seconds (0 disables)"),
     bounds: zeroable,
@@ -630,7 +630,7 @@ export const SETTING_DESCRIPTORS = [
     help: "plaintext Wi-Fi bridge: auto (closed once phone-relay-url is set), on, off — Wi-Fi pairing needs on",
   },
   {
-    // Tyler, 2026-10-08: "how do i just turn it off and have it stop talking??" This was CONCH_SPEAK alone,
+    // 2026-10-08: the user asked how to simply turn it off and make it stop talking. This was CONCH_SPEAK alone,
     // which the app's clean-environment daemon never sees, so nobody could reach it. Off: conch never speaks
     // (announcements, recite, approvals, `say` and Kokoro alike) and everything still shows as text. Turning it
     // off stops whatever is being read (daemon.ts `onLiveChange`). Not agent-tunable (mcp.ts).
@@ -860,8 +860,8 @@ export const SETTING_DESCRIPTORS = [
     field: "screenLog",
     env: "CONCH_SCREEN_LOG",
     kind: "boolean",
-    // On: "would like that raw data live pumped into [a knowledge base] in the future but can just use for
-    // conch for now" (Tyler, 09-25). It stays on this Mac; nothing reads it but conch.
+    // On: the user (09-25) wanted that raw data fed live into a knowledge base one day, but for now just used
+    // by conch. It stays on this Mac; nothing reads it but conch.
     default: true,
     parse: parseBoolean,
     bounds: null,
@@ -872,7 +872,7 @@ export const SETTING_DESCRIPTORS = [
     // Off, and it ships off (docs/failure-tickets.md): a Claude session that starts by itself, in conch's own checkout,
     // because something failed, is a thing you turn on. When on: one at a time, at most three a day, never for the
     // loop's own failures, and never again for a ticket an auto-fix already fixed that came back. Not one agents may
-    // set (`AGENT_TUNABLE_SETTINGS`): an agent turning on agents is the loop deciding for Tyler.
+    // set (`AGENT_TUNABLE_SETTINGS`): an agent turning on agents is the loop deciding for the user.
     key: "failure-autofix",
     field: "failureAutofix",
     env: "CONCH_FAILURE_AUTOFIX",
@@ -884,9 +884,9 @@ export const SETTING_DESCRIPTORS = [
     help: "when one of conch's own failure tickets opens (not an agent's tool call), start a background Claude session in conch's checkout to fix it and open a PR (never merged); one at a time, at most 3 a day",
   },
   {
-    // On: Tyler (2026-11-09), after finding his Claude Code 12 releases behind and missing a new model: "can we have a
-    // way for this to happen through conch automatically?". Only a Homebrew cask conch can name (agent-updates.ts);
-    // anything else is left alone. Read live: off stops the next check and the next upgrade at once. Not one agents may
+    // On: the user (2026-11-09), after finding his Claude Code 12 releases behind and missing a new model, asked for
+    // conch to keep it updated automatically. Only a Homebrew cask conch can name (agent-updates.ts); anything else is
+    // left alone. Read live: off stops the next check and the next upgrade at once. Not one agents may
     // set (`AGENT_TUNABLE_SETTINGS`): it changes what runs on this Mac.
     key: "agent-auto-update",
     field: "agentAutoUpdate",
@@ -899,15 +899,15 @@ export const SETTING_DESCRIPTORS = [
     help: "keep Claude Code and Codex up to date when they're installed as Homebrew casks; checks every few hours, never restarts a session",
   },
   {
-    // The load budget (resource-ledger.ts), Tyler, 2026-11-11: "Long term u should prob be setting the 'budget' for how
-    // much continuous load agents can use in conch." The share of this Mac's cores everything agents run may keep busy,
+    // The load budget (resource-ledger.ts), 2026-11-11: the user suggested that in the long run conch set a budget for
+    // how much continuous load agents may use. The share of this Mac's cores everything agents run may keep busy,
     // averaged over five minutes: their sessions, what those run, and what they left running. Read live. Not one agents
-    // may set (`AGENT_TUNABLE_SETTINGS`): it is the limit on them.
-    // 2026-11-12: 75%, from a quarter. Tyler, seeing a quarter of 18 cores: "why do they just 4.5 cores?" and "maybe
-    // give it 75%?". Agents' builds and gates are most of what the Mac is for; the budget is there to name the sessions
-    // when they take nearly all of it, and 75% still leaves him a quarter. Memory has its own (below).
-    // 2026-11-12: a share or an amount, Tyler: "should we make it 14 cores and 100GB just to be cleaner?" The default stays
-    // a share, since conch runs on Macs of every size (resource-load.ts `parseCpuBudget`).
+    // may set (`AGENT_TUNABLE_SETTINGS`): it is the limit on them. 2026-11-12: 75%, from a quarter. The user, seeing a
+    // quarter of 18 cores, asked why agents got only 4.5 and suggested 75%. Agents' builds and gates are most of what
+    // the Mac is for; the budget is there to name the sessions when they take nearly all of it, and 75% still leaves
+    // him a quarter. Memory has its own (below). 2026-11-12: a share or an amount, after the user asked whether 14
+    // cores and 100 GB would be cleaner. The default stays a share, since conch runs on Macs of every size
+    // (resource-load.ts `parseCpuBudget`).
     key: "agent-budget-cpu",
     field: "agentBudgetCpu",
     env: "CONCH_AGENT_BUDGET_CPU",
@@ -921,7 +921,7 @@ export const SETTING_DESCRIPTORS = [
   {
     // The same budget's memory: the share of this Mac's memory (as Activity Monitor counts it) agents may hold.
     // 2026-11-12: 60%, from a quarter. Asked whether memory should go to 75% like the cores, or somewhere between,
-    // Tyler: "or 60%". Below the cores' share because memory doesn't share out over time as CPU does: what a VM or a
+    // the user chose 60%. Below the cores' share because memory doesn't share out over time as CPU does: what a VM or a
     // simulator holds stays held, and the Mac swaps once it is gone.
     key: "agent-budget-memory",
     field: "agentBudgetMemory",
@@ -936,8 +936,8 @@ export const SETTING_DESCRIPTORS = [
   {
     // Off, and it ships off. On, while agents are over their CPU budget, conch moves a process an agent left running
     // that has kept a core busy for five minutes into macOS's background band (`taskpolicy -b`): it still runs, only
-    // after what Tyler is doing, and Restore priority (`taskpolicy -B`) takes it back. The one thing conch does on its
-    // own here, because it stops nothing and loses nothing; holding or stopping stays his. Never a VM, a simulator,
+    // after what the user is doing, and Restore priority (`taskpolicy -B`) takes it back. The one thing conch does on
+    // its own here, because it stops nothing and loses nothing; holding or stopping stays his. Never a VM, a simulator,
     // something no session started, or a session itself. Not one agents may set (`AGENT_TUNABLE_SETTINGS`).
     key: "agent-auto-background",
     field: "agentAutoBackground",
@@ -950,13 +950,13 @@ export const SETTING_DESCRIPTORS = [
     help: "while agents are over their CPU budget, lower the priority (taskpolicy -b) of what they left running that has kept a core busy for 5 minutes; never stops or pauses anything",
   },
   {
-    // 2026-11-12, Tyler: "it didn't autoswitch cause it got stuck on a terminal message", then "resume all". Every Default
-    // session sat on Claude Code's usage-limit menu after the account ran out, a switch didn't move them, and he went
-    // round them from his phone (limit-recovery.ts). On by default, and only does anything while `claude-rotation` is
-    // on: turning rotation on is asking for sessions to carry on across accounts, and a session stopped on that menu is
-    // the one case the switcher alone can't carry on. It chooses only "Stop and wait", never a paid option, and types
-    // nothing into a session in manual mode. Read live. Not one agents may set (`AGENT_TUNABLE_SETTINGS`): it types
-    // into your sessions and switches your account.
+    // 2026-11-12: the user reported the account didn't switch by itself because a session was stuck on a terminal
+    // message, then asked for all to be resumed. Every Default session sat on Claude Code's usage-limit menu after the
+    // account ran out, a switch didn't move them, and he went round them from his phone (limit-recovery.ts). On by
+    // default, and only does anything while `claude-rotation` is on: turning rotation on is asking for sessions to
+    // carry on across accounts, and a session stopped on that menu is the one case the switcher alone can't carry on.
+    // It chooses only "Stop and wait", never a paid option, and types nothing into a session in manual mode. Read live.
+    // Not one agents may set (`AGENT_TUNABLE_SETTINGS`): it types into your sessions and switches your account.
     key: "limit-auto-resume",
     field: "limitAutoResume",
     env: "CONCH_LIMIT_AUTO_RESUME",
@@ -1333,7 +1333,7 @@ export type SessionControlMessage =
   /**
    * Approve one deliverable, by the identity it was filed with: it is done, leaves the review queue on every surface,
    * and earns one piece of sea glass (`seaGlass`). Idempotent: approving one already approved changes nothing.
-   * 2026-10-05, Tyler's decision; later that day, only for a deliverable whose agent asked (`asksApproval`, refused
+   * 2026-10-05, the user's decision; later that day, only for a deliverable whose agent asked (`asksApproval`, refused
    * otherwise), and its agent is sent `Approved: <label>.` once the 10 s undo window closes (review-approval.ts). A
    * phone may send it too, as it sends `review-viewed`: nothing on `MAC_APP_ONLY_KINDS`.
    */

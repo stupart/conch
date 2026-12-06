@@ -109,7 +109,7 @@ describe("observing Codex sessions without touching them", () => {
 
   test("excludes subagents, matching how Claude sessions are already listed", async () => {
     // Codex records a spawned subagent with a JSON `source` naming its parent,
-    // and auto-nicknames it (Averroes, Nash, Sartre on Tyler's machine). conch
+    // and auto-nicknames it (Averroes, Nash, Sartre on the user's machine). conch
     // lists top-level sessions, not the agents they spawn.
     const home = codexHome([
       { id: "parent", name: "asset generator", updated_at_ms: NOW, source: "cli" },
@@ -164,7 +164,7 @@ describe("observing Codex sessions without touching them", () => {
 
   test("labels from the thread, never from the working directory", () => {
     // conch labels a Claude session by directory basename, which works because
-    // those live in different repos. Every one of Tyler's Codex threads runs
+    // those live in different repos. Every one of the user's Codex threads runs
     // from his home directory, so that rule would render every row
     // "you".
     expect(codexThreadLabel({ name: "asset generator", agent_nickname: "Nash", title: "x" }))
@@ -319,7 +319,7 @@ describe("deciding a Codex turn has ended", () => {
 
 describe("inter-agent traffic is not a reply", () => {
   test("recognises a subagent envelope", () => {
-    // Verbatim from Tyler's "release notes" thread, whose last agent_message was
+    // Verbatim from one of the user's threads, whose last agent_message was
     // addressed to a parent agent rather than to him.
     expect(isInterAgentEnvelope(
       "Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/some_agent\n\nresult",
@@ -454,7 +454,7 @@ describe("reading a turn out of a real rollout file", () => {
   });
 
   test("a failed turn carries its error, and no reply", () => {
-    // Shape measured on Tyler's rollouts: 31 failed turns, each with last_agent_message null.
+    // Shape measured on the user's rollouts: 31 failed turns, each with last_agent_message null.
     const home = mkdtempSync(join(tmpdir(), "conch-codex-home-"));
     try {
       const path = rollout(home, "fail", [complete("t1", "done"), started("t2"), {
@@ -475,7 +475,7 @@ describe("reading a turn out of a real rollout file", () => {
 
 describe("an open Codex thread stays listed however idle", () => {
   // Claude lists a session for as long as its PROCESS lives, however idle. A
-  // Codex thread had only recency, so conch hid one Tyler still had open
+  // Codex thread had only recency, so conch hid one the user still had open
   // because he had not typed in it for twelve hours — two tools, same session,
   // different rules. `thread-writer-locks/<id>.lock` is Codex's own answer:
   // verified on a live machine as held by codex pid 69776 for the open thread,
@@ -600,7 +600,7 @@ describe("an open Codex thread stays listed however idle", () => {
   });
 
   test("a one-shot command that opened a thread is not listed", async () => {
-    // `codex mcp login mobbin` — Tyler re-authenticating an MCP server — opened
+    // `codex mcp login mobbin` — the user re-authenticating an MCP server — opened
     // a thread, did its job and exited, and conch listed it as a session for
     // eight hours. The row records the truth: no user event, no tokens.
     const home = homeWith(
@@ -638,7 +638,7 @@ describe("an open Codex thread stays listed however idle", () => {
   });
 
   test("a thread inside the recency window but older than boot is gone", async () => {
-    // Tyler's six rows for one session. After a reboot the whole 8h window is
+    // The user's six rows for one session. After a reboot the whole 8h window is
     // full of threads that died with the machine: recent by timestamp, and
     // impossible by physics.
     const NOW = 1_700_000_000_000;

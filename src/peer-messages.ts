@@ -1,8 +1,8 @@
 /**
  * Messages one agent session sends another, as both ends' conversations should show them.
  *
- * Tyler, 2026-11-12: "is there a way for agents to effectively message each other now in conch and how does it
- * show in my convo when they do?" Claude Code's own SendMessage already reaches another Claude session on this Mac,
+ * 2026-11-12: the user asked whether agents could message each other in conch yet, and how it would show in his
+ * conversation when they did. Claude Code's own SendMessage already reaches another Claude session on this Mac,
  * and the receiver gets it as a turn of its own. conch drew that turn as Claude Code's note, raw tags and all, or not
  * at all when it arrived while the session was busy; the sender's side was a bare `SendMessage` tool row. And Codex
  * could take no part.
@@ -39,7 +39,7 @@ export interface PeerMessage {
   replyTo?: string;
   /**
    * Received only: it arrived while the session was busy, so it joins the turn under way rather than starting one,
-   * as a message Tyler queues does (Claude Code's `queued_command`).
+   * as a message the user queues does (Claude Code's `queued_command`).
    */
   queued?: boolean;
   /** Sent only: the sender's one-line summary of it (SendMessage's `summary`). */

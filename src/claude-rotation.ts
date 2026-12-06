@@ -6,8 +6,8 @@ import { conchHome } from "./home.ts";
 import { startClaudeWebLogin } from "./claude-web-login.ts";
 
 /**
- * One Claude login that rotates across your Max accounts (2026-10-09, Tyler: "ideally its like one account that just
- * rotates to the next max account via logout and login when one hits its limit").
+ * One Claude login that rotates across your Max accounts (2026-10-09: the user asked for one account that moves on to
+ * the next Max account, by signing out and in, when one hits its limit).
  *
  * claude-swap (MIT, realiti4/claude-swap; its dashboard is already adapted in claude-swap.ts) does the switching. It keeps
  * each account's credential and swaps the Default profile's login under Claude Code's own credential locks, so a swap
@@ -15,8 +15,8 @@ import { startClaudeWebLogin } from "./claude-web-login.ts";
  * expires (about 30 s on macOS). conch installs it with the uv it carries, runs its auto-switcher while `claude-rotation`
  * is on, and says when it switched. Rotation is the Default profile's alone: conch's other profiles keep their own logins.
  *
- * claude-swap's store is the list of accounts (2026-10-11, Tyler: "we should probably have the store be in the app and be
- * self correcting"): each account's sign-in in its own Keychain item, renewed before it's switched to, held out when its
+ * claude-swap's store is the list of accounts (2026-10-11: the user asked for the store to live in the app and correct
+ * itself): each account's sign-in in its own Keychain item, renewed before it's switched to, held out when its
  * sign-in dies, and saved back after a session renews it. The app shows that store, not whoever this Mac is signed in as.
  * Adding an account signs in in a folder of its own (`startAddingAccount`), so the login your sessions use never changes
  * while you add one; that's the step that used to sign Default in as someone else.

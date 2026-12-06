@@ -42,7 +42,7 @@ final class ScreenObservingTests: XCTestCase {
         XCTAssertFalse(gate.noticed("url:review", in: "com.google.Chrome", at: at(2)))
         // Once there, the same page is a repeat of the staged report, however long it stays.
         XCTAssertFalse(gate.noticed("url:review", in: "com.google.Chrome", at: at(60)))
-        // A new tab after the grace is Tyler's doing.
+        // A new tab after the grace is the user's doing.
         XCTAssertTrue(gate.noticed("url:other", in: "com.google.Chrome", at: at(61)))
     }
 
@@ -60,7 +60,7 @@ final class ScreenObservingTests: XCTestCase {
         XCTAssertTrue(gate.noticed("url:old-tab", in: "com.google.Chrome", at: at(ScreenReportGate<String>.grace)))
     }
 
-    /// conch's own window has no app: a pick there right after staging is Tyler's, and is said.
+    /// conch's own window has no app: a pick there right after staging is the user's, and is said.
     func testConchsOwnWindowIsNeverHeld() {
         var gate = ScreenReportGate<String>()
         gate.staged("conch:a", in: nil, at: at(0))
@@ -73,7 +73,7 @@ final class ScreenObservingTests: XCTestCase {
     }
 
     /// A daemon that restarts forgets `showing`; the poll's unchanged reading was dropped as a repeat
-    /// until Tyler switched app or tab.
+    /// until the user switched app or tab.
     func testAForgottenGateSaysTheSameReadingAgain() {
         var gate = ScreenReportGate<String>()
         XCTAssertTrue(gate.noticed("url:b", in: "com.google.Chrome", at: at(0)))

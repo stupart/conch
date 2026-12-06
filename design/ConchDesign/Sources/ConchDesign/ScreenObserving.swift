@@ -54,7 +54,7 @@ public enum ScreenAppKind: Equatable, Sendable {
 /// `grace` after conch stages something into an app, that app's own reports are held: it is still
 /// getting there (Chrome shows the old tab, then the new one), and the staged report, which knows
 /// the session and the deliverable, is the better answer. conch's own window (no app) is never
-/// held, since a pick there is Tyler's.
+/// held, since a pick there is the user's.
 ///
 /// A held report is not remembered as said, so the next reading after the grace says it.
 ///

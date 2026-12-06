@@ -3,8 +3,8 @@ import { createPhoneBridgeApplication } from "../src/phone-bridge.ts";
 import type { PortListener } from "../src/screen-context.ts";
 
 /**
- * A page a session serves from the Mac's localhost, read for the phone through `/dev`. Tyler,
- * 09-25: "Phone will need viewing of dev server ones". Every rule that keeps it to that one server,
+ * A page a session serves from the Mac's localhost, read for the phone through `/dev`. On
+ * 09-25 the user asked for the phone to view dev server pages too. Every rule that keeps it to that one server,
  * of that one session, read-only, is pinned here, through the handler both transports call.
  */
 const TOKEN = "d".repeat(32);

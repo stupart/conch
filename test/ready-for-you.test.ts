@@ -16,7 +16,7 @@ import { theaterStatusHeader } from "../src/status.ts";
  * Ready for you means a deliverable is held, the session isn't working, AND nobody has looked at it yet.
  *
  * It was held-and-not-working alone, so looking changed nothing: the Mac's menu bar mark and Ready pill stayed green
- * and kept cycling through what Tyler had already opened, though the Mac had reported every view since #411. Looked-at
+ * and kept cycling through what the user had already opened, though the Mac had reported every view since #411. Looked-at
  * work stays held and reachable; it just stops counting.
  */
 const root = join(import.meta.dir, "..");

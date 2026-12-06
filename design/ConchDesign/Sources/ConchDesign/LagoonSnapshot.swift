@@ -24,7 +24,7 @@ public struct LagoonSnapshot: Encodable, Equatable, Sendable {
     /// The sea glass approving results has earned, ever (the daemon's `seaGlass`): always sent, 0 when none. The lagoon's
     /// jar shows it. Agreed with the brand repo on 2026-10-05 under this name, with `Review.approvedAt`.
     public var seaGlass: Int
-    /// The Mac sidebar's folders, by name, in its order: the order Tyler dragged them into, then as they arrived
+    /// The Mac sidebar's folders, by name, in its order: the order the user dragged them into, then as they arrived
     /// (`SessionGrouping.sidebar`). Always sent, [] when none; a folder the sidebar draws no header for (no folder known),
     /// or whose name is longer than 60 characters (`folderName`), isn't one, and a name appears once.
     /// Agreed with the brand repo on 2026-10-13 under this name, with `Row.folder`: the page groups its sessions as the
@@ -143,9 +143,9 @@ public struct LagoonSnapshot: Encodable, Equatable, Sendable {
         /// When it was approved (2026-10-05): done, so the lagoon doesn't count it as waiting either. Absent when it wasn't.
         public var approvedAt: Double?
         /// Its agent is waiting on your yes (true, or absent), and what a yes does (trimmed, 1 to 40 characters, only
-        /// with it): the lagoon offers Approve only then. Agreed with the brand repo on 2026-10-05 under these names, after Tyler, using #502:
-        /// "maybe we only show it if the AI sets some sort of flag in the review that it's asking for me to approve some
-        /// work?"
+        /// with it): the lagoon offers Approve only then. Agreed with the brand repo on 2026-10-05 under these names,
+        /// after the user, using #502, suggested showing it only when the AI flags in the review that it is asking him
+        /// to approve some work.
         public var asksApproval: Bool?
         public var approvalLabel: String?
         public var version: Int?
@@ -195,8 +195,8 @@ public struct LagoonSnapshot: Encodable, Equatable, Sendable {
         /// The order the reader dragged the sidebar's folders into, by path (`SessionGrouping.orderKey`); none for a
         /// reader that never dragged one, or a host with no sidebar.
         public var folderOrder: [String]
-        /// Tyler's own sidebar groups and order (`SidebarLayout`, 2026-11-12), so a session in one of his groups is under
-        /// that group here too; empty for a reader who never made one.
+        /// The user's own sidebar groups and order (`SidebarLayout`, 2026-11-12), so a session in one of his groups is
+        /// under that group here too; empty for a reader who never made one.
         public var layout: SidebarLayout
 
         public init(ts: Double?, paused: Bool, holding: Int, liveState: String?, rows: [Row], conversations: [String: [Item]], dismissed: [String],

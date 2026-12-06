@@ -7,11 +7,10 @@ here rather than restating it.
 
 ## How decisions are made
 
-The user's direction, 2026-12-03: "The goal is for me to have to do less and them to be able to do more without me -
-atals and my conversation history and good judgement being a source and not me having to go through and approve endless
-things or give endless feedback myself", and "it should do everything it knows it can make the right call on with 90%
-certainly based on all the availible context it has and then if it can't then it surfaces it to me. but really its the
-leads of the teams that will probably be makeing these decsions."
+The user's direction, 2026-12-03: he wants to do less and have the teams do more without him, deciding from Atlas, his
+conversation history and good judgement, without him approving each thing or giving feedback on everything. Whatever can
+be decided right with about 90% certainty from the context available should simply be done, and only the rest brought
+to him; and in practice the team leads will make most of these decisions.
 
 - A lead makes every call it can get right with about 90% certainty from what it has (the item, the user's earlier
   words, the project's docs, code and tests, Atlas), merging and deploying included. When it can't, it marks the item
@@ -53,9 +52,9 @@ and revised the same day when the chief got a shell again.
 
 **Every session has a shell, the chief included: the user's choice on 2026-12-02.** From #661 until then the chief ran
 with few permissions: no shell, the web or subagents, conch reached through twelve `conch agent` commands, and a launch
-conch checked word for word. The user found that unusable ("cheif need to be on dangerously skip permissions liek.
-otehr sessions or its literally unusable"): the chief reviews what leads hand up, running and checking the work and
-directing sessions of its own, and for that it has to be "the most capable not the least". So it launches as any
+conch checked word for word. The user found that unusable: he wanted the chief to skip permissions like other sessions do. The chief reviews what
+leads hand up, running and checking the work and directing sessions of its own, and for that, in his view, it has to be
+the most capable session rather than the least. So it launches as any
 session conch starts: the user's settings, plugins, MCP servers and hooks, every tool, and conch's `bypass-permissions`
 setting, with its instructions by file (src/chief-session.ts `chiefLaunchArgs`). It may start, fork and direct
 sessions, file `conch bug`, and write Atlas.

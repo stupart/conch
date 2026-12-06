@@ -1,10 +1,10 @@
 /**
  * conch's own Python environment for its natural voices (Kokoro via mlx-audio).
  *
- * Tyler, 2026-09-27: "the voices are all default Mac — what happened there? On
- * my old laptop there was a custom voice for each session", and then: make the
- * fix "bundled with the app so people in the future can just download one
- * thing and it works."
+ * 2026-09-27: the user reported the voices were all the Mac's default, where
+ * his old laptop had a custom voice for each session, and then asked for the
+ * fix to be bundled with the app, so people can download one thing and have
+ * it work.
  *
  * What had happened: the voices lived in a `uv tool install` the README told
  * people to type. On the new laptop that tool environment had been built on

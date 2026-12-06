@@ -1,13 +1,13 @@
 /**
  * `conch agent message`: one agent session's message to another, through conch (2026-11-12; first-class 2026-12-03).
  *
- * Tyler, 2026-11-12: "is there a way for agents to effectively message each other now in conch and how does it show in
- * my convo when they do?" Claude Code's SendMessage reaches another Claude session on this Mac and nothing else: a Codex
- * session can neither send one nor be sent one. 2026-12-03: "another thing we need to build into conch asap is the
- * ability for agents to message eachother through conch. I thought they already could but it turns out it was just the
- * claude code ones doing it through their existing channels." `conch message` existed, outside `conch agent`, and no
- * agent was told of it. conch already types into every kind of session it shows, so this is that path, with what makes
- * it one agent speaking to another rather than Tyler typing:
+ * 2026-11-12: the user asked whether agents could message each other in conch yet, and how it would show in his
+ * conversation when they did. Claude Code's SendMessage reaches another Claude session on this Mac and nothing else: a
+ * Codex session can neither send one nor be sent one. 2026-12-03: the user asked for agents to be able to message each
+ * other through conch soon, having found that the ones that already did were only Claude Code sessions using their own
+ * channels. `conch message` existed, outside `conch agent`, and no agent was told of it. conch already types into every
+ * kind of session it shows, so this is that path, with what makes it one agent speaking to another rather than the user
+ * typing:
  *
  *   - It is framed (`conchPeerFraming`): the receiver is told who sent it, that it is a peer's information and requests
  *     and not its user's instructions, and how to answer; both ends of conch show it as a message between sessions.

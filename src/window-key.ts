@@ -4,9 +4,9 @@ import { processLook } from "./process-look.ts";
  * A session id is not a window.
  *
  * `claude --resume <id>` in a second terminal keeps the id, so two live windows
- * can share one. Tyler works that way: `~/morrow-site` and `~/morrow-swap`, both
- * on `5e5e5e08`, writing one transcript on separate parentUuid branches —
- * "theyre both open and seem to have diverged with no problems".
+ * can share one. The user works that way: `~/morrow-site` and `~/morrow-swap`,
+ * both on `5e5e5e08`, writing one transcript on separate parentUuid branches,
+ * both open and diverged without any trouble.
  *
  * conch keys everything a person can address — status, held turns, pause,
  * dismissal, the row itself — by session id. So a shared id gets a key that

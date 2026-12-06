@@ -3,7 +3,7 @@ import CoreGraphics
 import XCTest
 
 /// An agent's real input in conch's browser (ConchDesign `WorkbenchInput`): which key types which character, how fast,
-/// the pointer's path, Tyler's hand first, and the window a page is told it is in.
+/// the pointer's path, the user's hand first, and the window a page is told it is in.
 final class WorkbenchInputTests: XCTestCase {
     /// Each character a US keyboard has is its key, Shift held for a capital or a symbol, so the page reads the `key` and
     /// `code` a person's typing gives (`H` on KeyH with Shift, `@` on Digit2 with Shift).
@@ -88,7 +88,7 @@ final class WorkbenchInputTests: XCTestCase {
         XCTAssertNil(WorkbenchInput.viewPoint(css: [.nan, 1], scale: 1, in: size))
     }
 
-    /// Tyler's hand in a page comes first: within `handQuiet` of his last touch there, an agent's input waits.
+    /// The user's hand in a page comes first: within `handQuiet` of his last touch there, an agent's input waits.
     func testTylersHandComesFirst() {
         let now = Date(timeIntervalSince1970: 1_000)
         XCTAssertFalse(WorkbenchInput.handIsIn(lastTouch: nil, now: now))

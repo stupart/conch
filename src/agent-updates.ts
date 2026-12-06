@@ -11,15 +11,15 @@ import { type AgentInstallChannel, type AgentUpdatesReply, type AgentUpdatesRequ
 export * from "./agent-updates-wire.ts";
 
 /**
- * Keep the agent CLIs up to date by itself (Tyler, 2026-11-09, on finding his Claude Code 12 releases behind and
- * missing a new model: "can we have a way for this to happen through conch automatically?").
+ * Keep the agent CLIs up to date by itself (2026-11-09: the user, on finding his Claude Code 12 releases behind and
+ * missing a new model, asked for conch to do this automatically).
  *
  * What this does and doesn't do:
  *  - It reads where each CLI really lives. A Homebrew cask we can name is upgraded by Homebrew, with that cask alone
  *    named. Anything else (native installer, npm, a version manager, the desktop app) is left alone and said so:
  *    conch never moves an install to another channel.
- *  - It never restarts or touches a session; Tyler has been firm on that. A new version waits for the session to end,
- *    and the app only says so.
+ *  - It never restarts or touches a session; the user has been firm on that. A new version waits for the session to
+ *    end, and the app only says so.
  *
  * Why the old version's folder has to outlive `brew upgrade`: a running agent keeps executing its binary, but
  * re-invokes it by path. Claude Code 2.1.309's bundled JS: `{mode:"embedded",command:process.execPath,args:["--no-config"],
@@ -195,7 +195,7 @@ export const BREW_TAIL_CHARS = 1_200;
 
 /**
  * `<prefix>/bin/brew upgrade --cask <cask>`. Refuses, before anything is spawned, in a conch with a stand-in home (its
- * tests, an e2e, `CONCH_HOME`), as setup's installer does: an e2e once ran a real `brew install` on Tyler's Mac.
+ * tests, an e2e, `CONCH_HOME`), as setup's installer does: an e2e once ran a real `brew install` on the user's Mac.
  */
 export async function runBrewUpgrade(
   brew: string,

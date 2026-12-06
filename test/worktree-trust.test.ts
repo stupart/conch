@@ -7,8 +7,8 @@ import { terminalSessionCommand } from "../src/session-lifecycle.ts";
 import { shellQuote } from "../src/agent-adapter.ts";
 
 /**
- * 2026-12-01, Tyler, of agents whose `conch agent start --backend codex --folder <worktree>` was refused because Codex
- * didn't trust the worktree, which pushed them into the main checkout: "Yes, trust them". A linked worktree of a
+ * 2026-12-01: of agents whose `conch agent start --backend codex --folder <worktree>` was refused because Codex
+ * didn't trust the worktree, which pushed them into the main checkout, the user said to trust those worktrees. A linked worktree of a
  * checkout Codex already trusts launches trusted, for that launch only; nothing else does.
  */
 type Start = Extract<Parameters<typeof applyRuntimeControlMessage>[0], { kind: "session-start" }>;

@@ -149,7 +149,7 @@ describe("filing, versions and the cap", () => {
 
   /**
    * The phone titles a filing "hero · v3". Removing v3 used to hand the next filing of the artifact v3 again, a number
-   * Tyler had already seen on something else; and removing every filing started the count over at 1.
+   * the user had already seen on something else; and removing every filing started the count over at 1.
    */
   test("a removed version's number is never given again: past a Remove, the cap, or a restart", () => {
     const dir = mkdtempSync(join(tmpdir(), "conch-deliverables-versions-"));

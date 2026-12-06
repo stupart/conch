@@ -3,8 +3,8 @@ import Foundation
 import SwiftUI
 
 /// The floating pill (2026-11-11): one small pill over every app, on every space, docked to a screen edge, that says what
-/// conch is doing at a glance and does the one obvious thing when clicked. Tyler: "redoing the live overlay idea,
-/// simplifying it to just have one lil nub or pill and actually work."
+/// conch is doing at a glance and does the one obvious thing when clicked. The user asked to redo the live overlay as
+/// one small nub or pill that actually works.
 ///
 /// It replaces everything the old overlays put over other apps (the control bar and its Ready pill, the conversation
 /// panel, the canvas's glass, the reply line and its swoop, the tour), which were too much and never reliable. This is the
@@ -13,7 +13,8 @@ import SwiftUI
 ///
 /// What it shows, at most one of each, and nothing at all of what isn't happening:
 /// - who the voice is with: the session being read aloud or listened to, as the menu header's orb draws it;
-/// - whether a session needs Tyler: a permission, a question, a deliverable ready to look at, as the sidebar marks them;
+/// - whether a session needs the user: a permission, a question, a deliverable ready to look at, as the sidebar
+///   marks them;
 /// - how many sessions are working: the sidebar's breathing blue dot and a number;
 /// - manual mode: a slashed speaker. Auto, the default, shows nothing.
 /// With nothing happening it is the conch mark alone, a nub.
@@ -62,7 +63,7 @@ public enum FloatingPill {
 
     // MARK: What it says
 
-    /// What a session wants of Tyler, most pressing first: a permission holds an agent up, a question waits on an
+    /// What a session wants of the user, most pressing first: a permission holds an agent up, a question waits on an
     /// answer, a deliverable only waits to be looked at.
     public enum Need: Int, Comparable, Sendable {
         case permission, question, ready
@@ -151,7 +152,7 @@ public enum FloatingPill {
             self.daemonNote = daemonNote
         }
 
-        /// What needs Tyler, most pressing first, then the longest waiting.
+        /// What needs the user, most pressing first, then the longest waiting.
         public var needs: [Session] {
             sessions.filter { $0.need != nil }.sorted { ($0.need!, $0.at) < ($1.need!, $1.at) }
         }
@@ -201,7 +202,8 @@ public enum FloatingPill {
         public let mark: Mark
         /// The session after the mark, collapsed: the voice's, else the most pressing need's. Nil is the mark alone.
         public let label: String?
-        /// More sessions need Tyler than the one named: drawn as a second mark behind the first, said in the subtitle.
+        /// More sessions need the user than the one named: drawn as a second mark behind the first, said in the
+        /// subtitle.
         public let more: Int
         /// Top-level sessions at work, as the sidebar's blue dot and a number.
         public let working: Int
@@ -248,7 +250,7 @@ public enum FloatingPill {
         let voiceLabel = input.voiceLabel.isEmpty ? nil : input.voiceLabel
 
         // The one thing it leads with: the voice, because it is happening now (`VoiceState.resolve`'s order); else what
-        // needs Tyler; else the conch mark.
+        // needs the user; else the conch mark.
         let mark: Face.Mark
         let label: String?
         let title: String
@@ -328,8 +330,8 @@ public enum FloatingPill {
         return kept.count < words.count ? "…" + text : text
     }
 
-    /// What a click on the pill opens: the session that needs Tyler, else conch's window on the one the voice is with (or
-    /// last was), else conch's window as it was. The pill's own click: there is no second button for it.
+    /// What a click on the pill opens: the session that needs the user, else conch's window on the one the voice is
+    /// with (or last was), else conch's window as it was. The pill's own click: there is no second button for it.
     public enum Open: Equatable, Sendable {
         /// Its next ready deliverable, by the menu's one opening rule.
         case ready(String)
@@ -676,7 +678,7 @@ private enum PillInk {
 }
 
 /// The mark at the pill's start, `size` across: the conch mark, the voice, or a need, with a second of it peeking from
-/// behind when more than one session needs Tyler.
+/// behind when more than one session needs the user.
 private struct PillMark: View {
     let mark: FloatingPill.Face.Mark
     let more: Bool

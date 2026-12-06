@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { buildConversation } from "../src/conversation.ts";
 
 /**
- * What a current Codex rollout (0.151+, "paginated") holds, measured on Tyler's
- * 2026-09-23 threads: no user_message / agent_message events; Tyler's words and Codex's
+ * What a current Codex rollout (0.151+, "paginated") holds, measured on the user's
+ * 2026-09-23 threads: no user_message / agent_message events; the user's words and Codex's
  * replies as `item_completed` UserMessage / AgentMessage (each with its turn_id), mirrored
  * in raw `response_item` messages — and that raw stream is also where Codex puts what it
  * injects: developer instructions, `<skills_instructions>`, `<turn_aborted>`, and
@@ -21,7 +21,7 @@ const rows = (lines: string[]) => {
 };
 
 describe("a current Codex rollout shows what was said, once", () => {
-  test("injected instructions and context never read as Tyler or as Codex", () => {
+  test("injected instructions and context never read as the user or as Codex", () => {
     expect(rows([
       raw("developer", "<skills_instructions> ## Skills A skill is a set of local instructions"),
       raw("user", "<recommended_plugins> Here is a list of plugins that are available"),

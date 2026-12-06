@@ -85,8 +85,8 @@ export class InstantControls {
       sessionHeldTurns.delete(sessionId);
       pause.interrupt({ sessionId, hold: sessionHeldTurns });
       // Quiet, not paused: the session keeps working, conch just won't read it. Said so, and
-      // how to undo it, because this line was all Tyler had to go on ("I just paused a session
-      // somehow — how do I resume?").
+      // how to undo it, because this line was all the user had to go on (he had paused a session
+      // without knowing how, and asked how to resume it).
       this.#options.log(`quiet: "${label}" keeps working but won't be read aloud — p on it, or its speaker mark, lets it speak`);
     } else {
       // An explicit wake may run through pause. Stop and hold it before taking
@@ -155,8 +155,8 @@ export function gateTurnForControls(
      *
      * Without this a global pause is absolute: the gate below checks it before
      * it ever consults per-session state, so "resume just this one" had nowhere
-     * to take effect. Tyler: "i should be able to resume one if i want and the
-     * rest stay paused."
+     * to take effect. The user wanted to be able to resume one session while
+     * the rest stay paused.
      */
     resumedSessionIds?: ReadonlySet<string>;
   },

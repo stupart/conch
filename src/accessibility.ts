@@ -9,8 +9,8 @@ import { dlopen, FFIType } from "bun:ffi";
  * keys conch is about to type can land. It never shows a prompt; only `AXIsProcessTrustedWithOptions` with the prompt
  * option does, and conch asks that only from Settings, on a press (mac-app/conch-mac/Permissions.swift).
  *
- * Asked each time rather than kept: the answer changes the moment Tyler flips the switch. null off macOS, or when the
- * framework can't be opened.
+ * Asked each time rather than kept: the answer changes the moment the user flips the switch. null off macOS, or when
+ * the framework can't be opened.
  */
 export function accessibilityTrusted(): boolean | null {
   const read = trustReader();

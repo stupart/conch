@@ -33,8 +33,8 @@ enum Palette {
     // in under a theme change.
 
     /// An agent at work, a session or one of its sub-agents running: ConchDesign's `active`, the
-    /// Mac's working blue. Tyler: "could maybe generally replace the gray color for work with a
-    /// blue or yea idk some other color that feels more like 'active' and 'positive'". Its 3:1 on
+    /// Mac's working blue. The user suggested replacing the grey used for work with blue or another
+    /// colour that feels active and positive. Its 3:1 on
     /// every ground, and its distance from the mic's cyan, are measured in ActiveMarkTests.
     static let active = ConchColor.active.dynamic
     /// Calm, ignorable: reading a reply aloud, a tool call or plan step, an added line, a live

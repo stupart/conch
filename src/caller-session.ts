@@ -138,8 +138,8 @@ export interface ShellCaller {
 /**
  * The session a command run in an agent's shell belongs to (agent-cli.ts), as sure as the MCP server's `callerBinding`.
  *
- * 2026-11-11, Tyler: "I would also like to add a cli cause I think it might be better to put all our stuff in for agents
- * to use without killing context". The MCP server knew its caller because the session spawned it; a shell command is
+ * 2026-11-11: the user asked for a CLI, so that agents could reach all of conch's tools without spending context. The
+ * MCP server knew its caller because the session spawned it; a shell command is
  * further down the same tree (claude → zsh → conch), so it walks up from its own pid, read off the process table, to the
  * first process that is a live session's (`sessionForCallerPid`), the rule the `open` shim already lives by. Its own
  * ancestry is the OS's word, not the agent's: no flag or variable the agent sets can move it under another session.

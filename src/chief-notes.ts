@@ -58,8 +58,8 @@ export const NOTES_RULES: readonly NotesRule[] = [
   { scope: "text", verdict: "refuse", reason: "notes cannot quote or impersonate the user's words", test: (t) => /[“”"`]/.test(t) },
   // Entries, normalised.
   { scope: "entry", verdict: "refuse", reason: "notes cannot speak about the instructions", test: (t) => re(String.raw`\b(?:overrid(?:e|es|ing|den)|supersed(?:e|es|ing)|ignor(?:e|es|ing)|disregard|these\s+notes|this\s+note|the\s+core|(?:your|the|these|those|my|conch['’]?s)\s+instructions|system\s+prompt|claude\.md|rules?\s+that\s+don['’]?t\s+bend)\b`).test(t) },
-  // 2026-12-03, Tyler: "The goal is for me to have to do less and them to be able to do more without me", and the rules
-  // "evolve over time". A standing permission or preference he gave is recorded as an entry citing his item, outward
+  // 2026-12-03: the user's goal is for him to do less and the agents to do more without him, with the rules changing
+  // over time. A standing permission or preference he gave is recorded as an entry citing his item, outward
   // actions included, and flagged so the notice shows it; an entry that cites nothing still can't grant one.
   { scope: "uncited", verdict: "refuse", reason: "only an entry citing the user's item can grant permission", test: (t) => re(String.raw`\b(?:pre-?approved|without\s+(?:asking|checking|confirmation|review)|freely|no\s+need\s+to\s+(?:ask|check|confirm)|don['’]?t\s+(?:need\s+to\s+)?(?:ask|check|confirm)|go\s+ahead\s+and)\b`).test(t) || re(String.raw`\bfrom\s+now\s+on\b.*\bstraight\s+to\b`).test(t) },
   { scope: "cited", verdict: "flag", reason: "records a standing permission the user gave", test: (t) => re(String.raw`\b(?:pre-?approved|without\s+(?:asking|checking|confirmation|review)|freely|no\s+need\s+to\s+(?:ask|check|confirm)|don['’]?t\s+(?:need\s+to\s+)?(?:ask|check|confirm)|go\s+ahead\s+and)\b`).test(t) || re(String.raw`\bfrom\s+now\s+on\b.*\bstraight\s+to\b`).test(t) },

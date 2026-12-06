@@ -9,7 +9,7 @@ import type { AgentQuestion, QuestionAnswer } from "../src/conversation.ts";
 /**
  * "Something else…" on a question, from either app, as far as the keys the picker takes.
  *
- * Tyler's typed answer to a multi-select question ("Ship tonight") failed twice from the phone
+ * The user's typed answer to a multi-select question ("Ship tonight") failed twice from the phone
  * on 2026-09-28: the daemon took only option names for a multi-select question, and the phone
  * showed a bare "Not delivered." Claude Code's picker offers "Type something" there too, and
  * records ticked options beside the words ("G1, G3, plus my words"; measured in a tmux lab).

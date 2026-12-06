@@ -7,8 +7,8 @@ import { conchHome } from "./home.ts";
  * conch Microphone: the recorder conch captures with, whose permission it
  * records under, and when it uses sox instead.
  *
- * 2026-11-11, Tyler: "does it mess with my audio or mic and make it crackle or
- * anything? does it have the latest from seashell?" sox's CoreAudio driver
+ * 2026-11-11: the user asked whether conch disturbs his audio or mic, making it
+ * crackle, and whether it has seashell's latest. sox's CoreAudio driver
  * (SoX 14.4.2 coreaudio.c) sets the input device's IO buffer size
  * (kAudioDevicePropertyBufferSize) every time a capture opens, through the
  * deprecated AudioDevice API, and keeps what it reads in a ring of 8,192

@@ -13,8 +13,8 @@ test("off by default, for conch and for everyone who installs it", () => {
 });
 
 test("resumed sessions get it too", () => {
-  // Tyler: "i want all sessions including resume sessions started with
-  // dangerously-skip-permissions". A resumed session is the one you are about
+  // The user wants every session, resumed ones included, started with
+  // --dangerously-skip-permissions. A resumed session is the one you are about
   // to work in, so it is exactly where the prompts would interrupt.
   expect(command({ bypassPermissions: true, resumeSessionId: "abc" }))
     .toBe("cd -- '/w' && exec claude --dangerously-skip-permissions --resume 'abc'");

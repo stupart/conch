@@ -1,30 +1,27 @@
 # The feed
 
-Tyler's north star for conch, in his words and then in ours. Everything in
+The user's north star for conch, his ideas summarised and then in our words. Everything in
 `backlog.md` is groundwork for this; nothing here should be built until the
 basics are solid, and nothing in the basics should be built in a way that makes
 this harder to reach.
 
-## In his words
+## In his words, summarised
 
-> taking the information density and context switching of scrolling on social
-> media UI like twitter or ig or tiktok, as well of the visual and iterative
-> media nature of it, and making conch more like that. you see a feed of live
-> artifacts, maybe with the conversation streaming over top like tiktok comments
-> or below like twitter or something, then you can click into it to see more
-> detail and interact or u can just swipe to the next one. obv next one in the
-> order is whatever needs your attention most crossed with your priorities, we
-> try and keep things focused so the ai always has some sort of visual something
-> its showing you to then react to, and u can just react with your voice and it
-> records what you say while looking at that one, u can stay and chat back and
-> forth quick, or swipe up to repeat with the next one, maybe this one has a
-> little video you watch and give pointers on, maybe the next one is a website
-> so you click to expand and see the full mobile and interact with it and draw a
-> circle on the screen saying move this here and it captures all that context
->
-> it's taking the entertainment and info density tech that social media
-> currently uses for distraction but harnessing it instead for production and
-> creation.
+The user wants conch to borrow the information density, quick context switching
+and visual, iterative nature of social media feeds (Twitter, Instagram, TikTok).
+You see a feed of live artifacts, perhaps with the conversation streaming over
+them like comments or below them like replies; you can open one for detail and
+interact, or swipe to the next. The next one is whatever most needs your
+attention, weighed against your priorities. The AI should always have something
+visual to show you to react to, and you react by voice, recorded against what you
+were looking at: stay and talk back and forth quickly, or swipe on. One might be
+a short video you watch and give pointers on; the next a website you expand to
+its full mobile view, use, and circle something on screen and say where to move
+it, with all of that context captured.
+
+His summary of the idea: take the entertainment and information-density
+technology social media uses for distraction, and use it for production and
+creation instead.
 
 ## What that means
 
@@ -61,9 +58,8 @@ translate it into words.
 
 ## Sequenced last, deliberately (2026-08-18)
 
-Tyler, after seeing how much of the groundwork exists: *"lets not do stage 3
-yet then - lets perfect the rest and then stage 3 will be like an alt view of
-the current app."*
+The user, after seeing how much of the groundwork exists: not stage 3 yet; perfect
+the rest first, and then stage 3 becomes an alternate view of the current app.
 
 That is a decision about SHAPE as much as order. The feed is not a second
 product to be built beside this one; it is a second VIEW over the same data,

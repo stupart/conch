@@ -21,7 +21,7 @@ import {
 import { SessionLedger } from "../src/session-ledger.ts";
 
 /**
- * Tyler (09-25): "it will also need other materials sent to it if there's not an equivalent on the phone". A deliverable
+ * The user (09-25): the phone needs other materials sent to it when it has no equivalent of its own. A deliverable
  * the phone can't draw gets a snapshot of it from the Mac. Every rule that keeps that to the deliverable's own device or
  * document, at a pace the Mac can bear, and readable only through `/file`'s rule, is pinned here.
  */

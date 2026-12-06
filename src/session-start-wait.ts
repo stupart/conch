@@ -5,11 +5,12 @@ import { parseWindowKey } from "./window-key.ts";
 /**
  * Starting a session for an agent, and answering once it runs (`conch_start`; daemon.ts `startLiveSession`).
  *
- * 2026-11-10, Tyler, on choosing which account a session runs on: "one session [uses] another account to create a fable
- * agent using conch for me since [this one is] out of credits". The agent that asked waits for the new session's id, to
- * read its reply with `conch_transcript_tail`. A new conversation's id is the agent's own to choose, so conch knows the
- * session by where it runs: the Terminal tab or the background host this start opened. Both launch with `exec`, so the
- * agent is the tab's shell, or the pane's own process, by then. The wait itself is the fork's (`awaitForkStart`).
+ * 2026-11-10: the user, on choosing which account a session runs on, described one session using another account to
+ * start an agent through conch for him because its own was out of credits. The agent that asked waits for the new
+ * session's id, to read its reply with `conch_transcript_tail`. A new conversation's id is the agent's own to choose,
+ * so conch knows the session by where it runs: the Terminal tab or the background host this start opened. Both launch
+ * with `exec`, so the agent is the tab's shell, or the pane's own process, by then. The wait itself is the fork's
+ * (`awaitForkStart`).
  */
 
 /** A start conch is waiting to see: where it runs, and what was already running before it. */

@@ -17,7 +17,7 @@ ROADMAP.md
 docs/codebase-analysis/
 
 # Xcode build output lives in *.noindex directories so Spotlight skips it.
-# Without that, every build leaves a launchable "conch" in Launchpad: Tyler
+# Without that, every build leaves a launchable "conch" in Launchpad: the user
 # had five — a Mac app, three iOS builds, and one stray at the repo root from
 # a build run in the wrong directory. Xcode uses the same trick for its own
 # DerivedData.

@@ -1,8 +1,8 @@
 # The loop I am running to build the capability palette
 
-Written down so it can be inspected and interrupted. Tyler: "design an agentic
-loop for yourself and use it to execute on a goal with codex's help. dont wait
-for me."
+Written down so it can be inspected and interrupted. The user asked me to design
+an agentic loop for myself and use it to reach a goal with Codex's help, without
+waiting for him.
 
 ## The goal
 
@@ -10,7 +10,7 @@ A capability palette in the Mac app — plugins, skills, MCP servers and their
 tools — built against the readers in `src/agent-capabilities.ts`, following
 `docs/palette-plan.md`. Then the same on the phone.
 
-Done means: Tyler can look at a session and see what it is actually carrying,
+Done means: the user can look at a session and see what it is actually carrying,
 with every claim labelled by how conch knows it.
 
 ## The iteration
@@ -113,7 +113,7 @@ certain, and the worst was the one the whole feature exists to prevent.
 server, plugin or denied tool rendered with the same calm "configured" chip as
 a live one. The reader could prove `available: no` and the row hid it. Fixed by
 leading with unavailability, and the screenshot immediately showed two of
-Tyler's servers as **disabled** — `playwright`, rejected for this project, and
+the user's servers as **disabled** — `playwright`, rejected for this project, and
 `posthog`, whose plugin is `false` in `settings.json`. Both verified in his real
 config before trusting my own fix, because a false "disabled" is now a loud lie
 rather than a quiet one.
@@ -153,11 +153,11 @@ next increment, not a defect in what is there.
 
 Verdict: the honesty defects are closed. The completeness gap is not.
 
-## Queued by Tyler, 2026-08-20
+## Queued by the user, 2026-08-20
 
 ### Toggling, and permissions — the write pass
 
-"Can i toggle them on and off and at different permissions?"
+The user asked whether he can switch them on and off, and at different permissions.
 
 Short answer: yes for most of it, and the ground is better than the plan
 assumed — but it is a WRITE pass, which this one deliberately is not.
@@ -173,7 +173,7 @@ What is genuinely writeable, per provider:
 - **Codex MCP servers.** `enabled = true|false` per server in `config.toml`.
 - **Codex per-tool permissions.** `[mcp_servers.<id>.tools.<tool>]
   approval_mode = "approve"`. This is the "different permissions" half, and it
-  already exists in Tyler's config for Linear and one other server.
+  already exists in the user's config for Linear and one other server.
 - **Claude tool permissions.** `allowedTools` per project in `~/.claude.json`.
 
 What it needs before shipping, per `docs/palette-plan.md`: diff preview naming
@@ -186,10 +186,9 @@ host has already loaded.
 
 ### The phone's connection screen
 
-"right now it just says it connects automatically but theres nothing one can do
-if it doesnt (like press a button or what not) should probably be a nice UI card
-with an image and instruction or button idk but u get the idea. Also should
-remove the top right speach and + (new session) button when not connected."
+The user: the screen only says it connects automatically, with nothing to do when it
+doesn't. It should be a proper card with an image, instructions or a button, and the
+speech and + (new session) buttons at the top right should go while disconnected.
 
 Two parts: a real card with instructions and a retry, and hiding controls that
 cannot work while disconnected. Doing this one first — it is self-contained,
@@ -197,7 +196,7 @@ and a person who cannot reconnect cannot use anything else.
 
 ### Iteration 5 — the phone's disconnected screen
 
-Two changes, both from Tyler using it.
+Two changes, both from the user using it.
 
 The `+` and the speech toggle were `.disabled(...)` when the phone could not
 reach the Mac. A greyed-out control still says "this is a thing you do here",

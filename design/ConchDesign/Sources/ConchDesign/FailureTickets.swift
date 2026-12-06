@@ -1,11 +1,11 @@
 import Foundation
 import SwiftUI
 
-// Settings › Failures (2026-10-28, docs/failure-tickets.md): every time an agent or conch let Tyler down, one ticket per
-// kind of failure, from the daemon's desk (src/failure-tickets.ts), and a Fix that starts a Claude session on it.
+// Settings › Failures (2026-10-28, docs/failure-tickets.md): every time an agent or conch let the user down, one ticket
+// per kind of failure, from the daemon's desk (src/failure-tickets.ts), and a Fix that starts a Claude session on it.
 //
-// Tyler, right after an Allow he tapped never reached its session: "there should prob be a loop where a ticket is opened
-// for any agent fail or something". The list is the Mac's alone, asked for over the socket (`failure-tickets`); the
+// Right after an Allow he tapped never reached its session, the user asked for a loop that opens a ticket for any agent
+// failure. The list is the Mac's alone, asked for over the socket (`failure-tickets`); the
 // published state carries only its counts (`failures`), for the gear's dot.
 
 // MARK: - What the daemon sends
@@ -294,8 +294,8 @@ public enum FailureTickets {
         return "On: \(rule) \(autoFix.today) of \(autoFix.cap) used today."
     }
 
-    /// Which block of the page a ticket is in (2026-11-11). Tyler: "what are we doing that the issues pile up? … do u
-    /// see the issues in the settings of the app?" Agents' calls conch answered correctly sat in one list with conch's own
+    /// Which block of the page a ticket is in (2026-11-11). The user asked why the issues in the app's settings kept
+    /// piling up. Agents' calls conch answered correctly sat in one list with conch's own
     /// bugs, and nothing ever left it. conch's open bugs lead now; agents' calls follow, a block for each tool, for the
     /// tools' own work; the quiet and the ignored fold under their counts.
     public enum GroupKind: Hashable, Sendable {

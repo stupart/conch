@@ -4,14 +4,14 @@ import { basename } from "node:path";
 /**
  * Runaway guards: what stops conch doing more and more of something that keeps failing.
  *
- * Tyler, 2026-10-28: "do we have protections in place to stop the daemon from going out of control and infinite
- * looping making processes until my computer is bricked if an error is going off over and over or something?"
+ * 2026-10-28: the user asked whether anything stopped the daemon running out of control, looping forever and spawning
+ * processes until his computer was unusable, if an error kept going off over and over.
  * Mostly yes, one piece at a time: the app backs off a daemon that keeps exiting (`DaemonHealth.CrashBudget`), a
  * warm server's restarts come in bursts of three (`server-supervisor.ts`), a lost background session comes back at
  * most three times a day (`background-recovery.ts`), the logs roll over. What none of them had was a memory longer
  * than one burst. A whisper-server that answered once and then died, or never started at all, was tried again
  * every 30 s for as long as the daemon lived, about 8,600 spawns a day, each loading a large model, and nothing told
- * Tyler. And nothing counted the processes conch had running at once.
+ * the user. And nothing counted the processes conch had running at once.
  *
  * So this file holds the three small things every guard shares, documented in `docs/runaway-guards.md`:
  *

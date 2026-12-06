@@ -2,10 +2,9 @@ import AppKit
 import ConchDesign
 import SwiftUI
 
-/// Settings › Skills and Settings › Benchmarks (2026-10-28). Tyler: "is there a nice screen or view in conch with all my
-/// skills and if not can u find and scrape all my skills from all my accounts and put them there as well as find other
-/// skill index's or databases like vercel has for example and show them there as things i can add and test and then lets
-/// also make a new tab for benchmarks".
+/// Settings › Skills and Settings › Benchmarks (2026-10-28). The user asked for a screen in conch with all his skills,
+/// gathered from all his accounts, alongside other skill indexes and databases (Vercel's, for example) shown as skills he
+/// could add and test, and for a new tab for benchmarks.
 ///
 /// Laid out as a mail app is, the third column of the Settings page: the list, with the section's header over it, and a
 /// reader beside it the whole height of the page. The reader is the deliverables pane's own: a skill is its folder, shown
@@ -16,11 +15,11 @@ import SwiftUI
 /// file and where it lands before anything is written (the write pass's shape, B3); Try asks the daemon for a trial
 /// folder and a first message, then starts the session through the same `session-start` the New session sheet sends.
 ///
-/// Using and managing a skill from where you read it (2026-11-11, Tyler: "making the rest of the app like skills,
-/// workflows, etc much more pleasurable to use"): the reader leads with what it does, Run in and Type into the open
-/// sessions that have it, each copy with its switch (Claude Code's `skillOverrides`, previewed as a diff first) or where
-/// it is switched instead, and the sessions that have it (ConchDesign's `SkillDetailPanel`). Move to Trash takes one of
-/// your own, after asking.
+/// Using and managing a skill from where you read it (2026-11-11, the user asked for skills, workflows and the rest of
+/// the app to be much more pleasant to use): the reader leads with what it does, Run in and Type into the open sessions
+/// that have it, each copy with its switch (Claude Code's `skillOverrides`, previewed as a diff first) or where it is
+/// switched instead, and the sessions that have it (ConchDesign's `SkillDetailPanel`). Move to Trash takes one of your
+/// own, after asking.
 
 // MARK: - The store
 
@@ -625,7 +624,7 @@ struct ConchSkillsSettingsView: View {
     }
 }
 
-/// What Try starts from: one of Tyler's skills, or one from an index.
+/// What Try starts from: one of the user's skills, or one from an index.
 enum SkillTryTarget: Identifiable {
     case installed(InstalledSkillInfo)
     case discovered(DiscoverSkillInfo)
@@ -839,7 +838,7 @@ struct ReaderIconButton: View {
     }
 }
 
-/// One of Tyler's skills: what it does and how to use and manage it (`SkillDetailPanel`), over the folder of the copy
+/// One of the user's skills: what it does and how to use and manage it (`SkillDetailPanel`), over the folder of the copy
 /// picked (the first switched on), as a folder deliverable shows, SKILL.md open. With copies in several places, each
 /// copy's menu reads another.
 private struct InstalledSkillReader: View {
@@ -896,7 +895,7 @@ private struct InstalledSkillReader: View {
     }
 }
 
-/// A skill from an index: fetched to this Mac when picked (the daemon's `open`), then shown as one of Tyler's is.
+/// A skill from an index: fetched to this Mac when picked (the daemon's `open`), then shown as one of the user's is.
 private struct DiscoverSkillReader: View {
     let entry: DiscoverSkillInfo
     @ObservedObject var store: SkillsLibraryStore
@@ -1210,7 +1209,7 @@ struct SkillTrySheet: View {
     @State private var choice: String
     @State private var message: String?
     @State private var busy = false
-    /// The folder the agent asked to be trusted, waiting on Tyler's yes.
+    /// The folder the agent asked to be trusted, waiting on the user's yes.
     @State private var pendingTrust: (trial: SkillTrialReply, cwd: String)?
 
     init(target: SkillTryTarget, accounts: [LibraryAccountInfo], store: SkillsLibraryStore, onDone: @escaping () -> Void) {

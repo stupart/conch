@@ -459,11 +459,12 @@ enum InviteModule {
 }
 
 /// The file tree beside the file picked in it, across the real divider, at a width the divider can be dragged to: six of
-/// a folder's nine files pointed out, the second picked (the folder Tyler asked about, 2026-10-29), and the invite module.
+/// a folder's nine files pointed out, the second picked (the folder the user asked about, 2026-10-29), and the
+/// invite module.
 struct TreeRailPicture: View {
     let width: CGFloat
     var module = false
-    /// What Tyler has opened of what was pointed out, by the keys the daemon holds them by.
+    /// What the user has opened of what was pointed out, by the keys the daemon holds them by.
     var seen: [String] = []
     var title = "final"
 
@@ -570,10 +571,10 @@ struct OtherApp: View {
 
 let m3Screen = CGSize(width: 1200, height: 750)
 
-// Something Tyler sent through conch, as his own row in the conversation (`SentReceiptRow`): a canvas, a Show, a video
-// from the phone, and a canvas whose picture hasn't been read yet, between his words and a reply so the row can be
-// judged against the bubble beside it. The thumbnails are the pictures each one sends: the canvas's flat.png, a frame,
-// and a contact sheet.
+// Something the user sent through conch, as his own row in the conversation (`SentReceiptRow`): a canvas, a Show, a
+// video from the phone, and a canvas whose picture hasn't been read yet, between his words and a reply so the row can
+// be judged against the bubble beside it. The thumbnails are the pictures each one sends: the canvas's flat.png, a
+// frame, and a contact sheet.
 do {
     let screen = MainActor.assumeIsolated { () -> CGImage? in
         let renderer = ImageRenderer(content: OtherApp().frame(width: m3Screen.width, height: m3Screen.height).environment(\.conchRendersStatically, true))
@@ -828,7 +829,7 @@ try render("permissions-settings-cautions", width: 780) {
     permissionsTab(allAllowed, caution: ConchPermissionHost.caution(startedBy: "launchd"), launchd: true)
 }
 
-// Every state has a way to finish it (2026-11-11). Tyler: "it says i need to connect permissions but can't." A refused
+// Every state has a way to finish it (2026-11-11). The user was told to grant permissions he couldn't grant. A refused
 // Automation prompt never comes back and System Settings can't add conch by hand: Reset…. A grant made to a build signed
 // differently shows on in System Settings while this build is refused: said, with the off-and-on fix. A reopen says it
 // is happening, and Automation with Terminal closed asks after opening it in the background.
@@ -1168,8 +1169,8 @@ try renderVideoPosters()
 
 // MARK: - Infinite scroll
 
-// The top of a conversation's recorded history, in every state it can be in. Tyler: "Why do I keep seeing 'show all'
-// or 'show more' in the convo … those should just smooth infinite scroll". So none of these has a button: scrolling
+// The top of a conversation's recorded history, in every state it can be in. The user asked why the conversation kept
+// showing "Show all" or "Show more", wanting smooth infinite scrolling. So none of these has a button: scrolling
 // up reads further back, a long message is read whole as it nears the viewport, and the top says only what is true.
 
 /// A transcript row as the Mac draws it: your turn in a fill bubble, a reply as a document, a tool step as a line.

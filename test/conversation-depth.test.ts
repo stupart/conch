@@ -17,7 +17,7 @@ function said(conversation: Awaited<ReturnType<typeof readConversationTail>>): s
 }
 
 /**
- * Tyler's "Asset Generator" Codex session looked hours out of date: its 243 MB rollout ended in megabyte-long event
+ * One of the user's Codex sessions looked hours out of date: its 243 MB rollout ended in megabyte-long event
  * lines, and the last 512 KB held three tool calls and nothing said. A read that finds too little now reaches back.
  */
 test("a transcript whose tail is all tool noise is read further back until there is a conversation to show", async () => {

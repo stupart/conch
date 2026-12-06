@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * Photograph Settings › Skills and Settings › Benchmarks as the Mac app draws them, with this Mac's real skills, without
- * the live app, its daemon or Tyler's accounts ever being involved.
+ * the live app, its daemon or the user's accounts ever being involved.
  *
  *   bun scripts/shoot-skills-library.ts [out-dir] [--cache <skill-indexes folder>] [--keep]
  *

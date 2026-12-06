@@ -176,8 +176,8 @@ final class ConchDesignTests: XCTestCase {
         XCTAssertTrue(shows("url", live, kind: .link))
         // Filed without a kind, by a daemon older than kinds: the link says, as src/deliverables.ts reads it.
         XCTAssertTrue(shows(nil, live))
-        // A Figma file, filed as a design or with no kind: drawn here, as Figma's embed (2026-11-11, Tyler: "Make figma
-        // show in the deliverables area instead of automatically sending me to figma"). Figma's other pages aren't.
+        // A Figma file, filed as a design or with no kind: drawn here, as Figma's embed (2026-11-11, the user asked to
+        // see a Figma file in the deliverables area rather than be sent off to Figma). Figma's other pages aren't.
         XCTAssertTrue(shows(nil, URL(string: "https://www.figma.com/design/abc/Icons")))
         XCTAssertTrue(shows(nil, URL(string: "https://figma.com/file/abc")))
         XCTAssertTrue(shows("design", URL(string: "https://www.figma.com/design/abc/Icons")))

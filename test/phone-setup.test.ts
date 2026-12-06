@@ -15,7 +15,7 @@ import {
 } from "../src/phone-setup.ts";
 
 const scratch = () => join(mkdtempSync(join(tmpdir(), "conch-phone-setup-")), "phone-setup.json");
-const report = (stage: string, declined: string[] = [], device = "Tyler's iPhone") => ({ kind: "setup-stage", stage, declined, device });
+const report = (stage: string, declined: string[] = [], device = "Sam's iPhone") => ({ kind: "setup-stage", stage, declined, device });
 const decoded = (value: unknown) => {
   const result = decodeSetupStage(value);
   if (!result.ok) throw new Error(result.err);
@@ -24,9 +24,9 @@ const decoded = (value: unknown) => {
 
 describe("a setup-stage report is checked strictly", () => {
   test("a report a phone following the flow sends is taken, trimmed and in the enum's order", () => {
-    expect(decodeSetupStage(report("tour", ["microphone", "notifications"], "  Tyler's iPhone "))).toEqual({
+    expect(decodeSetupStage(report("tour", ["microphone", "notifications"], "  Sam's iPhone "))).toEqual({
       ok: true,
-      value: { stage: "tour", declined: ["notifications", "microphone"], device: "Tyler's iPhone" },
+      value: { stage: "tour", declined: ["notifications", "microphone"], device: "Sam's iPhone" },
     });
     // `kind` is optional on the dedicated route, and must say setup-stage when present.
     expect(decodeSetupStage({ stage: "paired", declined: [], device: "iPhone" }).ok).toBe(true);
@@ -66,7 +66,7 @@ describe("a setup-stage report is checked strictly", () => {
     expect(decodeSetupStage(report("paired", [], "x".repeat(PHONE_DEVICE_MAX_CHARS + 1))).ok).toBe(false);
     // Counted in characters, not UTF-16 units: an emoji name is not cut short.
     expect(decodeSetupStage(report("paired", [], "🐚".repeat(PHONE_DEVICE_MAX_CHARS))).ok).toBe(true);
-    for (const name of ["Tyler's\niPhone", "a\u0000b", "a b", "a\u007fb"]) {
+    for (const name of ["Sam's\niPhone", "a\u0000b", "a b", "a\u007fb"]) {
       expect(decodeSetupStage(report("paired", [], name))).toEqual({ ok: false, err: "device must be one line of text" });
     }
     for (const value of [null, [], "setup-stage", 7]) expect(decodeSetupStage(value).ok).toBe(false);
@@ -85,7 +85,7 @@ describe("the phone's setup, as the Mac holds it", () => {
     // A refusal said once stays said.
     setup.report(decoded(report("finished")));
     expect(setup.published(true)).toEqual({
-      enabled: true, paired: true, device: "Tyler's iPhone", setup: { stage: "finished", declined: ["microphone"] },
+      enabled: true, paired: true, device: "Sam's iPhone", setup: { stage: "finished", declined: ["microphone"] },
     });
   });
 
@@ -102,13 +102,13 @@ describe("the phone's setup, as the Mac holds it", () => {
 
   test("a second phone starts its own setup, and the first can still move its own on", () => {
     const setup = new PhoneSetup({ path: scratch() });
-    setup.report(decoded(report("tour", [], "Tyler's iPhone")));
+    setup.report(decoded(report("tour", [], "Sam's iPhone")));
     setup.report(decoded(report("paired", [], "Work iPhone")));
     expect(setup.published(true)).toMatchObject({ device: "Work iPhone", setup: { stage: "paired" } });
-    setup.report(decoded(report("paired", [], "Tyler's iPhone")));
+    setup.report(decoded(report("paired", [], "Sam's iPhone")));
     expect(setup.published(true)).toMatchObject({ device: "Work iPhone", setup: { stage: "paired" } });
-    setup.report(decoded(report("finished", [], "Tyler's iPhone")));
-    expect(setup.published(true)).toMatchObject({ device: "Tyler's iPhone", setup: { stage: "finished" } });
+    setup.report(decoded(report("finished", [], "Sam's iPhone")));
+    expect(setup.published(true)).toMatchObject({ device: "Sam's iPhone", setup: { stage: "finished" } });
   });
 
   test("connecting is the key exchange in flight, only on a Mac no phone has paired with", () => {
@@ -228,7 +228,7 @@ describe("POST /setup-stage on the phone bridge", () => {
   const post = (body: string, token = "t".repeat(32), headers: Record<string, string> = {}) =>
     new Request("https://conch.invalid/setup-stage", { method: "POST", body, headers: { authorization: `Bearer ${token}`, ...headers } });
   const hooks = (store: PhoneSetup): PhoneSetupHooks => ({
-    report: (value) => store.report(value), exchange: (event) => store.exchange(event), macName: () => "Tyler's MacBook Pro",
+    report: (value) => store.report(value), exchange: (event) => store.exchange(event), macName: () => "Sam's MacBook Pro",
   });
 
   test("answers with the stage, whether it moved, and the Mac's name", async () => {
@@ -236,9 +236,9 @@ describe("POST /setup-stage on the phone bridge", () => {
     const app = bridge(hooks(store));
     const response = await app.handle(post(JSON.stringify(report("microphone"))))!;
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ kind: "setup-stage-ack", stage: "microphone", moved: true, mac: "Tyler's MacBook Pro" });
+    expect(await response.json()).toEqual({ kind: "setup-stage-ack", stage: "microphone", moved: true, mac: "Sam's MacBook Pro" });
     const again = await app.handle(post(JSON.stringify(report("paired"))))!;
-    expect(await again.json()).toEqual({ kind: "setup-stage-ack", stage: "microphone", moved: false, mac: "Tyler's MacBook Pro" });
+    expect(await again.json()).toEqual({ kind: "setup-stage-ack", stage: "microphone", moved: false, mac: "Sam's MacBook Pro" });
   });
 
   test("needs the phone's credential, like every route but /pair", async () => {
@@ -286,7 +286,7 @@ const installed = (stage: string, install: string, declined: string[] = [], devi
 describe("each install keeps its own progress; the name is only shown (#27)", () => {
   test("a report may carry its install id: a short plain id, else refused; without one it is still taken", () => {
     expect(decodeSetupStage({ ...report("paired"), install: FIRST })).toEqual({
-      ok: true, value: { stage: "paired", declined: [], device: "Tyler's iPhone", install: FIRST },
+      ok: true, value: { stage: "paired", declined: [], device: "Sam's iPhone", install: FIRST },
     });
     expect(decoded(report("paired"))).not.toHaveProperty("install");
     for (const install of ["", "short", "x".repeat(65), "has space in it", "slash/es-here", 42, null, ["id"]]) {
@@ -307,35 +307,35 @@ describe("each install keeps its own progress; the name is only shown (#27)", ()
   test("this phone reinstalled (a new install id, a lower stage) starts afresh, and a rename is shown by its new name", () => {
     const path = scratch();
     const setup = new PhoneSetup({ path });
-    setup.report(installed("finished", FIRST, ["microphone"], "Tyler's iPhone"));
-    expect(setup.report(installed("paired", SECOND, [], "Tyler's iPhone"))).toEqual({ stage: "paired", moved: true });
-    expect(setup.published(true)).toMatchObject({ device: "Tyler's iPhone", setup: { stage: "paired", declined: [] } });
-    setup.report(installed("paired", SECOND, [], "Tyler's other iPhone"));
-    expect(setup.published(true).device).toBe("Tyler's other iPhone");
+    setup.report(installed("finished", FIRST, ["microphone"], "Sam's iPhone"));
+    expect(setup.report(installed("paired", SECOND, [], "Sam's iPhone"))).toEqual({ stage: "paired", moved: true });
+    expect(setup.published(true)).toMatchObject({ device: "Sam's iPhone", setup: { stage: "paired", declined: [] } });
+    setup.report(installed("paired", SECOND, [], "Sam's other iPhone"));
+    expect(setup.published(true).device).toBe("Sam's other iPhone");
     // On disk by install, each with its name; nothing else about the phone.
     const file = JSON.parse(readFileSync(path, "utf8"));
     expect(Object.keys(file.phones).sort()).toEqual([`install:${FIRST}`, `install:${SECOND}`]);
-    expect(file.phones[`install:${SECOND}`].name).toBe("Tyler's other iPhone");
+    expect(file.phones[`install:${SECOND}`].name).toBe("Sam's other iPhone");
     expect(file.current).toBe(`install:${SECOND}`);
   });
 
   test("the first setup build's reports, without an install id, are kept by name, and its file is read", () => {
     const path = scratch();
     writeFileSync(path, JSON.stringify({
-      version: 1, paired: true, device: "Tyler's iPhone",
-      devices: { "Tyler's iPhone": { stage: "tour", declined: ["microphone"], at: 5 } },
+      version: 1, paired: true, device: "Sam's iPhone",
+      devices: { "Sam's iPhone": { stage: "tour", declined: ["microphone"], at: 5 } },
     }));
     const setup = new PhoneSetup({ path });
-    expect(setup.published(true)).toEqual({ enabled: true, paired: true, device: "Tyler's iPhone", setup: { stage: "tour", declined: ["microphone"] } });
+    expect(setup.published(true)).toEqual({ enabled: true, paired: true, device: "Sam's iPhone", setup: { stage: "tour", declined: ["microphone"] } });
     expect(setup.report(decoded(report("finished")))).toEqual({ stage: "finished", moved: true });
-    expect(Object.keys(JSON.parse(readFileSync(path, "utf8")).phones)).toEqual(["name:Tyler's iPhone"]);
+    expect(Object.keys(JSON.parse(readFileSync(path, "utf8")).phones)).toEqual(["name:Sam's iPhone"]);
     // The same phone updated to an app with install ids: its own record from now on.
-    expect(setup.report(installed("finished", FIRST, [], "Tyler's iPhone"))).toEqual({ stage: "finished", moved: true });
+    expect(setup.report(installed("finished", FIRST, [], "Sam's iPhone"))).toEqual({ stage: "finished", moved: true });
   });
 
   test("the published block keeps its contract: the name, never the install id", () => {
     const setup = new PhoneSetup({ path: scratch() });
-    setup.report(installed("tour", FIRST, ["microphone"], "Tyler's iPhone"));
+    setup.report(installed("tour", FIRST, ["microphone"], "Sam's iPhone"));
     const phone = setup.published(true);
     expect(Object.keys(phone).sort()).toEqual(["device", "enabled", "paired", "setup"]);
     expect(Object.keys(phone.setup).sort()).toEqual(["declined", "stage"]);
@@ -425,11 +425,11 @@ describe("a paired phone that never reports doesn't leave the Mac waiting on it 
 
   test("a finished phone that reconnects saying nothing is still finished, by its name", () => {
     const { setup, pass } = clocked();
-    setup.report(installed("finished", FIRST, [], "Tyler's iPhone"));
+    setup.report(installed("finished", FIRST, [], "Sam's iPhone"));
     setup.exchange("started");
     setup.exchange("completed");
     pass(PHONE_SETUP_REPORT_GRACE_MS + 1);
-    expect(setup.published(true)).toMatchObject({ device: "Tyler's iPhone", setup: { stage: "finished" } });
+    expect(setup.published(true)).toMatchObject({ device: "Sam's iPhone", setup: { stage: "finished" } });
   });
 
 });
@@ -443,10 +443,10 @@ describe("the Mac's name is known before any phone asks, and asking never holds 
   test("asked once, off the request path: its answer is kept, and asked again it isn't re-asked", async () => {
     let asked = 0;
     const name = new ComputerName(() => "tylers-mbp");
-    const ask = async () => { asked++; return "Tyler's MacBook Pro\n"; };
-    expect(await name.resolve({ ask })).toBe("Tyler's MacBook Pro");
-    expect(await name.resolve({ ask })).toBe("Tyler's MacBook Pro");
-    expect(name.current()).toBe("Tyler's MacBook Pro");
+    const ask = async () => { asked++; return "Sam's MacBook Pro\n"; };
+    expect(await name.resolve({ ask })).toBe("Sam's MacBook Pro");
+    expect(await name.resolve({ ask })).toBe("Sam's MacBook Pro");
+    expect(name.current()).toBe("Sam's MacBook Pro");
     expect(asked).toBe(1);
   });
 

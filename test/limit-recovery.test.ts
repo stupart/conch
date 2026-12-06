@@ -15,7 +15,8 @@ import { probeCommand } from "../src/probe.ts";
 import { paneTarget, resolveTmux } from "../src/tmux-binary.ts";
 
 /**
- * 2026-11-12, Tyler: "it didn't autoswitch cause it got stuck on a terminal message", then "resume all". The night, as
+ * 2026-11-12: the user found the account had not switched by itself, the sessions being stuck on a terminal message,
+ * and asked for all of them to be resumed. The night, as
  * these tests play it: account 2 ran out at 00:29 and claude-swap moved Default to account 1, itself near its week's
  * limit, because the one account with room, 3, had a `cswap run` session on it. Account 1 ran out at 00:45 and every
  * Default session stopped on Claude Code's usage-limit menu. A switch to 3 by hand at 00:53 didn't move them.
@@ -131,7 +132,7 @@ function night(options: { active?: number; accounts?: SwapUsageAccount[]; liveRu
     set idle(seconds: number) { idle = seconds; },
     set enabled(on: boolean) { enabled = on; },
     set typeAnswer(answer: true | string) { typeAnswer = answer; },
-    /** Tyler choosing an account in Settings › Providers › Claude: the app's switch, which the daemon passes on. */
+    /** The user choosing an account in Settings › Providers › Claude: the app's switch, which the daemon passes on. */
     switchByHand(slot: number): void {
       accounts = accounts.map((one) => ({ ...one, defaultLogin: one.number === slot }));
       recovery.noteSwitch(slot);
@@ -183,7 +184,7 @@ describe("which account has room", () => {
   });
 });
 
-describe("what a stopped session is told, and what Tyler is told", () => {
+describe("what a stopped session is told, and what the user is told", () => {
   test("the message goes in as typed keys, not a paste, and says what happened and what to do", () => {
     for (const switched of [true, false]) {
       const text = resumeMessage(3, switched);
@@ -196,7 +197,7 @@ describe("what a stopped session is told, and what Tyler is told", () => {
 });
 
 describe("sessions stopped at the limit, put back to work", () => {
-  test("the night, replayed: nowhere to go is said once, and Tyler's switch to 3 resumes every session", async () => {
+  test("the night, replayed: nowhere to go is said once, and the user's switch to 3 resumes every session", async () => {
     const world = night({ liveRun: [3] });
     world.stopped("dashboard");
     world.stopped("importer");
@@ -211,7 +212,7 @@ describe("sessions stopped at the limit, put back to work", () => {
     for (let i = 0; i < 4; i++) await world.look();
     expect(world.notices).toHaveLength(1);
 
-    // 00:53: Tyler chooses account 3. The sessions get time to pick the login up before anything is pressed.
+    // 00:53: the user chooses account 3. The sessions get time to pick the login up before anything is pressed.
     world.switchByHand(3);
     await world.look();
     expect(world.presses).toEqual([]);

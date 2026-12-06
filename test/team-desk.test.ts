@@ -24,7 +24,7 @@ import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACE
 import { EMPTY_SIDEBAR_GROUPS, type SidebarGroups } from "../src/sidebar-groups.ts";
 import { peerProofNotice, setPeerProofUnavailable } from "../src/socket-ownership.ts";
 
-// 2026-11-12, Tyler: "… and then i can spin up or pass tasks to team types." The daemon's desk, with the daemon's own
+// 2026-11-12: the user wants to start teams from team types, or pass tasks to them. The daemon's desk, with the daemon's own
 // start, delivery and caller lookup faked: nothing here starts a session or touches a running conch.
 
 /** conch's Mac app's process, under no session. */

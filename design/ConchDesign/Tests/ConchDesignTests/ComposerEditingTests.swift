@@ -1,8 +1,8 @@
 import XCTest
 @testable import ConchDesign
 
-/// The Mac composer's field, as rules (`ComposerEditing`). Tyler, 2026-10-04: "something is weird about the input bar in
-/// the conch app and the spellcheck like deletes / changes what im typing sometimes and all the text goes invisible". The
+/// The Mac composer's field, as rules (`ComposerEditing`). 2026-10-04: the user reported that in the Mac app's input
+/// bar spellcheck sometimes deleted or changed what he was typing, and that all the text sometimes went invisible. The
 /// AppKit half is driven in a real window by test/composer-editor-render.test.ts; these are its decisions.
 final class ComposerEditingTests: XCTestCase {
     // MARK: Return

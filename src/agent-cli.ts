@@ -19,9 +19,9 @@ import { appendMcpCall, mcpCallRecord, type McpCallOutcome, type McpCallRecord }
 /**
  * `conch agent <command>`: conch's tools for agents, run from the agent's own shell.
  *
- * 2026-11-11, Tyler: "I would also like to add a cli cause I think it might be better to put all our stuff in for agents
- * to use without killing context and then the mcp can be more minimal?" Each command runs the MCP server's own handler
- * (mcp.ts), so it checks, refuses and answers exactly as the tool did, with three differences that are this file's:
+ * 2026-11-11: the user asked for a CLI, so that agents could reach all of conch's tools without spending context and
+ * the MCP could be kept minimal. Each command runs the MCP server's own handler (mcp.ts), so it checks, refuses and
+ * answers exactly as the tool did, with three differences that are this file's:
  *
  * - **Who is calling** is the shell's process tree up to a session (caller-session.ts `sessionForShell`), where the MCP
  *   server used its own parent. A command on your own session (publish, folders, the browser) is refused, saying why,

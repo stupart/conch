@@ -21,8 +21,8 @@ final class ComposerDraftStore: ObservableObject {
     /// `live.dictated` is sticky on the daemon's side and deliberately never cleared — it has to outlive the state
     /// transitions that follow it, because the app applies it whenever it next reads state. The guard that makes that
     /// safe is the id. Holding the id only in memory meant every relaunch reset it to 0, so a dictation the user had
-    /// already received — and deleted — looked new again and was appended once more. Tyler, after a dozen rebuilds:
-    /// "this text keeps showing in the 'morrow prime' session input box. i keep delting it and it keeps coming back."
+    /// already received — and deleted — looked new again and was appended once more. The user, after a dozen rebuilds,
+    /// reported the same text reappearing in one session's input box however often he deleted it.
     private static let appliedDictationKey = "conch.mac.appliedDictationID.v1"
 
     /// One store for every composer, so a session has one draft wherever it is typed, and a dictation lands in it once
@@ -134,8 +134,8 @@ final class ComposerDraftStore: ObservableObject {
     }
 
     /// What the input bar shows for `sessionID` this frame: its draft, then everything said so far, or nil for the draft
-    /// alone. 2026-10-05, Tyler: "make the transcript accumulate in the input bar with whatever text is already there
-    /// instead of just showing like the last few words". It never writes the draft: only `apply` does, once, when the
+    /// alone. 2026-10-05: the user asked for the transcript to build up in the input bar after the text already there,
+    /// rather than showing only the last few words. It never writes the draft: only `apply` does, once, when the
     /// finished dictation lands, so a cancelled or failed one leaves the draft exactly as it was. Words that are going to
     /// the session rather than into the draft show alone, as they always did (`ComposerDictation.Follower.composing`).
     func dictationPreview(for sessionID: String, live: ComposerDictation.Live?) -> ComposerDictation.Preview? {
@@ -202,8 +202,8 @@ final class ComposerDraftStore: ObservableObject {
 ///
 /// conch could speak to an agent and the phone could type to one, but the Mac
 /// app — the window actually open on the machine the agents are running on —
-/// was read-only. Tyler put it plainly: "i can't even input text or images on
-/// our mac app yet lol".
+/// was read-only. The user put it plainly: he couldn't yet type text or add
+/// images in the Mac app.
 ///
 /// Images do NOT need the phone's upload dance. That exists because a picture
 /// on a phone is not on the Mac; here the file is already local, so the agent
@@ -268,8 +268,8 @@ struct ComposerView: View {
     /// until the words land.
     @State private var typedWhileDictating = false
     /// The agent's commands offered as they are typed (`SlashTypeahead`, shared with the phone): ↑ ↓ to move, Tab or
-    /// Return to choose, Esc to close. 2026-11-04, Tyler: "can u get me access to slash commands on the mobile app and
-    /// desktop app?"
+    /// Return to choose, Esc to close. 2026-11-04: the user asked for slash commands in the phone app and the desktop
+    /// app.
     @State private var typeahead = SlashTypeahead()
     /// Where the field's caret is, as it reports it; nil until it has (the end of the draft).
     @State private var caret: Int?
@@ -410,14 +410,14 @@ struct ComposerView: View {
                 // took the feature with it. A button cannot be shadowed by a
                 // text field.
                 // The same button both ways, like the phone's: while this session
-                // is being read aloud it stops the reading. Tyler, 2026-10-08:
-                // "i want to be able to click the speak button again and it
-                // stops talking". `onTalk` sends `.stop()` while an exchange is
+                // is being read aloud it stops the reading. 2026-10-08: the user
+                // asked that clicking the speak button again stop the talking.
+                // `onTalk` sends `.stop()` while an exchange is
                 // active, and speaking is one (`LiveState.isExchangeActive`), so
                 // this is the mic's own stop, never a new reading or the mic.
                 Button(action: isReadingAloud ? onTalk : onRecite) {
                     // A counterclockwise arrow reads as UNDO, which beside a
-                    // mic is an alarming thing to offer by accident — Tyler had
+                    // mic is an alarming thing to offer by accident — the user had
                     // to ask twice what it did. This one says "sound", which is
                     // what it does.
                     Image(systemName: isReadingAloud ? "stop.circle.fill" : "speaker.wave.2.circle")
@@ -481,8 +481,8 @@ struct ComposerView: View {
         // `.image` as well as `.fileURL`. A drag out of Finder carries a file URL and always
         // worked; a drag from a browser, Preview, Photos or Messages carries image BYTES and
         // matched nothing here, so the drop was refused with no feedback at all — the target
-        // never even lit, which is why it read as "doesn't seem to work" rather than as an
-        // error. `.image` is the whole tree (png, jpeg, tiff, heic, gif conform to it), the
+        // never even lit, which is why it seemed simply not to work rather than to fail with
+        // an error. `.image` is the whole tree (png, jpeg, tiff, heic, gif conform to it), the
         // same way the file picker asks for `.image` rather than listing extensions.
         // `.movie` too, for the same reason: a screen recording's thumbnail, a video from Photos or one from a browser is a
         // PROMISED movie, not a file URL, and was refused as image bytes once were (`load`, `ComposerVideos`).
@@ -620,9 +620,9 @@ struct ComposerView: View {
 
             if let dictation {
                 // The dictation takes the field while you speak: the draft as it is, then everything said so far,
-                // growing as the words arrive (`ComposerDictation`). 2026-10-05, Tyler: "make the transcript
-                // accumulate in the input bar with whatever text is already there instead of just showing like the
-                // last few words". It showed `partial` alone, the segment being heard, in place of the draft.
+                // growing as the words arrive (`ComposerDictation`). 2026-10-05: the user asked for the transcript
+                // to build up in the input bar after the text already there, rather than showing only the last few
+                // words. It showed `partial` alone, the segment being heard, in place of the draft.
                 //
                 // It is still not written INTO the draft: the transcript is revised right up until it lands, and the
                 // draft must be exactly what it was if the dictation is cancelled. Drawn by the editor's own
@@ -959,8 +959,8 @@ private struct ComposerCard: ViewModifier {
     /// `.cbox.drop{box-shadow:0 0 0 2px #0A84FF,var(--shFloat)}` — 2 pt, the system drop
     /// blue, on the CARD. It was a 1.5 pt cyan rect at radius 8, drawn after the card's
     /// own 16 pt padding, so it floated off the edge at the wrong corner radius and in the
-    /// colour this app uses for the microphone. Tyler: "process was kinda weird, and idk
-    /// if it worked or not" — a drop target has one job, which is to say "here".
+    /// colour this app uses for the microphone. The user found dropping odd and couldn't
+    /// tell whether it had worked — a drop target has one job, which is to say "here".
     @ViewBuilder
     private func dropRing(radius: CGFloat) -> some View {
         if isTargetedForDrop {
@@ -1338,9 +1338,9 @@ private struct ComposerPasteBridge: NSViewRepresentable {
         /// Is `editor` inside the same composer as the probe? Walking a FIXED number of superviews from the probe
         /// hard-codes how deeply SwiftUI happens to nest `.background(...)` today: one wrapper more or less and the
         /// check fails closed, Cmd+V falls through to the text view's own text-only paste, and a pasted image
-        /// disappears with nothing on screen to say so (Tyler: "images I paste into the input box don't show previews
-        /// so idk if the paste worked or not"). Walking UP from the probe until an ancestor holds the editor does not
-        /// care about the depth, only that they belong to one composer.
+        /// disappears with nothing on screen to say so (the user reported that pasted images showed no preview, so he
+        /// couldn't tell whether the paste had worked). Walking UP from the probe until an ancestor holds the editor
+        /// does not care about the depth, only that they belong to one composer.
         func sharesAnAncestor(with editor: NSView) -> Bool {
             var view = probe?.superview
             while let next = view {

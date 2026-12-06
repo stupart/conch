@@ -1,8 +1,8 @@
 import CoreGraphics
 import Foundation
 
-// Zoom on a deliverable: a picture, a PDF, a page or a text in the review pane (Tyler, 2026-10-12: "make it so I can
-// zoom in on items in the deliverables place that are images or files"). The arithmetic is here, where it is tested;
+// Zoom on a deliverable: a picture, a PDF, a page or a text in the review pane (2026-10-12: the user asked to zoom in
+// on images and files in the deliverables pane). The arithmetic is here, where it is tested;
 // the Mac's views (ReviewView.swift, WebView.swift) and the control and keys (ZoomViews.swift) only apply it.
 
 /// What a zoom key, the zoom control or a double-click asks of a deliverable.

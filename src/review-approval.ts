@@ -1,8 +1,8 @@
 /**
  * Approve, only when the agent asks for it, and the agent told when you do.
  *
- * 2026-10-05, Tyler, after using #502: "I don't really get the point of the approve button... maybe we only show it if
- * the AI sets some sort of flag in the review that it's asking for me to approve some work?" So a published result
+ * 2026-10-05: after using #502, the user said he didn't see the point of the Approve button, and suggested showing it
+ * only when the agent flags the result as asking him to approve some work. So a published result
  * offers Approve only when its agent asked (`review_to_front`'s `approval: {label?}`, filed as `asksApproval` and
  * `approvalLabel`), and approving is no longer bookkeeping alone: once the 10 s undo window has closed, conch sends the
  * session `Approved: <label>.` as a message, through the composer's own delivery path.

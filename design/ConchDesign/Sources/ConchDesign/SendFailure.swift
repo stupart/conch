@@ -3,7 +3,7 @@
 /// The daemon always knew exactly why (`src/inject.ts`): a modal dialog swallowing every
 /// AppleScript call, a revoked Automation or Accessibility permission, a window it could not reach. It kept
 /// that to itself — it spoke the reason aloud on the Mac and told the phone only "failed".
-/// On 2026-09-16 a dialog was open on Tyler's Mac and ate three sends from his phone; all he
+/// On 2026-09-16 a dialog was open on the user's Mac and ate three sends from his phone; all he
 /// saw was a generic failure, and his words sat on a clipboard he was nowhere near.
 ///
 /// Both apps read this one table, so the phone and the Mac never describe the same failure
@@ -11,7 +11,7 @@
 /// is worse than no cause, because it sends someone to fix the wrong thing. A reason the daemon
 /// wrote as a sentence is shown as it wrote it: a question it could not answer says why in
 /// words of its own ("the session is asking 3 questions at once, …"), and reading those as an
-/// unknown code is how Tyler's refused answer showed as a bare "Not delivered." (2026-09-28).
+/// unknown code is how the user's refused answer showed as a bare "Not delivered." (2026-09-28).
 public enum ConchSendFailure {
     /// The whole sentence to show: what went wrong, and where the words are if they survived.
     ///
@@ -27,7 +27,7 @@ public enum ConchSendFailure {
     public static func clause(for reason: String?) -> String? {
         switch reason {
         // Terminal didn't answer conch in time. A dialog only a person at the Mac can clear does that, and so does a Mac
-        // too busy to answer: on 2026-10-11 it was the second, and "a dialog is open" sent Tyler looking for one.
+        // too busy to answer: on 2026-10-11 it was the second, and "a dialog is open" sent the user looking for one.
         case "system-dialog-blocking":
             "your Mac didn't answer in time. It's very busy, or a dialog is open. Send again in a moment."
         case "automation-permission-denied":

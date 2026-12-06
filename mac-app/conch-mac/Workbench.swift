@@ -7,7 +7,7 @@ import WebKit
 /// The Workbench, conch's in-app browser: the Mac app's half (src/browser-workbench.ts is the daemon's). Each tab the
 /// daemon publishes is a live web view here, made when the tab first appears and kept alive while it is in use, so
 /// switching tabs never reloads a page and an agent can drive one nobody is looking at. Shown, a page sits in the
-/// Workdesk (`WorkbenchPane`), where Tyler clicks and types in it directly: that is taking over. Not shown, it is
+/// Workdesk (`WorkbenchPane`), where the user clicks and types in it directly: that is taking over. Not shown, it is
 /// parked in a window of its own off every screen, still drawing, so a read or a screenshot sees it as it is.
 ///
 /// A tab left alone sleeps (`Workbench.asleep`, `rest`): its page and its web process go, and the tab stays as it was,
@@ -19,7 +19,7 @@ import WebKit
 /// once (the ack's reply carries what to type, which is never on the file), run against the page by `WorkbenchScript`,
 /// and answered over the socket.
 ///
-/// Tyler opens tabs too (`openTab`, the Workdesk's +), on a profile he picks while the tab is blank, and pauses agents
+/// The user opens tabs too (`openTab`, the Workdesk's +), on a profile he picks while the tab is blank, and pauses agents
 /// in one (`setPaused`), which refuses their commands there. While an agent's command runs he sees it: the tab and its
 /// bar say Agent (`working`), its click or its field is marked on the page (`WorkbenchPage.mark`), and a tab he isn't
 /// looking at gets a dot (`actedIn`), or comes forward when it may (`agentActivity`, `Workbench.follows`).
@@ -29,9 +29,9 @@ import WebKit
 /// using the Workdesk is his hand in it anywhere, its strip and every pane (`watch`, `WorkdeskTouchArea`), and whether he
 /// is typing (`lastTyped`). A page that offers a passkey is heard (`WorkbenchPasskeys`) and says so under its bar.
 ///
-/// Tyler, 2026-10-09: "Agents's pages should live as tabs in the deliverables plane just like the deliverables."
-/// 2026-10-16: "letting me sign-in in an in-conch browser session and letting agents use that browser in the app so i
-/// can watch them work".
+/// 2026-10-09: the user asked for agents' pages to be tabs in the deliverables pane, like the deliverables.
+/// 2026-10-16: he asked to sign in through a browser inside conch and have agents use that browser in the app, so he
+/// can watch them work.
 @MainActor
 final class WorkbenchStore: ObservableObject {
     static let shared = WorkbenchStore(socket: ConchSocketClient(environment: ProcessInfo.processInfo.environment))
@@ -62,18 +62,18 @@ final class WorkbenchStore: ObservableObject {
     /// Tabs asleep (`Workbench.asleep`): no page, until shown or given a command (`wake`).
     @Published private(set) var asleep: Set<String> = []
     @Published private(set) var agentActivity: AgentActivity?
-    /// A tab whose address field takes the keyboard when it is shown: the one Tyler just opened.
+    /// A tab whose address field takes the keyboard when it is shown: the one the user just opened.
     @Published var focusAddress: String?
     /// Per session, the host of the idle agent tab conch last closed there to make room (`reclaim`): said under its tabs'
-    /// bars (`WorkbenchNotice.reclaimed`) until Tyler dismisses it.
+    /// bars (`WorkbenchNotice.reclaimed`) until the user dismisses it.
     @Published private(set) var reclaimed: [String: String] = [:]
 
     /// The browser tab the Workdesk shows now, as its pane says.
     private(set) var shown: String?
-    /// When Tyler last touched the Workdesk: a click, a key or a scroll anywhere in it (a shown page, a deliverable, the
-    /// files, the shell, its strip), or a press of its controls.
+    /// When the user last touched the Workdesk: a click, a key or a scroll anywhere in it (a shown page, a deliverable,
+    /// the files, the shell, its strip), or a press of its controls.
     private(set) var lastTouch: Date?
-    /// When Tyler last typed in conch's windows, anywhere: a tab that needs him doesn't open the Workdesk beside the
+    /// When the user last typed in conch's windows, anywhere: a tab that needs him doesn't open the Workdesk beside the
     /// conversation while he is typing there, which would move the composer under his hands (`Workbench.summons`).
     private(set) var lastTyped: Date?
 
@@ -114,7 +114,8 @@ final class WorkbenchStore: ObservableObject {
 
     init(socket: ConchSocketClient) {
         self.socket = socket
-        // Tyler's hand in a shown page, however it got there: what keeps an agent's work from taking the Workdesk from him.
+        // The user's hand in a shown page, however it got there: what keeps an agent's work from taking the Workdesk
+        // from him.
         touchMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel]) { [weak self] event in
             MainActor.assumeIsolated { self?.noteTouch(event) }
             return event
@@ -163,7 +164,7 @@ final class WorkbenchStore: ObservableObject {
         }
     }
 
-    /// One of the Workdesk's own views, watched for Tyler's hand while it is on screen.
+    /// One of the Workdesk's own views, watched for the user's hand while it is on screen.
     func watch(_ view: NSView) {
         areas.removeAll { $0.view == nil || $0.view === view }
         areas.append(WeakView(view: view))
@@ -215,7 +216,7 @@ final class WorkbenchStore: ObservableObject {
         }
         let names = Dictionary(listed.map { ($0.id, $0.name) }, uniquingKeysWith: { _, last in last })
         if names != profileNames { profileNames = names }
-        // A pause the daemon has taken is its to say again; one it hasn't yet still shows as Tyler set it.
+        // A pause the daemon has taken is its to say again; one it hasn't yet still shows as the user set it.
         for (id, paused) in pausing where published.contains(where: { $0.id == id && ($0.paused == true) == paused }) || !published.contains(where: { $0.id == id }) {
             pausing[id] = nil
         }
@@ -259,7 +260,7 @@ final class WorkbenchStore: ObservableObject {
         handle(snapshot.browserRequests)
     }
 
-    /// Tyler's ×: the page goes now, and the daemon is told, which takes the tab off the file.
+    /// The user's ×: the page goes now, and the daemon is told, which takes the tab off the file.
     func close(_ id: String) {
         touched()
         closed.insert(id)
@@ -271,8 +272,8 @@ final class WorkbenchStore: ObservableObject {
         Task { _ = await socket.request(WorkbenchTabEvent(tab: id, closed: true), timeout: 2) }
     }
 
-    /// The Workdesk's +: a tab of Tyler's own in a session, blank, on a profile, its address field waiting for him. Its id
-    /// once the tab is here (on the file), or why there is none.
+    /// The Workdesk's +: a tab of the user's own in a session, blank, on a profile, its address field waiting for him.
+    /// Its id once the tab is here (on the file), or why there is none.
     func openTab(sessionId: String, profile: String) async -> Result<String, WorkbenchFailure> {
         touched()
         guard case let .reply(data) = await socket.request(WorkbenchTabOpen(sessionId: sessionId, profile: profile), timeout: 5) else {
@@ -303,8 +304,8 @@ final class WorkbenchStore: ObservableObject {
         Task { _ = await socket.request(WorkbenchTabEvent(tab: id, paused: paused), timeout: 2) }
     }
 
-    /// Tyler's Done on what a tab's agent asked of him there: answered here at once, and the daemon told, which tells the
-    /// agent and takes the ask off the file.
+    /// The user's Done on what a tab's agent asked of him there: answered here at once, and the daemon told, which
+    /// tells the agent and takes the ask off the file.
     func answer(_ tab: Workbench.Tab) {
         guard let key = tab.askKey else { return }
         touched()
@@ -469,7 +470,7 @@ final class WorkbenchStore: ObservableObject {
                     _ = await socket.request(WorkbenchAnswer(request: request.id, error: "that tab isn't open in conch's window"), timeout: 5)
                     return
                 }
-                // Tyler's hand got there first: a command already on its way when he paused agents is refused too.
+                // The user's hand got there first: a command already on its way when he paused agents is refused too.
                 if page.agentsPaused {
                     _ = await socket.request(WorkbenchAnswer(request: request.id, error: Workbench.pausedRefusal(tab: request.tab)), timeout: 5)
                     return
@@ -539,15 +540,16 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
     let webView: WKWebView
     /// The profile whose store it was made on: a blank tab moved to another is made again (`WorkbenchStore.accept`).
     let profile: String
-    /// Tyler paused agents in it: a command reaching it is refused, even one already queued.
+    /// The user paused agents in it: a command reaching it is refused, even one already queued.
     var agentsPaused = false
     /// Made again after sleeping (`WorkbenchStore.wake`): the next command waits for its address to load first.
     var woke = false
-    /// When Tyler last clicked, typed or scrolled in this page (`WorkbenchStore.noteTouch`): an agent's real input waits
-    /// until his hand has left it.
+    /// When the user last clicked, typed or scrolled in this page (`WorkbenchStore.noteTouch`): an agent's real input
+    /// waits until his hand has left it.
     var lastHand: Date?
-    /// Tyler typed or clicked in this page since it last loaded a document: a form there may hold what he hasn't sent, so
-    /// conch never closes the tab to make room (`WorkbenchStore.reclaim`). Cleared when the page loads another document.
+    /// The user typed or clicked in this page since it last loaded a document: a form there may hold what he hasn't
+    /// sent, so conch never closes the tab to make room (`WorkbenchStore.reclaim`). Cleared when the page loads another
+    /// document.
     var handledSinceLoad = false
     /// Where an agent's pointer last was in the page in front, in its view's points: its next click starts from there.
     private var pointer: CGPoint?
@@ -564,7 +566,7 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
     /// Why the last load didn't, when it didn't: said over the page.
     @Published private(set) var failure: String?
     /// When the page offered a passkey, which conch's browser can't use yet (`WorkbenchPasskeys`): said under the bar
-    /// until Tyler dismisses it or the page goes to another site.
+    /// until the user dismisses it or the page goes to another site.
     @Published private(set) var passkeyAsked: Date?
     /// The site the page was on when it asked.
     private var passkeySite: String?
@@ -747,7 +749,7 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
         return (value as? Bool) == true
     }()
 
-    /// The page offered a passkey, or Tyler pressed one (`WorkbenchPasskeys`): said under the bar, against the site it
+    /// The page offered a passkey, or the user pressed one (`WorkbenchPasskeys`): said under the bar, against the site it
     /// was on.
     fileprivate func heardPasskey(in view: WKWebView?) {
         guard !isClosed else { return }
@@ -764,7 +766,7 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
         url?.host.flatMap(BrowserSignIns.site(ofCookieDomain:))
     }
 
-    // MARK: Tyler's controls
+    // MARK: The user's controls
 
     func load(_ url: URL) {
         guard Workbench.isWeb(url) else { return }
@@ -829,7 +831,7 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
     }
 
     private func execute(_ request: PublishedState.BrowserRequest, text: String?, deadline: Date) async -> WorkbenchAnswer {
-        // Paused while it waited its turn: Tyler's hand comes first.
+        // Paused while it waited its turn: the user's hand comes first.
         if agentsPaused { return WorkbenchAnswer(request: request.id, error: Workbench.pausedRefusal(tab: id)) }
         // Woken for it, or a moment before: the command finds the page as it would have awake, loaded, for as long as its
         // own time allows (`Workbench.wokenLoadBy`).
@@ -876,7 +878,7 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
             }
         case "click":
             guard let target = request.target?.pair else { return answer(request, error: "a click needs its target") }
-            // Where it will land, marked first, so Tyler sees the click happen where it happens: the click is sent
+            // Where it will land, marked first, so the user sees the click happen where it happens: the click is sent
             // `WorkbenchMarkMotion.clickLead` after the mark goes down, as its ripple starts.
             await markTarget(target, kind: .click)
             // A real click where it can be one (`press`), the page's own events, trusted; else the script's, as before.
@@ -978,7 +980,7 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
     // MARK: Real input
 
-    /// Tyler's hand in this page, shown, comes first: an agent's click or keys wait until he has left it alone for
+    /// The user's hand in this page, shown, comes first: an agent's click or keys wait until he has left it alone for
     /// `WorkbenchInput.handQuiet`, at most `handWaitMax`, and never past what the command has left.
     private func waitForHand(deadline: Date) async {
         let until = min(Date().addingTimeInterval(WorkbenchInput.handWaitMax), deadline.addingTimeInterval(-6))
@@ -1004,7 +1006,7 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
     /// The pointer to `point` along a hand's path, pressed there and let go. The keyboard stays where it was: a press in
     /// a web view takes the keyboard for it (WebKit makes it the window's first responder a moment later), which would take
-    /// it from Tyler's composer, so the view turns it down while an agent presses (`WorkbenchWebView`).
+    /// it from the user's composer, so the view turns it down while an agent presses (`WorkbenchWebView`).
     private func click(_ view: WKWebView, at point: CGPoint, in window: NSWindow) async {
         let start = WorkbenchInput.pointerStart(towards: point, last: pointer, in: view.bounds.size)
         let keeps = (view as? WorkbenchWebView)?.agentPressing()
@@ -1024,8 +1026,8 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
     /// Real keys into the target field (2026-11-11, `WorkbenchInput`): a real click on it, its text selected
     /// (`focus-field`), then a key down and up for each character, Shift held for capitals, at a typist's pace, and Return
     /// to submit, every event the page's own, trusted. The keys go to the view directly, never through the keyboard focus,
-    /// which stays Tyler's. Nil when they can't (a menu, nothing reachable, a pinch), or when none of them landed, and the
-    /// script types instead; a failure the field itself gave (disabled, read-only).
+    /// which stays the user's. Nil when they can't (a menu, nothing reachable, a pinch), or when none of them landed,
+    /// and the script types instead; a failure the field itself gave (disabled, read-only).
     private func typeKeys(_ target: (how: String, what: String), text: String, submit: Bool, deadline: Date) async -> Result<[String: WorkbenchJSON], WorkbenchFailure>? {
         await waitForHand(deadline: deadline)
         let view = front
@@ -1040,7 +1042,7 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
         // The selection reaches WebKit's editor on the page's next frame; a key before it would type nothing.
         try? await Task.sleep(nanoseconds: 60_000_000)
         let strokes = WorkbenchInput.budgeted(WorkbenchInput.strokes(for: text, singleLine: found.singleLine))
-        // In order, and every key in before the field is ended (`WorkbenchKeys`); stopped when Tyler pauses agents.
+        // In order, and every key in before the field is ended (`WorkbenchKeys`); stopped when the user pauses agents.
         let keys = WorkbenchKeys(view: view, window: window, world: Self.world)
         await keys.strike(strokes, gap: WorkbenchInput.keyGap(count: strokes.count), stop: { agentsPaused || isClosed || Task.isCancelled })
         // The page gone from under the keys (it navigated as they landed): said, never typed again on whatever came.
@@ -1242,7 +1244,7 @@ final class WorkbenchPage: NSObject, ObservableObject, WKNavigationDelegate, WKU
     }
 
     /// The window closed itself (it has reported back): the page beneath carries on. The tab's own page asking to close
-    /// is left open: only Tyler and its agent close a tab.
+    /// is left open: only the user and its agent close a tab.
     func webViewDidClose(_ webView: WKWebView) {
         guard webView !== self.webView else { return }
         webView.removeFromSuperview()
@@ -1280,7 +1282,7 @@ private final class WorkbenchOnce {
 
 /// A tab's web view (and each window its page opens), which turns the keyboard down while an agent presses in it
 /// (`WorkbenchPage.click`). A press in a web view has WebKit take the keyboard for it a moment later (the page asks, and
-/// the window makes the view its first responder, never asking whether it accepts), from wherever it was: Tyler's
+/// the window makes the view its first responder, never asking whether it accepts), from wherever it was: the user's
 /// composer, as he types there. So while an agent presses, the view refuses to become first responder, and the window
 /// hands the keyboard straight back to what had it, before any key of his is read. Measured in real WebKit
 /// (WorkbenchInputWebKitTests): the page still gives the field pressed its caret, and the agent's keys, handed to the
@@ -1387,7 +1389,8 @@ private struct WorkbenchAck: Decodable {
     let text: String?
 }
 
-/// A tab moved, closed or paused under Tyler's own hand, or a blank one moved to another profile (`browser-tab-event`).
+/// A tab moved, closed or paused under the user's own hand, or a blank one moved to another profile
+/// (`browser-tab-event`).
 struct WorkbenchTabEvent: Encodable {
     let kind = "browser-tab-event"
     let tab: String
@@ -1400,7 +1403,7 @@ struct WorkbenchTabEvent: Encodable {
     var askDone: Bool?
 }
 
-/// The Workdesk's +: a tab of Tyler's own in a session (`browser-tab-open`).
+/// The Workdesk's +: a tab of the user's own in a session (`browser-tab-open`).
 struct WorkbenchTabOpen: Encodable {
     let kind = "browser-tab-open"
     let sessionId: String
@@ -1414,7 +1417,7 @@ private struct WorkbenchOpened: Decodable {
     let error: String?
 }
 
-/// Why something Tyler asked of the browser didn't happen, in words to show him.
+/// Why something the user asked of the browser didn't happen, in words to show him.
 struct WorkbenchFailure: Error, Equatable {
     let words: String
 }
@@ -1449,7 +1452,7 @@ struct WorkbenchPane: View {
     @ObservedObject var page: WorkbenchPage
     @ObservedObject var store: WorkbenchStore
     let tab: Workbench.Tab
-    /// Who asks, when the tab needs Tyler: its session's agent, Claude or Codex.
+    /// Who asks, when the tab needs the user: its session's agent, Claude or Codex.
     let agent: String
     /// Open in Browser, through the app's one door for links (`StateStore.openLink`), which says when it can't.
     let openInBrowser: (URL) -> Void
@@ -1510,9 +1513,9 @@ struct WorkbenchPane: View {
                 .fill(ConchPalette.divider)
                 .frame(height: 1)
 
-            // Under the bar, a line the tab says to Tyler: its agent needs him here, with Done; conch closed an idle tab of
-            // the session's agent to make room, with its ×; the page offers a passkey this browser can't use yet, with
-            // Open in Browser, where his passkeys work, and its ×.
+            // Under the bar, a line the tab says to the user: its agent needs him here, with Done; conch closed an idle
+            // tab of the session's agent to make room, with its ×; the page offers a passkey this browser can't use
+            // yet, with Open in Browser, where his passkeys work, and its ×.
             if let ask = tab.ask {
                 WorkbenchNotice(.needsYou(agent: agent, reason: ask.reason)) { store.answer(tab) }
                 Rectangle()
@@ -1572,14 +1575,14 @@ struct WorkbenchPane: View {
             takeFocusIfAsked()
         }
         .onChange(of: store.focusAddress) { _, _ in takeFocusIfAsked() }
-        // The field follows the page (a redirect, a link followed, an agent's command), unless Tyler is typing in it.
+        // The field follows the page (a redirect, a link followed, an agent's command), unless the user is typing in it.
         .onChange(of: page.url) { _, url in
             if !editing { draft = url?.absoluteString ?? "" }
         }
         .onChange(of: editing) { _, now in if now { store.touched() } }
     }
 
-    /// The tab Tyler just opened: its address field takes the keyboard, once, a moment after it is on screen, with its
+    /// The tab the user just opened: its address field takes the keyboard, once, a moment after it is on screen, with its
     /// caret showing. He saw a new tab whose field took his typing but showed no caret (2026-10-16), so it looked
     /// unfocused: the field editor is told to draw its caret and restart its blink, and the bar rings the field.
     private func takeFocusIfAsked() {
@@ -1622,7 +1625,7 @@ struct WorkbenchPane: View {
     }
 }
 
-/// What a new tab of Tyler's opens on: the profile he picked last for one, else Default.
+/// What a new tab of the user's opens on: the profile he picked last for one, else Default.
 enum WorkbenchNewTab {
     static let profileKey = "conch.workbench.newTabProfile"
 
@@ -1633,7 +1636,7 @@ enum WorkbenchNewTab {
 }
 
 /// The page's own web view, moved into the pane while it is shown and parked again when it isn't: never a second view,
-/// so switching tabs neither reloads the page nor loses where Tyler was in it.
+/// so switching tabs neither reloads the page nor loses where the user was in it.
 private struct WorkbenchHost: NSViewRepresentable {
     let page: WorkbenchPage
 
@@ -1666,7 +1669,7 @@ private struct WorkbenchHost: NSViewRepresentable {
     }
 }
 
-/// One of the Workdesk's own areas (its strip, its pane), for Tyler's hand in it to count as touching it
+/// One of the Workdesk's own areas (its strip, its pane), for the user's hand in it to count as touching it
 /// (`WorkbenchStore.watch`). Never takes a click: it is only where the area is.
 struct WorkdeskTouchArea: NSViewRepresentable {
     let store: WorkbenchStore

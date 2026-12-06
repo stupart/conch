@@ -35,7 +35,7 @@ import {
 } from "./resource-ledger.ts";
 
 /**
- * How the ledger looks at the Mac, and stops what Tyler asks it to (resource-ledger.ts is the model).
+ * How the ledger looks at the Mac, and stops what the user asks it to (resource-ledger.ts is the model).
  *
  * The cost, which the efficiency evals hold the daemon to: one look at the process table every `RESOURCE_SAMPLE_MS`
  * (30 s), never more often however often it is asked. Measured on 2026-11-11 with 2,261 processes: one
@@ -173,7 +173,7 @@ export class ResourceSampler {
   }
 
   /**
-   * One look, unless one is under way or the last was less than an interval ago. `force`: right after Tyler's own
+   * One look, unless one is under way or the last was less than an interval ago. `force`: right after the user's own
    * action (a stop), so what he stopped leaves the list now rather than at the next look.
    */
   sample(force = false): Promise<void> {
@@ -253,7 +253,7 @@ export class ResourceSampler {
 
   /**
    * `agent-auto-background`: while agents are over their CPU budget, a heavy leftover goes to macOS's background band.
-   * It still runs, after what Tyler is doing; nothing is stopped or paused, and Restore priority takes it back.
+   * It still runs, after what the user is doing; nothing is stopped or paused, and Restore priority takes it back.
    */
   private async autoBackground(now: number): Promise<boolean> {
     let moved = false;
@@ -382,8 +382,8 @@ async function setBackground(rows: readonly ProcessRow[], on: boolean, probe: Pr
 
 /**
  * Hold a resource (SIGSTOP to its group as it runs now) or let it go on (SIGCONT); move it to macOS's background band
- * (`taskpolicy -b`), where it runs only after what the person is doing, or back (`-B`). Each only on Tyler's word, but
- * `lower` by `agent-auto-background`. Process groups only: a VM or a simulator is stopped, never held.
+ * (`taskpolicy -b`), where it runs only after what the person is doing, or back (`-B`). Each only on the user's word,
+ * but `lower` by `agent-auto-background`. Process groups only: a VM or a simulator is stopped, never held.
  */
 export async function controlResource(
   entry: ResourceEntry,
@@ -449,7 +449,8 @@ export async function handleResourceRequest(request: ResourceRequest, deps: Reso
     const entry = ledger.find(request.id);
     if (!entry) return { kind: "resource-error", error: `nothing running is ${request.id}: \`conch resources\` lists what is` };
     const caller = await deps.caller(request.callerPid);
-    // An agent may decide for what is its own session's, like a `kill` of its own. Anything else is Tyler's to decide.
+    // An agent may decide for what is its own session's, like a `kill` of its own. Anything else is the user's to
+    // decide.
     if (!caller.person) {
       const mine = caller.session && entry.owner && entry.owner.agentSessionId === agentIdOf(caller.session);
       if (!mine) {

@@ -134,7 +134,7 @@ final class HistoryScrollFixTests: XCTestCase {
         }
     }
 
-    /// Tyler: "large areas of white in the conch conversation bar". He was reading the end of an idle
+    /// The user reported large blank areas in the conversation column. He was reading the end of an idle
     /// session when the daemon stopped publishing its live window — it keeps the eight busiest — and the
     /// record drew every message instead: the whole conversation moved from under the region into it. The
     /// region took that for history arriving above him and scrolled him its full height, past the end of a

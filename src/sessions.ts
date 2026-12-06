@@ -519,9 +519,9 @@ export async function findHookWindow(
  *
  * `claude --resume <id>` in a second terminal keeps the id, so the registry can
  * describe two live processes that share one. conch briefly collapsed them,
- * reasoning that one transcript meant one session. Tyler: "ive been using both
- * in the claude code tui - theyre both open and seem to have diverged with no
- * problems". He was right, and the transcript proves it — the same file carries
+ * reasoning that one transcript meant one session. The user reported using both
+ * in Claude Code's TUI, both open and diverged from each other with no
+ * problems. He was right, and the transcript proves it — the same file carries
  * records from ~/morrow-site and ~/morrow-swap, on separate branches, minutes
  * apart. Claude Code chains messages by parentUuid, so two windows write one
  * file and neither sees the other's work.
@@ -562,8 +562,9 @@ export function currentName(info: SessionInfo, claudeDir: string): SessionInfo {
   // outrank the generated title — correct when a registry name could only come
   // from a person, wrong once Claude Code started writing `morrow-e9` at startup
   // for every session: the slug masked real titles, and where none existed it
-  // beat the plain directory name. Tyler: "the mac app names of sessions are a
-  // bit off". A typed name still wins over a generated title, as before.
+  // beat the plain directory name. The user reported the Mac app's session names
+  // looked a little wrong. A typed name still wins over a generated title, as
+  // before.
   const typed = info.nameSource === "derived" ? undefined : info.name;
   const name = titles.custom ?? typed ?? titles.generated;
   // `undefined` here is deliberate: sessionLabel then falls to the directory,
@@ -726,10 +727,10 @@ export function setLabelOverride(
  */
 /**
  * `~/.config/conch/working-folders.json`: session id -> the folders its agent said it
- * works in. A session's `cwd` is where it STARTED, and Tyler's often work somewhere else
- * ("sometimes its different than the folder i start the session in"); the file tree and
- * the sidebar's grouping follow these instead when they are set. Kept by conch rather
- * than in the project, like labels, so it survives the project moving.
+ * works in. A session's `cwd` is where it STARTED, and the user's often work somewhere
+ * else (he said it sometimes differs from the folder a session starts in); the file tree
+ * and the sidebar's grouping follow these instead when they are set. Kept by conch
+ * rather than in the project, like labels, so it survives the project moving.
  */
 function workingFoldersPath(path?: string): string {
   return path ?? join(process.env.CONCH_CONFIG_DIR ?? dirname(LABELS_FILE), "working-folders.json");
@@ -788,9 +789,9 @@ export function renameSessionLabel(
  *
  * A session launched into a folder Claude Code has not seen sits on "Is this a
  * project you trust?" and does NOT write its registry file until that is
- * answered — so conch cannot see it, and the app looks broken. Tyler hit
- * exactly this: "it sucessdully made a new session btu that session didn't
- * then show in the conch app."
+ * answered — so conch cannot see it, and the app looks broken. The user hit
+ * exactly this: a new session was made successfully but never showed up in
+ * the conch app.
  *
  * `~/.claude.json` records `hasTrustDialogAccepted` per project, so this is
  * knowable BEFORE launching rather than inferred from a session that never

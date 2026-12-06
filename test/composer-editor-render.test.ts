@@ -8,8 +8,8 @@ import { join } from "node:path";
  * against ConchDesign (built here as its own module) with a small harness (test/fixtures/composer-editor-main.swift)
  * that hosts the editor in SwiftUI the way ComposerView does, in Dark mode, and types into it with key events.
  *
- * Tyler, 2026-10-04: "something is weird about the input bar in the conch app and the spellcheck like deletes / changes
- * what im typing sometimes and all the text goes invisible". The field was SwiftUI's TextEditor, configured from behind
+ * 2026-10-04: the user reported that spellcheck in the conch app's input bar sometimes deleted or changed what he
+ * typed, and that all the text went invisible. The field was SwiftUI's TextEditor, configured from behind
  * by an introspector; measured offscreen that day, SwiftUI turned autocorrect on in every update (whatever System
  * Settings said), wiped any open composition (an accent, a dead key, Japanese input) on any update at all, and the
  * introspector sometimes never reached the editor. ComposerEditor.swift has the numbers. These are the replacement's
@@ -94,7 +94,7 @@ describe.skipIf(!drawable)("the composer's editor, typed into in a real window",
   });
 
   /**
-   * Nothing is corrected as you type, with System Settings' correction on (macOS's default, and Tyler's), through focus,
+   * Nothing is corrected as you type, with System Settings' correction on (macOS's default, and the user's), through focus,
    * typing, republishing and an outside change; continuous checking stays on for the underlines; quotes and dashes stay
    * straight. And nothing writes the flags after the editor is made: SwiftUI wrote correction ON at every update.
    */
@@ -229,8 +229,8 @@ describe.skipIf(!drawable)("the composer's editor, typed into in a real window",
   });
 
   /**
-   * While a dictation fills the field it is read-only, and only so. 2026-10-05, Tyler: "make the transcript accumulate in
-   * the input bar with whatever text is already there instead of just showing like the last few words". ComposerView
+   * While a dictation fills the field it is read-only, and only so. 2026-10-05: the user asked for the transcript
+   * to build up in the input bar after any text already there, rather than show only the last few words. ComposerView
    * draws the dictation over the editor, which keeps the draft, the caret and the history underneath: what is typed
    * meanwhile is turned away (and the composer says why) rather than landing somewhere the field is not showing.
    */

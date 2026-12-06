@@ -84,7 +84,7 @@ describe("native Terminal session lifecycle", () => {
 
   /**
    * Claude Code 2.1.266 treats Ctrl-D like Ctrl-C: one press shows "Press Ctrl-D again to
-   * exit" and only a second within 800ms leaves. Tyler's close "did not exit cleanly after
+   * exit" and only a second within 800ms leaves. The user's close "did not exit cleanly after
    * Ctrl-D" because conch pressed once; the session sat at its prompt with the hint on screen.
    * Codex 0.155.1 leaves on one press, and its tab's process is gone within 200ms, so a second
    * press there would land in whatever the finished tab gives way to. The count is the
@@ -208,7 +208,7 @@ describe("native Terminal session lifecycle", () => {
   });
 
   /**
-   * A window can hold tabs from unrelated sessions — Tyler was explicit that closing one
+   * A window can hold tabs from unrelated sessions — the user was explicit that closing one
    * session's tab must never take a sibling tab, or its window, with it. These tests never
    * drive a real Terminal, so the proof is a property of the generated script itself: the
    * close is nested inside an `if` that matches ONLY this session's own tty by exact string
@@ -291,7 +291,7 @@ describe("native Terminal session lifecycle", () => {
 /**
  * 2026-10-05, with 30+ sessions open, two closes failed while the sessions were leaving normally. One "did not exit
  * cleanly after Ctrl-D" at the 4 s wait, and an injection 30 s later found its pid gone. The other, a session with a
- * 41 MB transcript, hit "Terminal automation timed out" at 4 s; it was still running 70 s later, and left once Tyler
+ * 41 MB transcript, hit "Terminal automation timed out" at 4 s; it was still running 70 s later, and left once the user
  * went to its tab by hand. A close now gives Terminal longer, waits longer for the pid, and does that waiting
  * outside the UI queue so every send to every other session doesn't wait on it.
  */

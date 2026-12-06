@@ -151,7 +151,7 @@ test("the watch set changes only the paths that came or went", () => {
 });
 
 /**
- * The 10-19 to 10-23 freeze. Every watch() and close() blocks the daemon's thread (0–2 s each on Tyler's Mac), and a
+ * The 10-19 to 10-23 freeze. Every watch() and close() blocks the daemon's thread (0–2 s each on the user's Mac), and a
  * changed set used to close and reopen all of them in the render: 18 live transcripts, 6–17 s. A session or sub-agent
  * starting must cost its own watcher, and no turn of the loop may do more than one.
  */
@@ -276,7 +276,8 @@ test("a transcript appended to steadily keeps rendering instead of starving", as
     // Not "exactly n", and not "within 600 ms": FSEvents coalesces on its own schedule, and on a busy Mac it held the
     // whole of a 600 ms run for one report (the gate, 2026-12-04). The point is that a turn still running produces
     // renders while it runs, rather than one at the very end: appended to until a second render comes, 5 s at most.
-    const until = Date.now() + 5_000;
+    // 20 s, not 5: beside the gate's builds macOS took over five seconds to bring the watch up at all (2026-12-05).
+    const until = Date.now() + 20_000;
     for (let i = 0; Date.now() < until && renders < 2; i++) {
       appendFileSync(path, `{"i":${i}}\n`);
       await Bun.sleep(10);
@@ -286,4 +287,4 @@ test("a transcript appended to steadily keeps rendering instead of starving", as
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}, 30_000);

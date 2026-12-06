@@ -32,8 +32,8 @@ import Foundation
 /// Frozen is a process that is running and does not answer. A process in the stopped state (SSTOP: `kill -STOP`, Ctrl-Z
 /// in the terminal that started it) or held by a debugger (traced) was paused on purpose, and is never signalled,
 /// whoever started it: it is said to be paused, and it answers again once it is continued. A running daemon that does
-/// not answer is replaced whoever started it, the app, a terminal or launchd: Tyler's is usually adopted, since every
-/// app rebuild relaunches the app while the daemon lives on.
+/// not answer is replaced whoever started it, the app, a terminal or launchd: the user's is usually adopted, since
+/// every app rebuild relaunches the app while the daemon lives on.
 public enum DaemonHealth {
     public struct Policy: Equatable, Sendable {
         /// Between pings.

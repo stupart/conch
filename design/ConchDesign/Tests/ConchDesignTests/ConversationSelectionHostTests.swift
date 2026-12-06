@@ -471,10 +471,10 @@ final class ConversationSelectionHostTests: XCTestCase {
         return (taken, dismissed)
     }
 
-    /// Tyler, 2026-10-02 and again 2026-10-05: "Dismiss button doesn't work". The selection took the row whole, and the
-    /// row was the bubble AND the line under it, so a press on Dismiss was a press on the message: it put the caret
-    /// down and the button never heard it. The bubble went only when the transcript's own copy retired it ("Oh its gone
-    /// now"). The selection now takes the bubble alone.
+    /// 2026-10-02 and again 2026-10-05: the user reported that the Dismiss button did nothing. The selection took the
+    /// row whole, and the row was the bubble AND the line under it, so a press on Dismiss was a press on the message:
+    /// it put the caret down and the button never heard it. The bubble went only when the transcript's own copy retired
+    /// it (he saw it vanish later on its own). The selection now takes the bubble alone.
     func testAPressOnDismissUnderAFailedSendIsTheButtonsNotTheSelections() {
         let before = dismissIsPressable(wholeRow: true)
         XCTAssertTrue(before.taken, "the shape before: the surface took the press")

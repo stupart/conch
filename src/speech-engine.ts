@@ -10,9 +10,9 @@ import type { TmuxBinary } from "./tmux-binary.ts";
  * Microphone, microphone-helper.ts; sox before 2026-11-11, and still the
  * fallback) captures the microphone, whisper.cpp (whisper-cli, and the warm
  * whisper-server) transcribes it with Metal, and the Silero VAD model trims the
- * silence. Tyler: "we built our audio capture on seashell because we made such
- * a great transcription tool — don't go stripping that out and replacing with
- * Apple defaults."
+ * silence. The user: audio capture was built on seashell because it is such a
+ * good transcription tool, and it must not be stripped out and replaced with
+ * Apple's defaults.
  *
  * conch.app carries the engine (scripts/embed-engine.sh builds the pinned
  * whisper.cpp and a trimmed sox into Contents/Helpers and puts the VAD model in

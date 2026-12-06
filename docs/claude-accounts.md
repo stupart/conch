@@ -28,7 +28,7 @@ Conch adds its lifecycle hooks to the selected configuration at login/launch usi
 
 ### Sign-ins for single sessions (one profile, one account per session)
 
-2026-11-01, Tyler: "one profile, choose which account a new session signs in as". A second profile was the only way to keep one session on one subscription, and it split settings and memory. A sign-in keeps the session in Default and changes only its account (`src/claude-session-sign-ins.ts`).
+2026-11-01, the user: keep one profile, and choose which account each new session signs in as. A second profile was the only way to keep one session on one subscription, and it split settings and memory. A sign-in keeps the session in Default and changes only its account (`src/claude-session-sign-ins.ts`).
 
 1. **Settings → Providers → Sign-ins for single sessions → Add a sign-in…** Step one opens Terminal on `claude setup-token`, in a throwaway `CLAUDE_CONFIG_DIR` with no credential from the shell, so Default's login and the rotation are untouched. Sign in in the browser with the account you want; the folder goes when it finishes, and the window clears the token once you press Return.
 2. Paste the token, name it, **Save**. The daemon writes it to the login Keychain (generic password, service `conch.claude.session-sign-in`, account the sign-in's id) by `/usr/bin/security -i`, with the command on STDIN, so no process's argv ever holds it. conch keeps only the name and date, in `~/.config/conch/claude-session-sign-ins.json`.

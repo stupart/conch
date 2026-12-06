@@ -2,15 +2,15 @@ import CoreGraphics
 import CoreText
 import Foundation
 
-// A video Tyler sends from his phone or drops on the Mac's composer, as an agent can read it: the model can't watch
-// video, so, as for a Show (`CanvasStoryboard`), it gets frames with their times. Tyler (09-25): "vise versa if
-// possible": the phone's own recordings, to the Mac; and (10-11) "we should be able to attach videos via drag and drop".
+// A video the user sends from his phone or drops on the Mac's composer, as an agent can read it: the model can't watch
+// video, so, as for a Show (`CanvasStoryboard`), it gets frames with their times. The user (09-25) asked for the
+// reverse direction too: the phone's own recordings, to the Mac; and (10-11) asked to attach videos by drag and drop.
 // The frames go as one contact sheet, a picture the model reads at once, rather than a dozen files to open. Pure: the
 // frames are pulled by `VideoFrames.swift`, the same code on both.
 //
-// Not its words. Its sound was transcribed until 2026-11-12, when Tyler, after hearing the test suite beep, said "maybe
-// we remove that functionality? its not v useful and it feels concerning". The message says its sound isn't sent, so an
-// agent doesn't take a video for a silent one (`unheard`).
+// Not its words. Its sound was transcribed until 2026-11-12, when the user, after hearing the test suite beep,
+// suggested removing that feature as not very useful and unsettling. The message says its sound isn't sent, so an agent
+// doesn't take a video for a silent one (`unheard`).
 
 public enum VideoStoryboard {
     /// The longest a video sent this way runs: Show's two minutes.

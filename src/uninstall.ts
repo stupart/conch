@@ -163,7 +163,7 @@ function shellWords(command: string): string[] | null {
 function isConchSourceCli(path: string): boolean {
   const normalized = path.replaceAll("\\", "/");
   if (!normalized.endsWith("/src/cli.ts")) return false;
-  // Case-insensitive: Tyler's checkout is ~/Projects/Conch, and the install
+  // Case-insensitive: the user's checkout is ~/Projects/Conch, and the install
   // side already matched hooks by exact command — an uninstall that could
   // not recognise its own source-checkout hooks left them behind (#139).
   return normalized
@@ -512,7 +512,7 @@ export async function runUninstall(
   // Everything past this point is SHARED — the launchd service, the tmux
   // session, the speech models. An agent scope must not reach any of it.
   //
-  // It did, once, on Tyler's machine: `conch uninstall --codex` removed the
+  // It did, once, on the user's machine: `conch uninstall --codex` removed the
   // Codex hooks as asked and then went on to delete the launch agent and kill
   // the daemon, because the scope only guarded the two loops above. A flag
   // named for one integration took the whole thing down. The guard belongs

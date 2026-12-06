@@ -5,8 +5,8 @@ import SwiftUI
 // in the Mac app (Workbench.swift there) and in a test's picture (WorkdeskRenderTests), from the design system's own
 // tokens, so what is checked by picture is what ships.
 //
-// Tyler, 2026-10-16: "letting me sign-in in an in-conch browser session and letting agents use that browser in the app
-// so i can watch them work".
+// 2026-10-16: the user asked to sign in within a conch browser session and let agents use that browser in the app while
+// he watches them work.
 
 /// The colour of an agent at work: the design system's `active` blue for its dots; for the badge's words a blue deep
 /// enough to read at 10 points on the badge's own opaque fill, whatever it sits on (4.8:1 in light, 6:1 in dark; a
@@ -220,17 +220,17 @@ public struct WorkdeskNewTabButton: View {
 /// agent's tab coming forward); and they end a fixed gutter before the + (`WorkdeskNewTabButton`), which sits outside the
 /// scroll at the strip's end, so however many there are it is never scrolled away or run into.
 ///
-/// Tyler's strip, full, 2026-10-16: the last tab was cut mid-letter against the + ("…in light anc"), and a tab he had
-/// just opened could be out of sight. Each tab names itself with `workdeskTab(_:)`, by the id `shown` uses.
+/// The user's strip, full, 2026-10-16: the last tab was cut mid-letter against the + ("…in light anc"), and a tab he
+/// had just opened could be out of sight. Each tab names itself with `workdeskTab(_:)`, by the id `shown` uses.
 ///
 /// What an agent last touched is at the right end (`Workdesk.run`), so the run opens there and goes back there when
-/// that changes (Tyler, 2026-10-30: "it should autoscroll to right end of tabs list when it can cause sometimes they are
-/// new but hidden"). "When it can" is the pointer: while it's in the run nothing scrolls, and whatever came meanwhile is
-/// shown when it leaves.
+/// that changes (2026-10-30: the user asked for the strip to scroll to its right end when it can, since new tabs were
+/// sometimes hidden). "When it can" is the pointer: while it's in the run nothing scrolls, and whatever came meanwhile
+/// is shown when it leaves.
 public struct WorkdeskTabRun<Content: View>: View {
     let shown: AnyHashable?
     /// A tab that needs the user (`Tab.ask`): scrolled into view as it comes, shown or not, so a request is never out
-    /// of sight at the far end of a full strip (Tyler, 2026-10-18: "it was all the way on the left so i missed it").
+    /// of sight at the far end of a full strip (2026-10-18: the user missed one because it sat at the far left).
     let attention: AnyHashable?
     /// The right end, as `Workdesk.run` orders it.
     let newest: Workdesk.RunEnd?
@@ -580,9 +580,9 @@ public struct WorkbenchBar: View {
     }
 
     /// Where the tab is, and where it goes when edited: the lock or globe and the field. With the keyboard it is ringed as
-    /// a field, so a new tab's waiting field reads as waiting before anything is typed (Tyler saw neither a caret nor a
-    /// ring there, and it looked unfocused). The ring is drawn behind, outside the layout, so nothing moves when it comes
-    /// and goes.
+    /// a field, so a new tab's waiting field reads as waiting before anything is typed (the user saw neither a caret
+    /// nor a ring there, and it looked unfocused). The ring is drawn behind, outside the layout, so nothing moves when
+    /// it comes and goes.
     private var address: some View {
         HStack(spacing: 4) {
             Image(systemName: facts.isSecure ? "lock" : "globe")
@@ -745,7 +745,7 @@ public struct WorkbenchNotice: View {
     let kind: Kind
     /// Done, or the ×.
     let action: () -> Void
-    /// The passkeys line's Open in Browser: the page in Tyler's own browser, where his passkeys work (2026-11-11).
+    /// The passkeys line's Open in Browser: the page in the user's own browser, where his passkeys work (2026-11-11).
     let open: (() -> Void)?
     @State private var isHovered: Bool
     @State private var isOpenHovered = false

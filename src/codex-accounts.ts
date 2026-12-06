@@ -9,8 +9,8 @@ export type CodexAccountStatus = ClaudeAccountStatus & {
   authType?: string;
   /**
    * Why the status is "unavailable", in a sentence the app shows under it and the daemon files. Every failure here was
-   * one bare "Status unavailable" until 2026-11-12, when Tyler said "my codex accounts … broken" and nothing anywhere
-   * said what had gone wrong: not the app, not the daemon's log, not errors.jsonl.
+   * one bare "Status unavailable" until 2026-11-12, when the user reported the Codex accounts broken and nothing
+   * anywhere said what had gone wrong: not the app, not the daemon's log, not errors.jsonl.
    */
   statusDetail?: string;
   /** Why usage couldn't be read when the account could. */

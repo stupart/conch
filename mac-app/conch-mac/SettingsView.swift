@@ -117,7 +117,7 @@ struct ConchSettingsView: View {
 /// Headed by where the natural voices stand (`naturalVoices`, src/voice-env.ts).
 /// A first run builds them in the background while macOS `say` speaks, and
 /// without this line nothing on screen said why every session sounded the same
-/// (Tyler, 2026-09-27: "the voices are all default Mac — what happened there?").
+/// (2026-09-27: the user asked why the voices were all the Mac's default ones).
 private struct SessionVoicesSection: View {
     @State private var rows: [(label: String, voice: String)] = []
     @State private var natural: NaturalVoicesStatus?
@@ -486,9 +486,9 @@ private struct ConchSettingRowView: View {
                 // I tried leading alignment first, reasoning that the left
                 // edge is what the eye follows. It left a dead gap between
                 // each control and the row's right edge, so the column looked
-                // unfinished: "still looks wack... just right align all the
-                // main elements for each setting row against the right edge
-                // like normal settings." The slot is sized to the widest
+                // unfinished, and the user asked for each row's main control
+                // to be right-aligned against the right edge, as settings
+                // usually are. The slot is sized to the widest
                 // control so trailing alignment costs no dead space.
                 //
                 // The line is the card's above them (`OnboardingCard`, 16 in): the daemon's and the login's switches end
@@ -1167,7 +1167,7 @@ struct ConchSettingsPage: View {
         case .permissions: ConchPermissionsView()
         case .setup: SetupSettingsTab()
         // What each session uses, green, yellow or red, and agents' budget (ConchDesign/ResourcesPage.swift), from the
-        // published state; Tyler's word on each goes over the socket (`ResourceRequests`).
+        // published state; the user's word on each goes over the socket (`ResourceRequests`).
         case .resources: ConchResourcesSettingsView()
         // Failure tickets (ConchDesign/FailureTickets.swift): the list and Fix, over the socket; a fix session's startup
         // terminal opens as the New session sheet's does.
@@ -1467,9 +1467,9 @@ struct SettingsAppearance: NSViewRepresentable {
 }
 
 
-/// Settings › Resources (2026-11-11): Tyler, "long term conch should probably show in its UI with green, yellow, red what
-/// sessions are using what in some view in settings or something … Long term u should prob be setting the 'budget' for
-/// how much continuous load agents can use in conch." Redrawn as the daemon publishes, every 30 s at most.
+/// Settings › Resources (2026-11-11): the user asked that, in the long term, conch show in a settings view, in green,
+/// yellow and red, what each session is using, and that conch set the budget for how much continuous load agents may
+/// use. Redrawn as the daemon publishes, every 30 s at most.
 struct ConchResourcesSettingsView: View {
     @EnvironmentObject private var store: StateStore
 

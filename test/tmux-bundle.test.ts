@@ -11,7 +11,7 @@ import { resolveTmux, type TmuxBinary } from "../src/tmux-binary.ts";
  * scripts/fetch-tmux.sh builds tmux 3.7c from pinned, sha256-checked sources
  * (libevent, jemalloc and utf8proc linked in statically, only the system linked
  * dynamically) and scripts/embed-tmux.sh puts it at Contents/Helpers/tmux,
- * signed like the app. "Download one thing and it works." (Tyler.) The daemon
+ * signed like the app. One download that just works, as the user asked. The daemon
  * resolves it CONCH_TMUX → the app → Homebrew → PATH, and publishes which.
  * The build phase runs here as Xcode runs it, with stand-ins for codesign and
  * lipo; the CI gate builds the app unsigned, so the scripts are the check.

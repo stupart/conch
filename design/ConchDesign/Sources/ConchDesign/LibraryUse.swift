@@ -1,7 +1,7 @@
 import Foundation
 
-/// Using and managing what the library lists (2026-11-11). Tyler: "Workflows - making the rest of the app like skills,
-/// workflows, etc much more pleasurable to use." Settings › Skills showed what a skill was and could try it in a new
+/// Using and managing what the library lists (2026-11-11). The user asked for skills, workflows and the like to be much
+/// more pleasant to use across the app. Settings › Skills showed what a skill was and could try it in a new
 /// session; it couldn't run one in a session already open, switch one off, say which sessions had it, or remove one, and
 /// conch had no notion of Claude Code's workflows at all (src/workflows.ts says what they are).
 ///

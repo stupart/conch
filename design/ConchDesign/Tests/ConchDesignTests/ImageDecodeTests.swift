@@ -119,9 +119,9 @@ final class ImageDecodeTests: XCTestCase {
         return data as Data
     }
 
-    /// Tyler: "some tall vertical images in the deliverable / review area are blurry". A tall picture decoded for the
-    /// width it is drawn at is at least that many pixels wide, the height following — never bounded by its long edge,
-    /// which is a thumbnail's rule and made a tall capture a sliver drawn magnified.
+    /// The user reported that some tall images in the deliverable and review area were blurry. A tall picture decoded
+    /// for the width it is drawn at is at least that many pixels wide, the height following — never bounded by its long
+    /// edge, which is a thumbnail's rule and made a tall capture a sliver drawn magnified.
     func testATallPictureDecodedForItsDrawnWidthIsAtLeastThatWideInPixels() throws {
         for (width, height) in [(1600, 6400), (1440, 2792)] {
             let url = directory.appendingPathComponent("tall-\(width)x\(height).png")

@@ -4,8 +4,8 @@ import Foundation
 /// the draft when they land. The app's `ComposerDraftStore` and `ComposerView` are the other half; these are their
 /// decisions, tested here (ComposerDictationTests).
 ///
-/// 2026-10-05, Tyler: "make the transcript accumulate in the input bar with whatever text is already there instead of
-/// just showing like the last few words". The field showed `live.partial` alone, in place of the draft. The daemon
+/// 2026-10-05: the user asked for the transcript to build up in the input bar after the text already there, rather
+/// than show only the last few words. The field showed `live.partial` alone, in place of the draft. The daemon
 /// transcribes a dictation in segments, one per breath, and `partial` is only the segment being heard now; everything
 /// said before it is in `transcriptPrefix`, which the composer never read (a 2,555-character dictation was there in
 /// full while the field showed its last few words). The draft vanished behind it as well.

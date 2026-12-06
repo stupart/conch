@@ -1,9 +1,8 @@
 # Install journeys
 
-Tyler's ask, verbatim: "i just want users to be able to install like one
-thing and it just works … mapping out install paths and making the ux super
-smooth via customer journey mapping and reducing it all to like minimum
-amount of steps max simplicity, great communication."
+The user's ask: people should install one thing and have it just work. Map the
+install paths as customer journeys, make the experience smooth, and cut it to
+the fewest steps, as simple as possible, with clear communication throughout.
 
 This is that map. One row per step a person actually takes, what they see,
 and where it goes quiet. Every "goes quiet" below was hit for real, most of
@@ -42,8 +41,8 @@ them on the new laptop on 2026-09-10; the ones already fixed say so.
 
 | step | what they type or see | goes quiet when | state |
 |---|---|---|---|
-| 1 | Settings → Phone app | `phone` defaults off, so the first thing a new machine shows is an error — and until today the tab reported it as "Could not read the daemon's pairing reply" | **fixed** in part (A15): the tab shows the daemon's own words and the exact `conch set phone true`. **Open, Tyler's call**: default `phone` on, or turn it on when the tab is opened |
-| 2 | scan the QR | the QR only exists with a relay, and `phone-relay-url` is empty on a fresh machine; the Worker URL lived only in the old Mac's settings | **fixed** in part: the tab names the setting and the command. **Open, Tyler's call**: ship the deployed relay URL as the default so a fresh install gets a QR with no setup |
+| 1 | Settings → Phone app | `phone` defaults off, so the first thing a new machine shows is an error — and until today the tab reported it as "Could not read the daemon's pairing reply" | **fixed** in part (A15): the tab shows the daemon's own words and the exact `conch set phone true`. **Open, the user's call**: default `phone` on, or turn it on when the tab is opened |
+| 2 | scan the QR | the QR only exists with a relay, and `phone-relay-url` is empty on a fresh machine; the Worker URL lived only in the old Mac's settings | **fixed** in part: the tab names the setting and the command. **Open, the user's call**: ship the deployed relay URL as the default so a fresh install gets a QR with no setup |
 | 3 | the phone connects | the pairing is one-per-phone; pairing a new Mac silently un-pairs the old | **fixed**: before saving a different Mac the phone asks "Replace <current host or relay endpoint>?" with Replace / Keep current; the same Mac with a fresh code needs no prompt. Still one pairing per phone — holding two Macs is the two-Mac work (roadmap C9), not this |
 
 ## Two Macs: how to try it
@@ -78,7 +77,7 @@ LAN. Call them A (the one you are sitting at) and B.
 Brew path: `brew install stupart/tap/conch`, allow the microphone, scan the
 QR. Three things a person does; everything else is conch's job. That needs
 `phone` on by default and a default relay URL — both are one-line changes
-waiting on Tyler, because the relay is his Cloudflare account and the LAN
+waiting on the user, because the relay is his Cloudflare account and the LAN
 port is a choice about what listens on a laptop.
 
 ## What this map is not

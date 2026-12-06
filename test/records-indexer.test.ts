@@ -261,7 +261,7 @@ test("a Codex rollout larger than one batch is read to the end", async () => {
 });
 
 test("a line as long as Codex's compacted records (9-15 MB) is read, and so is what follows it", async () => {
-  // At the old 8 MB default two of Tyler's rollouts stopped at such a line for good.
+  // At the old 8 MB default two of the user's rollouts stopped at such a line for good.
   const f = fixture({ maxRecordBytes: undefined, batchBytes: 1024 * 1024, batchLines: 256 });
   f.write(id(1), message("big", "x".repeat(12 * 1024 * 1024)) + message("after", "still read"));
   await until(f.indexer, () => f.store.counts().items === 2, 100);

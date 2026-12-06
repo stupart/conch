@@ -2,8 +2,8 @@ import Foundation
 
 /// The one calm line about the natural voices, for the Mac's window and control bar and the iPhone's list.
 ///
-/// Tyler, 2026-09-28: "Please add the visible thing but also it should 'just work'." The voices heal themselves
-/// (src/voice-heal.ts), so the brand rule, speak when it matters, decides what shows:
+/// 2026-09-28: the user asked for the visible notice, and for the voices to just work as well. The voices heal
+/// themselves (src/voice-heal.ts), so the brand rule, speak when it matters, decides what shows:
 ///
 /// - healthy: nothing, ever;
 /// - healing (a first setup, or a background repair): a quiet line, no action, gone when it's done;

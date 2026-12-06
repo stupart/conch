@@ -1,9 +1,8 @@
 import Foundation
 import SwiftUI
 
-// Teams (2026-11-12). Tyler: "would be nice to add 'teams' to conch settings to where we can set up team structures with
-// specialized agents, rules for how they'll work together, and a hierarchy and then i can spin up or pass tasks to team
-// types."
+// Teams (2026-11-12). The user asked for teams in conch's settings: team structures of specialised agents, rules for
+// how they work together and a hierarchy, so he could start a team type or pass it tasks.
 //
 // A team template is a set of roles, one of them the lead and the rest reporting up to it, and rules: plain-language
 // instructions conch hands every member. A running team is one instance of a type, on one task: its members are sessions

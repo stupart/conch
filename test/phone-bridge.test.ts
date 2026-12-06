@@ -412,7 +412,7 @@ describe("file serving", () => {
   });
 });
 
-// Tyler: "a huge improvement would be having all content viewable and interative on phone app".
+// The user wanted all content viewable and interactive in the phone app.
 // `/file` now serves every deliverable a session holds and what a published page loads from its
 // own folder, so each rule that keeps it from serving anything else is pinned here, through the
 // one handler both transports call.

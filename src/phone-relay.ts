@@ -500,10 +500,10 @@ export class MacRelayPeer {
         // under keys we no longer hold — the state after our relay socket
         // reconnects or the daemon restarts. Dropping the frame silently left
         // the phone encrypting into a void for MINUTES: it had a session, we
-        // did not, and nothing told it otherwise. Measured on Tyler's phone as
-        // "paired 12:19:24, rejected 12:22:27", with every send in between
-        // failing as "daemon reply timed out" and reported to him as
-        // "Couldn't reach the Mac".
+        // did not, and nothing told it otherwise. Measured on the user's phone
+        // as "paired 12:19:24, rejected 12:22:27", with every send in between
+        // failing as "daemon reply timed out" and reported to him as "Couldn't
+        // reach the Mac".
         //
         // Closing is the signal. The phone's transport already reconnects with
         // backoff and opens a fresh handshake, which turns a multi-minute
@@ -563,7 +563,7 @@ export class MacRelayPeer {
       this.#lastAuthenticatedAt = Date.now();
       // Say that a phone got in. Without this, a failed pairing and a phone
       // that never dialled look identical from the Mac: the log shows the
-      // relay connected and then nothing, forever. Tyler spent an evening
+      // relay connected and then nothing, forever. The user spent an evening
       // stuck on "Looking for your Mac" with no way to tell which it was.
       this.log("phone paired — session established");
       this.onAuthenticated?.();

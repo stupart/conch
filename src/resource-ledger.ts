@@ -16,13 +16,13 @@ import {
 
 /**
  * The resource ledger: what agent sessions started that is still running, whose it is, how long it was meant to live,
- * and, once that is over, the question to Tyler: Stop, Keep, or Ask later.
+ * and, once that is over, the question to the user: Stop, Keep, or Ask later.
  *
- * Tyler, 2026-11-11: "maybe we need like a resource ledger as part of conch so things are linked to the sessions that
- * made them or are using them and we can have less loose ends for things that are meaning to run temporarily." That
- * night his Mac had about twenty dev servers, a headless Chrome two days old, a colima VM six days up at 6 GB, another
- * at 20 GB and three booted simulators, none with a living owner, at a load average of 113, and nobody could say which
- * session had started what or whether it was still needed.
+ * 2026-11-11: the user suggested a resource ledger in conch, linking things to the sessions that made or use them, so
+ * fewer loose ends are left by things that are only meant to run for a while. That night his Mac had about twenty dev
+ * servers, a headless Chrome two days old, a colima VM six days up at 6 GB, another at 20 GB and three booted
+ * simulators, none with a living owner, at a load average of 113, and nobody could say which session had started what
+ * or whether it was still needed.
  *
  * How a resource gets its owner, strongest evidence first:
  *  1. **Declared.** `conch resources add` from the session's shell: the owner is the session that ran it, with the
@@ -204,7 +204,7 @@ export function isAgentProcess(args: string): boolean {
 }
 
 /**
- * An app, a system service or an extension: Tyler's or the system's, never a session's loose end. A tool that only
+ * An app, a system service or an extension: the user's or the system's, never a session's loose end. A tool that only
  * lives inside a bundle is not an app: Xcode's python (`Xcode.app/Contents/Developer/…/Python.app/…`) served an
  * agent's page on 2026-11-11.
  */
@@ -446,11 +446,11 @@ export interface LedgerMemory {
   decisions: Record<string, Decision>;
   /** Sessions that named a simulator, by the device's identity: the first one, and when its command started. */
   simulatorTouches: Record<string, { owner: ResourceOwner; startedAt: number; users: string[] }>;
-  /** Resources Tyler held (SIGSTOP), by identity, and when: a restart must still say they are paused. */
+  /** Resources the user held (SIGSTOP), by identity, and when: a restart must still say they are paused. */
   held: Record<string, number>;
-  /** Resources in the background band (`taskpolicy -b`), by identity: by Tyler, or by `agent-auto-background`. */
+  /** Resources in the background band (`taskpolicy -b`), by identity: by the user, or by `agent-auto-background`. */
   lowered: Record<string, { at: number; by: "you" | "auto" }>;
-  /** Sessions whose processes Tyler moved to the background band, by agent session id. */
+  /** Sessions whose processes the user moved to the background band, by agent session id. */
   loweredSessions: Record<string, number>;
 }
 
@@ -557,9 +557,9 @@ export interface PublishedResource {
   levelReasons?: string[];
   /** Its CPU, the mean over the last five minutes, once there are enough looks to say. */
   cpuSustained?: number;
-  /** Paused (SIGSTOP) by Tyler. */
+  /** Paused (SIGSTOP) by the user. */
   held?: true;
-  /** In the background band (`taskpolicy -b`): by Tyler, or by `agent-auto-background`. */
+  /** In the background band (`taskpolicy -b`): by the user, or by `agent-auto-background`. */
   lowered?: "you" | "auto";
 }
 
@@ -584,8 +584,9 @@ export const ASK_LATER_MS = 4 * 60 * 60_000;
 const ENDED_AFTER_MISSES = 2;
 
 /**
- * Tyler's word on a resource: stop it, keep it, ask later; hold it (SIGSTOP) or let it go on (SIGCONT); move it to the
- * background band (`taskpolicy -b`) or back (`-B`). Every one only ever on his action, but for `agent-auto-background`.
+ * The user's word on a resource: stop it, keep it, ask later; hold it (SIGSTOP) or let it go on (SIGCONT); move it to
+ * the background band (`taskpolicy -b`) or back (`-B`). Every one only ever on his action, but for
+ * `agent-auto-background`.
  */
 export type ResourceAction = "stop" | "keep" | "later" | "hold" | "resume" | "lower" | "restore";
 export const RESOURCE_ACTIONS: readonly ResourceAction[] = ["stop", "keep", "later", "hold", "resume", "lower", "restore"];

@@ -9,13 +9,13 @@ import SwiftUI
 //
 // Normal use: the strip's Terminal is a button. A press asks the daemon to bring the session's real terminal forward
 // (`terminal-focus`: its Terminal window and tab, out of the Dock; or its tmux window and pane in the terminal attached to
-// it) and changes nothing in conch — the pane stays, nothing is read, no permission is asked. Tyler: "it is no use having
-// an image of the terminal lol. Maybe we just make that button bring you to the terminal session instead."
+// it) and changes nothing in conch — the pane stays, nothing is read, no permission is asked. The user found a picture
+// of the terminal of no use, and suggested the button take you to the terminal session instead.
 //
 // The Terminal Mirror: the session's own Claude Code or Codex, live, as its terminal shows it. View-only. A DEBUG view,
-// off unless Debug › Show Terminal Mirror is on or Option is held on the button (`ConchTerminalStrip`): "We could keep it
-// as a debugging feature tho, cause it is useful for u to make sure the terminal matches conch in one image." Agents get
-// that as one picture from `conch parity` (src/parity.ts), which asks nothing of this file.
+// off unless Debug › Show Terminal Mirror is on or Option is held on the button (`ConchTerminalStrip`): the user
+// suggested keeping it for debugging, since one picture is a useful way for an agent to check the terminal matches
+// conch. Agents get that as one picture from `conch parity` (src/parity.ts), which asks nothing of this file.
 //
 // Where the picture comes from, best first (src/terminal-mirror.ts finds which):
 //  - a tmux pane: the daemon's `capture-pane -e` of it, re-read every 300 ms and drawn as text in its own colours

@@ -13,8 +13,8 @@ import {
   type SkillLocation,
 } from "../src/skills-library.ts";
 
-// A skill's switch in Settings › Skills (2026-11-11). Tyler: "making the rest of the app like skills, workflows, etc much
-// more pleasurable to use." A Claude skill of the person's own is switched on or off for new sessions the way Claude Code
+// A skill's switch in Settings › Skills (2026-11-11). The user asked for the rest of the app, skills,
+// workflows and the like, to be much more pleasant to use. A Claude skill of the person's own is switched on or off for new sessions the way Claude Code
 // itself does it, `skillOverrides["<name>"]: "off"` in a settings file (Claude Code 2.1.322's schema: "Per-skill listing
 // overrides keyed by skill name … Absent = on"), previewed as a diff first and written with the preview's hash, as the
 // plugin and server switches are (config-write.ts).

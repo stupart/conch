@@ -8,7 +8,7 @@ import { PAGE_BUDGET, pageOf } from "./skills-library.ts";
 
 /**
  * Benchmarks (2026-10-28): the indexes and leaderboards worth knowing when judging a model or an agent, as a catalog
- * beside the skills library. Tyler: "and then lets also make a new tab for benchmarks".
+ * beside the skills library. The user asked for a new tab for benchmarks as well.
  *
  * The catalog is a file in the repository (`assets/benchmarks.json`), compiled into the daemon as its other texts are,
  * and researched by hand (106 indexes on 28 Oct 2026): what each one measures, who keeps it, how fresh it is, and a

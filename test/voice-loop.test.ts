@@ -884,7 +884,7 @@ describe("a first message to a new session is confirmed by the agent, never by i
 });
 
 /**
- * 2026-10-05, Tyler: "just had a message say it failed to send but it worked". The words went in, and the
+ * 2026-10-05: the user had a message reported as failed to send though it had gone through. The words went in, and the
  * conversation that took them was not the one conch was watching: the session's count never moved, the hook's
  * report came in under another id, so three Returns later conch called it lost and put the words on the
  * clipboard. A process that starts a new conversation keeps its pid and its terminal, so the evidence for a
@@ -1072,7 +1072,7 @@ describe("words a process took into a new conversation are delivered, not lost",
  * finished, shown in window 94777. The words typed there became a NEW background job, 5e5e5e12, which Claude
  * Code started on a spare process from that window: its hook reported them with pid 0, the window's registry
  * file never changed, and the job's transcript was not the one conch counted. conch called the send lost and
- * put the words on the clipboard. Tyler: "just had a message say it failed to send but it worked".
+ * put the words on the clipboard, and the user was told a send had failed that had gone through.
  *
  * Each test turns one condition and shows both outcomes: what the rule counts, and the line it never crosses.
  */
@@ -1308,7 +1308,7 @@ describe.skipIf(!resolveTmux().found || !suiteTmux)("a first message, typed into
     } finally { await a.cleanup(); }
   }, 20_000);
 
-  // 2026-10-05, Tyler: "part of my message sent somehow and i had to go to the terminal and send the full one".
+  // 2026-10-05: only part of the user's message went in, and he had to send the whole of it from the terminal.
   test("a long message goes in as one paste and arrives whole", async () => {
     expect(longMessage).toHaveLength(3_580);
     expect(longMessage).not.toContain("\n");
@@ -1583,7 +1583,7 @@ describe("an inject says whether it landed", () => {
    * The send that started this: 2026-09-16, three messages from the phone, a modal dialog
    * open on the Mac swallowing every AppleScript call. conch fell back to the clipboard,
    * refused to claim delivery, said why out loud on the Mac — and told the phone "failed".
-   * Tyler, in another room, had no way to learn that a popup was eating his messages.
+   * The user, in another room, had no way to learn that a popup was eating his messages.
    */
   test("a dialog blocking the Mac says so, and says where the words are", async () => {
     const events: RecordObservation[] = [];
@@ -1602,7 +1602,7 @@ describe("an inject says whether it landed", () => {
 /**
  * A send macOS refused for want of a permission says which one, on the phone, in the Mac app and aloud: the apps put
  * an Open Settings beside `accessibility-permission-denied` (`ConchPermissionTrouble`), where "the Mac wouldn't let
- * conch type" sent Tyler nowhere.
+ * conch type" sent the user nowhere.
  */
 describe("a send stopped by a missing permission names it", () => {
   test("keystrokes System Events refused for Accessibility: the reason, and the line, are Accessibility's", async () => {
@@ -1812,7 +1812,7 @@ describe("a held mic (setup's microphone check) holds as an open dictation does"
 });
 
 describe("the speech funnel", () => {
-  // Tyler was mid-dictation when another session's turn ended and conch read it
+  // The user was mid-dictation when another session's turn ended and conch read it
   // over the top of him. Dropped, not deferred: the turn stays latched.
   test("speech does not start while a mic is open, and the state never claims it does", async () => {
     const h = harness();
@@ -1852,7 +1852,7 @@ describe("the speech funnel", () => {
     await h.voice.close();
   });
 
-  // Tyler, 2026-10-08: "how do i just turn it off and have it stop talking??" Manual holds only what conch
+  // 2026-10-08: the user asked how to turn speech off altogether. Manual holds only what conch
   // volunteers; Read replies aloud off (settings `speak`) is silence, a person's own recite included.
   test("Read replies aloud off: nothing is said, a recite included, and no state claims a reading", async () => {
     const h = harness({ paused: true, cfg: { speak: false } });
@@ -1962,7 +1962,7 @@ describe("turns and the audio holder", () => {
   });
 
   // The claim landed and the Mac opened its mic in the same second, then both
-  // machines transcribed Tyler and both injected.
+  // machines transcribed the user and both injected.
   test("the phone claiming the audio during the announcement keeps the Mac's mic shut", async () => {
     const h = harness({ holdSpeech: true, cfg: { micCues: true } });
     const turn = h.voice.handle(accepted(h, turnEnd()));
@@ -2025,9 +2025,9 @@ function replaceApproval(path: string, next: "resolved" | "new-request"): void {
 
 describe("permission request lifetime", () => {
   test("a prompt still announces when bypass-permissions is on", async () => {
-    // Tyler's own settings.json had `"bypass-permissions": true`, and every
-    // permission prompt on the machine went silent: "not getting notified that
-    // there were permissiosn questions it just said it was working".
+    // The user's own settings.json had `"bypass-permissions": true`, and every
+    // permission prompt on the machine went silent: he was never told of a
+    // permission question, only that the session was working.
     //
     // The setting only decides how conch STARTS sessions — it adds the agent's
     // bypass flag to the command line — so it cannot bind a session conch did
@@ -2315,7 +2315,7 @@ describe("permission by voice", () => {
 });
 
 describe("the mic, the cue and the composer", () => {
-  // Tyler: "clicking it turns it on (but it says reading first for some reason)".
+  // The user found that clicking the mic turned it on, though conch said it was reading first.
   // A dictation into the composer is visual; a voice wake still announces.
   test("a composer dictation opens the mic without announcing or cueing first", async () => {
     const h = harness({ cfg: { micCues: true } });
@@ -2486,8 +2486,8 @@ describe("dictation failure recovery", () => {
   });
 
   test("one utterance drained twice is recovered once, not repeated in the draft", async () => {
-    // Tyler's report: a sentence arrived in the composer six times, space-joined,
-    // "until i closed the convo bar". The published dictation itself held the
+    // The user's report: a sentence arrived in the composer six times, space-joined,
+    // until he closed the conversation bar. The published dictation itself held the
     // repeats, so nothing on the app side could have deduplicated them — the
     // recovery joined a drain backlog in which the same words appeared again and
     // again. Here the buffered segment and the words the drain hands back are the
@@ -3626,7 +3626,7 @@ describe("answering the question a session is waiting on", () => {
     expect(h.answered).toEqual([[{ press: "2" }]]);
   });
 
-  test("a question Tyler has since talked past is not waiting, though it never got a result", async () => {
+  test("a question the user has since talked past is not waiting, though it never got a result", async () => {
     const h = harness();
     const sent = await h.voice.handle(inject("A2", {
       transcriptPath: transcript(
@@ -3662,14 +3662,14 @@ describe("answering the question a session is waiting on", () => {
   });
 
   test("words for a lone multi-select question are words of your own, typed with the measured keys", async () => {
-    // Tyler's typed answer to "Ship tonight" from the phone, refused twice (2026-09-28): "takes its
+    // The user's typed answer to "Ship tonight" from the phone, refused twice (2026-09-28): "takes its
     // options, not words of your own". The picker offers "Type something" on multi-select too.
     const h = harness();
     const path = asking(question("Gamma", ["G1", "G2", "G3"], true));
-    expect(await h.voice.handle(inject("Lets review everything, then audit", { transcriptPath: path }))).toBe(true);
+    expect(await h.voice.handle(inject("Lets test everything, then deploy", { transcriptPath: path }))).toBe(true);
     expect(await h.voice.handle(inject("g1, G3", { transcriptPath: path }))).toBe(true);
     expect(h.answered).toEqual([
-      ["Down", "Down", "Down", { type: "Lets review everything, then audit" }, "Down", "Enter", { press: "1" }],
+      ["Down", "Down", "Down", { type: "Lets test everything, then deploy" }, "Down", "Enter", { press: "1" }],
       [{ press: "1" }, { press: "3" }, "Right", { press: "1" }],
     ]);
     expect(h.texts).toEqual([]);
@@ -3756,7 +3756,7 @@ describe("answering the question a session is waiting on", () => {
   });
 
   test("keys the picker takes without recording an answer are a failure, not \"answered\"", async () => {
-    // Tyler's answer to a question with previews: every key landed, only the highlight moved.
+    // The user's answer to a question with previews: every key landed, only the highlight moved.
     const h = harness({
       pickerIgnoresKeys: true,
       // The session writes on meanwhile. The tool's own schema names an `answers` field too.
@@ -3803,7 +3803,7 @@ describe("answering the question a session is waiting on", () => {
 });
 
 describe("answering a permission prompt from the Mac card", () => {
-  // Tyler: "it was a confirm thing but it wasn't surfacing in conch". The card sends
+  // The user had a confirm prompt that never surfaced in conch. The card sends
   // `approve` with the prompt's id; the loop presses the same keys a spoken answer does.
   const approve = (kind: "once" | "deny", id: string, path = pendingBash()) =>
     inject("Allow Bash", { transcriptPath: path, pid: 4242, approve: { kind, id } });
@@ -3836,7 +3836,7 @@ describe("answering a permission prompt from the Mac card", () => {
     expect(h.keys).toEqual([]);
   });
 
-  // 2026-10-28: Tyler's Allow for a Bash prompt in a session on his Blueprint account. Reading whether the dialog was
+  // 2026-10-28: the user's Allow for a Bash prompt in a session on his Blueprint account. Reading whether the dialog was
   // still up threw ("Account profiles must have separate directories"), the throw left the loop, and the apps had only
   // a bare "Not delivered." to show, with nothing on record but the daemon log.
   test("an answer that throws presses nothing more, and comes back saying so, on record", async () => {
@@ -3963,7 +3963,7 @@ describe("a question known only from Claude Code's PermissionRequest hook", () =
     expect([...byCard.texts, ...byWords.texts]).toEqual([]);
   });
 
-  // 2026-10-11: Tyler answered a two-question card, sent a message a second later, and it was refused ("the session is
+  // 2026-10-11: the user answered a two-question card, sent a message a second later, and it was refused ("the session is
   // asking 2 questions at once…"): the hook's copy of the questions outlived the answer while the row still read
   // "waiting", until the session's next event.
   test("once answered, the questions are spent: the next words are a message, not another answer", async () => {
@@ -4178,7 +4178,7 @@ describe("a session that starts again in a new process", () => {
 });
 
 /**
- * A send to a terminal the session has left (`dead-target.ts`). Tyler's "conch" ran as a
+ * A send to a terminal the session has left (`dead-target.ts`). The user's "conch" ran as a
  * background job he watched through a `claude attach` window (pid 10231); stopped, the job
  * leaves that window open on nothing, and the row names it until the registry says otherwise.
  * Nothing is typed there: the words go back to the draft with a reason the row can show, and
@@ -4523,9 +4523,9 @@ describe("a publication's verdict, and what it files", () => {
 });
 
 /**
- * Approve only when the agent asks, and approving tells the agent (2026-10-05). Tyler, after using #502: "I don't really
- * get the point of the approve button... maybe we only show it if the AI sets some sort of flag in the review that it's
- * asking for me to approve some work?" Here: the daemon files the request (checked again where it files it), and the
+ * Approve only when the agent asks, and approving tells the agent (2026-10-05). After using #502 the user saw no point in
+ * an Approve button on every result and suggested showing it only when the agent flags in the review that it is asking
+ * him to approve some work. Here: the daemon files the request (checked again where it files it), and the
  * held `Approved: …` goes to the session through the loop's own delivery path, as the composer's send does, confirmed by
  * the agent's own evidence. The rules around it are test/approve-when-asked.test.ts's.
  */
@@ -4760,7 +4760,7 @@ describe("a slash command is typed once and confirmed by the screen", () => {
   });
 });
 
-// 2026-11-29: what is said to the chief of staff is filed as Tyler's own words (chief-inbox.ts), so everything conch
+// 2026-11-29: what is said to the chief of staff is filed as the user's own words (chief-inbox.ts), so everything conch
 // types there is kept as whose it was, and a prompt of those words is his only when the sender was him.
 describe("what conch types into the chief is his only when he sent it", () => {
   /** The ledger the daemon keeps of the loop's typing, and what a prompt of those words would then be. */
@@ -4810,7 +4810,7 @@ describe("what conch types into the chief is his only when he sent it", () => {
   });
 });
 
-describe("another session's message (`conch message`), delivered without touching Tyler's", () => {
+describe("another session's message (`conch message`), delivered without touching the user's", () => {
   // 2026-11-12: an agent's message goes in by the path his sends take, and none of what that path does with HIS words.
   const peer = (text: string, over: Partial<TurnEvent> = {}) => inject(text, { peer: true, ...over });
 
@@ -4856,7 +4856,7 @@ describe("another session's message (`conch message`), delivered without touchin
     expect(h.errors).toEqual([]);
   });
 
-  test("Tyler's own send keeps every one of those", async () => {
+  test("the user's own send keeps every one of those", async () => {
     const seen: Array<Record<string, unknown> | undefined> = [];
     const h = harness({
       terminal: {

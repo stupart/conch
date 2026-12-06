@@ -13,8 +13,8 @@ import { isMacAppOnlyRequest } from "../src/phone-bridge.ts";
 import { parseProcessRows, type ProcessRow } from "../src/process-table.ts";
 import { restartRequest } from "../src/session-lifecycle.ts";
 
-// 2026-11-12, Tyler: "what's the status of some agents missing from conch and how do we attach them? is there a way to
-// see ones that are active but not in conch and then move them in?" A `cswap run 3 -- claude --continue` session ran
+// 2026-11-12: the user asked about agents missing from conch: how to see sessions that are running but not in conch,
+// and how to move them in. A `cswap run 3 -- claude --continue` session ran
 // in conch's own tmux as no row at all, its registry in claude-swap's folder.
 
 let root: string;
@@ -96,7 +96,7 @@ test("a run's restart and fork come back in its folder; a profile's by its accou
   expect(profile.request.claudeConfigDir).toBeUndefined();
 });
 
-// A process table shaped like Tyler's Mac on 2026-11-12: conch's tmux, Terminal, iTerm and the ChatGPT app.
+// A process table shaped like the user's Mac on 2026-11-12: conch's tmux, Terminal, iTerm and the ChatGPT app.
 const ME = 501;
 function table(extra: string[] = []): ProcessRow[] {
   return parseProcessRows([

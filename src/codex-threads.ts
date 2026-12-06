@@ -5,10 +5,10 @@ import { readCodexTerminalSessions } from "./codex-terminal-sessions.ts";
  *
  * conch's other Codex path (`codex-sessions.ts`) is fed by `conch codex-hook`,
  * which needs hooks wired into ~/.codex — shared config that only takes effect
- * on session start. Tyler's constraint rules that out: "be careful not to mess
- * up my live working codex session but it would be nice to see them in the
- * apps... without turning them off or messing with them". You cannot wire a
- * hook into a session that is already running.
+ * on session start. The user's constraint rules that out: they wanted to see
+ * their live Codex sessions in the apps, without turning them off or
+ * disturbing them in any way. You cannot wire a hook into a session that is
+ * already running.
  *
  * Codex keeps everything needed under ~/.codex, so conch can simply LOOK.
  * Opened read-only, this cannot take a write lock on a database Codex is
@@ -87,8 +87,8 @@ export interface CodexThreadsOptions {
  * has OPEN, but a person works across several in a day and Codex locks only the
  * one it is writing — measured exactly that: "asset generator" held the lock
  * after fourteen idle hours while "release notes", used seventy-one minutes earlier,
- * had none and vanished. Tyler noticed immediately, and he was right to: a
- * session he had been in an hour ago is obviously still his.
+ * had none and vanished. The user noticed immediately, and was right to: a
+ * session they had been in an hour ago is obviously still theirs.
  *
  * A Claude session is listed for as long as its process lives, which is usually
  * a working day, so this is the closer analogue. The cost of being generous is
@@ -130,7 +130,7 @@ export function machineBootedAtMs(): number | null {
  *     2. No, quit
  *
  * A session held there never starts, never registers, and from outside looks
- * identical to one that failed — which is exactly what happened to Tyler
+ * identical to one that failed — which is exactly what happened to the user
  * resuming into `~/morrow-swap`.
  *
  * `config.toml` records the answer per project as `projects.<path>.trust_level`,
@@ -290,8 +290,8 @@ function forgetCodexDatabase(path: string): void {
  * Label a Codex row from the THREAD, never from its directory.
  *
  * conch labels a Claude session by directory basename, which works because
- * those live in different repos. Every one of Tyler's Codex threads runs from
- * his home directory, so that rule would render every row "you".
+ * those live in different repos. Every one of the user's Codex threads runs
+ * from their home directory, so that rule would render every row "you".
  */
 export function codexThreadLabel(row: {
   name?: string | null;
@@ -318,8 +318,8 @@ const ACTIVE_WITHIN_MS = 20_000;
  *
  * This is the signal that was missing. Claude lists a session for as long as its
  * PROCESS lives, however idle — but a Codex thread had only recency to go on, so
- * conch hid one Tyler still had open simply because he had not typed in it for
- * twelve hours. Two tools, same session, different rules.
+ * conch hid one the user still had open simply because they had not typed in
+ * it for twelve hours. Two tools, same session, different rules.
  *
  * `~/.codex/thread-writer-locks/<thread-id>.lock` is Codex's own answer.
  * Verified against a live machine: the lock for the open thread was held by
@@ -362,8 +362,8 @@ export async function readCodexLockHolders(
   // A lock FILE is not a lock. Codex holds an exclusive lock for as long as the
   // session lives and removes the file on a clean exit — but a reboot is not a
   // clean exit, and the files it leaves behind made conch report sessions that
-  // died with the machine. Tyler saw six rows for one session; five were these
-  // and a stale recency window, every one already resolving to pid 0.
+  // died with the machine. The user saw six rows for one session; five were
+  // these and a stale recency window, every one already resolving to pid 0.
   //
   // One `lsof` for every lock at once, not one per file: this runs on the
   // render path, and the count is small but the cost is not. The real probe is
@@ -409,13 +409,13 @@ function probeHeldLocks(paths: string[]): Promise<string | null> {
  * The longest one lock probe answers for, when nothing says it has gone stale.
  *
  * `lsof` over the locks is not cheap however few there are: to find who holds a
- * file it walks every open file of every process on the Mac. Measured on
- * Tyler's (1,578 processes, 2026-09-28): 0.31 s a run, nearly all of it kernel
+ * file it walks every open file of every process on the Mac. Measured on the
+ * user's (1,578 processes, 2026-09-28): 0.31 s a run, nearly all of it kernel
  * time. And it ran on every render. A streaming transcript asks for a render
  * every 250 ms, so the daemon ran it back to back — 162 a minute, about 97% of
  * a core — and because each read outlasted the 250 ms before the next request,
- * the reconciler threw every one away and the panel never rendered at all
- * while the turn streamed.
+ * the reconciler threw every one away and the panel never rendered at all while
+ * the turn streamed.
  *
  * Twenty seconds because that is the panel's own backstop: the bound the ledger
  * already accepts for a change no event announces. The changes that matter
@@ -618,11 +618,12 @@ export const CODEX_THREAD_CLOSED = "closed: no Codex process has this thread ope
  * also how the MCP server knows its parent is a shared app-server (`mcp.ts`,
  * by `hostedByAppServer`).
  *
- * On Codex's shared daemon it also says what to do. A window Tyler can see is
- * attached there, so "no terminal" alone read as conch being wrong (2026-11-12,
- * "i can see codex sessions in conch but can't message them"): what conch lacks
- * is any record of which window shows which thread, and a resume from conch
- * opens one it can tell (`sharedServer` in session-lifecycle.ts).
+ * On Codex's shared daemon it also says what to do. A window the user can see
+ * is attached there, so "no terminal" alone read as conch being wrong
+ * (2026-11-12: the user could see Codex sessions in conch but not message
+ * them): what conch lacks is any record of which window shows which thread,
+ * and a resume from conch opens one it can tell (`sharedServer` in
+ * session-lifecycle.ts).
  */
 const SHARED_SERVER = "It is Codex's shared server";
 
@@ -810,7 +811,7 @@ export type CodexTurnMemory = Map<string, CodexTurnMemoryEntry>;
  * This replaced a heuristic — "the newest agent_message, once the file stops
  * growing" — that was not merely uglier but never fired at all. It hunted for
  * an `agent_message` in a 256 KB tail, and a turn heavy with tool use pushes
- * that far outside any sane window; Tyler ran two Codex sessions for half an
+ * that far outside any sane window; the user ran two Codex sessions for half an
  * hour with conch silent throughout. The lesson is the one this file keeps
  * teaching: look for the signal the system already publishes before inventing
  * one from side-effects.
@@ -950,8 +951,8 @@ export function isInterAgentEnvelope(text: string): boolean {
  * replaced an earlier heuristic here that inferred "finished" from the file
  * having stopped growing. The heuristic was not merely uglier, it never fired:
  * it hunted for an `agent_message` in the tail, and a turn heavy with tool use
- * pushes that far out of any sane window, so Tyler's two live sessions ran for
- * half an hour without conch ever announcing one.
+ * pushes that far out of any sane window, so the user's two live sessions ran
+ * for half an hour without conch ever announcing one.
  *
  * A megabyte of tail because these files are enormous — 25 MB on this machine,
  * and openai/codex#24948 reports 732 MB / 170k records. `task_complete` is the
@@ -969,8 +970,8 @@ export function readCodexRolloutTail(
   } catch {
     return null;
   }
-  // These files reach tens of megabytes — one of Tyler's is 25 MB — and are
-  // polled continuously, so only the tail is ever read.
+  // These files reach tens of megabytes — one of the user's is 25 MB — and
+  // are polled continuously, so only the tail is ever read.
   const start = Math.max(0, size - tailBytes);
   let chunk: string;
   try {
@@ -1018,9 +1019,10 @@ export function readCodexRolloutTail(
       turnId: String(payload.turn_id ?? `${size}`),
       status: "idle",
       // Machine-to-machine traffic is not a reply. A session that spawns
-      // subagents carries their protocol envelopes in the same stream; Tyler's
-      // "release notes" thread ended on "Message Type: FINAL_ANSWER / Task name:
-      // /root / Sender: ...", addressed to a parent agent rather than to him.
+      // subagents carries their protocol envelopes in the same stream; the
+      // user's "release notes" thread ended on "Message Type: FINAL_ANSWER /
+      // Task name: /root / Sender: ...", addressed to a parent agent rather
+      // than to them.
       text: isInterAgentEnvelope(text) ? "" : text,
       ...(error ? { error } : {}),
     };
@@ -1277,7 +1279,7 @@ async function codexThreadsPass(
   // Floor the recency window at the last boot. Nothing that was last written
   // before this machine started can still be running on it, however recent the
   // timestamp looks — and after a reboot the whole 8h window is full of threads
-  // that died with the machine. Tyler saw six sessions for one real one.
+  // that died with the machine. The user saw six sessions for one real one.
   // A caller supplying its own clock is not on this machine's timeline — every
   // test does, with timestamps long predating the real boot — so the floor
   // applies only when we are reading the real machine at the real time.
@@ -1345,7 +1347,7 @@ async function codexThreadsPass(
       .filter((row) => {
         // A thread nobody spoke in is not a session.
         //
-        // `codex mcp login mobbin` — Tyler re-authenticating an MCP server —
+        // `codex mcp login mobbin` — the user re-authenticating an MCP server —
         // opened a thread, did its job and exited, and conch then listed it as
         // a session for eight hours. The row records the truth plainly: no user
         // event ever fired and no tokens were ever spent.

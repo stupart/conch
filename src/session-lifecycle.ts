@@ -303,7 +303,7 @@ export function startUsage(adapter: AgentAdapter): string {
  * `conch start`'s arguments, parsed against the chosen agent's table. Throws with that agent's usage.
  *
  * `--sign-in` names one of conch's Claude sign-ins, by its name in any case or its id (`resolveSessionSignIn`), read from
- * `signIns`; the request holds only its id, as the Mac's sheet sends it (2026-11-10, Tyler, choosing which account a
+ * `signIns`; the request holds only its id, as the Mac's sheet sends it (2026-11-10, the user, choosing which account a
  * session runs on). One that isn't there is refused with the ones that are.
  */
 export function startRequestFromArgv(args: string[], signIns: () => readonly ClaudeSessionSignIn[] = readSessionSignIns): StartSessionRequest {
@@ -356,10 +356,10 @@ export function startRequestFromArgv(args: string[], signIns: () => readonly Cla
  * the time it gets here (`help: true` becomes that `cwd` in settings.ts). The daemon's trust question
  * (control-server.ts) and every launch below read it here, so the folder asked about is the folder run in.
  *
- * 2026-10-05, Tyler: "trying to start a new session (background session with claude account) and it didn't start …
- * and the modal didn't close". The phone sends no folder when its field is blank; the gate only asked when one was
- * named, so it asked nothing, the launch defaulted to home with no answer to give, and Claude sat on its trust
- * prompt there while the sheet waited for a session that could not check in.
+ * 2026-10-05: the user reported that a new background session on a Claude account didn't start, and the sheet didn't
+ * close. The phone sends no folder when its field is blank; the gate only asked when one was named, so it asked
+ * nothing, the launch defaulted to home with no answer to give, and Claude sat on its trust prompt there while the
+ * sheet waited for a session that could not check in.
  */
 export function sessionFolder(request: Pick<StartSessionRequest, "cwd">): string {
   return request.cwd?.trim() || conchHome();
@@ -904,8 +904,8 @@ async function defaultPidIsAlive(pid: number): Promise<boolean> {
  * `automationTimeoutMs`. Injection keeps `runUICommand`'s 4 s.
  *
  * 2026-10-05, 32 sessions open: closing one whose transcript was 41 MB failed "Terminal automation timed out" at
- * 4 s. The session was still running 70 s later and left once Tyler went to its tab by hand. A raise normally takes
- * 350–400 ms, so 4 s only ran out on a busy Terminal or a heavy session, which is when people close one.
+ * 4 s. The session was still running 70 s later and left once the user went to its tab by hand. A raise normally
+ * takes 350–400 ms, so 4 s only ran out on a busy Terminal or a heavy session, which is when people close one.
  */
 const CLOSE_AUTOMATION_TIMEOUT_MS = 10_000;
 
@@ -1094,8 +1094,8 @@ interface ExitRoute {
  *     "Exit and stop tasks" when a close has already put this same question and it is still on screen, highlighted.
  *     Never "Move to background and exit".
  *   - its background-sessions view, where Ctrl-D does nothing: Escape, which "returns to it" (the conversation), then
- *     Ctrl-D there; still in the view, Ctrl-C twice, as the view itself says quits (2026-10-23, Tyler, by hand: it quit
- *     cleanly).
+ *     Ctrl-D there; still in the view, Ctrl-C twice, as the view itself says quits (2026-10-23, the user, by hand: it
+ *     quit cleanly).
  */
 async function sendExitKeys(
   pid: number,

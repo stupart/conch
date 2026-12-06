@@ -284,7 +284,7 @@ export function claudeQuestionKeys(
       }
       keys.push({ press: String(choices[0]! + 1) });
       // With previews a number only moves the highlight; Return picks it and moves on. Typing
-      // numbers alone is how Tyler's answer to "The ring" went nowhere (2026-09-23).
+      // numbers alone is how the user's answer to "The ring" went nowhere (2026-09-23).
       if (question.previews) keys.push("Enter");
       continue;
     }
@@ -444,13 +444,13 @@ export const codexAdapter: AgentAdapter = {
   // nobody sees it or answers it (codex-cli 0.164.0, with 0.165.0 out). Per
   // launch, never config.toml: a Terminal session still offers the update.
   backgroundFlags: " --no-daemon -c check_for_update_on_startup=false",
-  // A Terminal session gets a private server too. A plain `codex` (no `-c`, `--profile` or `--no-daemon`) attaches
-  // to Codex's shared app-server daemon, and starts one if none runs (codex-cli 0.167.2,
+  // A Terminal session gets a private server too. A plain `codex` (no `-c`, `--profile` or `--no-daemon`) attaches to
+  // Codex's shared app-server daemon, and starts one if none runs (codex-cli 0.167.2,
   // `codex-rs/tui/src/daemon_startup.rs`, `exclusion`). The daemon then holds the thread's lock, and nothing on disk
   // says which window shows which thread: the TUI's command line names none, its log rows carry no thread id, and the
-  // daemon's name a connection number, not a process. Two sessions Tyler started from conch on 2026-11-12 read
-  // "hosted by codex app-server (pid 90170), which has no terminal to type into", and he said: "i can see codex
-  // sessions in conch but can't message them". With its own server the TUI holds its own lock, so it is credited to
+  // daemon's name a connection number, not a process. Two sessions the user started from conch on 2026-11-12 read
+  // "hosted by codex app-server (pid 90170), which has no terminal to type into", and he reported that he could see the
+  // Codex sessions in conch but not message them. With its own server the TUI holds its own lock, so it is credited to
   // its own window, and a daemon updating or restarting underneath can't take that away.
   terminalFlags: " --no-daemon",
   // A redirected conch (a test) reads no real Codex home unless the account names one (`codexHomeDir`).

@@ -83,10 +83,11 @@ public enum ConchPermissionStatus: Equatable, Sendable {
     /// closed. It was `unknown`, with no button, so the row was a dead end until something else happened to open them;
     /// Allow… opens them in the background and asks.
     case unanswered(String)
-    /// Allowed once, to a build of conch signed differently from this one (2026-11-11). Tyler: "it says i need to connect
-    /// permissions but can't". System Settings lists conch with its switch on, so there is nothing there to turn on, while
-    /// macOS checks the switch against the build that was signed when it was flipped and refuses this one. conch knows
-    /// it when it last saw this permission allowed under another signature (`ConchPermissionGrantMemory`).
+    /// Allowed once, to a build of conch signed differently from this one (2026-11-11). The user reported being told to
+    /// grant permissions he had no way to grant. System Settings lists conch with its switch on, so there is nothing
+    /// there to turn on, while macOS checks the switch against the build that was signed when it was flipped and
+    /// refuses this one. conch knows it when it last saw this permission allowed under another signature
+    /// (`ConchPermissionGrantMemory`).
     case grantedToAnotherBuild
 
     public var label: String {
