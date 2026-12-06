@@ -319,7 +319,8 @@ export function listenHooks(
   // prefix (`settle`). The next recorder arms before that, and clearing the
   // partial there made the sentence just said vanish from the composer until
   // the speaker talked again — beside "Transcribing…", the look of a mic that
-  // had stopped (2026-11-11, Tyler: "it doesn't end and start transcribing").
+  // had stopped (2026-11-11: the user asked that a capture stop ending and
+  // transcribing mid-speech).
   let current = "";
   let ending = "";
   let shown: ConchState = "listening";
@@ -393,8 +394,9 @@ export async function lastReplyFor(
 
 /**
  * How long the Mac must have had no keyboard or mouse before another session's message (`conch message`) may bring a
- * Terminal window to the front to be typed. Tyler's own sends raise it at once, since he asked; an agent's would take
- * the front from whatever he is doing, so a session conch can only reach that way is refused while he is at the Mac.
+ * Terminal window to the front to be typed. The user's own sends raise it at once, since he asked; an agent's would
+ * take the front from whatever he is doing, so a session conch can only reach that way is refused while he is at the
+ * Mac.
  */
 export const PEER_RAISE_IDLE_SECS = 60;
 
@@ -736,7 +738,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
 
   const reserveNormalMic = async (): Promise<boolean> => {
     // The phone holding the voice means it holds the EAR too. Gating only the
-    // announce path left the Mac's mic opening anyway: it transcribed Tyler
+    // announce path left the Mac's mic opening anyway: it transcribed the user
     // from across the room, tried to inject, failed to the clipboard, and lost
     // the words — while the phone was delivering the same sentence correctly.
     // Two open mics is not a degraded mode, it is a broken one.
@@ -840,7 +842,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     // The phone owning the voice has to mean it HERE, at the one place every
     // path funnels through. Gating the announce path alone left wake, recite,
     // explicit speak, mode acknowledgements and every error fallback
-    // still talking — Tyler heard the Mac and the phone reading the same reply
+    // still talking — the user heard the Mac and the phone reading the same reply
     // simultaneously. A per-call-site gate is a list you can forget to add to;
     // this is not.
     // The state names the SESSION being read, not the device making the sound.
@@ -858,7 +860,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     //
     // conch has always guarded the other direction — the mic must not open
     // while TTS is speaking, or the loop hears itself — but nothing stopped
-    // speech STARTING while a mic was already open. Tyler was mid-dictation
+    // speech STARTING while a mic was already open. The user was mid-dictation
     // when another session's turn ended and conch began reading it to him,
     // over the top of the sentence he was still speaking.
     //
@@ -880,9 +882,9 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     //
     // The queue is gated, so turn-ends hold correctly — but every direct
     // speak() call went around it: failure lines, acknowledgements, error
-    // fallbacks. Tyler heard a session announce "a system dialog is open on the
-    // Mac and it's blocking me" while in manual, and diagnosed it exactly:
-    // "might be the clipboard thing doesn't listen to being in manual mode?"
+    // fallbacks. The user heard a session announce "a system dialog is open on
+    // the Mac and it's blocking me" while in manual, and diagnosed it exactly:
+    // he guessed the clipboard path was ignoring manual mode.
     //
     // Deliberately not gated on `spoken`: an explicit `conch speak` and a
     // recite are things a person just asked for out loud, and manual is about
@@ -1012,9 +1014,9 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
    * swapped for spaces, so a session sat there saying "permission prompt". It
    * is wrong twice over: Claude Code fires `permission_prompt` for an
    * `AskUserQuestion` as well, so a plain multiple-choice question announced
-   * itself as a permission request — Tyler saw exactly that and said so — and
-   * even when it IS a permission prompt, the internal name is not the words a
-   * person would use.
+   * itself as a permission request — the user saw exactly that and said so —
+   * and even when it IS a permission prompt, the internal name is not the words
+   * a person would use.
    *
    * "Needs an answer" is true of both, which is the point: one honest phrase
    * beats two guesses at which kind of asking this is.
@@ -1359,7 +1361,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
 
   /**
    * Whether a session the last registry read calls "waiting" still is. Just after a picker's answer, that read can be
-   * the picker the answer closed: refusing then turned Tyler's message away a second after he submitted the card
+   * the picker the answer closed: refusing then turned the user's message away a second after he submitted the card
    * (2026-10-11). So for a moment after an answer, Claude Code is asked afresh, a few times, before conch calls it a
    * dialog. Otherwise it is, as before.
    */
@@ -1550,15 +1552,15 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       return refuse(sent.reason ?? "could not reach the session's window");
     }
     // Keys can all land and still not answer: typed into a picker laid out differently from
-    // the one measured, Tyler's numbers only moved its highlight, and conch said "answered"
-    // (2026-09-23: "it just didn't work lol"). The answer counts once Claude Code records it.
+    // the one measured, the user's numbers only moved its highlight, and conch said "answered"
+    // (2026-09-23: the user reported it simply hadn't worked). The answer counts once Claude Code records it.
     if (!(await answerRecorded(transcriptPath, recordedFrom))) {
       receipt.emit("failed", "question-answer-not-recorded");
       return refuse("the picker didn't take the answer; answer it in the terminal");
     }
     receipt.emit("delivered", "transport-submitted");
     // Answered, and recorded: the hook's copy of these questions is spent. Kept until the session's next event, it
-    // outlived the answer while the row still read "waiting", and the words Tyler sent a second after submitting the
+    // outlived the answer while the row still read "waiting", and the words the user sent a second after submitting the
     // card were refused as answers to questions already answered (2026-10-11).
     hookQuestions.delete(event.sessionId);
     answeredAt.set(event.sessionId, Date.now());
@@ -1619,7 +1621,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
    * could be: `/status`, `/context`, `/model` and `/permissions` write nothing there, so through that loop every one
    * would look lost, and a Return pressed again lands in the picker the command just opened, or sends whatever is
    * typed next. So it was trusted once typed and submitted. Now the composers offer commands as they are typed
-   * (2026-11-04, Tyler: "can u get me access to slash commands on the mobile app and desktop app?"), it is confirmed
+   * (2026-11-04: the user asked for slash commands in the mobile and desktop apps), it is confirmed
    * by the screen where conch can read the session's input box: the box emptied, so the agent took it. Still holding
    * the line after a few looks, the Return was lost, and it is said to be staged — in the box, waiting for a Return in
    * the terminal — rather than sent, or pressed again. Where the box can't be read (Codex, a terminal conch can't see,
@@ -1710,9 +1712,9 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
   }
 
   /**
-   * An inject that THREW comes back as a failure that says so: in words on the row, on the card and on the phone,
-   * with a record in errors.jsonl, and a message's words back in the draft. It used to leave as a bare `false`, which
-   * the apps show as "Not delivered." with nothing behind it, and nothing on record but the daemon log: Tyler's Allow
+   * An inject that THREW comes back as a failure that says so: in words on the row, on the card and on the phone, with
+   * a record in errors.jsonl, and a message's words back in the draft. It used to leave as a bare `false`, which the
+   * apps show as "Not delivered." with nothing behind it, and nothing on record but the daemon log: the user's Allow
    * for a Bash prompt (2026-10-28), which a throw in the status read stopped before any key was pressed.
    */
   async function handle(event: TurnEvent): Promise<boolean | "staged" | inject.SendFailure | void> {
@@ -1747,7 +1749,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     if (event.type === "session-start") return sessionStarted(event);
     if (event.type === "interrupt") return void (await interruptSession(event));
     if (event.type === "inject") {
-      // Another session's message is not Tyler answering: none of what follows is his (`deliverPeerMessage`). Nor is
+      // Another session's message is not the user answering: none of what follows is his (`deliverPeerMessage`). Nor is
       // the chief of staff's route of an item (chief-route.ts): his words, framed by the daemon, typed exactly as they
       // are, never matched to a choice on screen or answered for him, and never raising a window while he is at the Mac.
       if (event.peer || event.sendOrigin === "route" || event.chiefNotice) return deliverPeerMessage(event);
@@ -1757,8 +1759,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       // watches the transcript for a manual reply. A message sent through conch
       // did not: the reading paused while the keystrokes went in and then
       // carried on, so the one route conch fully controls behaved worse than
-      // the one it merely observes. Tyler: "if i send a message via text to a
-      // session it should stop reading".
+      // the one it merely observes. The user: a message he sends a session as
+      // text should stop the reading.
       //
       // Sending IS the interruption — you have already moved on, and no answer
       // to the previous turn is worth hearing over your own next question.
@@ -1894,8 +1896,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     // cannot bind a session conch did not start, one already running when it
     // was turned on, or a Codex thread under `approval_policy = "on-request"`.
     // Reading it as "no prompt can happen" silenced every permission prompt on
-    // a machine with it on — Tyler's, verbatim: "not getting notified that
-    // there were permissiosn questions it just said it was working". A prompt
+    // a machine with it on — the user's: he got no notice of permission
+    // questions, only that the session was working. A prompt
     // that fired is proof the bypass did not apply to that session.
     // The hook's record of the dialog, when it sent one (see `hookApprovals`).
     // Anything the session asks for next is not the picker an earlier answer closed.
@@ -2120,10 +2122,10 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
         resetReadingProgress();
         // The courtesy line must never delay the thing it is announcing.
         //
-        // The mic opens AFTER this resolves, so a sick TTS holds it shut:
-        // Kokoro has been hard-restarting on this machine and falling back to
-        // `say`, which itself has timed out at eighteen seconds. Tyler pressed
-        // the mic button and "nothing happened" — the wake had arrived and been
+        // The mic opens AFTER this resolves, so a sick TTS holds it shut: Kokoro
+        // has been hard-restarting on this machine and falling back to `say`,
+        // which itself has timed out at eighteen seconds. The user pressed the
+        // mic button and nothing happened — the wake had arrived and been
         // handled, and conch was still busy telling him the mic was open.
         //
         // Bounded rather than dropped, and still awaited: opening the mic while
@@ -2137,8 +2139,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
         // seconds and the mic opened five seconds after the click, because TTS
         // had fallen back to `say` again), and while it plays the live state is
         // `speaking`, which the composer renders as "reading" — so the control
-        // you pressed to talk reports that conch is reading TO you. Tyler:
-        // "clicking it turns it on (but it says reading first for some reason)".
+        // you pressed to talk reports that conch is reading TO you. The user
+        // reported clicking it turned it on, but it said reading first, oddly.
         // A voice wake still announces: there, the speech IS the interface.
         if (!target.compose) {
           await Promise.race([
@@ -2350,7 +2352,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
   }
 
   /**
-   * Another agent session's words, typed into this one (`conch message`, 2026-11-12). Through the delivery Tyler's
+   * Another agent session's words, typed into this one (`conch message`, 2026-11-12). Through the delivery the user's
    * sends take, from the dialog refusal to the transcript's confirmation and the Codex app's route, with nothing of
    * his touched: the reading he is listening to goes on; the words are never an answer to a question on screen, a
    * voice question or his draft; a refusal goes back to the sender, never aloud; his clipboard is never the fallback;
@@ -2559,7 +2561,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       text.length,
     );
     receipt.emit("accepted", "delivery-accepted");
-    // Another session's message (`deliverPeerMessage`): what it would have done with Tyler's words when they don't
+    // Another session's message (`deliverPeerMessage`): what it would have done with the user's words when they don't
     // land (his draft, a spoken line, his clipboard, a failure filed as his send's) is not done.
     // A route (`sendOrigin: route`) is delivered the same quiet way.
     const quiet = event.peer === true || event.sendOrigin === "route" || event.chiefNotice === true;
@@ -2648,8 +2650,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
        * id, so the words are looked for in that conversation's transcript as well as in the one addressed.
        * Only for that same process, and only a prompt that opens with these words since the send began
        * (`claudeTranscriptSince`). On 2026-10-05 a send was reported unconfirmed and put on the clipboard while
-       * its words were already in a conversation conch was not watching. Tyler: "just had a message say it
-       * failed to send but it worked".
+       * its words were already in a conversation conch was not watching. The user reported a message saying
+       * the send had failed when it had worked.
        */
       const newConversationSaid = async (since: number): Promise<"transcript-advanced" | "provider-input-queued" | null> => {
         if (!typedAt || !deps.processConversation) return null;
@@ -2682,8 +2684,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
        * gives it a new id and the words, and the window's own registry file never changes. Nothing ties that
        * job to the window, so its hook reports the words under an id the send never addressed, with pid 0.
        * That happened on 2026-10-05: job 5e5e5e12 took a send typed into window 94777, which was showing the
-       * finished job 5e5e5e11, and conch called the send lost and put the words on the clipboard. Tyler:
-       * "just had a message say it failed to send but it worked".
+       * finished job 5e5e5e11, and conch called the send lost and put the words on the clipboard. The user
+       * reported a message saying the send had failed when it had worked.
        *
        * So, for a send typed into a viewer only, these exact words reported at or after the send began count
        * from a session that was not a row when the send began. A session conch already showed never counts:
@@ -2717,8 +2719,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       ): Promise<boolean | { box: boolean | null; resends: number }> => {
         // Each read of the evidence answers for itself: one that throws is "no evidence", never the end of the
         // send. On 2026-10-05 the transcript lookup threw for a session on a second Claude account, after the
-        // words were typed, and the whole delivery errored out with nothing said. Tyler: "part of my message
-        // sent somehow and i had to go to the terminal and send the full one".
+        // words were typed, and the whole delivery errored out with nothing said. The user reported only part
+        // of his message got through, and he had to send the whole of it from the terminal.
         const said = async (): Promise<string | null> => {
           try {
             if (hookSaid(since)) return "prompt-hook-confirmed";
@@ -2845,7 +2847,8 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       if (noticeReady && !(await noticeReady(true))) return failedDelivery("session-awaiting-answer");
       typing();
       try {
-        // Another session's message never falls back to Tyler's clipboard, and raises a window only when he isn't using the Mac.
+        // Another session's message never falls back to the user's clipboard, and raises a window only when he isn't
+        // using the Mac.
         result = quiet
           ? await injectText(cfg, event.pid, text, noticeKeys ?? beforeInject, {
             steps, clipboardFallback: false, raiseWindow: ((await idleSeconds()) ?? 0) >= PEER_RAISE_IDLE_SECS,
@@ -2913,11 +2916,11 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
           event.sessionId,
         );
         // NOT delivered. The words are on a clipboard, not in the session, and
-        // saying otherwise is the failure that cost Tyler a real message: the
-        // phone was told "delivered", cleared his draft, and the text existed
-        // only on a Mac he was nowhere near. Whoever is standing at the machine
-        // can still paste — that is what the spoken line above is for — but the
-        // caller must not be told this reached the agent.
+        // saying otherwise is the failure that cost the user a real message:
+        // the phone was told "delivered", cleared his draft, and the text
+        // existed only on a Mac he was nowhere near. Whoever is standing at the
+        // machine can still paste — that is what the spoken line above is for —
+        // but the caller must not be told this reached the agent.
         return false;
       }
       if (("failed" in result && result.failed) || via === "none") return failedDelivery(reason);
@@ -2961,9 +2964,9 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       // failed. The phone then keeps the draft and you send it twice.
       //
       // A busy session can't be confirmed from its transcript, but its input box can be
-      // read: words still sitting there after the Return were never sent. Tyler: "its
-      // sitting there in the input box it just needs to hit enter". 27 of 75 sends on
-      // 2026-09-23 took this path, each trusted on one Return.
+      // read: words still sitting there after the Return were never sent. The user
+      // reported the words sitting in the input box, needing only Enter. 27 of 75 sends
+      // on 2026-09-23 took this path, each trusted on one Return.
       if (!firstPrompt && keysLanded && deps.window(event.sessionId)?.status === "busy") {
         stuckInBox = (await submitWhatIsInTheBox(event, text, beforeInject)) === "stuck";
       }
@@ -3124,8 +3127,9 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
           ? "I typed that but it didn't send. It's still in the session's input box — press return there."
           : "I typed that but it didn't send. Your words are on the clipboard — just paste and press return.", event.label, false, event.sessionId);
       // Three attempts and the transcript never grew, so the text is sitting
-      // unsent in an input box at best. 15 of Tyler's sends landed here today
-      // against 57 confirmed — a 21% failure rate reported to him as success.
+      // unsent in an input box at best. 15 of the user's sends landed here
+      // today against 57 confirmed — a 21% failure rate reported to him as
+      // success.
       return false;
     };
     try {
@@ -3699,7 +3703,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     // Started here, awaited where it is USED — never before the mic opens.
     //
     // The baseline calls countUserPrompts, which on a cold cache reads the
-    // whole transcript: measured at 3.8s on Tyler's 189MB conch session. The
+    // whole transcript: measured at 3.8s on the user's 189MB conch session. The
     // daemon log shows what that costs from the outside — a wake at 23:18:44
     // and `listening` at 23:18:56, TWELVE seconds after the click, then three
     // on the next wake once the cache was warm. The reader is incremental for
@@ -3847,7 +3851,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     // The phone owns the EAR as well as the voice. This is the main listen
     // path and it never consulted the lease: the log shows the claim landing
     // and the Mac opening its mic in the same second anyway, then both machines
-    // transcribing Tyler and both injecting. The gap was that only the
+    // transcribing the user and both injecting. The gap was that only the
     // reading-gap branch of this loop ever called reserveNormalMic.
     // Another Mac holding this daemon's audio holds the ear too (C9b Cut B).
     if (audioLease.isPhone() || !audioHolder.isLocal()) {

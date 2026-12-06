@@ -4,12 +4,12 @@ import { probeCommand } from "./probe.ts";
 import type { ParseResult } from "./settings.ts";
 
 /**
- * What is on Tyler's screen right now, and which agent session owns it.
+ * What is on the user's screen right now, and which agent session owns it.
  *
- * Tyler (09-25): "the portion of the deamon that says what is on screen is modular so we could
- * potentially add a light local (or cloud) vision model to it if we find clear use in that vs it
- * being programatic." So it is three replaceable parts, each a list you add to rather than code you
- * edit (docs/screen-context.md has the how-to):
+ * 09-25: the user asked that the part of the daemon that says what is on screen be modular, so a
+ * light local (or cloud) vision model could be added to it if that ever proved clearly more useful
+ * than doing it in code. So it is three replaceable parts, each a list you add to rather than code
+ * you edit (docs/screen-context.md has the how-to):
  *
  * - OBSERVERS produce raw evidence, one `ScreenObservation` each. They live in the daemon or report
  *   over the socket from an app; `SCREEN_OBSERVERS` names every one conch accepts.
@@ -17,9 +17,9 @@ import type { ParseResult } from "./settings.ts";
  * - The SERVICE keeps the latest answer in memory, publishes it (`showing` in the published state,
  *   `conch_on_screen`) and hands it to the local log.
  *
- * "it might not only be local host things in browsers that agents are showing - could be Mac apps,
- * Figma, iphone sim, terminal, video in media player, image in preview, live urls, other apps." —
- * which is why a surface is a tagged union rather than a URL.
+ * The user pointed out that agents show more than localhost pages in a browser: Mac apps, Figma, the
+ * iPhone Simulator, a terminal, a video in a media player, an image in Preview, live URLs, other apps.
+ * That is why a surface is a tagged union rather than a URL.
  */
 
 export type ScreenSurface =
@@ -65,7 +65,7 @@ export const SCREEN_OBSERVERS: readonly ScreenObserver[] = [
   { id: "conch-staged" },
   // The Mac app, whenever another app comes to the front and every few seconds after: that app,
   // and with the Accessibility grant the file or page its front window shows (`FrontWindowObserver`).
-  // What it sees on its own, so `showing` follows Tyler when he moves on from what conch staged.
+  // What it sees on its own, so `showing` follows the user when he moves on from what conch staged.
   { id: "front-window" },
   // Not built yet, in the order they are likely to earn their place (docs/screen-context.md):
   // - "simulator": the booted Simulator's front app bundle id → DerivedData's WorkspacePath → session.
@@ -595,7 +595,7 @@ export function screenContextFromPublished(
 
 /**
  * One line of the local screen log: what was showing, from `at` until `until`. For time tracking
- * ("seeing where my time is going per-project and activity type") and a later export, both
+ * (the user wants to see where his time goes, by project and activity type) and a later export, both
  * out of scope; conch only writes it. No surface location: `artifact` is the one path or URL kept,
  * because it says which deliverable, and none of it is ever sent anywhere.
  */

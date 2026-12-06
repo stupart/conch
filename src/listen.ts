@@ -601,8 +601,8 @@ export function createDictationSession(
         // and said so. Announcing this capture's transcription over it turned
         // the composer's mic into "Transcribing…" mid-sentence, and it stayed
         // that way until the next word — so a speaker who paused there saw the
-        // mic as closed, stopped, and the hold sent half a sentence (2026-11-11,
-        // Tyler: "fixing voice so it doesn't end and start transcribing").
+        // mic as closed, stopped, and the hold sent half a sentence (2026-11-11:
+        // the user asked that voice not stop and start transcribing mid-speech).
         if (!controller.micOpen) hooks.onState?.("transcribing");
         const trace = context.diagnosticId
           ? { id: context.diagnosticId, rawPath: context.rawPath }

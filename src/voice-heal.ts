@@ -3,8 +3,9 @@
  * the network, the worker) and acts (build, fetch, hand the worker its Python); this decides what to do next and what
  * to say while it does.
  *
- * Tyler, 2026-09-28: "Please add the visible thing but also it should 'just work'." The voices had silently fallen
- * back to macOS `say` for weeks. Every way they can end up there now either heals by itself or says why it can't:
+ * 2026-09-28: the user asked for the visible status, but also for it to simply work by itself. The voices had silently
+ * fallen back to macOS `say` for weeks. Every way they can end up there now either heals by itself or says why it
+ * can't:
  *
  *   - offline, or a slow connection: never counted; it waits for the network and carries on when it's back, keeping
  *     what it already fetched (uv's wheel cache, Hugging Face's partial files);

@@ -100,8 +100,8 @@ export interface PanelRowModel {
   status: SessionStatus | null;
   /**
    * `working` only because agents it started are still running: its own turn
-   * is over, so it can be talked to. Tyler: "it's not working but it's just
-   * like waiting for an agent".
+   * is over, so it can be talked to. The user pointed out that such a session
+   * isn't working, only waiting for an agent.
    */
   waitingOnAgents?: true;
   /** Epoch-ms for the status currently visible on this row. */
@@ -565,7 +565,7 @@ export interface PublishedState {
   sessionSettings?: SessionSettingsCatalog;
   /**
    * How many pieces of sea glass approving results has earned, ever (`SessionLedger.seaGlass`): always present, 0 when
-   * none. 2026-10-05, Tyler's decision: one per approval, one back for an approval undone within 10 s. The name is
+   * none. 2026-10-05, the user's decision: one per approval, one back for an approval undone within 10 s. The name is
    * agreed with the lagoon (the brand repo's sanitize.mjs passes it on as is). Absent only from an older daemon, which
    * can't approve: that is how an app knows whether to offer Approve.
    */
@@ -593,7 +593,7 @@ export interface PublishedState {
    */
   elsewhere?: ElsewhereAgent[];
   /**
-   * Tyler's own sidebar groups, which session is in which, and the order he dragged sessions and sections into
+   * The user's own sidebar groups, which session is in which, and the order he dragged sessions and sections into
    * (sidebar-groups.ts, 2026-11-12). Absent until he has arranged anything, and from older daemons: the apps then group
    * by folder alone.
    */
@@ -693,12 +693,12 @@ export function refreshPublishedConversationState(
 /**
  * Which text the reply pane should show, and how far speech has got through it.
  *
- * These are two different strings and conflating them is a bug Tyler has
- * reported repeatedly: "only shows first line of last response instead of full
- * response". What conch SPEAKS for a finished turn is a one-line announce; what
- * the pane should SHOW is the whole reply. The old rule preferred the spoken
- * text whenever it existed, so the moment a turn was announced the pane
- * collapsed to that single line and stayed there.
+ * These are two different strings and conflating them is a bug the user has
+ * reported repeatedly: the pane showed only the first line of the last reply
+ * rather than all of it. What conch SPEAKS for a finished turn is a one-line
+ * announce; what the pane should SHOW is the whole reply. The old rule
+ * preferred the spoken text whenever it existed, so the moment a turn was
+ * announced the pane collapsed to that single line and stayed there.
  *
  * Speaking is the only time the two must agree, because `spokenChars` indexes
  * the spoken string to highlight progress. Otherwise the transcript wins, and
@@ -1260,17 +1260,17 @@ export interface SessionReview {
    * Which of a folder's `focus` paths were opened (in the Mac's viewer), each by the path as it is in `focus`, epoch-ms.
    * Absent means none.
    *
-   * 2026-10-29, Tyler: "we should prob change the color after the user views it so they know they've viewed it and then
-   * it resets if the ai liek repoints at it". On the record, like `viewedAt`, so it outlives a relaunch and the phone can
-   * agree later; and on THIS filing, so a newer version that points at a path again starts with it unseen. Whether
-   * the file changed since is the Mac's to judge: it has the file (`ConchFileFocus.seen`).
+   * 2026-10-29: the user suggested changing the colour once it has been viewed, so he knows he has seen it, and
+   * resetting it when the agent points at it again. On the record, like `viewedAt`, so it outlives a relaunch and the
+   * phone can agree later; and on THIS filing, so a newer version that points at a path again starts with it unseen.
+   * Whether the file changed since is the Mac's to judge: it has the file (`ConchFileFocus.seen`).
    */
   seen?: Record<string, number>;
   /**
    * When you approved it, epoch-ms; absent means you haven't (`approveReview`).
    *
-   * 2026-10-05, Tyler's decision: approving a result marks it done. It leaves the review queue (it is no longer ready
-   * for you, on any surface) and earns one piece of sea glass (`SessionLedger.seaGlass`).
+   * 2026-10-05, the user's decision: approving a result marks it done. It leaves the review queue (it is no longer
+   * ready for you, on any surface) and earns one piece of sea glass (`SessionLedger.seaGlass`).
    * On the record, like `viewedAt`, so it outlives a restart and is the same answer on the Mac, the phone and the
    * lagoon.
    *
@@ -1280,9 +1280,9 @@ export interface SessionReview {
   approvedAt?: number;
   /**
    * Its agent is waiting on your yes to go on (`review_to_front`'s `approval`): only such a result offers Approve, and
-   * approving it sends the session `Approved: <label>.` once the undo window closes (review-approval.ts). 2026-10-05,
-   * Tyler, after using #502: "I don't really get the point of the approve button... maybe we only show it if the AI sets
-   * some sort of flag in the review that it's asking for me to approve some work?" Absent on everything else.
+   * approving it sends the session `Approved: <label>.` once the undo window closes (review-approval.ts). 2026-10-05:
+   * the user, after using #502, didn't see the point of the Approve button and suggested showing it only when the agent
+   * flags in the review that it is asking him to approve the work. Absent on everything else.
    */
   asksApproval?: true;
   /** What approving does, in the agent's words ("Open the PR"), at most 40 characters; only with `asksApproval`. */
@@ -1425,7 +1425,7 @@ export function fileReview(
  * is not waiting on you; and one you have looked at (`viewedAt`, on any device)
  * is not waiting on you either. It used to be held-and-not-working alone, so
  * looking changed nothing: the Mac's mark and pill stayed green and kept walking
- * through what Tyler had already opened.
+ * through what the user had already opened.
  *
  * Any held deliverable nobody has looked at keeps the row ready, not only the
  * newest. Derived from `status` and `viewedAt` rather than published as a field,
@@ -1434,7 +1434,7 @@ export function fileReview(
  * rule is the old one unchanged.
  *
  * One you approved (`approvedAt`) is done, so it is not waiting on you either:
- * 2026-10-05, Tyler's decision. Approving stamps `viewedAt` too, so this is
+ * 2026-10-05, the user's decision. Approving stamps `viewedAt` too, so this is
  * already true of everything this daemon approves; it is said here anyway so the
  * rule never depends on the two being written together.
  */
@@ -1450,7 +1450,7 @@ export function reviewReady(row: {
 
 /**
  * How long an approval can be taken back (`unapproveReview`): the Mac's ⌘Z and the lagoon's Undo toast. Past it, an
- * approval stands and its sea glass is kept. 2026-10-05, Tyler's decision. It is also how long the daemon holds the
+ * approval stands and its sea glass is kept. 2026-10-05, the user's decision. It is also how long the daemon holds the
  * `Approved: …` message before the agent is sent it (review-approval.ts), so an undo inside it reaches nobody.
  */
 export const UNAPPROVE_WINDOW_MS = 10_000;
@@ -1459,7 +1459,7 @@ export const UNAPPROVE_WINDOW_MS = 10_000;
  * Approve one held deliverable: `approvedAt` now, and `viewedAt` now too if nobody had looked at it (approving
  * something is looking at it). `undefined` when nothing changed, like `markReviewViewed`: an identity this session
  * doesn't hold changes nothing, and approving one already approved neither restamps it nor earns a second piece of
- * sea glass. That idempotence is the rule (2026-10-05, Tyler's decision), so a double click, the Mac and the lagoon
+ * sea glass. That idempotence is the rule (2026-10-05, the user's decision), so a double click, the Mac and the lagoon
  * approving the same result, or a retried request, each count once.
  */
 export function approveReview(
@@ -1670,8 +1670,8 @@ export function attachReviewAccess(
 
 /**
  * Take deliverables off a session: one filing by its `review` id, or every filing of an
- * `artifact`. Tyler once had one removed by hand-editing reviews.json, because nothing else
- * could.
+ * `artifact`. The user once had one removed by hand-editing reviews.json, because nothing
+ * else could.
  *
  * Like `markReviewViewed`, `undefined` means nothing matched and nothing changed — an id this
  * session does not hold removes nothing rather than whatever is nearest. An empty array means
@@ -1692,8 +1692,8 @@ export function carriedReview(
 ): SessionReview | undefined {
   // An artifact outlives the turn that produced it. It used to be cleared the
   // moment the session went back to work, which meant REPLYING to the agent
-  // that filed it destroyed the thing you were replying about — Tyler asked
-  // where the artifact was, and it had been deleted by his own question.
+  // that filed it destroyed the thing you were replying about — the user
+  // asked where the artifact was, and it had been deleted by his own question.
   //
   // That also contradicted what conch tells agents, verbatim: "conch's apps
   // show ONE artifact per session beside the conversation... it stays there
@@ -1735,7 +1735,7 @@ export function registryToPanel(status: string | undefined): SessionStatus | nul
 /**
  * Reconcile a panel row from two signals — the latched hook event and the
  * registry status — by trusting whichever is NEWER. This is the core of BUG A
- * ("says waiting while it's actually working"):
+ * (a row reading waiting while its session was actually working):
  *
  *  - The registry updates on real state changes, so when a session resumes work
  *    WITHOUT firing UserPromptSubmit (auto-compaction continue, background-

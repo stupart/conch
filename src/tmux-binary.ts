@@ -6,7 +6,7 @@ import { BREW_PREFIXES, conchAppCandidates, isExecutableFile } from "./speech-en
  * Which tmux conch runs its own sessions with. conch.app carries one
  * (scripts/embed-tmux.sh builds tmux 3.7c reproducibly, only the system
  * linked dynamically, into Contents/Helpers/tmux), so a Mac without Homebrew
- * can host conch's sessions: "download one thing and it works."
+ * can host conch's sessions: the user asked that one download be all it takes.
  *
  * The same order as the speech engine (speech-engine.ts): an explicit
  * CONCH_TMUX, then the app's own copy (CONCH_APP_BUNDLE, which the app hands its

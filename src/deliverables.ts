@@ -9,7 +9,7 @@ import { extname, isAbsolute } from "node:path";
  * (`DeliverableSource`) and grouped versions by the link byte for byte, so a deliverable with
  * no file behind it — an app window, the Simulator, a Figma frame — had no kind and no way to
  * be the same thing twice. Agents show much more than localhost pages, so the kinds are the
- * things they actually put in front of Tyler.
+ * things they actually put in front of the user.
  *
  * A leaf module: the MCP server predicts with it and the daemon files with it, and both must
  * reach the same answer from the same review.

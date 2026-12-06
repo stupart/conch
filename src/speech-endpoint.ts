@@ -1,14 +1,15 @@
 /**
  * End-of-speech for a capture, decided by conch rather than by sox.
  *
- * 2026-11-11, Tyler: "fixing voice so it doesn't end and start transcribing."
- * sox's `silence` effect ended every capture, and SoX 14.4.2 with `-l` never
- * ends a pause when sound resumes: every quiet 20ms inside speech (the gap
- * between words, a stop consonant, a breath) adds to one running total, and the
- * capture closes once that total reaches `end-silence`. Through conch.app's own
- * sox, a 34s recording of 1.2s phrases with 0.5s pauses stopped at 13.25s. In
- * live dictation every capture ran 4–7s while the speaker talked straight
- * through, and each cut flipped the composer to "Transcribing…" mid-sentence.
+ * 2026-11-11: the user asked for voice to be fixed so a capture stops ending
+ * and transcribing mid-speech. sox's `silence` effect ended every capture, and
+ * SoX 14.4.2 with `-l` never ends a pause when sound resumes: every quiet 20ms
+ * inside speech (the gap between words, a stop consonant, a breath) adds to one
+ * running total, and the capture closes once that total reaches `end-silence`.
+ * Through conch.app's own sox, a 34s recording of 1.2s phrases with 0.5s pauses
+ * stopped at 13.25s. In live dictation every capture ran 4–7s while the speaker
+ * talked straight through, and each cut flipped the composer to "Transcribing…"
+ * mid-sentence.
  *
  * So sox only finds the start now, and this counts the quiet that follows:
  * the same measure sox uses (RMS over 20ms against a percentage of full scale),

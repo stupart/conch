@@ -789,7 +789,7 @@ let prepareChiefLaunch: (request: StartSessionRequest) => StartSessionRequest = 
 /**
  * `recordDaemonError`, for code that runs before the daemon has one or outside it (a hook repair at start, the event
  * queue's catch). Until 2026-10-28 an event that threw was one log line, `error handling inject "…": Error: …`, and an
- * Allow that never reached its session said so nowhere Tyler could see (docs/failure-tickets.md).
+ * Allow that never reached its session said so nowhere the user could see (docs/failure-tickets.md).
  */
 let fileDaemonFailure: (operation: string, message: string, sessionId?: string, state?: Record<string, unknown>) => void = () => {};
 
@@ -808,8 +808,8 @@ function fileThrownEvent(event: Pick<TurnEvent, "type" | "sessionId" | "label">,
  *
  * How that answer went is logged either way, and filed when the session is still there and still on the prompt.
  * It was fired and forgotten, so a background session left on Claude's prompt said nothing anywhere while the app
- * waited on it (2026-10-05, Tyler: "trying to start a new session (background session with claude account) and it
- * didn't start … and the modal didn't close").
+ * waited on it (2026-10-05: the user reported a background session on a Claude account that never started, and the
+ * start sheet that never closed).
  */
 async function launchSession(given: StartSessionRequest): Promise<void | { backgroundId?: string; tty?: string }> {
   // Any launch in the chief of staff's folder (its start, a restart, a resume, a fork) first has its files checked and
@@ -1130,8 +1130,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   /** Codex threads on the shared daemon already logged as out of conch's reach (the registry pass below). */
   const reportedSharedCodexThreads = new Set<string>();
   /**
-   * Tyler's project teams and order (sidebar-groups.ts): read once, replaced whole when the Mac app saves a change or an
-   * agent's `conch agent teams` makes one. Read here, before the queue, since a group's priority orders its hand-off.
+   * The user's project teams and order (sidebar-groups.ts): read once, replaced whole when the Mac app saves a change
+   * or an agent's `conch agent teams` makes one. Read here, before the queue, since a group's priority orders its
+   * hand-off.
    */
   let sidebarLayout: SidebarGroups = readSidebarGroups(undefined, log);
   const pausedTeams = new PausedTeams();
@@ -1241,9 +1242,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   let resourceSessions: { sessions: LedgerSession[]; complete: boolean } | null = null;
   /**
    * The resource ledger (resource-ledger.ts, resource-sampler.ts): what each session started that is still running,
-   * and, once its lifetime is over, the question to Tyler. Tyler, 2026-11-11: "maybe we need like a resource ledger as
-   * part of conch so things are linked to the sessions that made them or are using them and we can have less loose ends
-   * for things that are meaning to run temporarily." One look every 30 s; conch never stops anything on its own.
+   * and, once its lifetime is over, the question to the user. 2026-11-11: the user proposed a resource ledger in conch,
+   * linking what runs to the sessions that made or use it, so fewer things meant to run for a while are left behind as
+   * loose ends. One look every 30 s; conch never stops anything on its own.
    * Made here, before anything that builds or publishes the panel could reach for it; its sampler is below.
    */
   const resourceLedger = new ResourceLedger({
@@ -1650,15 +1651,15 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   // unloaded goes through `say`, exactly as while it is loading. Whichever
   // engine is live acts; the other is a no-op.
   const KOKORO_MANUAL_GRACE_MS = 60_000;
-  // 2026-10-08, Tyler: "why is it using default mac voice instead of our nice voices?" Manual mode on his Mac is where
-  // he lives, and the only speech there is what he asks for, so every recite found Kokoro unloaded and spoke through
-  // `say`. Reloading on request costs ~17 s (load 4 s + warmup 13 s, 2026-09-27) before a word. So: with Read replies
-  // aloud on and memory to spare, manual mode keeps the voice; it is unloaded only when nothing will speak (the
+  // 2026-10-08: the user asked why conch spoke in the default Mac voice rather than its own. Manual mode on his Mac is
+  // where he lives, and the only speech there is what he asks for, so every recite found Kokoro unloaded and spoke
+  // through `say`. Reloading on request costs ~17 s (load 4 s + warmup 13 s, 2026-09-27) before a word. So: with Read
+  // replies aloud on and memory to spare, manual mode keeps the voice; it is unloaded only when nothing will speak (the
   // switch off) or on a Mac small enough that ~650MB matters.
   const KOKORO_KEEP_IN_MANUAL_MIN_BYTES = 16 * 1024 ** 3;
   const keepVoiceLoaded = (paused: boolean): boolean =>
     cfg.speak && (!paused || totalmem() >= KOKORO_KEEP_IN_MANUAL_MIN_BYTES);
-  // 2026-10-23, Tyler: "why has Kokoro been working if voice has been off? does it compute it anyways?" It did: the
+  // 2026-10-23: the user asked why Kokoro was busy with the voice off, and whether it synthesised anyway. It did: the
   // voice kept for him in manual mode synthesised "Ready." every ten minutes all night, for nobody. The health check is
   // there so a turn's announcement never finds a wedged worker. In manual mode nothing is announced; a recite that
   // found one would lose one line's timeout (SYNTH_ATTEMPT_TIMEOUT_MS, 4 s) before `say` read it, and a worker that
@@ -1804,7 +1805,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    * stays the primary one — but it arrives over a relay that drops
    * ("heartbeat expired", "disconnected (4002)" repeatedly in one afternoon),
    * and a dropped stop-report latched the dashboard at "speaking" forever.
-   * Tyler saw it as the app insisting it was reading aloud when nothing was.
+   * The user saw it as the app insisting it was reading aloud when nothing was.
    *
    * So: an upper bound, generous enough never to cut a real reading short, and
    * cancelled the moment the phone says it finished. A safety net, not a timer.
@@ -1875,9 +1876,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    *
    * Once it has been counted once, the reader resumes from the cached state and
    * parses only what was appended, so this is a one-off per session and every
-   * later call is effectively free. Tyler: "or preload or idk theres a ton of
-   * stuff we could do" — this is that, and it is a smaller change than making
-   * the count unnecessary.
+   * later call is effectively free. The user suggested preloading, among other
+   * options — this is that, and it is a smaller change than making the count
+   * unnecessary.
    *
    * Serialized deliberately. Restoring turns at startup can hand us several
    * sessions at once, and three simultaneous full scans of 200MB files is a
@@ -1941,9 +1942,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     // speaks — two turns talking over each other is unusable. But an inject
     // and an interrupt make no sound, and both are someone waiting with a
     // finger still on the key. Behind the barrier they inherited the whole
-    // length of another session's spoken announcement: Tyler watched a message
-    // sit unsent until an unrelated session stopped talking, and reasonably
-    // read it as "the sessions might be blocking each other". They were.
+    // length of another session's spoken announcement: the user watched a
+    // message sit unsent until an unrelated session stopped talking, and
+    // reasonably suspected the sessions were blocking each other. They were.
     //
     // Running them off the queue is safe precisely because they are silent: the
     // barrier exists to serialise AUDIO, and neither of these produces any. An
@@ -2110,8 +2111,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   }
 
   /**
-   * `conch agent teams` (sidebar-groups.ts `editSidebarGroups`): an agent lists Tyler's project teams or changes one,
-   * applied to the layout held here and checked as the Mac's save is, then saved and published, so the Mac and the
+   * `conch agent teams` (sidebar-groups.ts `editSidebarGroups`): an agent lists the user's project teams or changes
+   * one, applied to the layout held here and checked as the Mac's save is, then saved and published, so the Mac and the
    * phone redraw it at once. The list names the running sessions at the top of their families, as the sidebar does.
    */
   function editFocusGroups(request: FocusGroupsRequest): Record<string, unknown> {
@@ -2218,13 +2219,13 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   // 250ms. The 20s panel timer stays as the backstop for dropped FSEvents.
   //
   // A render reads every published transcript, not only the one that moved, so
-  // what it costs is the sum over all of them. Re-reading each bounded tail was
-  // a few milliseconds apiece (2.4-6.0ms on a 234 MB Claude transcript), but with
-  // 15 sessions renders ran nearly back to back and those re-reads, with the
+  // what it costs is the sum over all of them. Re-reading each bounded tail was a
+  // few milliseconds apiece (2.4-6.0ms on a 234 MB Claude transcript), but with 15
+  // sessions renders ran nearly back to back and those re-reads, with the
   // collector behind them, were most of a 68% core (profile, 2026-11-02). The
   // published tails are now kept parsed between renders (`keepConversationTails`):
-  // on Tyler's thirteen, a render's conversations went from 24 ms to 0.4 ms with
-  // nothing new and with one transcript grown, for about 50 MB of kept lines.
+  // on the user's thirteen, a render's conversations went from 24 ms to 0.4 ms
+  // with nothing new and with one transcript grown, for about 50 MB of kept lines.
   const transcriptRender = createPublishThrottle(() => void renderSessionPanel(), { intervalMs: 250 });
   const accountSourcesWatch = watchChangingPaths(() => {
     sessionsMoved();
@@ -2316,7 +2317,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     now: Date.now,
   });
   /**
-   * The Workbench, conch's in-app browser (browser-workbench.ts): the tabs agents drive and Tyler watches in the Mac
+   * The Workbench, conch's in-app browser (browser-workbench.ts): the tabs agents drive and the user watches in the Mac
    * app's deliverables pane, and the profiles they are signed in with. Like `pageCaptures`, on the sessions file alone:
    * a tab's address and a command's target are this Mac's business, never the phone's.
    */
@@ -2342,11 +2343,11 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     resolveCaller: (pid) => sessionForCallerPid(pid, { infos: [...panelSessions.values()], claudeDir: cfg.claudeDir }),
     publish: () => writeSessionsFile(),
     appRunning: macAppRunning,
-    // A tab Tyler opens with the Workdesk's + is for a session on screen now: a row the app was sent.
+    // A tab the user opens with the Workdesk's + is for a session on screen now: a row the app was sent.
     liveSession: (sessionId) => (lastPublishedPanelState?.rows ?? []).some((row) => row.id === sessionId),
     // Which sites each profile is signed in to, as the Mac app reports them: agents are told with each tab.
     signIns: cachedBrowserSignIns(),
-    // An agent's browser_ask answered (Tyler's Done, or a sign-in seen): said to it as Approve's message is, the
+    // An agent's browser_ask answered (the user's Done, or a sign-in seen): said to it as Approve's message is, the
     // composer's own send, so an agent that ended its turn to wait hears it as his word.
     tell: (sessionId, text) => {
       const session = panelSessions.get(sessionId);
@@ -2554,8 +2555,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     recordFailure: (operation, message, state) => recordDaemonError(operation, message, undefined, state),
     changed: () => void renderSessionPanel(),
     // A conch bug worth more than the gear's dot (failure-triage.ts `alertWorthy`): the Mac window's banner comes from the
-    // published digest's `alert`, and the line here is in the log. Tyler, 2026-11-11: "do u see the issues in the
-    // settings of the app?" He didn't: a dot on a gear was all they ever made.
+    // published digest's `alert`, and the line here is in the log. 2026-11-11: the user asked an agent whether it saw
+    // the issues in the app's settings; he hadn't seen them himself: a dot on a gear was all they ever made.
     // Through `notifier` too, as conch's own alert, so it reaches his phone and the Mac's notifications as well as the
     // banner. At most `ALERTS_DAILY_CAP` a day (failure-tickets.ts `sendAlerts`).
     alert: (ticket) => {
@@ -2582,7 +2583,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   failureDesk.start(5_000, Number(process.env.CONCH_FAILURE_CHECK_MS) || FIX_CHECK_INTERVAL_MS);
   /**
    * `conch bug` (bug-report.ts): a report is a record like any failure's, written and filed at once so its answer can
-   * say the ticket's number. 2026-11-11, Tyler: "Also tool for them to submit bugs if possible."
+   * say the ticket's number. 2026-11-11: the user asked for a tool for agents to file bugs, if possible.
    */
   const bugReports = new BugReportDesk({
     record: (input) => void appendConchError(input, lastPublishedPanelState),
@@ -2635,7 +2636,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     // Claude Code says its dialog is up.
     // Every account's registry, read by the default folder as `sessionGone` reads it. Handing it the session's own
     // account's folder as the default (2026-10-11) read the account list with that folder listed twice, and threw
-    // "Account profiles must have separate directories" for every Allow and Deny on a second account: Tyler's Allow
+    // "Account profiles must have separate directories" for every Allow and Deny on a second account: the user's Allow
     // for a Bash prompt in a Blueprint session went nowhere (2026-10-28).
     freshStatus: async (sessionId) => (await registrySnapshot(cfg.claudeDir))?.infos
       .find((session) => session.sessionId === sessionId)?.status,
@@ -2664,8 +2665,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    * Synthesis on the Mac is right when you are at the Mac. When a phone is
    * carrying the loop, the Mac speaking too is worse than useless: you hear it
    * from the next room, or not at all, and the phone's own voice collides with
-   * it. Tyler, bluntly: "if I wanted headphones close enough to my laptop to
-   * work, I wouldn't need the mobile app in the first place."
+   * it. The user put it bluntly: needing headphones close enough to the laptop
+   * to work would defeat the point of the mobile app.
    *
    * So the phone claims the audio and the Mac goes quiet — announcements and
    * the Mac's mic both. Everything else runs unchanged: turns still queue, the
@@ -2830,7 +2831,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
             // phone is showing, not speaking, so the rule that protects speech
             // (never announce half a turn) makes it show the wrong thing: it
             // fell through to an earlier turn's short spoken announce, which is
-            // where "one random sentence idk where from" came from.
+            // the stray sentence from nowhere the user reported seeing.
             // A window of a shared session reads its own branch (A8); the
             // whole-turn reader sees only the file, so it is skipped there.
             const turn = path && !isWindowKey(sessionId) ? await currentTurnText(path) : "";
@@ -2893,8 +2894,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    * — only the app does, and only for its own UI. Meanwhile the relay socket
    * dies during sleep without a close frame ever arriving, so on wake the
    * daemon is sitting inside an exponential backoff that can be thirty seconds
-   * long, having noticed nothing. Tyler: "i let my computer sleep and turned it
-   * back on and the app is having a tough time connecting".
+   * long, having noticed nothing. The user reported that after his computer
+   * slept and woke, the app struggled to connect.
    *
    * A timer is the honest detector available here. One that should fire every
    * ten seconds and fires after a much longer gap means wall-clock moved
@@ -3134,7 +3135,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     handle: (request: import("./resource-ledger.ts").ResourceRequest) => handleResourceRequest(request, {
       ledger: resourceLedger,
       sampler: resourceSampler,
-      // The Mac app sends no pid: it is Tyler. A CLI sends its own: walked up to its session, or a terminal no session started.
+      // The Mac app sends no pid: it is the user. A CLI sends its own: walked up to its session, or a terminal no
+      // session started.
       caller: async (callerPid) => {
         if (callerPid === undefined) return { person: true };
         const bound = await sessionForCallerPid(callerPid, { infos: [...panelSessions.values()], claudeDir: cfg.claudeDir });
@@ -3676,8 +3678,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       // desk is built (the first renders run earlier in startup).
       const teams = teamDeskReady?.published();
       if (teams?.length) lastPublishedPanelState.teams = teams;
-      // The agents running outside conch, for the sidebar's Not in conch (elsewhere.ts), and Tyler's own groups and order
-      // (sidebar-groups.ts): each only when it says something.
+      // The agents running outside conch, for the sidebar's Not in conch (elsewhere.ts), and the user's own groups and
+      // order (sidebar-groups.ts): each only when it says something.
       const outside = elsewhere.published();
       if (outside.length) lastPublishedPanelState.elsewhere = outside;
       if (hasSidebarGroups(sidebarLayout)) lastPublishedPanelState.sidebarGroups = { ...sidebarLayout, groups: sidebarLayout.groups.map((group) => {
@@ -3838,9 +3840,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
 
   // One Claude login rotating across Max accounts (claude-rotation.ts): claude-swap's auto-switcher while it's on.
   /**
-   * An account in the rotation whose sign-in has died is said once, out loud enough to reach Tyler (rotation-sign-in-
-   * watch.ts): one sat unusable for about six days with nothing pointing at Settings › Providers. Through `notifier`, so
-   * it reaches the Mac with no push key; logged, and filed as the daemon files an error.
+   * An account in the rotation whose sign-in has died is said once, out loud enough to reach the user
+   * (rotation-sign-in-watch.ts): one sat unusable for about six days with nothing pointing at Settings › Providers.
+   * Through `notifier`, so it reaches the Mac with no push key; logged, and filed as the daemon files an error.
    */
   const rotationSignIns = new RotationSignInWatch({
     read: () => readSwapDashboard(),
@@ -4151,9 +4153,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
 
   /**
    * Fork a session from conch: the same conversation again as a new session beside it, holding the deliverables the
-   * original holds. Tyler, 2026-10-09: "we should make it easier to fork sessions in app and have them bring over a
-   * snapshot of the current conch plugin review / deliverables that the last session had when u fork. (just did a bunch
-   * of forks but had to do it through terminal)".
+   * original holds. 2026-10-09: the user asked for forking in the app to be easier, with a fork bringing over the
+   * deliverables the original session had in conch's review; he had just made several forks, all through the
+   * terminal.
    *
    * Claude Code's own fork (`--resume <id> --fork-session`), built the way a restart relaunches (`restartRequest`: the
    * same folder, account and flags, on the same host), and the original keeps running. The fork's id is Claude Code's to
@@ -4394,9 +4396,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   };
   /**
    * Start a session for an agent (`conch_start`) and answer once conch sees it running: its id and label; that it runs,
-   * and where, when conch can't see it as a session yet; or why it stopped, with what its tab said. 2026-11-10, Tyler, on
-   * choosing which account a session runs on: "one session [uses] another account to create a fable agent using conch
-   * for me since [this one is] out of credits". The asking agent then reads its reply with `conch_transcript_tail`.
+   * and where, when conch can't see it as a session yet; or why it stopped, with what its tab said. 2026-11-10: the
+   * user, on choosing which account a session runs on, wanted one session to start an agent for him through conch on
+   * another account when its own was out of credits. The asking agent then reads its reply with
+   * `conch_transcript_tail`.
    *
    * A new conversation's id is the agent's own to choose, so the session is known by where it runs, the tab or the
    * background host this start opened (session-start-wait.ts), and waited on as an agent's fork is (`awaitForkStart`).
@@ -4405,7 +4408,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    * Settings › Providers' Codex side: list, add, sign in, remove, check, usage and cloud, each answered with every
    * account's status. A read that comes back unavailable says why (`statusDetail`): logged, and filed once per account
    * and reason until it reads again. Until 2026-11-12 a failed read was a bare "Status unavailable" in the app and
-   * nothing anywhere else, so when Tyler said his Codex accounts were broken nothing said what had gone wrong.
+   * nothing anywhere else, so when the user said his Codex accounts were broken nothing said what had gone wrong.
    */
   const reportedCodexReads = new Map<string, string>();
   const codexAccounts = async (message: Extract<ClaudeAccountRequest, { kind: "codex-accounts" }>) => {
@@ -4574,8 +4577,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       chiefStarting = false;
     }
   };
-  // 2026-10-05, Tyler, after using #502: "I don't really get the point of the approve button... maybe we only show it if
-  // the AI sets some sort of flag in the review that it's asking for me to approve some work?" So Approve is offered
+  // 2026-10-05: the user, after using #502, didn't see the point of the Approve button and suggested showing it only
+  // when the agent flags in the review that it is asking him to approve the work. So Approve is offered
   // only on a result whose agent asked (`asksApproval`), and approving it tells that agent: once the 10 s undo window
   // has closed, `Approved: <label>.` goes to its session as the composer's own send does (`inject`, so voice-loop
   // `deliverToSession`, confirmed by the agent's own evidence, and back to the draft if it can't land). The DAEMON holds
@@ -5237,9 +5240,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     },
   };
   /**
-   * Teams (teams.ts, team-desk.ts). 2026-11-12, Tyler: "would be nice to add 'teams' to conch settings to where we can
-   * set up team structures with specialized agents, rules for how they'll work together, and a hierarchy and then i can
-   * spin up or pass tasks to team types." A member starts as `conch_start` starts a session (#601): this daemon's own
+   * Teams (teams.ts, team-desk.ts). 2026-11-12: the user asked for teams in conch's settings: team structures of
+   * specialised agents, with rules for how they work together and a hierarchy, so he can start a team type or pass it
+   * a task. A member starts as `conch_start` starts a session (#601): this daemon's own
    * `session-start` with `wait`, checked as any socket's is, its folder's trust asked as the sheet asks it, and answered
    * once conch sees it running. The user's task for a running team reaches its lead as the composer sends the user's
    * words; an agent's is a message from that agent (`conch agent message`, peer-message-send.ts).
@@ -5816,7 +5819,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         if (speaking && label) {
           setState("speaking", label);
           // Bound it here too. This is the path that actually latched on
-          // Tyler's phone: it reported that it had STARTED reading and the
+          // the user's phone: it reported that it had STARTED reading and the
           // matching stop never arrived, so the dashboard sat at "Reading
           // aloud" with nothing playing. Every route into the speaking
           // state needs a way back out that does not depend on a message
@@ -6372,7 +6375,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   // Claude Code tells conch a turn ended; Codex cannot, and wiring its hooks
   // would mean editing shared config that only takes effect on session start —
   // so it could never reach a session already running, which is exactly what
-  // Tyler asked to leave alone. Polling the rollout files observes the same
+  // the user asked to leave alone. Polling the rollout files observes the same
   // event from outside, and a session never learns conch is watching.
   //
   // The announce text comes from `lastAssistantText`, not from the detector's

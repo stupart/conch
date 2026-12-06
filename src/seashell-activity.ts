@@ -7,10 +7,10 @@ import { whisperThreads } from "./whisper-args.ts";
  * While seashell records a meeting, conch's transcription stays small and
  * runs behind it.
  *
- * 2026-11-11, Tyler: "if it and seashell are running at the same time can it
- * just use seashell recording / audio to share and not overload the machine …
- * so i don't end up running two of the same recording processes at the same
- * time clogging up my machine." What competes is the work, not the memory:
+ * 2026-11-11: the user asked whether, when conch and seashell run at the same
+ * time, conch could share seashell's recording and audio rather than overload
+ * the machine, so two of the same recording processes don't run at once and
+ * clog it up. What competes is the work, not the memory:
  * seashell's live drafts run whisper on every 10s of the meeting, both of its
  * tracks, on a private whisper-server, while the call itself has the camera,
  * the screen and the GPU. Sharing that server would only queue conch's work

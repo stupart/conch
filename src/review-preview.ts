@@ -8,9 +8,9 @@ import type { DeliverableKind } from "./deliverables.ts";
 
 /**
  * A stand-in for a deliverable the phone has no way to draw: a snapshot of it, taken on the Mac
- * when the phone asks. Tyler (09-25): "it will also need other materials sent to it if there's
- * not an equivalent on the phone". An app window, the Simulator, a Keynote deck: the phone shows
- * "Snapshot from your Mac, 14:02 · Refresh" in their place.
+ * when the phone asks. 09-25: the user said the phone would also need other materials sent to it
+ * where it has no equivalent of its own. An app window, the Simulator, a Keynote deck: the phone
+ * shows "Snapshot from your Mac, 14:02 · Refresh" in their place.
  *
  * The daemon takes what it can without Screen Recording: the Simulator's screen through
  * `simctl`, and a document's first page through Quick Look's `qlmanage`. An app's window is the
