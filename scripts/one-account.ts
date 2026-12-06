@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
- * One Claude profile for all of conch (2026-10-28, Tyler: "we should have one account for all of conch I thought? (at
- * least for mine)"). Folds a second profile into Default: its conversations and memory copied across, the settings and
+ * One Claude profile for all of conch (2026-10-28: the user expected one account for all of conch, at least for his
+ * own use). Folds a second profile into Default: its conversations and memory copied across, the settings and
  * MCP servers Default lacks carried over, and the profile retired, so conch launches nothing in it again
  * (src/retired-profile.ts). Rotation already moves Default's sign-in between every subscription; the second profile
  * only split sessions, settings and memory in two.

@@ -5,7 +5,7 @@
 # Why: the app owns the daemon (mac-app/conch-mac/DaemonHost.swift), and since
 # the daemon became the app's child in August the app has looked for this
 # binary first — but no build step ever put it there, so only a Mac with a
-# conch checkout had a daemon at all. Tyler: "Download one thing and it works."
+# conch checkout had a daemon at all. The user wants one download to be all it takes.
 #
 # What: `bun build --compile ./src/cli.ts` — the same command, and so the same
 # program, as the `conch` CLI the Homebrew tarball ships (scripts/build-release.sh)

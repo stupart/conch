@@ -3,8 +3,8 @@
 #
 #   scripts/sync-microphone.sh <seashell checkout> [commit]
 #
-# 2026-11-11, Tyler: "does it mess with my audio or mic and make it crackle or
-# anything? does it have the latest from seashell?" conch captured with sox,
+# 2026-11-11: the user asked whether conch's capture made his audio or mic
+# crackle, and whether it had seashell's latest recorder. conch captured with sox,
 # whose CoreAudio driver rewrites the input device's IO buffer size every time
 # a capture opens and drops what its 85 ms ring cannot hold. Seashell had
 # already replaced sox with a native recorder (AVAudioEngine at the device's
