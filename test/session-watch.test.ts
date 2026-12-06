@@ -285,6 +285,6 @@ test("a transcript appended to steadily keeps rendering instead of starving", as
     expect(renders).toBeGreaterThan(1);
     watch.stop();
   } finally {
-    rmSync(dir, { recursive: true, force: true }, 30_000);
+    rmSync(dir, { recursive: true, force: true });
   }
-});
+}, 30_000);
