@@ -61,7 +61,7 @@ approvals to it (`codex-rs/app-server/src/request_processors/thread_lifecycle.rs
 On this Mac nothing is attachable today:
 
 - no daemon socket exists (`~/.codex/app-server-control` is absent);
-- Tyler's session was launched with `-c` overrides, so it would be embedded even if a daemon ran;
+- The user's session was launched with `-c` overrides, so it would be embedded even if a daemon ran;
 - the ChatGPT app talks to its bundled app-server over private stdio (pid 74676 holds a Desktop
   thread's lock).
 
@@ -90,7 +90,7 @@ It covers:
 
 It does not cover:
 
-- a TUI already running embedded, which includes every session started with `-c` (Tyler's too);
+- a TUI already running embedded, which includes every session started with `-c` (the user's too);
 - ChatGPT-app threads;
 - anything, if the daemon is not running;
 - a screen for the person, unless their TUI is itself a client of the same daemon
@@ -280,7 +280,7 @@ at every session start. The rollout is not a channel; conch measured no approval
 **What B5 needs for Codex.** A daemon-hosted session with conch subscribed. conch speaks `command` and
 `reason` from the request and maps yes to `accept`, "always" to `acceptForSession` (or the offered
 amendment), and no to `decline`. It drops its prompt on `serverRequest/resolved` when the TUI answered
-first. The value depends on Tyler's own policy: 560 of 561 local rollouts ran `approval_policy: never`
+first. The value depends on the user's own policy: 560 of 561 local rollouts ran `approval_policy: never`
 (B5). Touches B5, V.
 
 ## 5. Subagents
@@ -401,7 +401,7 @@ lmstudio|ollama` cover local models.
 - A respawned helper is pinned to its stored provider, and fails if that provider has gone from config
   (`codex-rs/core/src/agent/control/spawn.rs:424-435`).
 
-Tyler's ChatGPT → OpenAI-API switch stayed within one vendor, and the session continued.
+The user's ChatGPT → OpenAI-API switch stayed within one vendor, and the session continued.
 
 **A neutral record of a Codex thread** (for export) needs:
 
@@ -481,7 +481,7 @@ sessions. The scope differs:
 
 - Codex's is Codex-only, OpenAI-hosted and account-bound, has no voice, and reaches only threads that
   daemon hosts.
-- conch's relay is Tyler's own Worker, sees only encrypted bytes, and carries both agents plus audio.
+- conch's relay is the user's own Worker, sees only encrypted bytes, and carries both agents plus audio.
 
 One side effect to remember: `remote-control start` starts the daemon, so plain TUIs begin attaching
 to it (section 2).
@@ -524,8 +524,8 @@ E8, B3.
 
 ## 11. What codex-cli 0.167.2 changed under conch (2026-11-12)
 
-Read against tag `rust-v0.167.2` and the live Mac, read-only, after Tyler's "my codex accounts and making new
-sessions and lots of other codex related stuff with conch is broken".
+Read against tag `rust-v0.167.2` and the live Mac, read-only, after the user reported that his Codex accounts,
+starting new sessions and much else Codex-related in conch were broken.
 
 - **A plain TUI is a daemon client.** `codex` with no `-c` (other than `features.*`), `--profile`, `--oss`,
   `--strict-config` or `--no-daemon` reuses the shared app-server daemon, and starts one if none runs
@@ -568,7 +568,7 @@ Ranked by value.
 2. **Voice approvals for Codex (B5).** Approval requests reach every subscribed client and are replayed
    on resume. conch answers `accept`, `acceptForSession` or `decline`, and stands down on
    `serverRequest/resolved`. Evidence: `common.rs:1690-1721`; `README.md:1924-1975, 2020-2064`;
-   `outgoing_message.rs:295-382`. It depends on 1, and is worth it only once Tyler runs something
+   `outgoing_message.rs:295-382`. It depends on 1, and is worth it only once the user runs something
    other than `approval_policy: never`. Row: B5.
 3. **A cost meter that counts helpers.** Sum `token_usage_record` per response across the
    `thread_spawn_edges` tree, priced by `turn_context.model`, with cached input, cache writes and output

@@ -1,17 +1,16 @@
 # Screen context
 
-The daemon's answer to one question: **what is on Tyler's screen right now, and
+The daemon's answer to one question: **what is on the user's screen right now, and
 which agent session owns it?** The code is `src/screen-context.ts`.
 
-Two things Tyler said (09-25) set its shape:
+Two things the user said (09-25) set its shape:
 
-> the portion of the deamon that says what is on screen is modular so we could
-> potentially add a light local (or cloud) vision model to it if we find clear
-> use in that vs it being programatic.
-
-> it might not only be local host things in browsers that agents are showing -
-> could be Mac apps, Figma, iphone sim, terminal, video in media player, image in
-> preview, live urls, other apps.
+- The part of the daemon that says what is on screen should be modular, so a
+  light local (or cloud) vision model could be added if it proves clearly more
+  useful than the programmatic approach.
+- What agents show isn't only localhost pages in a browser: it could be Mac apps,
+  Figma, the iPhone Simulator, a terminal, a video in a media player, an image in
+  Preview, live URLs or other apps.
 
 So the service has three parts, and each one is a list: you add an entry, you
 don't edit a function.
@@ -145,7 +144,7 @@ screen:
   front before stops counting.
 
 It sends through `StateStore.reportShowing` and doesn't wait for an answer. On
-its own it can't know when Tyler moves on; `front-window` is what does.
+its own it can't know when the user moves on; `front-window` is what does.
 
 ### Built: `front-window`
 
@@ -197,12 +196,12 @@ what that app shows.
     reports are held, because the app is still getting there. Chrome shows the
     old tab, then the page conch opened. A held report isn't counted as said,
     so the first reading after the grace is sent if it still differs.
-  - conch's own window is never held, since a pick there is Tyler's.
+  - conch's own window is never held, since a pick there is the user's.
   - A report counts as said once the daemon answers it, `screen-ack` or
     `screen-error` (a refusal said again is refused again, every reading). One
     it never heard is sent again at the next reading, and a published state with
     no `showing` (a daemon that has just started) makes the gate forget what it
-    said, so a restart doesn't leave `showing` empty until Tyler switches app.
+    said, so a restart doesn't leave `showing` empty until the user switches app.
 - **Titles.** A window title is never read, so it can't be sent or logged.
 
 ### Not built yet
@@ -266,11 +265,10 @@ splits in two:
 
 ## The local log
 
-This is the raw record for later uses. Tyler: *"would like that raw data live
-pumped into [a knowledge base] in the future but can just use for conch for now. Could also be
-the used for time tracking and seeing where my time is going per-project and
-activity type ... as a separate future app - out of scope."* For now conch only
-writes it.
+This is the raw record for later uses. The user would like the raw data fed live
+into a knowledge base in the future, but for now it is for conch alone. It could
+also serve time tracking (where his time goes by project and activity), as a
+separate future app that is out of scope. For now conch only writes it.
 
 - **Where:** `<config dir>/screen/YYYY-MM-DD.jsonl`, i.e.
   `~/.config/conch/screen/` (`CONCH_CONFIG_DIR` moves it; the tests use a temp
@@ -290,7 +288,7 @@ writes it.
 - **Caps:** files older than 30 days are deleted, then the oldest files go
   until the total is under 50 MB. The file being written is never deleted.
 - **Setting:** `screen-log`, on by default and local only. It is not in the
-  agent-tunable list, so only Tyler can change it
+  agent-tunable list, so only the user can change it
   (`conch set screen-log false`, `CONCH_SCREEN_LOG=0`). When it is off, nothing
   is written, and the state the log was holding is forgotten.
 
@@ -303,7 +301,7 @@ writes it.
 2. **The published `showing` reaches the paired phone.** Because of that, a
    surface keeps its path or URL only when it resolved to a session, i.e.
    something an agent put there. Anything else goes out as `{kind}` alone
-   (`publishedShowing`). `front-window`, which sees whatever Tyler opens, gets
+   (`publishedShowing`). `front-window`, which sees whatever the user opens, gets
    this rule for free, as will any observer after it. None may bypass it.
 3. **Nothing is sent to a model by default.** A cloud vision observer needs its
    own opt-in, separate from `screen-log`.
