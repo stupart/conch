@@ -9,6 +9,9 @@ import type { FocusGroupsRequest, SidebarGroups } from "./sidebar-groups.ts";
 const DAY = 24 * 60 * 60_000;
 
 /** Prove edits that could assign a lead or say where one starts, or claim the chief's authority to rename a led team. */
+/** A runaway's bound, not a ration: far more than a day's real work starts. */
+const FRESH_LEADS_A_DAY = 40;
+
 export async function authorizeProjectEdit(request: FocusGroupsRequest, peerPid: number | null, deps: {
   walk(pid: number): Promise<CallerBinding>;
   isChief(id: string): boolean;
@@ -39,6 +42,8 @@ export interface FreshLeadDeps {
   readable(): ChiefInbox;
   isChief(caller: string): boolean;
   enabled(): boolean;
+  /** How many fresh leads a day; `FRESH_LEADS_A_DAY` when not given. */
+  perDay?: number;
   model(): string;
   layout(): SidebarGroups;
   previousLeadRunning(group: string): boolean;
@@ -85,7 +90,8 @@ export class FreshLeads {
     if (invalid) return no(`conch can't start that lead (${invalid}), so it started nothing`);
     const now = this.deps.now();
     const starts = (this.deps.file.inbox.leadStarts ?? []).map((at) => Math.min(at, now)).filter((at) => now - at < DAY);
-    if (starts.length >= 2) return no("the chief has already started two fresh leads in the last 24 hours");
+    const perDay = this.deps.perDay ?? FRESH_LEADS_A_DAY;
+    if (starts.length >= perDay) return no(`the chief has already started ${perDay} fresh leads in the last 24 hours`);
     if (!this.deps.reserve(group.id)) return no("a lead is already starting for that project team");
     const safeName = group.name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, " ").replace(/\s+/g, " ").trim();
     // Reserve the allowance before launching: a crash during a start must not reset the limit.

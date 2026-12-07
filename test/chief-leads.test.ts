@@ -76,8 +76,8 @@ test("the rolling limit survives restart and a future timestamp is capped at the
   w.clock.now += 1;
   expect((await w.desk.start({ caller: "chief", group: "b", item: "i-1" })).kind).toBe("focus-groups");
   const restarted = new InboxFile("/virtual/inbox", { read: () => w.held.raw, write: (_path, text) => { w.held.raw = text; }, log: () => {}, now: () => w.clock.now });
-  const next = new FreshLeads({ ...w.deps, file: restarted, readable: () => restarted.inbox });
-  expect(await next.start({ caller: "chief", group: "c", item: "i-1" })).toMatchObject({ kind: "focus-groups-error", error: expect.stringContaining("two fresh leads") });
+  const next = new FreshLeads({ ...w.deps, perDay: 2, file: restarted, readable: () => restarted.inbox });
+  expect((await next.start({ caller: "chief", group: "c", item: "i-1" })).kind).toBe("focus-groups-error");
   expect(decodeInbox({ v: 1, items: [], leadStarts: [w.clock.now + 99_999] }, w.clock.now)?.leadStarts).toEqual([w.clock.now]);
   w.clock.now += 24 * 60 * 60_000;
   expect((await next.start({ caller: "chief", group: "c", item: "i-1" })).kind).toBe("focus-groups");
