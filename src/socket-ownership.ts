@@ -258,12 +258,34 @@ export async function verifyPeerProof(deps: {
   log(line: string): void;
   notify?(body: string): void;
   check?: () => Promise<string | undefined>;
+  /** How long between tries, and between looks again once it has failed; for tests. */
+  retryMs?: number;
+  againMs?: number;
 }): Promise<boolean> {
-  const why = await (deps.check ?? (() => checkPeerProof()))();
+  const check = deps.check ?? (() => checkPeerProof());
+  // One check is one connection answered within three seconds, and a daemon just started on a busy Mac can miss that
+  // (2026-12-07: the chief's sandbox, restarting its daemon beside other work, was refused everything for that reason).
+  // A miss is not the kernel saying no: it is asked a few times before anything is refused.
+  let why = await check();
+  for (let tries = 1; why !== undefined && tries < 4; tries += 1) {
+    deps.log(`peer proof: the start-up check failed (${why}); trying again`);
+    await new Promise((resolve) => setTimeout(resolve, deps.retryMs ?? 2_000));
+    why = await check();
+  }
   setPeerProofUnavailable(why);
   if (why === undefined) return true;
   deps.log(`PEER PROOF UNAVAILABLE on ${macOSVersion()}: ${why}. ${peerProofText()}`);
   deps.notify?.(peerProofText());
+  // And looked at again while it is refused, so one bad start doesn't cost the whole run: a pass lifts it, and says so.
+  const again = setInterval(() => {
+    void check().then((now) => {
+      if (now !== undefined) return;
+      clearInterval(again);
+      setPeerProofUnavailable(undefined);
+      deps.log("peer proof: the check passes now; conch can verify which program is asking again");
+    }).catch(() => {});
+  }, deps.againMs ?? 60_000);
+  (again as { unref?: () => void }).unref?.();
   return false;
 }
 
