@@ -219,8 +219,8 @@ describe("control server over a real Unix socket", () => {
         expect(await fromProcess(f.socketPath, { kind: "unset-config", key }, apps)).toMatchObject({ kind: "config-ack", key });
       }
       // A session's shell: another process, as the app is, but not signed as it.
-      expect(await fromProcess(f.socketPath, { kind: "set-config", key: "chief-leads", value: true })).toMatchObject(refused);
-      expect(cfg.chiefLeads).toBe(false);
+      expect(await fromProcess(f.socketPath, { kind: "set-config", key: "chief-leads", value: false })).toMatchObject(refused);
+      expect(cfg.chiefLeads).toBe(true);
       expect(JSON.parse(await f.request({ kind: "set-config", key: "chief-route-delay-phone", value: 15 }))).toMatchObject(refused);
       expect(await fromPhone({ kind: "set-config", key: "read-full", value: false })).toMatchObject({ kind: "config-ack" });
       expect(cfg.readFull).toBe(false);
