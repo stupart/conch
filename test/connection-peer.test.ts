@@ -78,10 +78,28 @@ function namesEveryFact(text: string | undefined): void {
   for (const fact of [...notice.stopped, ...notice.works, notice.action]) expect(text).toContain(fact);
 }
 
+test("a start-up check that misses once on a busy Mac refuses nothing, and one that keeps failing lifts as soon as it passes", async () => {
+  // 2026-12-07: a daemon restarted beside other work had its one test connection go unanswered for 3 s, and refused
+  // the chief's routes for the whole run.
+  const logs: string[] = [];
+  const told: string[] = [];
+  let answers: Array<string | undefined> = ["its own test connection wasn't answered within 3 s", undefined];
+  expect(await verifyPeerProof({ log: (line) => logs.push(line), notify: (body) => told.push(body), check: async () => answers.shift(), retryMs: 1 })).toBe(true);
+  expect([peerProofUnavailable(), told]).toEqual([undefined, []]);
+  // Failing every time it is asked at start, it is refused and said; passing later, it works again without a restart.
+  let passes = false;
+  expect(await verifyPeerProof({ log: (line) => logs.push(line), notify: (body) => told.push(body), check: async () => (passes ? undefined : "no answer"), retryMs: 1, againMs: 5 })).toBe(false);
+  expect(peerProofUnavailable()).toBe("no answer");
+  expect(told).toHaveLength(1);
+  passes = true;
+  await Bun.sleep(40);
+  expect(peerProofUnavailable()).toBeUndefined();
+});
+
 test("when the kernel can't say what a process runs, the daemon says so, and no app, chief or asker is proven", async () => {
   const logs: string[] = [];
   const told: string[] = [];
-  expect(await verifyPeerProof({ log: (line) => logs.push(line), notify: (body) => told.push(body), check: () => checkPeerProof({ image: () => null }) })).toBe(false);
+  expect(await verifyPeerProof({ log: (line) => logs.push(line), notify: (body) => told.push(body), check: () => checkPeerProof({ image: () => null }), retryMs: 1 })).toBe(false);
   expect(peerProofUnavailable()).toEqual(expect.any(String));
   expect(told.length).toBe(1);
   // The one message names what stopped, what still works and what to do: in the notice and in each refusal.

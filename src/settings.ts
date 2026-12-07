@@ -973,7 +973,7 @@ export const SETTING_DESCRIPTORS = [
     field: "chiefModel",
     env: "CONCH_CHIEF_MODEL",
     kind: "string",
-    default: "sonnet",
+    default: "opus",
     parse: parseModelName,
     bounds: null,
     apply: "live",
