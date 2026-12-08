@@ -691,7 +691,7 @@ private struct SessionLedger: View {
     var onToggleChiefInbox: () -> Void = {}
     var onRouteAction: (String, String, String) async -> ChiefRouteActionResult = { _, _, _ in .init(message: "Not connected to conch.") }
     /// Saves the sidebar's layout (StateStore `saveSidebarGroups`): saved, with the layout as the daemon merged it, or why not.
-    var onSaveLayout: (SidebarLayout) async -> StateStore.SidebarSaveOutcome = { _ in .refused("Not connected to conch") }
+    var onSaveLayout: (SidebarLayout) async -> StateStore.SidebarSaveOutcome = { _ in .refused("Not connected to conch", nil) }
     var onTeamPause: (String, String, Bool, String?, Bool, String?) async -> String = { _, _, _, _, _, _ in "Not connected to conch" }
     /// What pausing a team would close and leave open now (StateStore `teamPausePlan`), for the Pause dialog to say.
     var onTeamPausePlan: (String) async -> StateStore.TeamPausePlan = { _ in StateStore.TeamPausePlan(message: "Not connected to conch", ok: false) }
@@ -743,11 +743,10 @@ private struct SessionLedger: View {
     /// Dismissed sessions start folded away, as the lab starts them (`showDismissed: false`).
     @State private var showsDismissed = false
     /// The user's groups and order (2026-11-12, he asked to organise by drag and drop; ConchDesign/
-    /// SidebarLayout.swift): the daemon's, as published, or this list's own copy of a change until it is published back,
-    /// or the daemon's answer to its save, which the next change is built from (2026-12-08, SidebarLayoutSave.swift).
-    @State private var draft = SidebarLayoutDraft()
-    /// Why the last change to the layout was undone, said under the list's top until the next change or a few seconds.
-    @State private var layoutFailure: String?
+    /// SidebarLayout.swift): the daemon's, as published, or this list's own changes until it publishes them back. One save
+    /// is on its way at a time; changes made meanwhile are made again on its answer and sent next (2026-12-08,
+    /// SidebarLayoutSave.swift `SidebarLayoutSaves`), and a refused save's reason is said under the list's top.
+    @State private var saves = SidebarLayoutSaves()
     @State private var pausingTeam: SessionFolder?
     /// The pause's preview for `pausingTeam`: whom it closes, and whom it leaves open mid-turn or asking.
     @State private var pausePlan = ""
@@ -798,7 +797,7 @@ private struct SessionLedger: View {
         state?.teams.first(where: { $0.id == id })
     }
 
-    private var layout: SidebarLayout { draft.current(published: state?.sidebarGroups) }
+    private var layout: SidebarLayout { saves.current(published: state?.sidebarGroups) }
 
     /// A dragged session, as its drag carries it. A folder's header carries its path or group id, as before.
     private static let sessionDrag = "conch-session:"
@@ -809,18 +808,20 @@ private struct SessionLedger: View {
         return plan.canDrag(id) ? id : nil
     }
 
-    /// A section's header dropped on another takes its slot (SessionGrouping.order); a team's dropped on a team's goes
-    /// under it, or just above it on its upper edge (`zone`, 2026-12-08: `SidebarLayout.droppingSection`), and on a
-    /// folder's or a running team's is back at the top level. A session dropped on a header goes to the end of that
-    /// section, if it may (`SidebarLayout.accepts`). Anything else that lands here as text — a dragged selection from the
-    /// transcript — is refused.
+    /// A section's header dropped on another's goes beside it, before or after it as `zone` says, in the same tree, or
+    /// at the top level beside a folder's or a running team's; under a team (`into`) only after the pointer rested on
+    /// its header's middle (2026-12-08: `SidebarHeaderHit`, `SidebarLayout.droppingSection`). A session dropped on a
+    /// header goes to the end of that section, if it may (`SidebarLayout.accepts`). Anything else that lands here as
+    /// text — a dragged selection from the transcript — is refused.
     private func dropFolder(_ items: [String], onto target: String, zone: SidebarSectionDrop = .before) -> Bool {
         let plan = arrangement
         if let session = draggedSession(items, plan: plan) { return move(session, into: target, before: nil) }
+        let shown = plan.underlyingSections
+        let order = folderOrder
         guard let dragged = items.first, dragged != target, plan.sections.contains(where: { $0.id == dragged }),
-              let next = layout.droppingSection(dragged, onto: target, at: zone, shown: plan.underlyingSections, fallbackOrder: folderOrder)
+              layout.droppingSection(dragged, onto: target, at: zone, shown: shown, fallbackOrder: order) != nil
         else { return false }
-        apply(next)
+        apply { $0.droppingSection(dragged, onto: target, at: zone, shown: shown, fallbackOrder: order) }
         return true
     }
 
@@ -890,8 +891,9 @@ private struct SessionLedger: View {
     }
 
     private func move(_ session: String, into section: String, before: String?) -> Bool {
-        guard let next = arrangement.moving(session, into: section, before: before) else { return false }
-        apply(next)
+        let plan = arrangement
+        guard plan.moving(session, into: section, before: before) != nil else { return false }
+        apply { plan.moving(session, into: section, before: before, on: $0) }
         return true
     }
 
@@ -904,33 +906,42 @@ private struct SessionLedger: View {
             groupName = ""
             naming = GroupNaming(renaming: nil, placing: session)
         case .up, .down:
-            if let next = arrangement.nudging(session, by: move.kind == .up ? -1 : 1) { apply(next) }
+            let plan = arrangement
+            let offset = move.kind == .up ? -1 : 1
+            if plan.nudging(session, by: offset) != nil { apply { plan.nudging(session, by: offset, on: $0) } }
         }
     }
 
-    /// A change shown at once and sent to the daemon, which saves it and publishes it back; one it refused is undone,
-    /// and why is said where the drag was, not only in Failures.
-    private func apply(_ next: SidebarLayout) {
-        guard next != layout else { return }
-        layoutFailure = nil
-        // §4: a list changing shape is a morph, and Reduce Motion drops the bounce rather
-        // than the move (mac-phase1-source.test.ts guards the form).
-        withAnimation(ConchMotion.morph.animation(reduceMotion: reduceMotion)) { draft.changed(to: next) }
+    /// A change, as a rule for any layout: shown at once, and saved, one save on its way at a time. A change made while
+    /// one is on its way is made again on the daemon's answer, the layout as it merged it, and sent with that layout's
+    /// revision, so two quick changes can't both name the same base (`SidebarLayoutSaves`). A refused save is undone, and
+    /// why is said where the drag was, not only in Failures.
+    private func apply(_ change: @escaping SidebarLayoutSaves.Change) {
+        var next: SidebarLayout?
+        // §4: a list changing shape is a morph, and Reduce Motion drops the bounce rather than the move.
+        withAnimation(ConchMotion.morph.animation(reduceMotion: reduceMotion)) { next = saves.change(change, published: state?.sidebarGroups) }
+        if let next { send(next) }
+    }
+
+    /// One save, its answer taken in, and the next one sent when changes were made meanwhile.
+    private func send(_ layout: SidebarLayout) {
         Task { @MainActor in
-            let failure: String
-            switch await onSaveLayout(next) {
-            case let .saved(merged):
-                // What an agent made meanwhile is in it: shown now, and the next change is built from it.
-                withAnimation(ConchMotion.morph.animation(reduceMotion: reduceMotion)) { draft.saved(next, as: merged) }
-                return
-            case let .refused(why):
-                failure = why
+            let outcome = await onSaveLayout(layout)
+            var next: SidebarLayout?
+            var refused: String?
+            withAnimation(ConchMotion.morph.animation(reduceMotion: reduceMotion)) {
+                switch outcome {
+                case let .saved(merged):
+                    next = saves.saved(as: merged)
+                case let .refused(why, standing):
+                    refused = why
+                    next = saves.refused(why, standing: standing)
+                }
             }
-            guard draft.pending == next else { return }
-            withAnimation(ConchMotion.morph.animation(reduceMotion: reduceMotion)) { draft.refused(next) }
-            layoutFailure = failure
+            if let next { send(next) }
+            guard let refused else { return }
             try? await Task.sleep(for: .seconds(8))
-            if layoutFailure == failure { layoutFailure = nil }
+            saves.forget(refused)
         }
     }
 
@@ -946,10 +957,12 @@ private struct SessionLedger: View {
             return
         }
         if let id = naming.renaming {
-            apply(layout.renamingGroup(id, to: name))
+            apply { $0.renamingGroup(id, to: name) }
         } else {
-            apply(layout.creatingGroup(named: name, placing: naming.placing, under: naming.under,
-                                       shown: arrangement.underlyingSections, fallbackOrder: folderOrder))
+            let id = SidebarLayout.newGroupID()
+            let shown = arrangement.underlyingSections
+            let order = folderOrder
+            apply { $0.creatingGroup(named: name, id: id, placing: naming.placing, under: naming.under, shown: shown, fallbackOrder: order) }
         }
         self.naming = nil
     }
@@ -1126,8 +1139,8 @@ private struct SessionLedger: View {
                 PeriodicClock(every: 10) { now in pinnedChief(state, now: now, plan: plan) }
                     .padding(.horizontal, 8)
                     .padding(.top, 8)
-                if let layoutFailure {
-                    Text("Not saved: \(layoutFailure)")
+                if let refusal = saves.refusal {
+                    Text("Not saved: \(refusal)")
                         .font(.system(size: 11)).foregroundStyle(ConchPalette.textDim)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1515,7 +1528,7 @@ private struct SessionLedger: View {
             Text(ElsewhereText.confirmation(agent, background: sessionHost == "background")?.message ?? "")
         }
         // The published layout caught up with this list's own copy, or moved on without it.
-        .onChange(of: state?.sidebarGroups) { _, _ in draft.published() }
+        .onChange(of: state?.sidebarGroups) { _, published in saves.published(published) }
     }
 
     /// A section header's menu, and its VoiceOver actions: a project team's Priority, Rename and Delete, and New Project
@@ -1544,7 +1557,7 @@ private struct SessionLedger: View {
                 // VoiceOver's actions are flat: one each, named for what it sets.
                 ForEach(priorityOptions(folder.id), id: \.title) { option in
                     if !option.isCurrent {
-                        Button("Priority: \(option.title)") { apply(layout.settingPriority(option.priority, of: folder.id)) }
+                        Button("Priority: \(option.title)") { apply { $0.settingPriority(option.priority, of: folder.id) } }
                     }
                 }
             }
@@ -1563,7 +1576,9 @@ private struct SessionLedger: View {
             }
             if tree.parent(of: folder.id) != nil {
                 Button("Move to Top Level") {
-                    apply(layout.nesting(folder.id, under: nil, shown: arrangement.underlyingSections, fallbackOrder: folderOrder))
+                    let shown = arrangement.underlyingSections
+                    let order = folderOrder
+                    apply { $0.nesting(folder.id, under: nil, shown: shown, fallbackOrder: order) }
                 }
             }
             if divided {
@@ -1576,7 +1591,9 @@ private struct SessionLedger: View {
                     Menu("Move Under") {
                         ForEach(targets) { target in
                             Button(tree.path(of: target.id) ?? target.name) {
-                                apply(layout.nesting(folder.id, under: target.id, shown: arrangement.underlyingSections, fallbackOrder: folderOrder))
+                                let shown = arrangement.underlyingSections
+                                let order = folderOrder
+                                apply { $0.nesting(folder.id, under: target.id, shown: shown, fallbackOrder: order) }
                             }
                         }
                     }
@@ -1584,7 +1601,7 @@ private struct SessionLedger: View {
             }
             // Its sessions go back under their folders, and the teams under it to the top level; nothing else is lost,
             // so it isn't asked about.
-            Button("Delete Project Team") { apply(layout.deletingGroup(folder.id)) }
+            Button("Delete Project Team") { apply { $0.deletingGroup(folder.id) } }
             if divided { Divider() }
         }
         Button("New Project Team…") {
@@ -1646,7 +1663,7 @@ private struct SessionLedger: View {
     @ViewBuilder
     private func priorityChoices(_ folder: SessionFolder) -> some View {
         ForEach(priorityOptions(folder.id), id: \.title) { option in
-            Button { apply(layout.settingPriority(option.priority, of: folder.id)) } label: {
+            Button { apply { $0.settingPriority(option.priority, of: folder.id) } } label: {
                 if option.isCurrent { Label(option.title, systemImage: "checkmark") } else { Text(option.title) }
             }
         }

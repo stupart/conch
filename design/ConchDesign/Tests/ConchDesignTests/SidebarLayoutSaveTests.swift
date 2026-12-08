@@ -14,39 +14,69 @@ final class SidebarLayoutSaveTests: XCTestCase {
 
     private let shown = [SessionFolder(id: "group:a", name: "A", sessionIDs: []), SessionFolder(id: "group:b", name: "B", sessionIDs: [])]
 
-    func testASaveNamesTheRevisionItWasBuiltFromAndTheNextIsBuiltFromTheNewestLayout() throws {
-        var draft = SidebarLayoutDraft()
-        let seven = try layout(rev: 7)
-        let moved = draft.current(published: seven).movingSection("group:b", onto: "group:a", shown: shown)
-        draft.changed(to: moved)
-        let first = try sent(moved)
-        XCTAssertEqual(first["base"] as? Int, 7)
-        XCTAssertNil((first["layout"] as? [String: Any])?["rev"])
-
-        // The daemon's answer, merged with a team an agent made meanwhile: the next change is built from it.
-        let merged = try layout(rev: 9, groups: #"{"id":"group:a","name":"A"},{"id":"group:b","name":"B"},{"id":"group:c","name":"C"}"#)
-        draft.saved(moved, as: merged)
-        let next = draft.current(published: seven).renamingGroup("group:a", to: "Alpha")
-        XCTAssertEqual(try sent(next)["base"] as? Int, 9)
-        XCTAssertEqual(next.groups.map(\.id), ["group:a", "group:b", "group:c"])
-
-        // A layout published later replaces both.
-        draft.published()
-        XCTAssertEqual(draft.current(published: try layout(rev: 10)).rev, 10)
+    /// A published layout: teams A and B, the session s in A, at revision `rev`.
+    private func published(rev: Int) throws -> SidebarLayout {
+        try JSONDecoder().decode(SidebarLayout.self, from: Data(#"{"v":1,"groups":[{"id":"group:a","name":"A"},{"id":"group:b","name":"B"}],"placements":{"s":"group:a"},"rows":{},"sections":["group:a","group:b"],"rev":\#(rev)}"#.utf8))
     }
 
-    /// An answer to a change already overtaken by the next one is left alone; a refused change shows the published one.
-    func testAnAnswerToAnOvertakenChangeIsLeftAloneAndARefusedOneIsUndone() throws {
-        var draft = SidebarLayoutDraft()
-        let seven = try layout(rev: 7)
-        let first = seven.renamingGroup("group:a", to: "One")
-        let second = first.renamingGroup("group:b", to: "Two")
-        draft.changed(to: first)
-        draft.changed(to: second)
-        draft.saved(first, as: try layout(rev: 8))
-        XCTAssertEqual(draft.current(published: seven), second)
-        draft.refused(second)
-        XCTAssertEqual(draft.current(published: seven), seven)
+    private func move(_ into: String) -> SidebarLayoutSaves.Change {
+        { $0.moving("s", into: into, before: nil, shown: [SessionFolder(id: "group:a", name: "A", sessionIDs: ["s"]), SessionFolder(id: "group:b", name: "B", sessionIDs: [])]) }
+    }
+
+    /// The daemon's answer to `sent`: saved as sent, at the next revision.
+    private func answer(_ sent: SidebarLayout?) throws -> SidebarLayout {
+        var merged = try XCTUnwrap(sent)
+        merged.rev += 1
+        return merged
+    }
+
+    /// The user drags s to B and straight back to A: the second save waits for the first's answer and is built on it,
+    /// naming its revision, so the daemon reads the move back as his and s ends where it began.
+    func testOneSaveAtATimeSoAChangeUndoneBeforeTheAnswerEndsWhereItBegan() throws {
+        var saves = SidebarLayoutSaves()
+        let five = try published(rev: 5)
+        let first = try XCTUnwrap(saves.change(move("group:b"), published: five))
+        XCTAssertEqual(try sent(first)["base"] as? Int, 5)
+        XCTAssertNil((try sent(first)["layout"] as? [String: Any])?["rev"])
+        XCTAssertNil(saves.change(move("group:a"), published: five), "waits for the first save's answer")
+        XCTAssertEqual(saves.current(published: five).placements, ["s": "group:a"])
+
+        let second = try XCTUnwrap(saves.saved(as: try answer(first), published: five))
+        XCTAssertEqual(try sent(second)["base"] as? Int, 6)
+        XCTAssertEqual(second.placements, ["s": "group:a"])
+        XCTAssertNil(saves.saved(as: try answer(second), published: five))
+        XCTAssertEqual(saves.current(published: five).placements, ["s": "group:a"])
+        XCTAssertEqual(saves.current(published: five).rev, 7)
+        // A layout published later is shown in place of the answer.
+        saves.published(try published(rev: 8))
+        XCTAssertEqual(saves.current(published: try published(rev: 8)).rev, 8)
+    }
+
+    func testThreeChangesQueuedBehindASaveAllLandInTheNext() throws {
+        var saves = SidebarLayoutSaves()
+        let five = try published(rev: 5)
+        let first = saves.change(move("group:b"), published: five)
+        XCTAssertNil(saves.change({ $0.renamingGroup("group:a", to: "Alpha") }, published: five))
+        XCTAssertNil(saves.change({ $0.settingPriority(.top, of: "group:b") }, published: five))
+        XCTAssertNil(saves.change({ $0.renamingGroup("group:b", to: "Beta") }, published: five))
+        let next = try XCTUnwrap(saves.saved(as: try answer(first), published: five))
+        XCTAssertEqual(next.groups, [SidebarLayout.Group(id: "group:a", name: "Alpha"), SidebarLayout.Group(id: "group:b", name: "Beta", priority: .top)])
+        XCTAssertEqual(next.placements, ["s": "group:b"])
+        XCTAssertEqual(next.rev, 6)
+    }
+
+    /// A refused save is said, and what was queued behind it is made again on the layout that stands: the daemon's, sent
+    /// with the refusal, at its revision.
+    func testARefusedSaveIsSaidAndTheQueuedChangeIsRebuiltOnTheLayoutThatStands() throws {
+        var saves = SidebarLayoutSaves()
+        let five = try published(rev: 5)
+        _ = saves.change(move("group:b"), published: five)
+        XCTAssertNil(saves.change({ $0.renamingGroup("group:a", to: "Alpha") }, published: five))
+        let next = try XCTUnwrap(saves.refused("Not saved", standing: try published(rev: 9), published: five))
+        XCTAssertEqual(saves.refusal, "Not saved")
+        XCTAssertEqual(next.placements, ["s": "group:a"])
+        XCTAssertEqual(next.groups.map(\.name), ["Alpha", "B"])
+        XCTAssertEqual(try sent(next)["base"] as? Int, 9)
     }
 
     /// A quick drop takes its place beside the header, as before teams nested; only a rest on a team's middle nests.

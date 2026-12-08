@@ -942,24 +942,26 @@ final class StateStore: ObservableObject {
     /// its new revision) when it said, or refused, with why.
     enum SidebarSaveOutcome: Sendable {
         case saved(SidebarLayout?)
-        case refused(String)
+        /// Why, and the layout that stands when the daemon sent it (a save built from a layout it no longer keeps).
+        case refused(String, SidebarLayout?)
     }
 
     /// The sidebar's layout after a drag or a Move to (ConchDesign/SidebarLayout.swift), saved by the daemon with the
     /// revision it was built from (`SidebarLayoutSave`), merged with what changed since, and published back. The ledger
-    /// builds its next change from the merged layout (`SidebarLayoutDraft`), or says why the save was refused.
+    /// builds its next save on the merged layout (`SidebarLayoutSaves`, one on its way at a time), or says why not.
     func saveSidebarGroups(_ layout: SidebarLayout) async -> SidebarSaveOutcome {
         let outcome: SidebarSaveOutcome
         switch await socketClient.request(SidebarLayoutSave(layout), timeout: 3) {
         case let .reply(data):
             let reply = try? JSONDecoder().decode(ConchSidebarSaveReply.self, from: data)
-            outcome = reply?.kind == "sidebar-groups" ? .saved(reply?.layout) : .refused(Self.nonempty(reply?.error) ?? "Unexpected reply from daemon")
+            outcome = reply?.kind == "sidebar-groups" ? .saved(reply?.layout)
+                : .refused(Self.nonempty(reply?.error) ?? "Unexpected reply from daemon", reply?.layout)
         case .connectFailed:
-            outcome = .refused("Daemon not running")
+            outcome = .refused("Daemon not running", nil)
         case .timeout:
-            outcome = .refused("Daemon did not reply")
+            outcome = .refused("Daemon did not reply", nil)
         }
-        if case let .refused(failure) = outcome { reportAppError(operation: "sidebar-groups", message: failure) }
+        if case let .refused(failure, _) = outcome { reportAppError(operation: "sidebar-groups", message: failure) }
         return outcome
     }
 

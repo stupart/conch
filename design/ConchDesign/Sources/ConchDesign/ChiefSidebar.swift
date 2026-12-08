@@ -157,20 +157,22 @@ public enum ChiefSidebar {
             return (section, ([section] + tree.ancestors(of: section)).last(where: collapsed.contains))
         }
 
-        public func moving(_ id: String, into section: String, before: String?) -> SidebarLayout? {
+        /// `on`: the layout to make the move on, when it isn't this one's (a change made again on the daemon's answer to a
+        /// save, `SidebarLayoutSaves`); whether it may move is this arrangement's to say.
+        public func moving(_ id: String, into section: String, before: String?, on base: SidebarLayout? = nil) -> SidebarLayout? {
             guard canMove(id, into: section, before: before) else { return nil }
-            return layout.moving(id, into: section, before: before, shown: underlyingSections,
-                                 topLevel: originalTopLevel, fallbackOrder: order)
+            return (base ?? layout).moving(id, into: section, before: before, shown: underlyingSections,
+                                           topLevel: originalTopLevel, fallbackOrder: order)
         }
 
-        public func nudging(_ id: String, by offset: Int) -> SidebarLayout? {
+        public func nudging(_ id: String, by offset: Int, on base: SidebarLayout? = nil) -> SidebarLayout? {
             guard let section = sections.first(where: { $0.sessionIDs.contains(id) }) else { return nil }
             let siblings = section.sessionIDs.filter(topLevel.contains)
             guard let index = siblings.firstIndex(of: id) else { return nil }
             let target = index + offset
             guard target >= 0, target < siblings.count else { return nil }
             let before = offset < 0 ? siblings[target] : siblings.indices.contains(target + 1) ? siblings[target + 1] : nil
-            return moving(id, into: section.id, before: before)
+            return moving(id, into: section.id, before: before, on: base)
         }
     }
 
