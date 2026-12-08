@@ -1123,8 +1123,11 @@ export class ChiefRouter {
 export interface RosterSession { id: string; label: string; status?: string; cwd?: string; role?: string; open: number }
 
 export interface Roster {
-  /** `startedBy`: the agent whose template start made the team, which then has no goal: an agent's team, not the user's. */
-  groups: Array<{ id: string; name: string; priority: FocusPriority; goal?: string; startedBy?: string; lead: RosterSession | null; sessions: RosterSession[] }>;
+  /**
+   * `startedBy`: the agent whose template start made the team, which then has no goal: an agent's team, not the user's.
+   * In tree order (sidebar-groups.ts `listFocusGroups`): a team under another follows it, with its `parent` and `depth`.
+   */
+  groups: Array<{ id: string; name: string; priority: FocusPriority; parent?: string; depth?: number; goal?: string; startedBy?: string; lead: RosterSession | null; sessions: RosterSession[] }>;
   /** The live sessions in no project team, by folder. */
   ungrouped: Array<{ folder: string; sessions: RosterSession[] }>;
   /** The Claude sign-ins a session can start on, by label. */
@@ -1173,7 +1176,7 @@ export function buildRoster(world: {
   const groups = listed.groups.map((group) => {
     const { goal, startedBy } = world.layout.groups.find((one) => one.id === group.id) ?? {};
     return {
-      id: group.id, name: group.name, priority: group.priority, ...(goal ? { goal } : {}), ...(startedBy ? { startedBy } : {}),
+      id: group.id, name: group.name, priority: group.priority, ...(group.parent ? { parent: group.parent, depth: group.depth } : {}), ...(goal ? { goal } : {}), ...(startedBy ? { startedBy } : {}),
       lead: group.lead ? line(byId.get(group.lead.id)!, group.id) : null,
       sessions: group.sessions.filter((session) => session.id !== group.lead?.id).map((session) => line(byId.get(session.id)!, group.id)),
     };

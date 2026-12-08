@@ -925,6 +925,9 @@ function renderPage(value: Record<string, unknown>): string[] {
 }
 
 /** `groups`: what was done, then a group a line in the user's order, then how many sessions are in none. */
+/** Two spaces for each team a team sits under (`depth`, 1 or absent for a top-level one). */
+const indent = (group: Record<string, unknown>) => "  ".repeat(typeof group.depth === "number" && group.depth > 1 ? Math.min(group.depth, 8) - 1 : 0);
+
 function renderFocusGroups(value: Record<string, unknown>): string[] {
   const lines = typeof value.done === "string" ? [`done: ${value.done}`] : [];
   const groups = Array.isArray(value.groups) ? value.groups.filter(isRecord) : [];
@@ -933,7 +936,8 @@ function renderFocusGroups(value: Record<string, unknown>): string[] {
     const others = typeof group.notRunning === "number" && group.notRunning ? `${group.notRunning} not running` : "";
     // A lead that isn't running is none, and said as none is: not at all.
     const lead = isRecord(group.lead) ? `, lead ${String(group.lead.id)} "${String(group.lead.label ?? "")}"` : "";
-    lines.push(`${String(group.name)} (${String(group.priority)}) ${String(group.id)}${lead}: ${[running.join(", ") || "none running", others].filter(Boolean).join("; ")}`);
+    // A team under another, indented under it as deep as it sits (the list comes as a tree, sidebar-groups.ts).
+    lines.push(`${indent(group)}${String(group.name)} (${String(group.priority)}) ${String(group.id)}${lead}: ${[running.join(", ") || "none running", others].filter(Boolean).join("; ")}`);
   }
   if (!groups.length) lines.push("no project teams yet: teams new <name> makes one");
   if (typeof value.ungrouped === "number") lines.push(`in no arranged project team, handed off as working: ${value.ungrouped} running`);
@@ -1084,10 +1088,11 @@ function renderRoster(value: Record<string, unknown>): string[] {
   ].filter(Boolean).join("  ");
   const lines: string[] = [];
   for (const group of records(value.groups)) {
-    lines.push(`${String(group.name)} (${String(group.priority)}) ${String(group.id)}  lead: ${isRecord(group.lead) ? session(group.lead) : "none"}`);
-    if (typeof group.goal === "string") lines.push(`  goal: ${group.goal}`);
-    if (typeof group.startedBy === "string") lines.push(`  made by ${group.startedBy === UNPLACED_STARTER ? "a process in no session" : `agent ${group.startedBy}`}, not the user`);
-    for (const one of records(group.sessions)) lines.push(`  ${session(one)}`);
+    const at = indent(group);
+    lines.push(`${at}${String(group.name)} (${String(group.priority)}) ${String(group.id)}  lead: ${isRecord(group.lead) ? session(group.lead) : "none"}`);
+    if (typeof group.goal === "string") lines.push(`${at}  goal: ${group.goal}`);
+    if (typeof group.startedBy === "string") lines.push(`${at}  made by ${group.startedBy === UNPLACED_STARTER ? "a process in no session" : `agent ${group.startedBy}`}, not the user`);
+    for (const one of records(group.sessions)) lines.push(`${at}  ${session(one)}`);
   }
   const ungrouped = records(value.ungrouped);
   if (ungrouped.length) lines.push("in no arranged project team:");
