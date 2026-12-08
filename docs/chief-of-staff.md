@@ -53,7 +53,7 @@ Since 2026-12-08 a team's lead may run areas of its work as teams of their own, 
 
 | Of a team under another | Who may |
 | --- | --- |
-| make it (`teams new <name> --under <team>`) | the chief, the lead of that team or of one above it; the Mac app's layout save may set or clear a `parent`, though today's app never sends one |
+| make it (`teams new <name> --under <team>`), or move it under another or out | the chief, the lead of that team or of one above it, for a new one; the Mac app, whose layout save sets or clears each team's `parent` (its sidebar's New Sub-team, Move Under, Move to Top Level, and a header dragged onto another's) |
 | name or clear its lead (`teams lead`, `start --team --lead`) | the chief, any session; the lead of any team above it, only a session it started or one started under it (`start --team --lead` asks first, and starts nothing if it may not): never its own lead, a sibling's or one below |
 | rename it, set its folder or priority | the chief, its own lead, or the lead of a team above it; the Mac app for the name and priority |
 | hand an item down to its lead (`route`) | the lead of a team above it, for an item that is with that lead now; everything else about a route stays the chief's |
@@ -64,11 +64,11 @@ forking a team does the teams under it too. A team's own name never holds " › 
 is written ("Product › Web"), which commands accept as well as its id or name. A hop that may have gone in holds the
 item, not to be handed down again, until conch sees it in the target's conversation or it is taken back.
 
-Two things the Mac app can't do until its sidebar nests teams (docs/backlog.md): today's app never sends a `parent`,
-so the user takes a sub-team out from under its parent only by deleting the parent, which makes each team under it
-top-level, keeping the lead a lead named. And a sub-team that takes its parent's tier shows as working in the apps,
-which draw a team's own priority; once the app saves a priority for it (any change in its header's menu), it has one
-of its own and no longer takes its parent's. A hop down is a route in every other way: his exact words in the same
+The Mac and the phone draw each team under its parent, by its own name (ConchDesign/SidebarTree.swift); a list that
+names teams flat, a row's Move to, says "Parent › Child". Deleting a team makes each team under it top-level, keeping
+the lead a lead named. A sub-team that takes its parent's tier shows none of its own; the app's save sends a sub-team's
+tier only when the user picked one (Working too), and null otherwise, which the daemon reads as taking the parent's,
+again if it had one of its own (src/sidebar-groups.ts `keepLeads`). A hop down is a route in every other way: his exact words in the same
 frame, the delay, his Cancel and Take back; taken back, the item is the lead's that handed it down again
 (src/chief-inbox.ts `holder`). A daemon from before this drops `parent` at its next save, so every sub-team becomes
 a team of its own, and reads a handed-down item that was taken back as no one's.

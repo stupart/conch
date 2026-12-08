@@ -59,17 +59,21 @@ public struct PhoneSidebar: Decodable, Equatable, Sendable {
                              teams: Teams.sidebarTeams(teams), chief: chief)
     }
 
-    /// The phone cannot drag into an empty project team, but a paused or partly paused team still has news to show.
+    /// The phone cannot drag into an empty project team, but a paused or partly paused team still has news to show, and
+    /// one with teams under it that are shown holds them.
     public func sections(in arrangement: ChiefSidebar.Arrangement) -> [SessionFolder] {
-        arrangement.sections.filter {
-            !($0.isGroup && $0.sessionIDs.isEmpty && sidebarGroups?.group($0.id)?.pauseState == nil)
-        }
+        let shown = Set(arrangement.sections.filter { !$0.isGroup || !$0.sessionIDs.isEmpty || sidebarGroups?.group($0.id)?.pauseState != nil }
+            .flatMap { [$0.id] + arrangement.tree.ancestors(of: $0.id) })
+        return arrangement.sections.filter { shown.contains($0.id) }
     }
 
-    /// A project team's open items, as the Mac's folded header counts them; a folder or a running team has none.
-    public func openItems(in section: SessionFolder) -> Int {
-        guard section.isGroup else { return 0 }
+    /// The headers the phone draws, nested as the Mac's are (`SidebarTree.outline`), with their counts. `collapsedNames`:
+    /// the sections the user folded, by name, as the phone remembers them (a team under another by its place in the
+    /// tree, "Product › Web", which `SessionFolder.name` is).
+    public func outline(in arrangement: ChiefSidebar.Arrangement, collapsedNames: Set<String>) -> [SidebarTree.Entry] {
+        let sections = sections(in: arrangement)
+        let collapsed = Set(sections.filter { !$0.name.isEmpty && collapsedNames.contains($0.name) }.map(\.id))
         let items = Dictionary(rows.map { ($0.id, $0.inboxItems) }, uniquingKeysWith: { first, _ in first })
-        return ChiefSidebar.openItems(in: section, itemsBySession: items)
+        return arrangement.tree.outline(sections, collapsed: collapsed, itemsBySession: items)
     }
 }

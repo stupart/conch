@@ -164,6 +164,10 @@ struct GalleryFolderHeader: View {
     /// A project team's Top or Shelf, after its name (`FocusPriorityLabel`).
     var priority: FocusPriority? = nil
     var openItems = 0
+    /// A paused team's word on it (`SidebarLayout.Group.pausedSummary`).
+    var pausedSummary: String? = nil
+    /// A team's header dragged onto this one's upper edge: the line above it.
+    var dropsBefore = false
 
     var body: some View {
         HStack(spacing: 4) {
@@ -174,6 +178,7 @@ struct GalleryFolderHeader: View {
                 .frame(width: 10)
             Text(name).font(.system(size: 12, weight: .medium)).lineLimit(1)
             if let priority { FocusPriorityLabel(priority) }
+            if let pausedSummary { Text(pausedSummary).font(.system(size: 10, weight: .medium)).lineLimit(1) }
             Spacer(minLength: 4)
             if isCollapsed, openItems > 0 { SidebarInboxCount(openItems) }
             if isCollapsed || alwaysCounts { Text("\(count)").font(.system(size: 10, weight: .medium)).monospacedDigit() }
@@ -183,6 +188,7 @@ struct GalleryFolderHeader: View {
         .padding(.top, 8)
         .padding(.bottom, 2)
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ConchColor.active, lineWidth: isDropTarget ? 2 : 0))
+        .overlay(alignment: .top) { if dropsBefore { SidebarDropLine().offset(y: -2) } }
     }
 }
 

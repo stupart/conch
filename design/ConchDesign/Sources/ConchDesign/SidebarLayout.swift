@@ -39,8 +39,15 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
     public struct Group: Codable, Equatable, Sendable, Identifiable {
         /// `group:` and an id of its own, never a path: a section's id is a group's or a folder's, and the two can't meet.
         public let id: String
+        /// Its own name, never its place in the tree: a name can't hold " › " (`nameProblem`).
         public var name: String
-        public var priority: FocusPriority
+        /// The tier it set itself, or nil: a top-level team is Working then, and a team under another takes its parent's
+        /// (src/sidebar-groups.ts `teamPriority`). Kept apart from `priority` so that an inherited tier is never shown, or
+        /// saved, as one he chose.
+        public var ownPriority: FocusPriority?
+        /// The team it sits under (2026-12-08), as the daemon publishes and saves it; nil at the top level. The tree the
+        /// sidebar draws from it, a gone parent or a circle undone, is `SidebarTree`.
+        public var parent: String?
         /// The session the daemon says leads this group. Only the chief can assign it.
         public var lead: String?
         /// The daemon alone changes a team's pause and supplies the snapshot count with its published layout.
@@ -49,26 +56,26 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
         /// A pause underway or left partial (the chief's leaves what it didn't start running), and how many still run.
         public var pausePending: Bool
         public var pausedRunning: Int?
-        /// A team under another, as the daemon publishes it (src/sidebar-groups.ts `publishedSidebarGroups`): its place in
-        /// the tree, "Parent › Child", for a list that draws every team as a section of its own. Never sent back.
-        public var displayName: String?
 
-        /// What its section and its Move to entry say: a sub-team's place in the tree, else its name.
-        public var title: String { displayName ?? name }
+        /// Its own tier, Working when it set none.
+        public var priority: FocusPriority {
+            get { ownPriority ?? .working }
+            set { ownPriority = newValue }
+        }
 
-        public init(id: String, name: String, priority: FocusPriority = .working, lead: String? = nil, paused: Bool = false, pausedCount: Int? = nil) {
+        public init(id: String, name: String, priority: FocusPriority? = nil, parent: String? = nil, lead: String? = nil, paused: Bool = false, pausedCount: Int? = nil) {
             self.id = id
             self.name = name
-            self.priority = priority
+            self.ownPriority = priority
+            self.parent = parent
             self.lead = lead
             self.paused = paused
             self.pausedCount = pausedCount
             self.pausePending = false
             self.pausedRunning = nil
-            self.displayName = nil
         }
 
-        private enum CodingKeys: String, CodingKey { case id, name, priority, lead, paused, pausedCount, pausePending, pausedRunning, displayName }
+        private enum CodingKeys: String, CodingKey { case id, name, priority, parent, lead, paused, pausedCount, pausePending, pausedRunning }
 
         /// Where a team's pause stands, as the daemon publishes it: paused with its saved members' count, or partly paused
         /// with some still running (the app can finish it), or neither.
@@ -96,28 +103,40 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
             }
         }
 
-        /// A priority this build doesn't know, or none (a daemon from before project teams' priorities), is Working: the
-        /// group still draws.
+        /// A priority this build doesn't know, or none (a daemon from before project teams' priorities), is none of its
+        /// own: Working, or its parent's for a sub-team. The group still draws. So does one with no parent (a daemon from
+        /// before sub-teams). `displayName`, the "Parent › Child" the daemon publishes for an app that draws teams flat,
+        /// isn't read: this one works the path out from `parent` (`SidebarTree.path`), so a change shows at once.
         public init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             id = try container.decode(String.self, forKey: .id)
             name = try container.decode(String.self, forKey: .name)
             let raw: String? = (try? container.decodeIfPresent(String.self, forKey: .priority)) ?? nil
-            priority = raw.flatMap(FocusPriority.init(rawValue:)) ?? .working
+            ownPriority = raw.flatMap(FocusPriority.init(rawValue:))
+            parent = (try? container.decodeIfPresent(String.self, forKey: .parent)) ?? nil
             lead = try? container.decodeIfPresent(String.self, forKey: .lead)
             paused = (try? container.decodeIfPresent(Bool.self, forKey: .paused)) ?? false
             pausedCount = try? container.decodeIfPresent(Int.self, forKey: .pausedCount)
             pausePending = (try? container.decodeIfPresent(Bool.self, forKey: .pausePending)) ?? false
             pausedRunning = try? container.decodeIfPresent(Int.self, forKey: .pausedRunning)
-            displayName = (try? container.decodeIfPresent(String.self, forKey: .displayName)) ?? nil
         }
 
-        /// Working is left out, as the daemon saves it (src/sidebar-groups.ts): absent is the default.
+        /// What the app's save says of a group (src/sidebar-groups.ts `keepLeads`): its id, name and `parent` always, null
+        /// at the top level, since a parent left out is kept as the daemon holds it and the app must be able to take a
+        /// team out from under another. At the top level Working is left out, as the daemon saves it. A sub-team's own
+        /// tier is sent whatever it is, Working too, and null when it takes its parent's: left out, the daemon would read
+        /// it as an app from before sub-teams sent it.
         public func encode(to encoder: Encoder) throws {
             var container = encoder.container(keyedBy: CodingKeys.self)
             try container.encode(id, forKey: .id)
             try container.encode(name, forKey: .name)
-            if priority != .working { try container.encode(priority, forKey: .priority) }
+            if let parent {
+                try container.encode(parent, forKey: .parent)
+                if let ownPriority { try container.encode(ownPriority, forKey: .priority) } else { try container.encodeNil(forKey: .priority) }
+            } else {
+                try container.encodeNil(forKey: .parent)
+                if let ownPriority, ownPriority != .working { try container.encode(ownPriority, forKey: .priority) }
+            }
             // The Mac arranges the list, but never assigns a lead. The daemon retains its own on a save.
         }
     }
@@ -165,6 +184,12 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
         group(sectionID)?.priority
     }
 
+    /// The tier a project team set itself, what its header shows: nil for one that set none (Working, or a sub-team
+    /// taking its parent's, which is that team's to show), and for a folder or a running team.
+    public func ownPriority(of sectionID: String) -> FocusPriority? {
+        group(sectionID)?.ownPriority
+    }
+
     public func pausedSummary(of sectionID: String) -> String? { group(sectionID)?.pausedSummary }
 
     /// What is wrong with a name for a group, or nil: something to call it, short enough, and no other group's
@@ -174,6 +199,8 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
         if trimmed.isEmpty { return "Give the project team a name." }
         if trimmed.count > Self.maxNameLength { return "A project team's name is at most \(Self.maxNameLength) characters." }
         if trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) { return "A project team's name is one line of text." }
+        // How a team under another is written (src/sidebar-groups.ts `TEAM_PATH_SEPARATOR`), so never part of a name.
+        if trimmed.contains(SidebarTree.separator) { return "A project team's name can't contain \"\(SidebarTree.separator.trimmingCharacters(in: .whitespaces))\" between spaces." }
         if groups.contains(where: { $0.id != id && $0.name.lowercased() == trimmed.lowercased() }) {
             return "There's already a project team called \(trimmed)."
         }
@@ -184,20 +211,28 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
     // MARK: changes
 
     /// A new group, at the top of the list, or just above the section `session` is in when it is made from a row's
-    /// menu, with that session in it. `shown` is the list as it is drawn now, whose order the change keeps.
+    /// menu, with that session in it. `shown` is the list as it is drawn now, whose order the change keeps. Under a team
+    /// (`under`, its header's New Sub-team), it is that team's last, as the daemon makes one (`teams new --under`); never
+    /// past `SidebarTree.maxDepth`.
     public func creatingGroup(
         named name: String,
         id: String = SidebarLayout.newGroupID(),
         placing session: String? = nil,
+        under parent: String? = nil,
         shown: [SessionFolder],
         fallbackOrder: [String] = []
     ) -> SidebarLayout {
         guard nameProblem(name) == nil else { return self }
+        if let parent { guard group(parent) != nil, SidebarTree(self).depth(of: parent) < SidebarTree.maxDepth else { return self } }
         var next = self
-        next.groups.append(Group(id: id, name: name.trimmingCharacters(in: .whitespacesAndNewlines)))
+        next.groups.append(Group(id: id, name: name.trimmingCharacters(in: .whitespacesAndNewlines), parent: parent))
         var order = frozen(shown: shown, fallback: fallbackOrder)
-        let from = session.flatMap { session in shown.first { $0.sessionIDs.contains(session) }?.id }
-        order.insert(id, at: from.flatMap { order.firstIndex(of: $0) } ?? 0)
+        if let parent {
+            order.insert(id, at: next.afterFamily(of: parent, in: order, leaving: id))
+        } else {
+            let from = session.flatMap { session in shown.first { $0.sessionIDs.contains(session) }?.id }
+            order.insert(id, at: from.flatMap { order.firstIndex(of: $0) } ?? 0)
+        }
         next.sections = order
         guard let session else { return next }
         return next.moving(session, into: id, before: nil, shown: shown, fallbackOrder: fallbackOrder)
@@ -211,17 +246,21 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
     }
 
     /// The group's priority (the header's Priority menu). Where it sits in the list stays his: a Top group isn't moved up.
-    public func settingPriority(_ priority: FocusPriority, of id: String) -> SidebarLayout {
+    /// Nil is none of its own: a sub-team takes its parent's again, and a top-level team is Working, which it then
+    /// isn't saved with, as the daemon keeps it.
+    public func settingPriority(_ priority: FocusPriority?, of id: String) -> SidebarLayout {
         guard let index = groups.firstIndex(where: { $0.id == id }) else { return self }
         var next = self
-        next.groups[index].priority = priority
+        next.groups[index].ownPriority = priority == .working && SidebarTree(self).parent(of: id) == nil ? nil : priority
         return next
     }
 
-    /// The group gone, and its sessions back under their folders. Nothing else changes: a session was only ever placed.
+    /// The group gone, and its sessions back under their folders. A team under it is at the top level then, as the daemon
+    /// has it. Nothing else changes: a session was only ever placed.
     public func deletingGroup(_ id: String) -> SidebarLayout {
         var next = self
         next.groups.removeAll { $0.id == id }
+        for index in next.groups.indices where next.groups[index].parent == id { next.groups[index].parent = nil }
         next.placements = placements.filter { $0.value != id }
         next.rows[id] = nil
         next.sections.removeAll { $0 == id }
@@ -327,6 +366,22 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey { case v, groups, placements, rows, sections }
 
+    /// The save, with each team's parent as the list draws it (`SidebarTree`): one a bad daemon sent that is gone or runs
+    /// in a circle goes back as none, so one wrong link can't have every later save refused.
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(v, forKey: .v)
+        let tree = SidebarTree(self)
+        try container.encode(groups.map { group in
+            var drawn = group
+            drawn.parent = tree.parent(of: group.id)
+            return drawn
+        }, forKey: .groups)
+        try container.encode(placements, forKey: .placements)
+        try container.encode(rows, forKey: .rows)
+        try container.encode(sections, forKey: .sections)
+    }
+
     /// Lossy: a field this build can't read is an empty one, never a list that fails to draw.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -387,7 +442,10 @@ public struct SidebarMove: Equatable, Sendable, Identifiable {
         // A running team's member stays under its team while the team runs: nothing to move it to.
         guard shown.first(where: { $0.sessionIDs.contains(session) })?.team == nil else { return [] }
         let current = shown.first { $0.sessionIDs.contains(session) }?.id
-        var moves = layout.groups.filter { $0.id != current && !$0.paused && !$0.pausePending }.map { SidebarMove(kind: .group($0.id), title: $0.title) }
+        // A flat menu: a team under another by its place in the tree, "Product › Web".
+        let tree = SidebarTree(layout)
+        var moves = layout.groups.filter { $0.id != current && !$0.paused && !$0.pausePending }
+            .map { SidebarMove(kind: .group($0.id), title: tree.path(of: $0.id) ?? $0.name) }
         if let current, SidebarLayout.isGroup(current), let folder, !folder.id.isEmpty {
             moves.append(SidebarMove(kind: .folder(folder.id), title: "Back to \(folder.name)"))
         }
@@ -435,7 +493,10 @@ extension SessionGrouping {
             }
             if !kept.isEmpty { folders.append(SessionFolder(id: folder.id, name: folder.name, sessionIDs: kept)) }
         }
-        let groups = layout.groups.map { SessionFolder(id: $0.id, name: $0.title, sessionIDs: $0.paused ? [] : (members[$0.id] ?? [])) }
+        // Named by its place in the tree, "Product › Web", for a list that draws sections flat (the lagoon's folders);
+        // the nested sidebar draws each team under its own name (`SidebarTree.outline`).
+        let tree = SidebarTree(layout)
+        let groups = layout.groups.map { SessionFolder(id: $0.id, name: tree.path(of: $0.id) ?? $0.name, sessionIDs: $0.paused ? [] : (members[$0.id] ?? [])) }
         let sections = (groups + folders).map { $0.team != nil ? $0 : ranked($0, by: layout.rows[$0.id], root: root) }
         return ordered(sections, by: layout.sections.isEmpty ? order : layout.sections)
     }
