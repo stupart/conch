@@ -4,7 +4,7 @@ import type { PublishedChiefPending } from "./chief-inbox-summary.ts";
 import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
 import { unverified, type CallerBinding } from "./caller-session.ts";
 import {
-  INBOX_LIMITS, itemFor, showItem, type ChiefInbox, type ChiefInboxRequest, type InboxFile, type InboxItem, type PendingShown, type StoredRoute,
+  holder, INBOX_LIMITS, itemFor, showItem, type ChiefInbox, type ChiefInboxRequest, type InboxFile, type InboxItem, type PendingShown, type StoredRoute,
   type TellingShown,
 } from "./chief-inbox.ts";
 import { deliverableFingerprint, versionChanged, versionedLink, type VersionCheck } from "./chief-review-versions.ts";
@@ -13,7 +13,7 @@ import { CONTROL_FRAME_MAX_BYTES } from "./control-framing.ts";
 import { peerProofText, peerProofUnavailable } from "./socket-ownership.ts";
 import { promptDigest } from "./delivery-evidence.ts";
 import { escapeAttribute } from "./peer-messages.ts";
-import { listFocusGroups, type FocusPriority, type SidebarGroups } from "./sidebar-groups.ts";
+import { ledTeam, listFocusGroups, teamDescendants, type FocusPriority, type SidebarGroups } from "./sidebar-groups.ts";
 import type { SessionReview } from "./panel.ts";
 import { parseWindowKey } from "./window-key.ts";
 
@@ -42,6 +42,11 @@ import { parseWindowKey } from "./window-key.ts";
  * One older than `ROUTE_RESUME_MAX_AGE_MS` before that happens is held instead, and so is every one read back while
  * `chief-notify` is off, since the chief can't be told; one whose item is gone or closed is forgotten, and one the
  * daemon stopped while typing may have gone in, so it is held and never typed again.
+ *
+ * 2026-12-08: a team's lead may hand an item it has now down to the lead of a team under its own (sidebar-groups.ts
+ * `parent`), as the chief routes it: the same frame, delay, record and controls, the hop journaled on the item (`by`).
+ * Never sideways, up, to a member, or an item it hasn't got; everything else about a route stays the chief's. Taken
+ * back, the item is that lead's again (chief-inbox.ts `holder`).
  */
 
 /** The tag's suffix: 8 hex digits from the system's CSPRNG. Not a secret; it only keeps his words from closing the frame. */
@@ -170,6 +175,8 @@ export interface ChiefRouterDeps {
   isHelp(session: RouteSession): boolean;
   /** The project team a session is in, by its id. */
   groupOf(sessionId: string): string | undefined;
+  /** The project teams, for a lead's hop down to a team under its own: none, and only the chief routes. */
+  layout?(): SidebarGroups;
   /** `chief-route-delay`, read at each route and each resume. */
   delaySeconds(): number;
   /** `chief-notify`: off, a route read back can't be announced to the chief, so it is held. */
@@ -180,6 +187,8 @@ export interface ChiefRouterDeps {
   deliver(session: RouteSession, text: string): Promise<RouteDelivery>;
   /** A notice is conch's own wording, not a routed copy of the user's words. */
   notifyOwner?(session: RouteSession, text: string): Promise<RouteDelivery>;
+  /** Whether these words were seen to go into the row's conversation since `since` (its transcript): how a hop that may have gone in is confirmed. */
+  landed?(session: RouteSession, since: number, text: string): Promise<boolean>;
   log(line: string): void;
   /** The published state should be drawn again. */
   changed?(): void;
@@ -201,6 +210,8 @@ export interface ChiefRouterDeps {
 interface Pending {
   to: RouteSession;
   chief: string;
+  /** The lead handing it down, when it isn't the chief's route. */
+  by?: string;
   why: string;
   confidence?: number;
   delay: number;
@@ -214,7 +225,7 @@ interface Pending {
 }
 
 const storedRoute = (id: string, pending: Pending): StoredRoute => ({
-  id, to: pending.to.id, chief: pending.chief, why: pending.why, delay: pending.delay, at: pending.at,
+  id, to: pending.to.id, chief: pending.chief, ...(pending.by ? { by: pending.by } : {}), why: pending.why, delay: pending.delay, at: pending.at,
   state: pending.sending ? "sending" : pending.waiting ? "waiting" : "pending",
   ...(pending.waiting ? { waiting: pending.waiting } : {}), ...(pending.confidence !== undefined ? { confidence: pending.confidence } : {}),
 });
@@ -244,11 +255,8 @@ function withoutReview(item: InboxItem): InboxItem {
   const { reviewedBy: _by, reviewNote: _note, reviewId: _id, reviewedVersions: _versions, signedOffBy: _signed, ...rest } = item;
   return rest;
 }
-/** The delivery that has it now: the latest, unless it was taken back. */
-const holding = (item: InboxItem) => {
-  const latest = item.deliveries.at(-1);
-  return latest && latest.takenBack === undefined ? latest : undefined;
-};
+/** The delivery that has it now: the latest, unless it was taken back (a hop taken back is its lead's again). */
+const holding = (item: InboxItem) => holder(item);
 
 /** Change the matching proposal, leaving older or unrelated attempts alone. */
 function markRoute(item: InboxItem, to: string, field: "sentAt" | "cancelledAt" | "takenBackAt", at: number, sentAt?: number,
@@ -273,6 +281,8 @@ export class ChiefRouter {
   readonly #interrupted = new Map<string, StoredRoute>();
   /** Take-back notes still being tried, by item and the session they go to. */
   readonly #telling = new Map<string, Telling>();
+  /** Hops that may have gone in, looked for in their target's conversation, by item: each one's stop. */
+  readonly #confirming = new Map<string, () => void>();
   /** The next try at writing what a failed save left only in memory. */
   #unsaved: (() => void) | undefined;
 
@@ -282,7 +292,7 @@ export class ChiefRouter {
     for (const route of deps.file.inbox.routes ?? []) {
       if (route.state === "sending") { this.#interrupted.set(route.id, route); continue; }
       const pending: Pending = {
-        to: { id: route.to, label: route.to }, chief: route.chief, why: route.why, delay: route.delay, at: route.at,
+        to: { id: route.to, label: route.to }, chief: route.chief, ...(route.by ? { by: route.by } : {}), why: route.why, delay: route.delay, at: route.at,
         ...(route.confidence !== undefined ? { confidence: route.confidence } : {}), ...(route.waiting ? { waiting: route.waiting } : {}),
         due: 0, cancel: () => {}, stored: true,
       };
@@ -403,7 +413,7 @@ export class ChiefRouter {
       if (this.#deps.notifying && !this.#deps.notifying()) { hold("chief-notify is off, so conch couldn't tell the chief of staff the route was resuming after a restart"); continue; }
       if (pending.waiting && now - pending.waiting.since >= ROUTE_RETRY.forMs) { hold(`${pending.waiting.why}; conch tried for 10 minutes`, pending.waiting.tries); continue; }
       if (now - pending.at > ROUTE_RESUME_MAX_AGE_MS) { hold(this.#tooOld()); continue; }
-      const routable = this.#routable(id);
+      const routable = this.#routable(id, pending.by);
       if ("error" in routable) {
         if (!holding(readable) && PLAIN_ID.test(id)) hold(routable.error);
         else this.#drop(id);
@@ -499,13 +509,21 @@ export class ChiefRouter {
     return {
       pending: routes.filter(([, one]) => !one.waiting).map(([item, one]) => ({ item, to: bare(one.to.id), at: one.stored || one.announcing ? this.#now() + this.#resumeMs(one) : one.due })),
       waiting: routes.filter(([, one]) => one.waiting).map(([item]) => item),
-      held: inbox.items.filter((item) => item.held && open(item) && !holding(item) && !this.#pending.has(item.id)).map((item) => item.id),
+      // A hop that may have gone in is held too, though the item is still its lead's: its card's Take back ends the hold.
+      held: inbox.items.filter((item) => item.held && open(item) && (!holding(item) || (item.held.uncertain && item.held.by !== undefined)) && !this.#pending.has(item.id)).map((item) => item.id),
     };
   }
 
-  /** The item a route may send, or why not. Asked again at every try: in the seconds between, anything may change. */
-  #routable(id: string): { item: InboxItem } | { error: string } {
+  /**
+   * The item a route may send, or why not. Asked again at every try: in the seconds between, anything may change. A
+   * lead's hop (`by`) sends only an item that is with that lead now, and says nothing else of one that isn't.
+   */
+  #routable(id: string, by?: string): { item: InboxItem } | { error: string } {
     const item = this.#deps.readable().items.find((one) => one.id === id);
+    if (by !== undefined && (!item || holding(item)?.to !== bare(by))) return { error: `item ${id} isn't with you now: a lead hands down only an item routed to it that it still has` };
+    if (by !== undefined && item?.held?.uncertain && item.held.by !== undefined) {
+      return { error: `item ${id} may already be in "${this.#label(item.held.to)}": it isn't handed down again until conch sees it there, or the chief or the user takes it back` };
+    }
     if (!item) {
       return this.#deps.file.inbox.items.some((one) => one.id === id)
         ? { error: `item ${id} hasn't been found in the chief of staff's own conversation yet, so it can't be routed` }
@@ -515,8 +533,20 @@ export class ChiefRouter {
     if (!open(item)) return { error: `item ${id} is ${item.status}` };
     if (item.unconfirmed) return { error: `item ${id} was heard while something else was playing, so it is unconfirmed and can't be routed: ask the user to say or type it again` };
     const with_ = holding(item);
-    if (with_) return { error: `item ${id} is with "${this.#label(with_.to)}" already: route ${id} --take-back first` };
+    if (with_ && by === undefined) return { error: `item ${id} is with "${this.#label(with_.to)}" already: route ${id} --take-back first` };
     return { item };
+  }
+
+  /** Why `by` may not hand an item to this row, or undefined: it leads a team under the one `by` leads. */
+  #downTo(by: string, session: RouteSession): string | undefined {
+    const layout = this.#deps.layout?.();
+    const from = layout ? ledTeam(layout, by) : undefined;
+    if (!layout || !from) return "only conch's chief of staff routes an item, or a team's lead down to a team under its own";
+    const to = ledTeam(layout, session.id);
+    if (!to || !teamDescendants(layout, from.id).includes(to.id)) {
+      return `"${session.label}" doesn't lead a team under ${from.name}: a lead hands an item only down, to the lead of a team under its own`;
+    }
+    return undefined;
   }
 
   /** The row a route goes to, or why it can't. */
@@ -534,14 +564,25 @@ export class ChiefRouter {
   }
 
   route(request: Extract<ChiefInboxRequest, { action: "route" }>): Answer {
-    if (!this.#deps.isChief(request.caller)) return refused("only conch's chief of staff routes an item");
+    // Anyone but the chief is a lead handing an item down (`#downTo`), or refused before anything of the item is said.
+    const by = this.#deps.isChief(request.caller) ? undefined : bare(request.caller);
+    const chief = by === undefined ? bare(request.caller) : this.#deps.file.inbox.chief?.sessionId;
+    if (by !== undefined) {
+      const layout = this.#deps.layout?.();
+      if (!layout || !ledTeam(layout, by)) return refused("only conch's chief of staff routes an item");
+      const mine = this.#routable(request.id, by);
+      if ("error" in mine) return refused(mine.error);
+    }
+    if (chief === undefined) return refused("conch has no chief of staff, so nothing is routed");
     const waiting = this.#pending.get(request.id);
     if (waiting) return refused(`item ${request.id} is already going to "${this.#toLabel(waiting)}": route ${request.id} --cancel first`);
     if (this.#interrupted.has(request.id)) return refused(`item ${request.id}'s last route was being typed when conch's daemon stopped, so it may have gone in; conch holds it once it has met the chief of staff`);
-    const routable = this.#routable(request.id);
+    const routable = this.#routable(request.id, by);
     if ("error" in routable) return refused(routable.error);
     const target = this.#target(request.to);
     if ("error" in target) return refused(target.error);
+    const down = by === undefined ? undefined : this.#downTo(by, target.session);
+    if (down) return refused(down);
     // The suffix is the same length whatever it is, so this is the size it will be.
     const framed = routedFrame(routable.item, () => "00000000");
     const bytes = framed === null ? Infinity : Buffer.byteLength(framed);
@@ -551,11 +592,11 @@ export class ChiefRouter {
     const seconds = this.#delay();
     const { session } = target;
     const history = routable.item.routeHistory;
-    const proposed = { at: this.#now(), to: bare(session.id), why: request.why,
+    const proposed = { at: this.#now(), to: bare(session.id), ...(by ? { by } : {}), why: request.why,
       ...(this.#deps.groupOf(bare(session.id)) ? { group: this.#deps.groupOf(bare(session.id))! } : {}),
       ...(request.confidence !== undefined ? { confidence: request.confidence } : {}) };
     this.#pending.set(request.id, {
-      to: session, chief: bare(request.caller), why: request.why, delay: seconds, at: this.#now(), ...(request.confidence !== undefined ? { confidence: request.confidence } : {}),
+      to: session, chief, ...(by ? { by } : {}), why: request.why, delay: seconds, at: this.#now(), ...(request.confidence !== undefined ? { confidence: request.confidence } : {}),
       due: this.#now() + seconds * 1_000,
       cancel: () => {},
     });
@@ -569,7 +610,7 @@ export class ChiefRouter {
       return refused("conch couldn't save the route, so it won't send it");
     }
     this.#pending.get(request.id)!.cancel = this.#schedule(seconds * 1_000, () => void this.#send(request.id));
-    this.#deps.log(`inbox: ${request.id} goes to "${session.label}" in ${seconds} s`);
+    this.#deps.log(`inbox: ${request.id} goes to "${session.label}" in ${seconds} s${by ? `, handed down by "${this.#label(by)}"` : ""}`);
     this.#deps.changed?.();
     return {
       kind: "chief-inbox", done: `${request.id} goes to "${session.label}" in ${seconds} s unless it is cancelled (route ${request.id} --cancel)`,
@@ -597,16 +638,23 @@ export class ChiefRouter {
       this.#deps.event?.({ id, kind: "route-gave-up", ...this.#noticeLabel(pending) });
       return;
     }
-    const routable = this.#routable(id);
+    const routable = this.#routable(id, pending.by);
     const target = this.#target(pending.to.id);
     const framed = "item" in routable ? routedFrame(routable.item, this.#deps.suffix) : null;
+    // A hop: the lead still leads a team above the one it goes to, as the layout is now.
+    const down = pending.by !== undefined && "session" in target ? this.#downTo(pending.by, target.session) : undefined;
     let outcome: RouteDelivery;
+    let typed = false;
     // The chief that made it is still the chief: a new chief never sends the one before's routes.
     if (!this.#deps.isChief(pending.chief)) outcome = { delivered: false, why: "the chief of staff changed before it was sent" };
     else if ("error" in routable) outcome = { delivered: false, why: routable.error };
     else if ("error" in target) outcome = { delivered: false, why: target.error };
+    else if (down) outcome = { delivered: false, why: down, reason: "session-not-routable" };
     else if (framed === null) outcome = { delivered: false, why: "conch couldn't find a tag that isn't in the user's words" };
-    else outcome = await this.#deps.deliver(target.session, framed).catch((error: unknown) => ({ delivered: false as const, why: error instanceof Error ? error.message : String(error), uncertain: true as const }));
+    else {
+      typed = true;
+      outcome = await this.#deps.deliver(target.session, framed).catch((error: unknown) => ({ delivered: false as const, why: error instanceof Error ? error.message : String(error), uncertain: true as const }));
+    }
     delete pending.sending;
     // Cancelled, or the item closed, while it was typing: nothing more is said of it here.
     if (this.#pending.get(id) !== pending) return;
@@ -619,23 +667,10 @@ export class ChiefRouter {
     const tries = (pending.waiting?.tries ?? 0) + 1;
     if (outcome.delivered) {
       this.#pending.delete(id);
-      // A take-back's note still being tried there is moot now: the session has the item again.
-      this.#telling.get(tellingKey(id, to))?.cancel();
-      this.#telling.delete(tellingKey(id, to));
-      const group = this.#deps.groupOf(to);
-      this.#save(id, (item) => {
-        const { held: _held, notTold: _notTold, ...rest } = item;
-        // Routed again after it was taken back: from whom, so a correction can be read off the item.
-        const last = item.deliveries.at(-1);
-        const correctedFrom = last?.takenBack !== undefined ? last.to : undefined;
-        return {
-          ...markRoute(rest, to, "sentAt", at), status: "routed", statusAt: at, owner: { sessionId: to, ...(group ? { group } : {}) },
-          route: { why: pending.why, ...(pending.confidence !== undefined ? { confidence: pending.confidence } : {}), ...(correctedFrom ? { correctedFrom } : {}), ...(tries > 1 ? { tries } : {}) },
-          deliveries: [...item.deliveries, { to, at, digest: promptDigest(framed!) }].slice(-INBOX_LIMITS.deliveries),
-        };
-      });
-      return this.#deps.log(`inbox: routed ${id} to "${pending.to.label}"${tries > 1 ? ` on try ${tries}` : ""}`);
+      return this.#delivered(id, { to: pending.to, by: pending.by, why: pending.why, confidence: pending.confidence }, framed!, at, tries);
     }
+    // A hop refused before any key was typed (the item or the teams changed in the delay) typed nothing.
+    if (pending.by && !typed) outcome = { delivered: false, why: outcome.why, reason: outcome.reason ?? "session-not-routable" };
     // Only a reason that says no key was typed proves the words didn't go in. A paste tmux refused, a Return that didn't
     // land, a reason conch has no name for: the frame may be sitting in the session's box, and a second one would join it.
     if (!outcome.uncertain && (outcome.reason === undefined || !NOTHING_TYPED.has(outcome.reason))) outcome = { ...outcome, uncertain: true };
@@ -656,11 +691,81 @@ export class ChiefRouter {
     this.#pending.delete(id);
     const gaveUp = passes ? `${why}; conch tried for ${Math.round(ROUTE_RETRY.forMs / 60_000)} minutes` : why;
     this.#save(id, (item) => {
+      const held = { to, why: gaveUp.slice(0, INBOX_LIMITS.why), at, routeWhy: pending.why, ...(tries > 1 ? { tries } : {}), ...(outcome.uncertain ? { uncertain: true as const } : {}),
+        ...(pending.by ? { by: pending.by } : {}) };
+      // A hop that didn't go leaves the item with the lead that tried to hand it down; one that may have gone in holds it.
+      if (pending.by) return { ...item, held };
       const { owner: _owner, ...rest } = item;
-      return { ...rest, ...(open(item) ? { status: "new" as const, ...(item.status !== "new" ? { statusAt: at } : {}) } : {}), held: { to, why: gaveUp.slice(0, INBOX_LIMITS.why), at, routeWhy: pending.why, ...(tries > 1 ? { tries } : {}), ...(outcome.uncertain ? { uncertain: true as const } : {}) } };
+      return { ...rest, ...(open(item) ? { status: "new" as const, ...(item.status !== "new" ? { statusAt: at } : {}) } : {}), held };
     });
     this.#deps.event?.({ id, kind: "route-gave-up", ...this.#noticeLabel(pending), ...(outcome.uncertain ? { uncertain: true as const } : {}) });
+    if (pending.by) {
+      const now = this.#deps.file.inbox.items.find((item) => item.id === id);
+      if (now) void this.#tellOwner({ ...now, owner: { sessionId: pending.by } }, outcome.uncertain ? CHIEF_OF_STAFF.mayBeHandedDown(id) : CHIEF_OF_STAFF.notHandedDown(id));
+      if (outcome.uncertain && framed) this.#confirmHop(id, { to: pending.to, by: pending.by, why: pending.why, confidence: pending.confidence }, framed, at, tries);
+    }
     this.#deps.log(`inbox: ${id} wasn't typed into "${pending.to.label}"${outcome.uncertain ? " (it may have gone in)" : ""}: ${gaveUp}`);
+  }
+
+  /**
+   * A route's words went in: the item is that session's, its delivery recorded (with the lead, for a hop), and, for a
+   * hop, the chief and the lead that made it are told.
+   */
+  #delivered(id: string, route: { to: RouteSession; by?: string; why: string; confidence?: number }, framed: string, at: number, tries: number): void {
+    const to = bare(route.to.id);
+    // A take-back's note still being tried there is moot now: the session has the item again.
+    this.#telling.get(tellingKey(id, to))?.cancel();
+    this.#telling.delete(tellingKey(id, to));
+    this.#confirming.get(id)?.();
+    this.#confirming.delete(id);
+    const group = this.#deps.groupOf(to);
+    const { by } = route;
+    this.#save(id, (item) => {
+      const { held: _held, notTold: _notTold, ...rest } = by ? withoutReview(item) : item;
+      // Routed again after it was taken back: from whom, so a correction can be read off the item.
+      const last = item.deliveries.at(-1);
+      const correctedFrom = last?.takenBack !== undefined ? last.to : undefined;
+      return {
+        ...markRoute(rest, to, "sentAt", at), status: "routed", statusAt: at, owner: { sessionId: to, ...(group ? { group } : {}) },
+        route: { why: route.why, ...(route.confidence !== undefined ? { confidence: route.confidence } : {}), ...(correctedFrom ? { correctedFrom } : {}), ...(tries > 1 ? { tries } : {}), ...(by ? { by } : {}) },
+        deliveries: [...item.deliveries, { to, at, digest: promptDigest(framed), ...(by ? { by } : {}) }].slice(-INBOX_LIMITS.deliveries),
+      };
+    });
+    const label = this.#row(route.to.id)?.label ?? (route.to.label !== route.to.id ? route.to.label : undefined);
+    if (by) {
+      // The chief hears of a hop it didn't make, and the lead that made it that it went.
+      this.#deps.event?.({ id, kind: "routed-down", ...(label ? { label } : {}) });
+      const now = this.#deps.file.inbox.items.find((item) => item.id === id);
+      if (now) void this.#tellOwner({ ...now, owner: { sessionId: by } }, CHIEF_OF_STAFF.handedDown(id));
+    }
+    this.#deps.log(`inbox: routed ${id} to "${route.to.label}"${by ? `, handed down by "${this.#label(by)}"` : ""}${tries > 1 ? ` on try ${tries}` : ""}`);
+  }
+
+  /**
+   * A hop that may have gone in is looked for in its target's conversation every `ROUTE_RETRY.everyMs` for
+   * `ROUTE_RETRY.forMs`: seen there, it is recorded as delivered. Until then, or a take-back, the item is held (`#routable`).
+   * Memory only: after a restart, only a take-back ends the hold.
+   */
+  #confirmHop(id: string, route: { to: RouteSession; by?: string; why: string; confidence?: number }, framed: string, since: number, tries: number): void {
+    this.#confirming.get(id)?.();
+    if (!this.#deps.landed) return;
+    const still = () => {
+      // An item closed while the hop was looked for stays closed: its words turning up late don't reopen it.
+      const item = this.#deps.file.inbox.items.find((one) => one.id === id);
+      const held = item?.held;
+      return item !== undefined && open(item) && held?.uncertain === true && held.by === route.by && held.to === bare(route.to.id);
+    };
+    const look = (): void => {
+      this.#confirming.delete(id);
+      if (!still()) return;
+      const row = this.#row(route.to.id) ?? route.to;
+      void this.#deps.landed!(row, since, framed).catch(() => false).then((seen) => {
+        if (!still()) return;
+        if (seen) return this.#delivered(id, route, framed, this.#now(), tries);
+        if (this.#now() - since < ROUTE_RETRY.forMs) this.#confirming.set(id, this.#schedule(ROUTE_RETRY.everyMs, look));
+      });
+    };
+    this.#confirming.set(id, this.#schedule(ROUTE_RETRY.everyMs, look));
   }
 
   cancel(request: Extract<ChiefInboxRequest, { action: "cancel" }>): Answer {
@@ -674,6 +779,7 @@ export class ChiefRouter {
     const item = this.#deps.readable().items.find((one) => one.id === id);
     const interrupted = this.#interrupted.get(id);
     const current = pending ? bare(pending.to.id) : interrupted ? bare(interrupted.to)
+      : item?.held?.uncertain && item.held.by !== undefined ? item.held.to
       : (item && holding(item)?.to) ?? (item?.held?.uncertain ? item.held.to : undefined);
     if (!current || current !== to) return { kind: "chief-route-error", code: "stale-route", error: "This route has changed. Refresh and try again." };
     if (!pending || pending.sending) return { kind: "chief-route-error", code: "already-sent", error: !pending && item?.held?.uncertain
@@ -695,6 +801,11 @@ export class ChiefRouter {
       return marked;
     });
     if (user) this.#deps.event?.({ id, kind: "route-cancelled-user" });
+    // A lead whose hop was stopped last heard it was on its way: it is told the item is still its own.
+    if (pending.by) {
+      const now = this.#deps.file.inbox.items.find((item) => item.id === id);
+      if (now) void this.#tellOwner({ ...now, owner: { sessionId: pending.by } }, CHIEF_OF_STAFF.notHandedDown(id));
+    }
     this.#deps.log(`inbox: the route of ${id} to "${label}" was cancelled`);
     this.#deps.changed?.();
     return { kind: "chief-inbox", done: `cancelled: ${id} won't go to "${label}"` };
@@ -707,7 +818,8 @@ export class ChiefRouter {
   }
 
   /**
-   * Takes an item back from the session that has it: no one's again, and that session is told so in conch's own
+   * Takes an item back from the session that has it: no one's again, or, when a lead handed it down to that session,
+   * that lead's again (`holder`), and the lead is told so; the session it is taken from is told in conch's own
    * words. The answer waits a few seconds to hear whether it was (`TAKE_BACK_TOLD_MS`), and says so only if it was:
    * one not told may still be working on it, which the chief tells the user, and the item says (`notTold`) until the
    * note lands. A note held for a reason that passes is tried again as a route is (`#tell`).
@@ -721,6 +833,11 @@ export class ChiefRouter {
   async userTakeBack(id: string, to: string): Promise<Answer> {
     const item = this.#deps.readable().items.find((one) => one.id === id);
     const pending = this.#pending.get(id);
+    // A hop that may have gone in: taking it back is what ends its hold (`#takeBackHop`).
+    if (!pending && item?.held?.uncertain && item.held.by !== undefined) {
+      if (item.held.to !== to) return { kind: "chief-route-error", code: "stale-route", error: "This route has changed. Refresh and try again." };
+      return this.#takeBack({ kind: "chief-inbox", action: "take-back", caller: "", id }, true);
+    }
     if (!pending && item?.held?.uncertain && !holding(item)) {
       if (item.held.to !== to) return { kind: "chief-route-error", code: "stale-route", error: "This route has changed. Refresh and try again." };
       return { kind: "chief-route-error", code: "delivery-uncertain", error: "This route may have been typed. Ask the chief to check the session before taking it back." };
@@ -740,15 +857,21 @@ export class ChiefRouter {
     if (pending?.sending) return refused(`conch is typing ${request.id} into "${pending.to.label}" now: take it back once it has gone`);
     // Not gone yet, waiting or tried and held: taking it back is stopping it.
     if (pending) return this.cancel({ kind: "chief-inbox", action: "cancel", caller: request.caller, id: request.id });
+    if (item.held?.uncertain && item.held.by !== undefined) return this.#takeBackHop(item, request, user);
     const with_ = holding(item);
     if (!with_) return refused(`item ${request.id} isn't with any session: there is nothing to take back`);
     const at = this.#now();
+    let back: string | undefined;
     this.#save(request.id, (one) => {
       const { owner: _owner, notTold: _notTold, ...rest } = withoutReview(one);
+      const index = one.deliveries.findLastIndex((delivery) => delivery.to === with_.to && delivery.at === with_.at && delivery.takenBack === undefined);
+      const deliveries = one.deliveries.map((delivery, at_) => (at_ === index ? { ...delivery, takenBack: at, ...(user ? { takenBackBy: "user" as const } : {}) } : delivery));
+      back = holder({ deliveries })?.to;
+      const group = back ? this.#deps.groupOf(back) : undefined;
       return {
-        ...markRoute(rest, with_.to, "takenBackAt", at, with_.at, user ? { at: with_.at, why: one.route?.why || "Earlier route" } : undefined), status: "new", statusAt: at,
-        deliveries: one.deliveries.map((delivery, index) => (index === one.deliveries.length - 1
-          ? { ...delivery, takenBack: at, ...(user ? { takenBackBy: "user" as const } : {}) } : delivery)),
+        ...markRoute(rest, with_.to, "takenBackAt", at, with_.at, user ? { at: with_.at, why: one.route?.why || "Earlier route" } : undefined),
+        status: back ? "working" : "new", statusAt: at, ...(back ? { owner: { sessionId: back, ...(group ? { group } : {}) } } : {}),
+        deliveries,
         // The chief's reason is an agent's words, kept as a note: never typed into the session it was with.
         ...(request.why ? { notes: [...(one.notes ?? []), { at, by: bare(request.caller), text: request.why }].slice(-INBOX_LIMITS.notes) } : {}),
       };
@@ -756,7 +879,13 @@ export class ChiefRouter {
     if (user) this.#deps.event?.({ id: request.id, kind: "route-taken-back-user" });
     const old = this.#deps.sessions().find((row) => bare(row.id) === with_.to && !row.parentSessionId);
     const label = old?.label ?? with_.to;
-    this.#deps.log(`inbox: ${request.id} was taken back from "${label}"`);
+    this.#deps.log(`inbox: ${request.id} was taken back from "${label}"${back ? `, and is "${this.#label(back)}"'s again` : ""}`);
+    const returned = back;
+    if (returned) {
+      const now = this.#deps.file.inbox.items.find((one) => one.id === request.id);
+      if (now) void this.#tellOwner(now, CHIEF_OF_STAFF.handedBack(request.id));
+    }
+    const again = returned ? `; it is with "${this.#label(returned)}" again` : "";
     // An earlier take-back's note to the same session says the same thing: this one's takes its place.
     const key = tellingKey(request.id, with_.to);
     this.#telling.get(key)?.cancel();
@@ -765,7 +894,7 @@ export class ChiefRouter {
     if (!old) {
       this.#telling.delete(key);
       this.#untold(telling, "it isn't running");
-      return { kind: "chief-inbox", done: `took ${request.id} back from "${label}"`, notTold: `"${label}" isn't running, so it wasn't told; if it comes back, ${still}` };
+      return { kind: "chief-inbox", done: `took ${request.id} back from "${label}"${again}`, notTold: `"${label}" isn't running, so it wasn't told; if it comes back, ${still}` };
     }
     this.#telling.set(key, telling);
     const told = this.#tell(telling);
@@ -773,7 +902,7 @@ export class ChiefRouter {
     const late = new Promise<"late">((resolve) => { stopWaiting = this.#schedule(TAKE_BACK_TOLD_MS, () => resolve("late")); });
     const raced = await Promise.race([told, late]);
     stopWaiting();
-    const took = `took ${request.id} back from "${label}"`;
+    const took = `took ${request.id} back from "${label}"${again}`;
     if (raced === "late" && telling.sending) {
       // The try hasn't answered: the item says so until the note lands.
       this.#untold(telling, `conch hadn't seen the note land after ${TAKE_BACK_TOLD_MS / 1_000} s`);
@@ -789,6 +918,41 @@ export class ChiefRouter {
         ? `"${label}" wasn't told yet (${heard.why}); conch tries again every ${ROUTE_RETRY.everyMs / 1_000} s for ${ROUTE_RETRY.forMs / 60_000} minutes; ${still}`
         : `"${label}" wasn't told (${heard.why}); ${still}`,
     };
+  }
+
+  /**
+   * A hop that may have gone in, taken back by the chief or the user: no longer looked for, its hold lifted and its
+   * proposal marked cancelled, the session it went to told to stop as any take-back tells it, and the lead, which still
+   * has the item, told that it does.
+   */
+  async #takeBackHop(item: InboxItem, request: Extract<ChiefInboxRequest, { action: "take-back" }>, user: boolean): Promise<Answer> {
+    const held = item.held!;
+    const at = this.#now();
+    this.#confirming.get(item.id)?.();
+    this.#confirming.delete(item.id);
+    this.#save(item.id, (one) => {
+      const { held: _held, ...rest } = one;
+      return { ...markRoute(rest, held.to, "cancelledAt", at, undefined, user ? { at: held.at, why: held.routeWhy ?? "Earlier route" } : undefined),
+        ...(request.why ? { notes: [...(one.notes ?? []), { at, by: bare(request.caller), text: request.why }].slice(-INBOX_LIMITS.notes) } : {}) };
+    });
+    if (user) this.#deps.event?.({ id: item.id, kind: "route-taken-back-user" });
+    const now = this.#deps.file.inbox.items.find((one) => one.id === item.id);
+    if (now?.owner) void this.#tellOwner(now, CHIEF_OF_STAFF.handedBack(item.id));
+    const old = this.#deps.sessions().find((row) => bare(row.id) === held.to && !row.parentSessionId);
+    const label = old?.label ?? held.to;
+    const took = `took ${item.id} back from "${label}"${now?.owner ? `; it is with "${this.#label(now.owner.sessionId)}" again` : ""}`;
+    this.#deps.log(`inbox: ${item.id}'s hop that may have gone into "${label}" was taken back`);
+    if (!old) return { kind: "chief-inbox", done: took, notTold: `"${label}" isn't running, so it wasn't told` };
+    const key = tellingKey(item.id, held.to);
+    this.#telling.get(key)?.cancel();
+    const telling: Telling = { id: item.id, to: held.to, label, at, tries: 0, due: at, cancel: () => {} };
+    this.#telling.set(key, telling);
+    let stopWaiting = (): void => {};
+    const late = new Promise<"late">((resolve) => { stopWaiting = this.#schedule(TAKE_BACK_TOLD_MS, () => resolve("late")); });
+    const heard = await Promise.race([this.#tell(telling), late]);
+    stopWaiting();
+    if (heard !== "late" && heard?.told) return { kind: "chief-inbox", done: `${took}, and told it to stop` };
+    return { kind: "chief-inbox", done: took, notTold: `conch hasn't seen the note to "${label}" land; it may still be working on it: tell the user` };
   }
 
   /**
@@ -852,13 +1016,14 @@ export class ChiefRouter {
     return { told: false, why: gaveUp, trying: false };
   }
 
-  /** The item says a take-back's note hasn't landed, while that take-back is still the item's latest. */
+  /** The item says a take-back's note hasn't landed, while that take-back is still the latest thing to happen to it. */
   #untold(telling: Telling, why: string): void {
     const existing = this.#deps.file.inbox.items.find((item) => item.id === telling.id)?.notTold;
     let added = false;
     this.#save(telling.id, (one) => {
-      const latest = one.deliveries.at(-1);
-      if (latest?.to !== telling.to || latest.takenBack !== telling.at) return one;
+      // Only while nothing has happened to the item since: no delivery and no take-back after this one.
+      const taken = one.deliveries.some((delivery) => delivery.to === telling.to && delivery.takenBack === telling.at);
+      if (!taken || one.deliveries.some((delivery) => delivery.at > telling.at || (delivery.takenBack ?? 0) > telling.at)) return one;
       added = existing?.to !== telling.to || existing.at !== telling.at;
       return { ...one, notTold: { to: telling.to, why: why.slice(0, INBOX_LIMITS.why), at: telling.at } };
     });
@@ -1060,8 +1225,11 @@ export class ChiefRouter {
 export interface RosterSession { id: string; label: string; status?: string; cwd?: string; role?: string; open: number }
 
 export interface Roster {
-  /** `startedBy`: the agent whose template start made the team, which then has no goal: an agent's team, not the user's. */
-  groups: Array<{ id: string; name: string; priority: FocusPriority; goal?: string; startedBy?: string; lead: RosterSession | null; sessions: RosterSession[] }>;
+  /**
+   * `startedBy`: the agent whose template start made the team, which then has no goal: an agent's team, not the user's.
+   * In tree order (sidebar-groups.ts `listFocusGroups`): a team under another follows it, with its `parent` and `depth`.
+   */
+  groups: Array<{ id: string; name: string; priority: FocusPriority; parent?: string; depth?: number; goal?: string; startedBy?: string; lead: RosterSession | null; sessions: RosterSession[] }>;
   /** The live sessions in no project team, by folder. */
   ungrouped: Array<{ folder: string; sessions: RosterSession[] }>;
   /** The Claude sign-ins a session can start on, by label. */
@@ -1110,7 +1278,7 @@ export function buildRoster(world: {
   const groups = listed.groups.map((group) => {
     const { goal, startedBy } = world.layout.groups.find((one) => one.id === group.id) ?? {};
     return {
-      id: group.id, name: group.name, priority: group.priority, ...(goal ? { goal } : {}), ...(startedBy ? { startedBy } : {}),
+      id: group.id, name: group.name, priority: group.priority, ...(group.parent ? { parent: group.parent, depth: group.depth } : {}), ...(goal ? { goal } : {}), ...(startedBy ? { startedBy } : {}),
       lead: group.lead ? line(byId.get(group.lead.id)!, group.id) : null,
       sessions: group.sessions.filter((session) => session.id !== group.lead?.id).map((session) => line(byId.get(session.id)!, group.id)),
     };

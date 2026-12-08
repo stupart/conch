@@ -8,26 +8,37 @@ import type { FocusGroupsRequest, SidebarGroups } from "./sidebar-groups.ts";
 
 const DAY = 24 * 60 * 60_000;
 
-/** Prove edits that could assign a lead or say where one starts, or claim the chief's authority to rename a led team. */
 /** A runaway's bound, not a ration: far more than a day's real work starts. */
 const FRESH_LEADS_A_DAY = 40;
 
+/**
+ * Prove edits that could assign a lead or say where one starts, or claim the chief's or a lead's authority to rename a
+ * team, set its priority or make one under it.
+ */
 export async function authorizeProjectEdit(request: FocusGroupsRequest, peerPid: number | null, deps: {
   walk(pid: number): Promise<CallerBinding>;
   isChief(id: string): boolean;
-  edit(request: FocusGroupsRequest): Record<string, unknown>;
+  /** `unproved`: why the caller the request named couldn't be proved, for a refusal that turns on who is asking. */
+  edit(request: FocusGroupsRequest, unproved?: string): Record<string, unknown>;
   fresh(request: { caller: string; group: string; item: string }): Promise<Record<string, unknown>>;
 }): Promise<Record<string, unknown>> {
-  if (request.action === "lead" || request.action === "lead-new" || request.action === "folder") {
-    const chiefAction = request.action === "folder" ? "sets a project team's folder" : "sets a project team's lead";
-    const proven = await provenCaller(request.caller, peerPid, { chiefOnly: true, chiefAction, isChief: deps.isChief, walk: deps.walk });
+  if (request.action === "lead-new") {
+    const proven = await provenCaller(request.caller, peerPid, { chiefOnly: true, chiefAction: "sets a project team's lead", isChief: deps.isChief, walk: deps.walk });
     if ("error" in proven) return { kind: "focus-groups-error", error: proven.error };
-    if (request.action === "lead-new") return deps.fresh({ ...request, caller: proven.caller });
+    return deps.fresh({ ...request, caller: proven.caller });
+  }
+  // A lead or a folder is the chief's, or for a sub-team a lead's above it (sidebar-groups.ts `editSidebarGroups`): the
+  // session is proved here, and what it may do is the edit's to say.
+  if (request.action === "lead" || request.action === "folder") {
+    const proven = await provenCaller(request.caller, peerPid, { chiefOnly: false, isChief: deps.isChief, walk: deps.walk });
+    if ("error" in proven) return { kind: "focus-groups-error", error: proven.error };
     return deps.edit({ ...request, caller: proven.caller });
   }
-  if (request.action === "rename" && request.caller) {
+  // A claim the socket can't prove is dropped, never refused: a leadless top-level team is anyone's to rename. An edit
+  // that needed it says why it wasn't proved (a Codex thread on the shared app-server, say), not that the session may not.
+  if ((request.action === "rename" || request.action === "priority" || request.action === "new") && request.caller) {
     const proven = await provenCaller(request.caller, peerPid, { chiefOnly: false, isChief: deps.isChief, walk: deps.walk });
-    return deps.edit({ ...request, caller: "caller" in proven ? proven.caller : undefined });
+    return "caller" in proven ? deps.edit({ ...request, caller: proven.caller }) : deps.edit({ ...request, caller: undefined }, proven.error);
   }
   return deps.edit(request);
 }

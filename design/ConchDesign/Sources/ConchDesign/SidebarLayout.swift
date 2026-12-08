@@ -49,6 +49,12 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
         /// A pause underway or left partial (the chief's leaves what it didn't start running), and how many still run.
         public var pausePending: Bool
         public var pausedRunning: Int?
+        /// A team under another, as the daemon publishes it (src/sidebar-groups.ts `publishedSidebarGroups`): its place in
+        /// the tree, "Parent › Child", for a list that draws every team as a section of its own. Never sent back.
+        public var displayName: String?
+
+        /// What its section and its Move to entry say: a sub-team's place in the tree, else its name.
+        public var title: String { displayName ?? name }
 
         public init(id: String, name: String, priority: FocusPriority = .working, lead: String? = nil, paused: Bool = false, pausedCount: Int? = nil) {
             self.id = id
@@ -59,9 +65,10 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
             self.pausedCount = pausedCount
             self.pausePending = false
             self.pausedRunning = nil
+            self.displayName = nil
         }
 
-        private enum CodingKeys: String, CodingKey { case id, name, priority, lead, paused, pausedCount, pausePending, pausedRunning }
+        private enum CodingKeys: String, CodingKey { case id, name, priority, lead, paused, pausedCount, pausePending, pausedRunning, displayName }
 
         /// Where a team's pause stands, as the daemon publishes it: paused with its saved members' count, or partly paused
         /// with some still running (the app can finish it), or neither.
@@ -102,6 +109,7 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
             pausedCount = try? container.decodeIfPresent(Int.self, forKey: .pausedCount)
             pausePending = (try? container.decodeIfPresent(Bool.self, forKey: .pausePending)) ?? false
             pausedRunning = try? container.decodeIfPresent(Int.self, forKey: .pausedRunning)
+            displayName = (try? container.decodeIfPresent(String.self, forKey: .displayName)) ?? nil
         }
 
         /// Working is left out, as the daemon saves it (src/sidebar-groups.ts): absent is the default.
@@ -379,7 +387,7 @@ public struct SidebarMove: Equatable, Sendable, Identifiable {
         // A running team's member stays under its team while the team runs: nothing to move it to.
         guard shown.first(where: { $0.sessionIDs.contains(session) })?.team == nil else { return [] }
         let current = shown.first { $0.sessionIDs.contains(session) }?.id
-        var moves = layout.groups.filter { $0.id != current && !$0.paused && !$0.pausePending }.map { SidebarMove(kind: .group($0.id), title: $0.name) }
+        var moves = layout.groups.filter { $0.id != current && !$0.paused && !$0.pausePending }.map { SidebarMove(kind: .group($0.id), title: $0.title) }
         if let current, SidebarLayout.isGroup(current), let folder, !folder.id.isEmpty {
             moves.append(SidebarMove(kind: .folder(folder.id), title: "Back to \(folder.name)"))
         }
@@ -427,7 +435,7 @@ extension SessionGrouping {
             }
             if !kept.isEmpty { folders.append(SessionFolder(id: folder.id, name: folder.name, sessionIDs: kept)) }
         }
-        let groups = layout.groups.map { SessionFolder(id: $0.id, name: $0.name, sessionIDs: $0.paused ? [] : (members[$0.id] ?? [])) }
+        let groups = layout.groups.map { SessionFolder(id: $0.id, name: $0.title, sessionIDs: $0.paused ? [] : (members[$0.id] ?? [])) }
         let sections = (groups + folders).map { $0.team != nil ? $0 : ranked($0, by: layout.rows[$0.id], root: root) }
         return ordered(sections, by: layout.sections.isEmpty ? order : layout.sections)
     }

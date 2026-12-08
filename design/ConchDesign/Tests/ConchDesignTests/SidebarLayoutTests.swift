@@ -69,6 +69,21 @@ final class SidebarLayoutTests: XCTestCase {
         XCTAssertEqual(SessionGrouping.sidebar(sessions, home: home, order: [], layout: layout).first(where: { $0.id == "group:h" })?.sessionIDs, ["c", "c-started"])
     }
 
+    /// A team under another (2026-12-08) is still a section of its own in today's flat list, named for its place in the
+    /// tree as the daemon publishes it; what goes back to the daemon is its own short name, and no place in the tree.
+    func testATeamUnderAnotherIsItsOwnSectionNamedForItsPlaceInTheTree() throws {
+        let published = #"{"v":1,"groups":[{"id":"group:p","name":"Product"},{"id":"group:w","name":"Web","parent":"group:p","displayName":"Product › Web"}],"placements":{"a":"group:w"},"rows":{},"sections":["group:p","group:w"]}"#
+        let layout = try JSONDecoder().decode(SidebarLayout.self, from: Data(published.utf8))
+        let list = shown(layout)
+        XCTAssertEqual(list.prefix(2).map(\.name), ["Product", "Product › Web"])
+        XCTAssertEqual(list[1].sessionIDs, ["a", "a-agent"])
+        XCTAssertEqual(SidebarMove.moves(for: "c", layout: layout, shown: list, topLevel: top, folder: nil).prefix(2).map(\.title), ["Product", "Product › Web"])
+        let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(layout)) as? [String: Any]
+        let groups = sent?["groups"] as? [[String: Any]]
+        XCTAssertEqual(groups?.map { $0["name"] as? String }, ["Product", "Web"])
+        XCTAssertEqual(groups?.map { $0.keys.sorted() }, [["id", "name"], ["id", "name"]])
+    }
+
     func testAGroupWhoseSessionsAllClosedStaysAsAPlaceToDropInto() {
         let layout = SidebarLayout.empty.creatingGroup(named: "Later", id: "group:l", shown: shown(.empty))
         XCTAssertEqual(shown(layout).first, SessionFolder(id: "group:l", name: "Later", sessionIDs: []))

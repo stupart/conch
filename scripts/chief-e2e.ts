@@ -785,6 +785,45 @@ async function main(): Promise<void> {
     "the lead's forced close of its worker, with a reply held for quiet mode, takes the row away at once and keeps its deliverable filed",
     { closedWorker, row: rows().find((row) => row.id === worker), reviews: readJson(join(root, "reviews.json"))?.[worker] });
 
+  // MARK: teams inside teams (2026-12-08). The lead makes a team under its own, which another session can't, and starts
+  // that team's lead in one step, on a lead's brief; then it hands an item the chief routed to it down to that lead,
+  // which gets the user's words as the chief's own route delivers them.
+  const groupsNow = () => readJson(join(config, "sidebar-groups.json"))?.groups ?? [];
+  const subTeam = () => groupsNow().find((group: any) => group.name === "Sandbox sub");
+  const outsiderSub = await command(outsider, ["agent", "teams", "new", "Outsider sub", "--under", "Sandbox team"]);
+  const subMade = await command(lead, ["agent", "teams", "new", "Sandbox sub", "--under", "Sandbox team", "--json"]);
+  const startedSub = await agent(lead, "start", "--backend", "claude", "--folder", work, "--host", "background", "--team", "Sandbox sub", "--lead");
+  const subLead = startedSub.sessionId;
+  if (typeof subLead !== "string") throw new Error(`the sub-team's lead did not start: ${JSON.stringify(startedSub)}`);
+  await until(`session ${subLead} ready`, () => readJson(join(root, "control", subLead, "ready")));
+  const subArgs: string[] = readJson(join(root, "control", subLead, "ready"))?.args ?? [];
+  check(outsiderSub.code !== 0 && !groupsNow().some((group: any) => group.name === "Outsider sub") && subMade.code === 0
+    && subTeam()?.parent === team()?.id && subTeam()?.lead === subLead && startedSub.lead === "yes"
+    && subArgs.some((arg) => arg.includes("\"Sandbox sub\"")),
+    "a lead makes a team under its own, which another session can't, and starts that team's lead, told which team it leads",
+    { outsiderSub, subMade, subTeam: subTeam(), startedSub, subArgs: subArgs.map((arg) => arg.slice(0, 80)) });
+
+  const handed = burst[10];
+  await agent(chief, "route", handed.id, lead, "--why", "synthetic sub-team work");
+  // Until the delivery is saved, the lead is told there is no such item, as any session an item never reached is.
+  const yoursNow = async (id: string) => {
+    const shown = await command(id, ["agent", "inbox", "show", handed.id, "--json"]);
+    return shown.code === 0 && JSON.parse(shown.stdout).item?.yoursToActOn === true;
+  };
+  await until("the item routed to the lead", () => yoursNow(lead), 22_000);
+  const subFramesBefore = received(subLead).length;
+  const deniedHop = await command(outsider, ["agent", "route", handed.id, subLead, "--why", "synthetic hop"]);
+  const hop = await agent(lead, "route", handed.id, subLead, "--why", "synthetic hand-down");
+  await until("the sub-team's lead receiving the frame", () => framesOf(subLead, subFramesBefore).some((one) => one.id === handed.id), 22_000);
+  await until("the hop recorded", () => yoursNow(subLead), 20_000);
+  const handedFrames = framesOf(subLead, subFramesBefore).filter((one) => one.id === handed.id);
+  const leadAfterHop = await agent(lead, "inbox", "show", handed.id);
+  const savedHop = inbox()?.items?.find((one: any) => one.id === handed.id);
+  check(deniedHop.code === REFUSED && hop.inSeconds === 3 && handedFrames.length === 1 && handedFrames[0]!.words === handed.text
+    && savedHop?.owner?.sessionId === subLead && savedHop?.deliveries?.at(-1)?.by === lead && leadAfterHop.item?.yoursToActOn === false,
+    "the lead hands the item down: the sub-team's lead gets the user's words byte for byte, and the item is its now",
+    { deniedHop, hop, frames: handedFrames.length, owner: savedHop?.owner, deliveries: savedHop?.deliveries, lead: leadAfterHop.item?.yoursToActOn });
+
   // The chief ran conch's SessionStart hook from the user's settings: once conch's one-minute check of that has run its
   // course (daemon.ts `checkChiefHooks`), it is still the chief.
   await Bun.sleep(Math.max(0, chiefStartedAt + 62_000 - Date.now()));

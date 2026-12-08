@@ -1436,7 +1436,8 @@ private struct SessionLedger: View {
                 }
             }
             Button("Rename Project Team…") {
-                groupName = folder.name
+                // Its own name, not the path a sub-team is shown under ("Product › Site"): a name can't hold " › ".
+                groupName = layout.groups.first { $0.id == folder.id }?.name ?? folder.name
                 naming = GroupNaming(renaming: folder.id, placing: nil)
             }
             // Its sessions go back under their folders; nothing else is lost, so it isn't asked about.

@@ -7,7 +7,7 @@ import { parseWindowKey } from "./window-key.ts";
  * What conch tells the chief of staff, and the user, when an inbox item changes (setting `chief-notify`).
  *
  * The chief hears of what it didn't do itself: a route held, given up or resumed after a restart, a take-back's note
- * not landed, a lead's needs-you or done, an owner closed. Never of an item the user just said to it: that prompt is
+ * not landed, a lead's needs-you or done, a lead handing an item down to a team under its own, an owner closed. Never of an item the user just said to it: that prompt is
  * its turn already. Each notice is one line typed into the chief's own session, ids and conch's words only, never an
  * item's text, a note or a label (`ChiefNotice`), and only when the chief can take it: its row shows waiting, as the
  * apps show it (Claude Code's registry corrects a turn that ended with no Stop), and its input box reads as empty, so a
@@ -26,7 +26,7 @@ import { parseWindowKey } from "./window-key.ts";
  * and the rest counted into the next.
  */
 
-export type ChiefEventKind = "route-held" | "route-gave-up" | "route-resumed" | "route-cancelled-user" | "route-taken-back-user" | "not-told" | "owner-not-told" | "needs-you" | "working" | "review" | "ready" | "done" | "approved" | "owner-closed";
+export type ChiefEventKind = "route-held" | "route-gave-up" | "route-resumed" | "route-cancelled-user" | "route-taken-back-user" | "routed-down" | "not-told" | "owner-not-told" | "needs-you" | "working" | "review" | "ready" | "done" | "approved" | "owner-closed";
 /** These carry ids and conch's own descriptions, never a prompt or an agent's note. */
 export interface ChiefEvent {
   id: string;
@@ -78,7 +78,7 @@ export function closedOwnerEvents(before: ReadonlySet<string>, after: ReadonlySe
 
 const WORDS: Record<ChiefEventKind, string> = {
   "route-held": "route waiting", "route-gave-up": "route held", "route-resumed": "route resumed after conch restarted",
-  "route-cancelled-user": "cancelled by the user", "route-taken-back-user": "taken back by the user",
+  "route-cancelled-user": "cancelled by the user", "route-taken-back-user": "taken back by the user", "routed-down": "handed down by its lead",
   "not-told": "take-back not told", "owner-not-told": "owner notice unconfirmed", "needs-you": "needs you", working: "working", review: "in review", ready: "ready for you", done: "done", approved: "approved by the user", "owner-closed": "owner closed",
 };
 const INTERVAL_MS = 60_000;

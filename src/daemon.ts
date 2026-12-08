@@ -241,7 +241,7 @@ import {
 } from "./session-lifecycle.ts";
 import { backgroundHookReviewError, codexHookReview, readCodexHooks } from "./codex-hook-trust.ts";
 import { SessionStartOverlay } from "./session-start-overlay.ts";
-import { PromptSubmissions } from "./delivery-evidence.ts";
+import { claudeTranscriptSince, PromptSubmissions } from "./delivery-evidence.ts";
 import { TerminalComposer } from "./terminal-composer.ts";
 import {
   answerableTerminalQuestion,
@@ -320,7 +320,7 @@ import { jobHasBackgroundTasks, ParkedJobAttacher } from "./parked-jobs.ts";
 import { claudeSwapRuns } from "./claude-swap-runs.ts";
 import { canonicalDir, elsewhereAccountLabel, elsewhereResumeRequest, ElsewhereWatch, registeredAccount, type ElsewhereRequest } from "./elsewhere.ts";
 import {
-  editSidebarGroups, familyHead, FOCUS_RANK, focusPriority, hasSidebarGroups, joinStartersTeam as startersTeamLayout, layoutForSave, listFocusGroups, readSidebarGroups, appLayoutSave,
+  editSidebarGroups, familyHead, FOCUS_RANK, focusPriority, hasSidebarGroups, publishedSidebarGroups, joinStartersTeam as startersTeamLayout, layoutForSave, listFocusGroups, readSidebarGroups, appLayoutSave,
   writeSidebarGroups, type FocusGroupsRequest, type SidebarGroups,
 } from "./sidebar-groups.ts";
 import { transcriptFolder } from "./review-roots.ts";
@@ -2132,7 +2132,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    * one, applied to the layout held here and checked as the Mac's save is, then saved and published, so the Mac and the
    * phone redraw it at once. The list names the running sessions at the top of their families, as the sidebar does.
    */
-  function editFocusGroups(request: FocusGroupsRequest): Record<string, unknown> {
+  function editFocusGroups(request: FocusGroupsRequest, unproved?: string): Record<string, unknown> {
     const listed = () => listFocusGroups(sidebarLayout, [...panelSessions.keys()]
       .filter((id) => projectAbove(id) === undefined)
       .map((id) => ({ id, label: labelForSessionId(id) })));
@@ -2156,11 +2156,21 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       if (old && old !== request.session && [...panelSessions.keys()].some((id) => parseWindowKey(id).sessionId === old)) {
         return { kind: "focus-groups-error", error: "close the existing lead before clearing or replacing it" };
       }
+      // A start with --lead puts its session in the team first, which a paused team refuses.
+      if (request.check && group && pausedTeams.get(group.id)) return { kind: "focus-groups-error", error: "resume this team before adding members" };
     }
     const edited = editSidebarGroups(sidebarLayout, request, {
       newId: () => `group:${crypto.randomUUID()}`,
       headOf: (sessionId) => familyHead(sessionId, projectAbove),
       isChief: (sessionId) => chief.isChief(sessionId),
+      ...(unproved ? { unproved } : {}),
+      // Whom a lead may name as a sub-team's lead: one of the sessions `conch agent close` would let it close.
+      startedUnder: (caller, session) => {
+        const id = parseWindowKey(session).sessionId;
+        const row = panelSessions.get(session) ?? [...panelSessions.values()].find((one) => parseWindowKey(one.sessionId).sessionId === id);
+        if (chief.isChief(id) || (row && isHelpSession({ id: row.sessionId, label: "", ...(row.cwd ? { cwd: row.cwd } : {}) }))) return false;
+        return startedUnder(caller, liveForAgents(), startedSessions).some((one) => parseWindowKey(one.sessionId).sessionId === id);
+      },
       // Only where one of the team's running sessions works, in a git work tree, never a private place (chief-session.ts).
       folderRefusal: (groupId, folder) => {
         const team = sidebarLayout.groups.find((one) => one.id === groupId);
@@ -2172,6 +2182,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       },
     });
     if (!edited.ok) return { kind: "focus-groups-error", error: edited.error };
+    if (request.action === "lead" && request.check) return { kind: "focus-groups", done: edited.said, ...(edited.team ? { team: edited.team } : {}) };
     const saved = saveLayout(edited.value, "an agent's change");
     if (!saved.ok) return { kind: "focus-groups-error", error: saved.error };
     log(`project teams, by an agent: ${edited.said}`);
@@ -3702,7 +3713,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       // order (sidebar-groups.ts): each only when it says something.
       const outside = elsewhere.published();
       if (outside.length) lastPublishedPanelState.elsewhere = outside;
-      if (hasSidebarGroups(sidebarLayout)) lastPublishedPanelState.sidebarGroups = { ...sidebarLayout, groups: sidebarLayout.groups.map((group) => {
+      // A sub-team carries its "Parent › Child" (`displayName`), for a sidebar that draws teams flat.
+      if (hasSidebarGroups(sidebarLayout)) lastPublishedPanelState.sidebarGroups = { ...sidebarLayout, groups: publishedSidebarGroups(sidebarLayout).groups.map((group) => {
         const snapshot = pausedTeams.get(group.id);
         if (!snapshot) return group;
         // Partly paused: how many of its recorded members still run, for the sidebar to say so (SidebarLayout.pauseState).
@@ -5426,6 +5438,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     if (target.lead === parseWindowKey(sessionId).sessionId) return true;
     const replacing = resumingLeads.get(group);
     if (replacing && target.lead === replacing.next && replacing.old === sessionId) return true;
+    // A lead is its own team's, wherever it was placed: a team's pause, and its parent's, take it once.
+    if (sidebarLayout.groups.some((one) => one.id !== group && one.lead === parseWindowKey(sessionId).sessionId)) return false;
     const placed = sidebarLayout.placements[sessionId];
     if (placed) return placed === group;
     const now = teamLiveness.state(sessionId);
@@ -5515,7 +5529,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         return { closed: true as const };
       } catch (error) { return { closed: false as const, why: error instanceof Error ? error.message : String(error) }; }
     },
-    // What `conch agent close` would let the chief close, plus what a lead it started started (team-pause.ts).
+    // What `conch agent close` would let the chief, or a lead above the team, close, plus what a lead it started started (team-pause.ts).
     chiefClosable: (chiefSession, group) => chiefClosable(chiefSession, sidebarLayout.groups.find((one) => one.id === group)?.lead, liveForAgents(), startedSessions),
     mark: (group, state) => {
       const next = { ...sidebarLayout, groups: sidebarLayout.groups.map((one) => {
@@ -5601,8 +5615,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       }
       resumingLeads.delete(group);
     },
-    newTeam: (name) => {
-      const made = editSidebarGroups(sidebarLayout, { kind: "focus-groups", action: "new", name }, { newId: () => `group:${crypto.randomUUID()}`, headOf: (id) => id });
+    // A fork is the Mac app's alone (team-pause.ts `authorizeTeamPause`): its copies of a team's sub-teams go under the copy.
+    newTeam: (name, parent) => {
+      const made = editSidebarGroups(sidebarLayout, { kind: "focus-groups", action: "new", name, ...(parent ? { parent } : {}) },
+        { newId: () => `group:${crypto.randomUUID()}`, headOf: (id) => id, app: true });
       if (!made.ok) return { error: made.error };
       const saved = saveLayout(made.value, "a forked team");
       if (!saved.ok) return { error: saved.error };
@@ -5710,6 +5726,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     sessions: routeSessions,
     isHelp: isHelpSession,
     groupOf: projectOf,
+    // A lead hands an item down only to the lead of a team under its own, as the teams are when it asks and when it goes.
+    layout: () => sidebarLayout,
     delaySeconds: () => cfg.chiefRouteDelaySecs,
     // A route read back after a restart is sent only once the chief has been told it resumed (chief-notify.ts).
     notifying: () => cfg.chiefNotify,
@@ -5717,6 +5735,11 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     // Through the inject `deliverFromUser` takes, as a route's (voice-loop: delivered quietly, exactly as framed).
     deliver: (target, text) => deliverChiefMessage(target, text, "route"),
     notifyOwner: (target, text) => deliverChiefMessage(target, text, "conch", false),
+    // A hop that may have gone in, seen in its target's Claude transcript (a Codex one is ended only by a take-back).
+    landed: async (target, since, text) => {
+      const written = await claudeTranscriptSince(findTranscript(cfg.claudeDir, parseWindowKey(target.id).sessionId), since, text);
+      return written.submitted || written.queued;
+    },
     event: (event) => chiefWakeReady?.event(event),
     versions: (item, fresh) => reviewVersions(item, ledger.sessionStates, (ref) => readPullRequest(ref, fresh)),
     log,
@@ -6035,16 +6058,16 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
           return authorizeTeamPause(request, peer, peerPid, {
             appRefusal: (connection) => appPeers.refusal(connection),
             walk: (pid) => sessionForCallerPid(pid, { infos: [...panelSessions.values()], claudeDir: cfg.claudeDir }),
-            isChief: (id) => chief.met(id), enabled: () => cfg.chiefLeads, readable: () => chief.readable(),
+            isChief: (id) => chief.met(id), enabled: () => cfg.chiefLeads, readable: () => chief.readable(), layout: () => sidebarLayout,
             handle: (checked, caller) => teamPause.handle(checked, caller),
           });
         }
         return authorizeProjectEdit(request, peerPid(), {
         isChief: (id) => chief.met(id),
         walk: (pid) => sessionForCallerPid(pid, { infos: [...panelSessions.values()], claudeDir: cfg.claudeDir }),
-        edit: (checked) => {
-          const group = checked.action === "lead" ? projectTeam(sidebarLayout, checked.group)?.id : undefined;
-          const result = editFocusGroups(checked);
+        edit: (checked, unproved) => {
+          const group = checked.action === "lead" && !checked.check ? projectTeam(sidebarLayout, checked.group)?.id : undefined;
+          const result = editFocusGroups(checked, unproved);
           if (group && result.kind === "focus-groups" && inboxFile.inbox.leadPending?.some((one) => one.group === group)) {
             if (!inboxFile.save({ ...inboxFile.inbox, leadPending: inboxFile.inbox.leadPending.filter((one) => one.group !== group) })) {
               return { kind: "focus-groups-error", error: "the lead was changed, but conch couldn't save that the earlier start was checked" };
@@ -6085,16 +6108,18 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         }) };
       }
       // A route, a cancel, a take-back or an update moves his items: the caller is the process on the other end of this
-      // connection, walked up to its session, not the id the request names (chief-route.ts `provenCaller`).
-      const chiefOnly = request.action !== "update";
+      // connection, walked up to its session, not the id the request names (chief-route.ts `provenCaller`). A route may
+      // also be a lead's hop down to a team under its own, which the router decides for the session proved here.
+      const ownProcess = request.action !== "update";
+      const chiefOnly = ownProcess && request.action !== "route";
       const infos = [...panelSessions.values()];
       const proven = await provenCaller(request.caller, peerPid(), {
         chiefOnly,
         isChief: (sessionId) => request.action === "digest" ? chief.met(sessionId) : chief.isChief(sessionId),
         // An update from a Codex app-server's thread is placed as `conch agent` places it in that thread's shell: among
-        // the threads that app-server hosts (caller-session.ts `sessionForShell`). A route is the chief's alone, and
-        // has to be its own process.
-        walk: (pid) => chiefOnly
+        // the threads that app-server hosts (caller-session.ts `sessionForShell`). A route, the chief's or a lead's,
+        // has to come from its own process.
+        walk: (pid) => ownProcess
           ? sessionForCallerPid(pid, { infos, claudeDir: cfg.claudeDir })
           : sessionForShell({ pid, env: { [CODEX_THREAD_ENV]: request.caller }, infos, claudeDir: cfg.claudeDir }).then((found) => found.binding),
       });

@@ -28,6 +28,12 @@ import { parseWindowKey } from "./window-key.ts";
  * 2026-11-29: the user asked for his messages to go, unchanged, to the right team lead, who does the work or routes it
  * on. A project team may have a lead: the session the chief of staff routes the group's work to when no session is on
  * it already (chief-route.ts). One lead a group, and a session leads one group at most.
+ *
+ * 2026-12-08: the user wanted a lead to run areas of its work as teams of their own, each with a lead, to any sensible
+ * depth. A team may sit under another (`parent`), at most `TEAM_DEPTH_MAX` deep; siblings keep the `sections` order.
+ * Who may make, lead, rename or pause one is docs/chief-of-staff.md's "Teams inside teams". A daemon from before this
+ * reads the file as it always did and drops `parent` at its next save, flattening every sub-team into a team of its
+ * own: said here, not prevented, as an older daemon drops any field it doesn't know.
  */
 export interface SidebarGroups {
   v: 1;
@@ -38,9 +44,11 @@ export interface SidebarGroups {
    * closed by a team pause; `pausedMembers`: the sessions that pause recorded (team-pause.ts), conch's own word for who
    * may be started again, whatever its snapshot file says; `pausedClosed`: those of them the pause itself closed, or saw
    * stop while it waited, the only ones a resume starts. `pausedCount`, `pausePending` (a pause underway or partial) and
-   * `pausedRunning` (how many of its members still run then) are published, never saved.
+   * `pausedRunning` (how many of its members still run then) are published, never saved. `parent`: the team it sits
+   * under; `displayName` ("Parent › Child") is published for a sub-team, never saved, so an app that draws teams flat
+   * still reads it right. A sub-team keeps `priority: "working"` when set: it is its own then, not its parent's.
    */
-  groups: Array<{ id: string; name: string; priority?: FocusPriority; lead?: string; previousLead?: string; folder?: string; goal?: string; template?: string; startedBy?: string; paused?: true; pausedMembers?: string[]; pausedClosed?: string[]; pausedCount?: number; pausePending?: true; pausedRunning?: number }>;
+  groups: Array<{ id: string; name: string; priority?: FocusPriority; lead?: string; previousLead?: string; folder?: string; goal?: string; template?: string; startedBy?: string; paused?: true; pausedMembers?: string[]; pausedClosed?: string[]; pausedCount?: number; pausePending?: true; pausedRunning?: number; parent?: string; displayName?: string }>;
   /** Which group each session was put in, by session id. A session in none is under its folder. */
   placements: Record<string, string>;
   /** Each section's sessions in the order he dragged them, by section: a group's id or a folder's path. */
@@ -62,6 +70,105 @@ export const FOCUS_RANK: Readonly<Record<FocusPriority, number>> = { top: 0, wor
 export const isFocusPriority = (value: unknown): value is FocusPriority =>
   typeof value === "string" && (FOCUS_PRIORITIES as readonly string[]).includes(value);
 
+// ---- Teams inside teams ----
+
+type Groups = Pick<SidebarGroups, "groups">;
+
+/** The teams a team sits under, nearest first. A circle a bad file holds ends where it comes round, `id` included. */
+export function teamAncestors(layout: Groups, id: string): string[] {
+  const parentOf = new Map(layout.groups.map((group) => [group.id, group.parent]));
+  const chain: string[] = [];
+  for (let above = parentOf.get(id); above !== undefined && !chain.includes(above); above = parentOf.get(above)) {
+    chain.push(above);
+    if (above === id) break;
+  }
+  return chain;
+}
+
+/**
+ * The teams under a team, as a tree reads top to bottom: each followed by its own (so parents come first), siblings in
+ * the sidebar's order (`sections`, then the rest as they are listed).
+ */
+export function teamDescendants(layout: Pick<SidebarGroups, "groups" | "sections">, id: string): string[] {
+  const found: string[] = [];
+  const visit = (above: string): void => {
+    for (const child of siblingOrder(layout, layout.groups.filter((group) => group.parent === above))) {
+      if (child.id === id || found.includes(child.id)) continue;
+      found.push(child.id);
+      visit(child.id);
+    }
+  };
+  visit(id);
+  return found;
+}
+
+/** Every team, top-level ones in the sidebar's order, each followed by the teams under it (`teamDescendants`). */
+export function teamTree<T extends SidebarGroups>(layout: T): T["groups"] {
+  const byId = new Map(layout.groups.map((group) => [group.id, group]));
+  return siblingOrder(layout, layout.groups.filter((group) => group.parent === undefined || !byId.has(group.parent)))
+    .flatMap((top) => [top, ...teamDescendants(layout, top.id).map((id) => byId.get(id)!)]);
+}
+
+function siblingOrder<T extends { id: string }>(layout: Pick<SidebarGroups, "sections">, groups: readonly T[]): T[] {
+  const slot = new Map(layout.sections.map((section, index) => [section, index]));
+  return [...groups].sort((a, b) => (slot.get(a.id) ?? Infinity) - (slot.get(b.id) ?? Infinity));
+}
+
+/** The team a session leads, if any. A lead is kept by session id; a window of a shared one is `id#pid` (window-key.ts). */
+export function ledTeam(layout: Groups, session: string): SidebarGroups["groups"][number] | undefined {
+  const id = parseWindowKey(session).sessionId;
+  return layout.groups.find((group) => group.lead === id);
+}
+
+/** Whether `session` leads a team above `id` (never `id` itself): who may name its lead, or pause and resume it. */
+export function leadsAbove(layout: Groups, session: string, id: string): boolean {
+  const led = ledTeam(layout, session);
+  return led !== undefined && teamAncestors(layout, id).includes(led.id) && led.id !== id;
+}
+
+/** Whether `session` leads `id` or a team above it: who may make a team under it, or rename it. */
+export function leadsOrAbove(layout: Groups, session: string, id: string): boolean {
+  return ledTeam(layout, session)?.id === id || leadsAbove(layout, session, id);
+}
+
+/** What joins a sub-team's path, "Parent › Child": never part of a team's own name (`TEAM_NAME_SEPARATOR_REFUSED`). */
+export const TEAM_PATH_SEPARATOR = " › ";
+/**
+ * Why a name can't hold the separator: a team named "Product › Web" would read, in a flat sidebar and in a command,
+ * as the team Web under Product. Refused for a new name or a changed one, from an agent or the app; a name an older
+ * conch saved is kept.
+ */
+export const TEAM_NAME_SEPARATOR_REFUSED = `a project team's name can't contain "${TEAM_PATH_SEPARATOR.trim()}" between spaces: conch writes a team under another as "Parent${TEAM_PATH_SEPARATOR}Child"`;
+
+/** A team's name with the teams above it, "Parent › Child", as a flat list shows a sub-team. */
+export function teamPath(layout: Groups, id: string): string {
+  const name = (one: string) => layout.groups.find((group) => group.id === one)?.name ?? one;
+  return [...teamAncestors(layout, id).filter((one) => one !== id).reverse(), id].map(name).join(TEAM_PATH_SEPARATOR);
+}
+
+/** A team named by its id, by its name (unique, in any case), or by its place in the tree ("Product › Web"). */
+export function findTeam<T extends Groups>(layout: T, ref: string): T["groups"][number] | undefined {
+  const wanted = ref.trim();
+  const lower = wanted.toLowerCase();
+  return layout.groups.find((group) => group.id === wanted) ?? layout.groups.find((group) => group.name.toLowerCase() === lower)
+    ?? (wanted.includes(TEAM_PATH_SEPARATOR) ? layout.groups.find((group) => group.parent !== undefined && teamPath(layout, group.id).toLowerCase() === lower) : undefined);
+}
+
+/** A team's hand-off tier: its own when set, else its nearest ancestor's that is, else working. */
+export function teamPriority(layout: Groups, id: string): FocusPriority {
+  for (const one of [id, ...teamAncestors(layout, id)]) {
+    const priority = layout.groups.find((group) => group.id === one)?.priority;
+    if (priority) return priority;
+  }
+  return "working";
+}
+
+/** The layout as the apps get it: each sub-team with its `displayName`, so a sidebar that draws teams flat reads it right. */
+export function publishedSidebarGroups(layout: SidebarGroups): SidebarGroups {
+  if (!layout.groups.some((group) => group.parent !== undefined)) return layout;
+  return { ...layout, groups: layout.groups.map((group) => group.parent !== undefined ? { ...group, displayName: teamPath(layout, group.id) } : group) };
+}
+
 /**
  * ponytail: a placement or a section's order outlives its session on purpose (a session resumed tomorrow keeps its
  * place), so nothing prunes them by liveness; these caps keep a year of sessions from growing the file without bound.
@@ -71,6 +178,8 @@ export const isFocusPriority = (value: unknown): value is FocusPriority =>
 /** The most sessions a paused team records (paused-teams.ts `PAUSED_TEAM_LIMITS`). */
 const PAUSED_MEMBERS_MAX = 50;
 export const SIDEBAR_LIMITS = { groups: 64, name: 60, placements: 2_000, sections: 500, rowsPerSection: 500, id: 200, path: 4_096 } as const;
+/** How deep project teams nest: a top-level team is 1 deep. */
+export const TEAM_DEPTH_MAX = 4;
 
 export function sidebarGroupsPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.CONCH_CONFIG_DIR ?? join(conchHome(), ".config", "conch"), "sidebar-groups.json");
@@ -86,7 +195,7 @@ const sectionKey = (value: unknown): value is string =>
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
 /** A layout as the Mac sent it, checked field by field; the error names what was wrong. */
-export function validateSidebarGroups(value: unknown, options: { templateExists?(id: string): boolean; preserveStoredFolders?: boolean } = {}): { ok: true; value: SidebarGroups } | { ok: false; error: string } {
+export function validateSidebarGroups(value: unknown, options: { templateExists?(id: string): boolean; preserveStoredFolders?: boolean; repairParents?: boolean } = {}): { ok: true; value: SidebarGroups } | { ok: false; error: string } {
   if (!object(value) || value.v !== 1) return { ok: false, error: "a sidebar layout is version 1" };
   const { groups, placements, rows, sections } = value;
   if (!Array.isArray(groups) || groups.length > SIDEBAR_LIMITS.groups) return { ok: false, error: `at most ${SIDEBAR_LIMITS.groups} project teams` };
@@ -101,8 +210,9 @@ export function validateSidebarGroups(value: unknown, options: { templateExists?
     ids.add(group.id);
     names.add(name.toLowerCase());
     // Kept only when it isn't the default: a file says working by leaving it out. One this daemon doesn't know reads as
-    // working, as an older daemon (which keeps no priority at all) reads every one: a group is never lost over it.
-    const priority = isFocusPriority(group.priority) && group.priority !== "working" ? group.priority : undefined;
+    // working, as an older daemon (which keeps no priority at all) reads every one: a group is never lost over it. A
+    // sub-team's own working is kept until its parent is known (below): it says not to take the parent's.
+    const priority = isFocusPriority(group.priority) ? group.priority : undefined;
     if (group.lead !== undefined && !sessionKey(group.lead)) return { ok: false, error: "a project team's lead is a session id" };
     if (group.previousLead !== undefined && !sessionKey(group.previousLead)) return { ok: false, error: "a project team's previous lead is a session id" };
     if (group.lead !== undefined && kept.some((one) => one.lead === group.lead)) return { ok: false, error: `${group.lead} leads two project teams; a session leads one at most` };
@@ -123,13 +233,33 @@ export function validateSidebarGroups(value: unknown, options: { templateExists?
     const sessionList = (value: unknown) => Array.isArray(value) ? [...new Set((value as unknown[]).filter(sessionKey))].slice(0, PAUSED_MEMBERS_MAX) : [];
     const pausedMembers = sessionList(group.pausedMembers);
     const pausedClosed = sessionList(group.pausedClosed).filter((id) => pausedMembers.includes(id));
+    // Read leniently too: a parent that isn't a group's id is none, as one since deleted is (below).
+    const parent = typeof group.parent === "string" && GROUP_ID.test(group.parent) && group.parent !== group.id ? group.parent : undefined;
     kept.push({ id: group.id, name, ...(priority ? { priority } : {}), ...(group.lead !== undefined ? { lead: group.lead as string } : {}),
       ...(typeof group.previousLead === "string" ? { previousLead: group.previousLead } : {}),
       ...(folder ? { folder } : {}),
       ...(typeof group.goal === "string" ? { goal: group.goal } : {}), ...(typeof group.template === "string" ? { template: group.template } : {}),
       ...(typeof group.startedBy === "string" ? { startedBy: group.startedBy } : {}), ...(group.paused === true ? { paused: true as const } : {}),
-      ...(pausedMembers.length ? { pausedMembers } : {}), ...(pausedClosed.length ? { pausedClosed } : {}) });
+      ...(pausedMembers.length ? { pausedMembers } : {}), ...(pausedClosed.length ? { pausedClosed } : {}), ...(parent ? { parent } : {}) });
   }
+  // A parent no longer there makes a team top-level, losing nothing else. A circle or a team past `TEAM_DEPTH_MAX` is
+  // refused in a change; read from the file (`repairParents`), it is undone a link at a time instead, so a file a bug
+  // or a hand wrote never empties the sidebar.
+  for (const group of kept) if (group.parent !== undefined && !ids.has(group.parent)) delete group.parent;
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const group of kept) {
+      const depth = teamAncestors({ groups: kept }, group.id).length + 1;
+      const circle = group.parent !== undefined && teamAncestors({ groups: kept }, group.id).includes(group.id);
+      if (!circle && depth <= TEAM_DEPTH_MAX) continue;
+      if (!options.repairParents) {
+        return { ok: false, error: circle ? `${group.name} would be inside itself` : `project teams go at most ${TEAM_DEPTH_MAX} deep, and ${group.name} would be ${depth}` };
+      }
+      delete group.parent;
+      changed = true;
+    }
+  }
+  for (const group of kept) if (group.priority === "working" && group.parent === undefined) delete group.priority;
   if (!object(placements) || Object.keys(placements).length > SIDEBAR_LIMITS.placements) return { ok: false, error: `at most ${SIDEBAR_LIMITS.placements} placements` };
   const placed: Record<string, string> = {};
   for (const [session, group] of Object.entries(placements)) {
@@ -163,7 +293,7 @@ export function readSidebarGroups(path = sidebarGroupsPath(), log: (line: string
   let why: string;
   try {
     // A folder that was valid when set may since have gone away. Keep the team; a future start checks the folder again.
-    const checked = validateSidebarGroups(JSON.parse(raw), { preserveStoredFolders: true });
+    const checked = validateSidebarGroups(JSON.parse(raw), { preserveStoredFolders: true, repairParents: true });
     if (checked.ok) return checked.value;
     why = checked.error;
   } catch { why = "it isn't JSON"; }
@@ -221,11 +351,25 @@ export function writeSidebarGroups(layout: SidebarGroups, path = sidebarGroupsPa
  * The Mac app's save, with each group's lead the daemon holds and no other: the app doesn't send leads, a drag in the
  * sidebar would otherwise take every one away, and a lead is set only by the chief of staff (`editSidebarGroups`), so
  * one a save names, from whatever wrote it, is not taken.
+ *
+ * A team's `parent` is the one thing about nesting a layout save may change, and only the app's (no other is saved):
+ * a group it sends with `parent` (`parents`, read off the body as sent: a group's id, or null for none) takes it, and
+ * one sent without keeps the parent the daemon holds. Today's app never sends one, so its saves never flatten sub-teams.
+ * The save is checked again as any is (depth, circles). Two things today's flat sidebar does are put right here: a
+ * sub-team it sends as working keeps working as its own, not its parent's tier, when it had one of its own; and a
+ * sub-team it sends back named exactly the "Parent › Child" it was shown (`displayName`) keeps its own name. A name
+ * holding " › " otherwise is refused by `appLayoutSave` when it is new or changed.
  */
-export function keepLeads(saved: SidebarGroups, held: SidebarGroups): SidebarGroups {
-  const groups = saved.groups.map(({ lead: _named, previousLead: _previous, folder: _folder, goal: _goal, template: _template, startedBy: _by, paused: _paused, pausedMembers: _members, pausedClosed: _closed, pausedCount: _count, pausePending: _pending, pausedRunning: _running, ...group }) => {
+export function keepLeads(saved: SidebarGroups, held: SidebarGroups, parents: ReadonlyMap<string, string | null> = new Map()): SidebarGroups {
+  const groups = saved.groups.map(({ lead: _named, previousLead: _previous, folder: _folder, goal: _goal, template: _template, startedBy: _by, paused: _paused, pausedMembers: _members, pausedClosed: _closed, pausedCount: _count, pausePending: _pending, pausedRunning: _running, parent: _parent, displayName: _shown, ...group }) => {
     const existing = held.groups.find((one) => one.id === group.id);
-    return { ...group, ...(existing?.lead ? { lead: existing.lead } : {}), ...(existing?.previousLead ? { previousLead: existing.previousLead } : {}), ...(existing?.folder ? { folder: existing.folder } : {}),
+    const parent = parents.has(group.id) ? parents.get(group.id) ?? undefined : existing?.parent;
+    const shown = existing?.parent !== undefined ? teamPath(held, existing.id) : undefined;
+    const name = existing && shown !== undefined && group.name === shown ? existing.name : group.name;
+    const priority = group.priority ?? (parent !== undefined && existing?.priority !== undefined ? "working" as const : undefined);
+    const { priority: _priority, ...rest } = group;
+    return { ...rest, name, ...(priority ? { priority } : {}), ...(parent !== undefined ? { parent } : {}),
+      ...(existing?.lead ? { lead: existing.lead } : {}), ...(existing?.previousLead ? { previousLead: existing.previousLead } : {}), ...(existing?.folder ? { folder: existing.folder } : {}),
       ...(existing?.goal ? { goal: existing.goal } : {}), ...(existing?.template ? { template: existing.template } : {}), ...(existing?.startedBy ? { startedBy: existing.startedBy } : {}),
       ...(existing?.paused ? { paused: true as const } : {}), ...(existing?.pausedMembers ? { pausedMembers: existing.pausedMembers } : {}),
       ...(existing?.pausedClosed ? { pausedClosed: existing.pausedClosed } : {}) };
@@ -251,15 +395,19 @@ export function appLayoutSave(deps: {
   held(): SidebarGroups;
   save(layout: SidebarGroups): { ok: true; value: SidebarGroups } | { ok: false; error: string };
   checkMs?: number;
-}): (saved: SidebarGroups, peer: ConnectionPeer | null) => Promise<Record<string, unknown>> {
-  return async (saved, peer) => {
+}): (saved: SidebarGroups, peer: ConnectionPeer | null, parents?: ReadonlyMap<string, string | null>) => Promise<Record<string, unknown>> {
+  return async (saved, peer, parents) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), deps.checkMs ?? APP_CHECK_MS); });
     const refused = await Promise.race([deps.peers.refusal(peer), late]).finally(() => clearTimeout(timer));
     if (refused === "late") return { kind: "sidebar-groups-error", error: APP_CHECK_LATE };
     // Said to the Mac app as much as to an agent; an app updated under itself only needs reopening.
     if (refused) return { kind: "sidebar-groups-error", error: refused === APP_UPDATED ? refused : `${refused}. Agents change one project team at a time with conch agent teams.` };
-    const result = deps.save(keepLeads(saved, deps.held()));
+    const held = deps.held();
+    const kept = keepLeads(saved, held, parents);
+    const named = kept.groups.find((group) => group.name.includes(TEAM_PATH_SEPARATOR) && held.groups.find((one) => one.id === group.id)?.name !== group.name);
+    if (named) return { kind: "sidebar-groups-error", error: `${TEAM_NAME_SEPARATOR_REFUSED}: name ${named.name} another way` };
+    const result = deps.save(kept);
     return result.ok ? { kind: "sidebar-groups", layout: result.value } : { kind: "sidebar-groups-error", error: result.error };
   };
 }
@@ -272,13 +420,23 @@ export function hasSidebarGroups(layout: SidebarGroups): boolean {
 export interface SidebarGroupsRequest {
   kind: "sidebar-groups";
   layout: SidebarGroups;
+  /** The parents the save named, by group: a group's id, or null for none. A group sent without one isn't here (`keepLeads`). */
+  parents: ReadonlyMap<string, string | null>;
 }
 
 /** The Mac app's whole layout after a change. Null for any other body. */
 export function decodeSidebarGroupsRequest(body: unknown): SidebarGroupsRequest | { error: string } | null {
   if (!object(body) || body.kind !== "sidebar-groups") return null;
   const checked = validateSidebarGroups(body.layout);
-  return checked.ok ? { kind: "sidebar-groups", layout: checked.value } : { error: checked.error };
+  if (!checked.ok) return { error: checked.error };
+  const parents = new Map<string, string | null>();
+  for (const group of (body.layout as { groups: unknown[] }).groups) {
+    if (!object(group) || !("parent" in group) || typeof group.id !== "string") continue;
+    // One it names that isn't there is none, as `validateSidebarGroups` reads it.
+    const named = checked.value.groups.find((one) => one.id === group.id)?.parent;
+    parents.set(group.id, named ?? null);
+  }
+  return { kind: "sidebar-groups", layout: checked.value, parents };
 }
 
 // ---- Project teams' priority, for the hand-off ----
@@ -311,15 +469,14 @@ export function joinStartersTeam(
   return { ...layout, placements: { ...layout.placements, [sessionId]: starterTeam } };
 }
 
-/** Which tier a session is handed off in: its family's project team's priority, else working. */
+/** Which tier a session is handed off in: its family's project team's (`teamPriority`: a sub-team may take its parent's), else working. */
 export function focusPriority(layout: SidebarGroups, sessionId: string, parentOf: (sessionId: string) => string | undefined = () => undefined): FocusPriority {
   const head = familyHead(sessionId, parentOf);
-  // A lead is kept by session id; a window of a shared session is keyed `id#pid` (window-key.ts).
-  const lead = layout.groups.find((group) => group.lead === parseWindowKey(head).sessionId);
-  if (lead) return lead.priority ?? "working";
+  const lead = ledTeam(layout, head);
+  if (lead) return teamPriority(layout, lead.id);
   const placed = layout.placements[head];
-  if (placed === undefined) return "working";
-  return layout.groups.find((group) => group.id === placed)?.priority ?? "working";
+  if (placed === undefined || !layout.groups.some((group) => group.id === placed)) return "working";
+  return teamPriority(layout, placed);
 }
 
 // ---- `conch agent teams`: an agent's edit, applied by the daemon ----
@@ -327,14 +484,19 @@ export function focusPriority(layout: SidebarGroups, sessionId: string, parentOf
 /** Project teams keep the existing `focus-groups` and `sidebar-groups` wire names and `group:` ids for compatibility. */
 export type FocusGroupsRequest = { kind: "focus-groups" } & (
   | { action: "list" }
-  | { action: "new"; name: string; priority?: FocusPriority }
+  /** `parent`: the team to make it under (`--under`), which takes the chief or a lead of that team or one above it (`caller`). */
+  | { action: "new"; name: string; priority?: FocusPriority; parent?: string; caller?: string }
   /** `caller`: the session the CLI verified, when it could. A group with a lead is renamed by the chief of staff only. */
   | { action: "rename"; group: string; name: string; caller?: string }
-  | { action: "priority"; group: string; priority: FocusPriority }
+  | { action: "priority"; group: string; priority: FocusPriority; caller?: string }
   | { action: "add"; group: string; sessions: string[] }
   | { action: "remove"; sessions: string[] }
   /** `session` null: the group has no lead now. `caller`, the session the CLI verified: only the chief of staff's is taken. */
-  | { action: "lead"; group: string; session: string | null; caller: string }
+  /**
+   * `check`: whether `caller` may name this team's lead at all, changing nothing (`conch agent start --lead` asks before it
+   * starts anything); `session` is null then. The answer names the team (`team`), for the lead's brief.
+   */
+  | { action: "lead"; group: string; session: string | null; caller: string; check?: true }
   | { action: "lead-new"; group: string; item: string; caller: string }
   | { action: "pause"; group: string; caller?: string; whenIdle?: true; preview?: true }
   | { action: "resume"; group: string; caller?: string; item?: string; preview?: true; host?: "terminal" | "background" }
@@ -358,7 +520,9 @@ export function decodeFocusGroupsRequest(body: unknown): FocusGroupsRequest | { 
   if (action !== "new" && action !== "remove" && !text(body.group, SIDEBAR_LIMITS.id)) return { error: "name the project team by name or id" };
   if (action === "new") {
     if (body.priority !== undefined && !isFocusPriority(body.priority)) return { error: "priority is top, working or shelf" };
-    return { kind: "focus-groups", action, name: body.name as string, ...(body.priority ? { priority: body.priority as FocusPriority } : {}) };
+    if (body.parent !== undefined && !text(body.parent, SIDEBAR_LIMITS.id)) return { error: "parent names the team to make it under, by name or id" };
+    return { kind: "focus-groups", action, name: body.name as string, ...(body.priority ? { priority: body.priority as FocusPriority } : {}),
+      ...(typeof body.parent === "string" ? { parent: body.parent } : {}), ...(sessionKey(body.caller) ? { caller: body.caller } : {}) };
   }
   if (action === "rename") return { kind: "focus-groups", action, group: body.group as string, name: body.name as string, ...(sessionKey(body.caller) ? { caller: body.caller } : {}) };
   if (action === "pause" || action === "resume" || action === "fork") {
@@ -392,17 +556,18 @@ export function decodeFocusGroupsRequest(body: unknown): FocusGroupsRequest | { 
   }
   if (action === "folder") {
     if (typeof body.folder !== "string" || !body.folder.startsWith("/") || body.folder.length > SIDEBAR_LIMITS.path || CONTROL.test(body.folder)) return { error: "folder is an absolute folder that exists" };
-    if (!sessionKey(body.caller)) return { error: "caller is the calling session's id: only the chief of staff sets a project team's folder" };
+    if (!sessionKey(body.caller)) return { error: "caller is the calling session's id: only the chief of staff, or for a sub-team a lead of it or above it, sets a project team's folder" };
     return { kind: "focus-groups", action, group: body.group as string, folder: body.folder, caller: body.caller };
   }
   if (action === "lead") {
     if (body.session !== null && !sessionKey(body.session)) return { error: "session is the lead's session id, or null for none" };
-    if (!sessionKey(body.caller)) return { error: "caller is the calling session's id: only the chief of staff sets a lead" };
-    return { kind: "focus-groups", action, group: body.group as string, session: body.session as string | null, caller: body.caller };
+    if (!sessionKey(body.caller)) return { error: "caller is the calling session's id: only the chief of staff, or for a sub-team a lead above it, sets a lead" };
+    if (body.check !== undefined && (body.check !== true || body.session !== null)) return { error: "check is true when present, with session null: it asks, and names no one" };
+    return { kind: "focus-groups", action, group: body.group as string, session: body.session as string | null, caller: body.caller, ...(body.check === true ? { check: true as const } : {}) };
   }
   if (action === "priority") {
     if (!isFocusPriority(body.priority)) return { error: "priority is top, working or shelf" };
-    return { kind: "focus-groups", action, group: body.group as string, priority: body.priority };
+    return { kind: "focus-groups", action, group: body.group as string, priority: body.priority, ...(sessionKey(body.caller) ? { caller: body.caller } : {}) };
   }
   if (!sessions) return { error: "sessions is a list of session ids" };
   return action === "add" ? { kind: "focus-groups", action, group: body.group as string, sessions } : { kind: "focus-groups", action: "remove", sessions };
@@ -410,8 +575,7 @@ export function decodeFocusGroupsRequest(body: unknown): FocusGroupsRequest | { 
 
 /** A group named by its id, or by its name in any case (names are one each, whatever the case). */
 function findGroup(layout: SidebarGroups, ref: string): SidebarGroups["groups"][number] | undefined {
-  const wanted = ref.trim();
-  return layout.groups.find((group) => group.id === wanted) ?? layout.groups.find((group) => group.name.toLowerCase() === wanted.toLowerCase());
+  return findTeam(layout, ref);
 }
 
 function noSuchGroup(layout: SidebarGroups, ref: string): { ok: false; error: string } {
@@ -433,8 +597,15 @@ function noSuchGroup(layout: SidebarGroups, ref: string): { ok: false; error: st
  * - **remove**: back under its folder; one in no group is left as it is.
  * - **lead**: set or cleared by the chief of staff alone (`isChief`), since the chief routes the user's words to a lead:
  *   a session that could name itself one would be sent them. A session at the top of its family, leading no other group.
+ *   A sub-team's is also the lead's of any team above it (`leadsAbove`): never its own lead's, a sibling's or one below.
+ *   Such a lead names only a session it started, or one started under it (`startedUnder`): never the user's own
+ *   session, another team's member or the chief. The chief may name any session.
  * - **folder**: where a fresh lead starts, set by the chief alone, as a lead is: canonical, so a link moved later doesn't
- *   move the lead.
+ *   move the lead. A sub-team's, and its name and priority, are also its own lead's and those of the teams above it.
+ * - **new** under a team (`parent`): the chief's, or the lead's of that team or one above it, `TEAM_DEPTH_MAX` deep at
+ *   most, placed after that team's own sub-teams in the order.
+ *
+ * `caller` is the session the daemon proved (chief-leads.ts `authorizeProjectEdit`), never a claim.
  */
 export function editSidebarGroups(
   layout: SidebarGroups,
@@ -443,32 +614,59 @@ export function editSidebarGroups(
     newId(): string; headOf(sessionId: string): string; isChief?(sessionId: string): boolean;
     /** Why the chief may not point this team at this canonical folder (chief-session.ts `teamFolderRefusal`), or undefined. */
     folderRefusal?(group: string, folder: string): string | undefined;
+    /** conch's Mac app asked, proved by its signature: it may make a team under any (a fork of a team with sub-teams). */
+    app?: boolean;
+    /**
+     * Whether `session` is one `caller` started, or one started under it (agent-close.ts `startedUnder`), and neither the
+     * chief nor conch's help session: the only sessions a lead may name as a sub-team's lead. None given, none is.
+     */
+    startedUnder?(caller: string, session: string): boolean;
+    /** Why the caller the request named couldn't be proved (chief-leads.ts): said instead of a refusal that turns on who asks. */
+    unproved?: string;
   },
-): { ok: true; value: SidebarGroups; said: string } | { ok: false; error: string } {
+): { ok: true; value: SidebarGroups; said: string; team?: { id: string; name: string; goal?: string } } | { ok: false; error: string } {
   const next: SidebarGroups = { ...layout, groups: layout.groups.map((group) => ({ ...group })), placements: { ...layout.placements }, sections: [...layout.sections] };
   const nameProblem = (name: string, renaming?: string): string | undefined => {
     const trimmed = name.trim();
+    if (trimmed.includes(TEAM_PATH_SEPARATOR)) return TEAM_NAME_SEPARATOR_REFUSED;
     const other = layout.groups.find((group) => group.id !== renaming && group.name.toLowerCase() === trimmed.toLowerCase());
     return other ? `there is already a project team called ${other.name}` : undefined;
   };
+  const chief = "caller" in request && request.caller !== undefined && options.isChief?.(request.caller) === true;
+  const underOnly = (name: string, does: string) =>
+    ({ ok: false as const, error: options.unproved ?? `only conch's chief of staff, ${name}'s lead or the lead of a team above it ${does} ${name}` });
   switch (request.action) {
     case "new": {
       const name = request.name.trim();
       const problem = nameProblem(name);
       if (problem) return { ok: false, error: problem };
       if (layout.groups.length >= SIDEBAR_LIMITS.groups) return { ok: false, error: `that's as many project teams as conch keeps (${SIDEBAR_LIMITS.groups})` };
+      const parent = request.parent === undefined ? undefined : findGroup(next, request.parent);
+      if (request.parent !== undefined && !parent) return noSuchGroup(layout, request.parent);
+      if (parent && !chief && !options.app && !(request.caller && leadsOrAbove(layout, request.caller, parent.id))) {
+        return { ok: false, error: options.unproved ?? `only conch's chief of staff, or the lead of ${parent.name} or of a team above it, makes a team under ${parent.name}` };
+      }
+      const depth = parent ? teamAncestors(layout, parent.id).length + 2 : 1;
+      if (depth > TEAM_DEPTH_MAX) return { ok: false, error: `project teams go at most ${TEAM_DEPTH_MAX} deep, and a team under ${parent!.name} would be ${depth}` };
       const id = options.newId();
-      const priority = request.priority && request.priority !== "working" ? request.priority : undefined;
-      next.groups.push({ id, name, ...(priority ? { priority } : {}) });
-      if (next.sections.length) next.sections.unshift(id);
-      return { ok: true, value: next, said: `made ${name} (${request.priority ?? "working"})` };
+      // A sub-team's own working is kept: without it, it takes its parent's tier.
+      const priority = request.priority && (request.priority !== "working" || parent) ? request.priority : undefined;
+      next.groups.push({ id, name, ...(priority ? { priority } : {}), ...(parent ? { parent: parent.id } : {}) });
+      if (parent && next.sections.length) {
+        // After its parent and the teams already under it, so the flat list reads as the tree does.
+        const family = new Set([parent.id, ...teamDescendants(layout, parent.id)]);
+        const last = next.sections.findLastIndex((section) => family.has(section));
+        next.sections.splice(last + 1, 0, id);
+      } else if (next.sections.length) next.sections.unshift(id);
+      return { ok: true, value: next, said: `made ${name} (${priority ?? (parent ? teamPriority(layout, parent.id) : "working")})${parent ? ` under ${parent.name}` : ""}` };
     }
     case "rename": {
       const group = findGroup(next, request.group);
       if (!group) return noSuchGroup(layout, request.group);
+      if (group.parent !== undefined && !chief && !(request.caller && leadsOrAbove(layout, request.caller, group.id))) return underOnly(group.name, "renames");
       // The chief routes by a group's name and its lead together: a lead must not rename its way to another's work.
-      if (group.lead && !(request.caller && options.isChief?.(request.caller))) {
-        return { ok: false, error: `${group.name} has a lead, so only conch's chief of staff renames it: ask the user to tell it` };
+      if (group.parent === undefined && group.lead && !chief) {
+        return { ok: false, error: options.unproved ?? `${group.name} has a lead, so only conch's chief of staff renames it: ask the user to tell it` };
       }
       const name = request.name.trim();
       const problem = nameProblem(name, group.id);
@@ -480,7 +678,8 @@ export function editSidebarGroups(
     case "priority": {
       const group = findGroup(next, request.group);
       if (!group) return noSuchGroup(layout, request.group);
-      if (request.priority === "working") delete group.priority;
+      if (group.parent !== undefined && !chief && !(request.caller && leadsOrAbove(layout, request.caller, group.id))) return underOnly(group.name, "sets the priority of");
+      if (request.priority === "working" && group.parent === undefined) delete group.priority;
       else group.priority = request.priority;
       return { ok: true, value: next, said: `${group.name} is ${request.priority}` };
     }
@@ -506,13 +705,21 @@ export function editSidebarGroups(
       };
     }
     case "lead": {
-      if (!options.isChief?.(request.caller)) return { ok: false, error: "only conch's chief of staff sets a project team's lead, at the user's word: ask the user to tell it" };
       const group = findGroup(next, request.group);
+      if (!chief && (!group || group.parent === undefined)) return { ok: false, error: "only conch's chief of staff sets a project team's lead, at the user's word: ask the user to tell it" };
       if (!group) return noSuchGroup(layout, request.group);
+      if (!chief && !leadsAbove(layout, request.caller, group.id)) {
+        return { ok: false, error: `only conch's chief of staff, or the lead of a team above ${group.name}, sets its lead` };
+      }
+      // Asked before a start: the session it will start is the caller's by construction, so only the rest is asked.
+      if (request.check) return { ok: true, value: layout, said: `you may name ${group.name}'s lead`, team: { id: group.id, name: group.name, ...(group.goal ? { goal: group.goal } : {}) } };
       if (request.session === null) {
         if (group.lead) group.previousLead = group.lead;
         delete group.lead;
         return { ok: true, value: next, said: `${group.name} has no lead` };
+      }
+      if (!chief && !options.startedUnder?.(request.caller, request.session)) {
+        return { ok: false, error: `a lead names as ${group.name}'s lead only a session it started, or one started under it: start one with conch agent start --team ${JSON.stringify(group.name)} --lead` };
       }
       const head = options.headOf(request.session);
       if (head !== request.session) return { ok: false, error: `${request.session} goes with the session above it, ${head}: make that one the lead instead` };
@@ -523,9 +730,10 @@ export function editSidebarGroups(
       return { ok: true, value: next, said: `${request.session} leads ${group.name}` };
     }
     case "folder": {
-      if (!options.isChief?.(request.caller)) return { ok: false, error: "only conch's chief of staff sets a project team's folder, at the user's word: ask the user to tell it" };
       const group = findGroup(next, request.group);
+      if (!chief && (!group || group.parent === undefined)) return { ok: false, error: "only conch's chief of staff sets a project team's folder, at the user's word: ask the user to tell it" };
       if (!group) return noSuchGroup(layout, request.group);
+      if (!chief && !leadsOrAbove(layout, request.caller, group.id)) return underOnly(group.name, "sets the folder of");
       let folder: string;
       try { folder = realpathSync(request.folder); if (!statSync(folder).isDirectory()) throw new Error(); }
       catch { return { ok: false, error: `${request.folder} is not a folder that exists` }; }
@@ -544,20 +752,26 @@ export function editSidebarGroups(
 export interface FocusGroupListing {
   id: string;
   name: string;
+  /** Its hand-off tier: its own, or for a sub-team with none, its nearest ancestor's (`teamPriority`). */
   priority: FocusPriority;
+  /** A sub-team's: the team it sits under, and how deep it is (a top-level team is 1, and says neither). */
+  parent?: string;
+  depth?: number;
+  goal?: string;
   lead?: { id: string; label: string };
   sessions: Array<{ id: string; label: string }>;
   notRunning: number;
 }
 
 /**
- * The project teams in the user's order (the sidebar's sections, then any not placed in it), each with the sessions
- * running in it; and how many running sessions are in none, which are handed off as working. `running` is the live
- * sessions at the top of their families, as the sidebar lists them.
+ * The project teams in the user's order, as a tree: each top-level team in the sidebar's order (its sections, then any
+ * not placed in it), each followed by the teams under it, in that order too (`teamDescendants`). Each with the sessions
+ * running in it, a session that leads another team only under that one, so a session is listed once; and how many
+ * running sessions are in none, which are handed off as working. `running` is the live sessions at the top of their
+ * families, as the sidebar lists them.
  */
 export function listFocusGroups(layout: SidebarGroups, running: ReadonlyArray<{ id: string; label: string }>): { groups: FocusGroupListing[]; ungrouped: number } {
-  const slot = new Map(layout.sections.map((section, index) => [section, index]));
-  const ordered = [...layout.groups].sort((a, b) => (slot.get(a.id) ?? Infinity) - (slot.get(b.id) ?? Infinity));
+  const ordered = teamTree(layout);
   const live = new Set(running.map((session) => session.id));
   const groups = ordered.map((group) => {
     const placed = Object.entries(layout.placements).filter(([, id]) => id === group.id).map(([session]) => session);
@@ -565,9 +779,11 @@ export function listFocusGroups(layout: SidebarGroups, running: ReadonlyArray<{ 
     return {
       id: group.id,
       name: group.name,
-      priority: group.priority ?? "working",
+      priority: teamPriority(layout, group.id),
+      ...(group.parent !== undefined ? { parent: group.parent, depth: teamAncestors(layout, group.id).length + 1 } : {}),
+      ...(group.goal ? { goal: group.goal } : {}),
       ...(lead ? { lead } : {}),
-      sessions: running.filter((session) => layout.placements[session.id] === group.id),
+      sessions: running.filter((session) => layout.placements[session.id] === group.id && (ledTeam(layout, session.id)?.id ?? group.id) === group.id),
       notRunning: placed.filter((session) => !live.has(session)).length,
     };
   });

@@ -42,8 +42,11 @@ export type ItemSource = "voice" | "composer" | "phone" | "terminal";
 /** Unknown future statuses stay visible and open; only done and dropped are closed. */
 export type ItemStatus = "new" | "routed" | "working" | "needs-you" | "review" | "ready" | "done" | "dropped" | (string & {});
 
-/** One delivery of an item to a session: the journal the apps draw "from the user" from. Never the words. */
-export interface ItemDelivery { to: string; at: number; digest: string; takenBack?: number; takenBackBy?: "user" }
+/**
+ * One delivery of an item to a session: the journal the apps draw "from the user" from. Never the words. `by`: the lead
+ * that handed it down to a team under its own (chief-route.ts), when it wasn't the chief; taken back, it is that lead's again.
+ */
+export interface ItemDelivery { to: string; at: number; digest: string; takenBack?: number; takenBackBy?: "user"; by?: string }
 
 /** What an agent wrote on an item (`conch agent inbox update --note`): an agent's words, never his, and never in `text`. */
 export interface ItemNote { at: number; by: string; text: string }
@@ -58,6 +61,8 @@ export interface ReviewedVersion { kind: "pr" | "deliverable"; ref: string; vers
 export interface ItemRouteHistory {
   at: number;
   to: string;
+  /** The lead that routed it down, when it wasn't the chief. */
+  by?: string;
   group?: string;
   why: string;
   confidence?: number;
@@ -79,8 +84,11 @@ export interface InboxItem {
   statusAt?: number;
   /** The session that has it now, and the project team it was routed through. */
   owner?: { sessionId: string; group?: string };
-  /** The chief's reason, how sure it was, whom it was taken back from, and how many tries it took to type. */
-  route?: { why: string; confidence?: number; correctedFrom?: string; tries?: number };
+  /**
+   * The chief's reason, how sure it was, whom it was taken back from, and how many tries it took to type; `by`, the
+   * lead whose reason it is when a lead handed it down.
+   */
+  route?: { why: string; confidence?: number; correctedFrom?: string; tries?: number; by?: string };
   links: Array<{ kind: LinkKind; ref: string }>;
   deliveries: ItemDelivery[];
   /** Each route proposed for it, oldest first (`INBOX_LIMITS.routeHistory`). */
@@ -96,9 +104,11 @@ export interface InboxItem {
   /**
    * The last route that couldn't be typed into its session, and why: the chief's to tell him, and to route again.
    * `uncertain`: it may have gone in (conch couldn't see it land or fail), so the session is checked before it goes again.
-   * `routeWhy` is the chief's reason for this attempt, separate from any earlier successful route.
+   * `routeWhy` is the chief's reason for this attempt, separate from any earlier successful route. `by`: the lead whose
+   * hop down this was (chief-route.ts); one that may have gone in holds the item until conch sees it there or it is
+   * taken back.
    */
-  held?: { to: string; why: string; at: number; tries?: number; uncertain?: true; routeWhy?: string };
+  held?: { to: string; why: string; at: number; tries?: number; uncertain?: true; routeWhy?: string; by?: string };
   /** Taken back, and the session that had it wasn't told so (or not yet): it may still be working on it. */
   notTold?: { to: string; why: string; at: number };
   /** Heard by the mic while something else was playing (`voiceUnconfirmed`): never acted on or routed until he confirms it. */
@@ -150,6 +160,8 @@ export interface StoredRoute {
   id: string;
   to: string;
   chief: string;
+  /** A lead handing an item down to a team under its own, when it isn't the chief's route. */
+  by?: string;
   why: string;
   confidence?: number;
   delay: number;
@@ -187,6 +199,7 @@ function checkItem(raw: unknown, now: number): InboxItem | null {
     ...(typeof raw.route.confidence === "number" && raw.route.confidence >= 0 && raw.route.confidence <= 1 ? { confidence: raw.route.confidence } : {}),
     ...(key(raw.route.correctedFrom) ? { correctedFrom: raw.route.correctedFrom } : {}),
     ...(count(raw.route.tries) ? { tries: raw.route.tries } : {}),
+    ...(key(raw.route.by) ? { by: raw.route.by } : {}),
   } : undefined;
   const links = (Array.isArray(raw.links) ? raw.links : []).filter((one): one is InboxItem["links"][number] =>
     object(one) && KINDS.has(one.kind as string) && typeof one.ref === "string" && one.ref.length > 0 && one.ref.length <= INBOX_LIMITS.link).slice(0, INBOX_LIMITS.links);
@@ -205,19 +218,20 @@ function checkItem(raw: unknown, now: number): InboxItem | null {
     .slice(0, INBOX_LIMITS.links);
   const held = object(raw.held) && key(raw.held.to) && typeof raw.held.why === "string" && raw.held.why.length <= INBOX_LIMITS.why && time(raw.held.at)
     ? { to: raw.held.to, why: raw.held.why, at: stamp(raw.held.at), ...(count(raw.held.tries) ? { tries: raw.held.tries } : {}), ...(raw.held.uncertain === true ? { uncertain: true as const } : {}),
-      ...(typeof raw.held.routeWhy === "string" && raw.held.routeWhy.length <= INBOX_LIMITS.why ? { routeWhy: raw.held.routeWhy } : {}) } : undefined;
+      ...(typeof raw.held.routeWhy === "string" && raw.held.routeWhy.length <= INBOX_LIMITS.why ? { routeWhy: raw.held.routeWhy } : {}),
+      ...(key(raw.held.by) ? { by: raw.held.by } : {}) } : undefined;
   const notTold = object(raw.notTold) && key(raw.notTold.to) && typeof raw.notTold.why === "string" && raw.notTold.why.length <= INBOX_LIMITS.why && time(raw.notTold.at)
     ? { to: raw.notTold.to, why: raw.notTold.why, at: stamp(raw.notTold.at) } : undefined;
   const deliveries = (Array.isArray(raw.deliveries) ? raw.deliveries : []).filter((one): one is ItemDelivery =>
     object(one) && key(one.to) && time(one.at) && typeof one.digest === "string" && (one.takenBack === undefined || time(one.takenBack))).slice(-INBOX_LIMITS.deliveries)
     .map((one) => ({ to: one.to, at: stamp(one.at), digest: one.digest, ...(one.takenBack !== undefined ? { takenBack: stamp(one.takenBack) } : {}),
-      ...(one.takenBack !== undefined && one.takenBackBy === "user" ? { takenBackBy: "user" as const } : {}) }));
+      ...(one.takenBack !== undefined && one.takenBackBy === "user" ? { takenBackBy: "user" as const } : {}), ...(key(one.by) ? { by: one.by } : {}) }));
   const routeHistory: ItemRouteHistory[] = (Array.isArray(raw.routeHistory) ? raw.routeHistory : []).flatMap((one): ItemRouteHistory[] => {
     if (!object(one) || !time(one.at) || !key(one.to) || !oneLine(one.why, INBOX_LIMITS.why)) return [];
     if (one.group !== undefined && !key(one.group)) return [];
     if (one.confidence !== undefined && (typeof one.confidence !== "number" || !(one.confidence >= 0 && one.confidence <= 1))) return [];
     if ([one.sentAt, one.cancelledAt, one.takenBackAt].some((value) => value !== undefined && !time(value))) return [];
-    return [{ at: stamp(one.at), to: one.to, why: one.why, ...(typeof one.group === "string" ? { group: one.group } : {}),
+    return [{ at: stamp(one.at), to: one.to, why: one.why, ...(key(one.by) ? { by: one.by } : {}), ...(typeof one.group === "string" ? { group: one.group } : {}),
       ...(typeof one.confidence === "number" ? { confidence: one.confidence } : {}),
       ...(typeof one.sentAt === "number" ? { sentAt: stamp(one.sentAt) } : {}),
       ...(typeof one.cancelledAt === "number" ? { cancelledAt: stamp(one.cancelledAt) } : {}),
@@ -287,7 +301,7 @@ export function decodeInbox(raw: unknown, now = Date.now()): ChiefInbox | null {
       && time(one.waiting.since) && count(one.waiting.tries)
       ? { why: one.waiting.why, since: stamp(one.waiting.since), tries: one.waiting.tries as number } : undefined;
     if (one.state === "waiting" && !waiting) continue;
-    routes.push({ id: one.id, to: one.to, chief: one.chief, why: one.why, delay: one.delay as number, at: stamp(one.at as number),
+    routes.push({ id: one.id, to: one.to, chief: one.chief, ...(key(one.by) ? { by: one.by } : {}), why: one.why, delay: one.delay as number, at: stamp(one.at as number),
       state: one.state as StoredRoute["state"], ...(waiting ? { waiting } : {}),
       ...(typeof one.confidence === "number" && one.confidence >= 0 && one.confidence <= 1 ? { confidence: one.confidence } : {}) });
     if (routes.length >= INBOX_LIMITS.items) break;
@@ -563,20 +577,37 @@ export interface ShownItem {
   held?: Omit<NonNullable<InboxItem["held"]>, "routeWhy">;
   notTold?: InboxItem["notTold"];
   unconfirmed?: true;
-  /** The latest delivery of this item is to the caller, and hasn't been taken back. */
+  /** The lead that handed it down to the caller's team, when a lead did: `why` is that lead's then, not the chief's. */
+  routedBy?: string;
+  /** The delivery that has this item now (`holder`) is to the caller. */
   routedToYou: boolean;
   /** Routed to the caller, and neither done nor dropped: the only state in which the caller should act on it. */
   yoursToActOn: boolean;
 }
 
+/**
+ * The delivery that has an item now: the latest, unless it was taken back. One a lead handed down that was taken back
+ * gives the item back to that lead, when its own delivery still stands, and so on up: a take-back of a hop returns it
+ * a step, never past the chief's route. A daemon from before hops reads `by` as nothing, and the item as no one's.
+ */
+export function holder(item: Pick<InboxItem, "deliveries">): ItemDelivery | undefined {
+  let index = item.deliveries.length - 1;
+  while (index >= 0) {
+    const one = item.deliveries[index]!;
+    if (one.takenBack === undefined) return one;
+    if (one.by === undefined) return undefined;
+    index = item.deliveries.findLastIndex((earlier, at) => at < index && earlier.to === one.by);
+  }
+  return undefined;
+}
+
 export function showItem(item: InboxItem, caller: string): ShownItem {
-  const latest = item.deliveries.at(-1);
-  const routedToYou = latest !== undefined && latest.to === caller && latest.takenBack === undefined;
+  const routedToYou = holder(item)?.to === caller;
   const held = item.held ? { to: item.held.to, why: item.held.why, at: item.held.at,
     ...(item.held.tries !== undefined ? { tries: item.held.tries } : {}), ...(item.held.uncertain ? { uncertain: true as const } : {}) } : undefined;
   return {
     id: item.id, text: item.text, at: item.at, source: item.source, status: item.status,
-    ...(item.owner ? { owner: item.owner } : {}), ...(item.route ? { why: item.route.why } : {}), links: item.links,
+    ...(item.owner ? { owner: item.owner } : {}), ...(item.route ? { why: item.route.why } : {}), ...(item.route?.by ? { routedBy: item.route.by } : {}), links: item.links,
     ...(item.notes?.length ? { notes: item.notes } : {}), ...(held ? { held } : {}), ...(item.notTold ? { notTold: item.notTold } : {}),
     ...(item.reviewedBy ? { reviewedBy: item.reviewedBy } : {}), ...(item.reviewNote ? { reviewNote: item.reviewNote } : {}),
     ...(item.reviewedVersions ? { reviewedVersions: item.reviewedVersions } : {}), ...(item.signedOffBy ? { signedOffBy: item.signedOffBy } : {}),

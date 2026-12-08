@@ -1,12 +1,11 @@
 import { realpathSync } from "node:fs";
 import { oneLine } from "./one-line.ts";
 import { parseWindowKey } from "./window-key.ts";
-import { SIDEBAR_LIMITS, validateSidebarGroups, type SidebarGroups } from "./sidebar-groups.ts";
+import { findTeam, SIDEBAR_LIMITS, TEAM_PATH_SEPARATOR, validateSidebarGroups, type SidebarGroups } from "./sidebar-groups.ts";
 
-/** Find a project team by id or by its unique name, case insensitively. */
+/** Find a project team by id, by its unique name, case insensitively, or by its place in the tree ("Product › Web"). */
 export function projectTeam(layout: SidebarGroups, ref: string): SidebarGroups["groups"][number] | undefined {
-  const name = ref.trim();
-  return layout.groups.find((group) => group.id === name) ?? layout.groups.find((group) => group.name.toLowerCase() === name.toLowerCase());
+  return findTeam(layout, ref);
 }
 
 /** `startedBy` for a team a process in no session made (team-desk.ts `origin`): no session's, so no one may fill it. */
@@ -24,8 +23,9 @@ export function agentMayFill(group: SidebarGroups["groups"][number], chain: read
 }
 
 /** A name no other project team has, in any case: `base`, else `base 2`, `base 3`… within the name limit. */
-function uniqueName(layout: SidebarGroups, wanted: string): string {
-  let base = wanted.slice(0, SIDEBAR_LIMITS.name).trim();
+export function uniqueTeamName(layout: Pick<SidebarGroups, "groups">, wanted: string): string {
+  // A task's first line may hold what reads as a team's path; a name never does (sidebar-groups.ts `TEAM_PATH_SEPARATOR`).
+  let base = wanted.replaceAll(TEAM_PATH_SEPARATOR, " - ").slice(0, SIDEBAR_LIMITS.name).trim();
   if (/[\uD800-\uDBFF]$/.test(base)) base = base.slice(0, -1);
   let name = base;
   for (let number = 2; layout.groups.some((group) => group.name.toLowerCase() === name.toLowerCase()); number += 1) {
@@ -66,15 +66,16 @@ export function planProjectTeam(layout: SidebarGroups, input: {
   if (!existing && layout.groups.length >= SIDEBAR_LIMITS.groups) return { ok: false, error: "there is no room for another project team" };
   const id = existing?.id ?? input.id;
   // A team an agent made that the user then starts a run into is the user's from then on.
-  const { startedBy: _agents, ...kept } = existing ?? { id, name: uniqueName(layout, goal) };
+  const { startedBy: _agents, ...kept } = existing ?? { id, name: uniqueTeamName(layout, goal) };
   const group: SidebarGroups["groups"][number] = input.agent
-    ? { id, name: uniqueName(layout, input.templateName), template: input.template, startedBy: input.agent.session }
+    ? { id, name: uniqueTeamName(layout, input.templateName), template: input.template, startedBy: input.agent.session }
     : { ...kept, folder: existing?.folder ?? input.cwd, goal, template: input.template };
   const next = { ...layout, groups: existing ? layout.groups.map((one) => one.id === id ? group : one) : [...layout.groups, group],
     sections: !existing && layout.sections.length ? [id, ...layout.sections] : layout.sections };
   const selected = validateSidebarGroups({ v: 1, groups: [group], placements: {}, rows: {}, sections: [] }, { templateExists: (template) => template === input.template });
   if (!selected.ok) return selected;
-  const canonical = selected.value.groups[0]!;
+  // Checked alone, a sub-team's parent isn't there to keep, nor its own working: both come back, and are checked below.
+  const canonical = { ...selected.value.groups[0]!, ...(group.parent !== undefined ? { parent: group.parent } : {}), ...(group.priority ? { priority: group.priority } : {}) };
   const checked = validateSidebarGroups({ ...next, groups: next.groups.map((one) => one.id === id ? canonical : one) },
     { preserveStoredFolders: true, templateExists: (template) => template === input.template || layout.groups.some((one) => one.template === template) });
   if (!checked.ok) return checked;

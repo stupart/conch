@@ -465,10 +465,12 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
     },
   },
   teams: {
-    flags: { priority: "value", new: "bool", for: "value", "when-idle": "bool", "new-worktrees": "bool", host: "value" },
+    flags: { priority: "value", new: "bool", for: "value", "when-idle": "bool", "new-worktrees": "bool", host: "value", under: "value" },
     build(parsed, context, command) {
       const [action = "list", ...rest] = parsed.words;
       const priority = parsed.values.get("priority");
+      const under = parsed.values.get("under");
+      if (under !== undefined && action !== "new") fail(command, "--under goes with teams new: the team to make it under");
       const fresh = parsed.bools.has("new");
       const item = parsed.values.get("for");
       const whenIdle = parsed.bools.has("when-idle");
@@ -491,7 +493,7 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
           return { action };
         case "new":
           if (!rest.length) fail(command, "the new team's name is missing");
-          return defined({ action, name: rest.join(" "), priority: priority === undefined ? undefined : tier(priority) });
+          return defined({ action, name: rest.join(" "), priority: priority === undefined ? undefined : tier(priority), parent: under });
         case "rename":
           if (rest.length < 2) fail(command, "the team and its new name are missing (quote a team's name that has spaces in it)");
           return { action, group: rest[0], name: rest.slice(1).join(" ") };
@@ -923,6 +925,9 @@ function renderPage(value: Record<string, unknown>): string[] {
 }
 
 /** `groups`: what was done, then a group a line in the user's order, then how many sessions are in none. */
+/** Two spaces for each team a team sits under (`depth`, 1 or absent for a top-level one). */
+const indent = (group: Record<string, unknown>) => "  ".repeat(typeof group.depth === "number" && group.depth > 1 ? Math.min(group.depth, 8) - 1 : 0);
+
 function renderFocusGroups(value: Record<string, unknown>): string[] {
   const lines = typeof value.done === "string" ? [`done: ${value.done}`] : [];
   const groups = Array.isArray(value.groups) ? value.groups.filter(isRecord) : [];
@@ -931,7 +936,8 @@ function renderFocusGroups(value: Record<string, unknown>): string[] {
     const others = typeof group.notRunning === "number" && group.notRunning ? `${group.notRunning} not running` : "";
     // A lead that isn't running is none, and said as none is: not at all.
     const lead = isRecord(group.lead) ? `, lead ${String(group.lead.id)} "${String(group.lead.label ?? "")}"` : "";
-    lines.push(`${String(group.name)} (${String(group.priority)}) ${String(group.id)}${lead}: ${[running.join(", ") || "none running", others].filter(Boolean).join("; ")}`);
+    // A team under another, indented under it as deep as it sits (the list comes as a tree, sidebar-groups.ts).
+    lines.push(`${indent(group)}${String(group.name)} (${String(group.priority)}) ${String(group.id)}${lead}: ${[running.join(", ") || "none running", others].filter(Boolean).join("; ")}`);
   }
   if (!groups.length) lines.push("no project teams yet: teams new <name> makes one");
   if (typeof value.ungrouped === "number") lines.push(`in no arranged project team, handed off as working: ${value.ungrouped} running`);
@@ -1011,7 +1017,7 @@ function renderInbox(value: Record<string, unknown>, now: number): string[] {
       "(end of the user's words; everything below is conch's or an agent's)",
       `routed to you: ${yes(item.routedToYou)}`, `yours to act on: ${yes(item.yoursToActOn)}`,
       ...state(item),
-      ...(typeof item.why === "string" ? [`why it was routed (the chief of staff's words, not the user's): ${item.why}`] : []),
+      ...(typeof item.why === "string" ? [`why it was routed (${typeof item.routedBy === "string" ? `the words of ${item.routedBy}, the lead that handed it down` : "the chief of staff's words"}, not the user's): ${item.why}`] : []),
       ...(links(item).length ? [`links: ${links(item).map((link) => `${String(link.kind)} ${String(link.ref)}`).join(", ")}`] : []),
       ...(item.reviewedBy ? [`reviewed by the chief (${String(item.reviewedBy)})${item.signedOffBy === "user" ? "; signed off by the user" : "; not signed off by the user"}`] : []),
       ...(Array.isArray(item.reviewedVersions) && item.reviewedVersions.length ? [`reviewed versions: ${item.reviewedVersions.filter(isRecord).map((version) => `${String(version.kind)} ${String(version.ref)} @ ${String(version.version)}`).join(", ")}`] : []),
@@ -1082,10 +1088,11 @@ function renderRoster(value: Record<string, unknown>): string[] {
   ].filter(Boolean).join("  ");
   const lines: string[] = [];
   for (const group of records(value.groups)) {
-    lines.push(`${String(group.name)} (${String(group.priority)}) ${String(group.id)}  lead: ${isRecord(group.lead) ? session(group.lead) : "none"}`);
-    if (typeof group.goal === "string") lines.push(`  goal: ${group.goal}`);
-    if (typeof group.startedBy === "string") lines.push(`  made by ${group.startedBy === UNPLACED_STARTER ? "a process in no session" : `agent ${group.startedBy}`}, not the user`);
-    for (const one of records(group.sessions)) lines.push(`  ${session(one)}`);
+    const at = indent(group);
+    lines.push(`${at}${String(group.name)} (${String(group.priority)}) ${String(group.id)}  lead: ${isRecord(group.lead) ? session(group.lead) : "none"}`);
+    if (typeof group.goal === "string") lines.push(`${at}  goal: ${group.goal}`);
+    if (typeof group.startedBy === "string") lines.push(`${at}  made by ${group.startedBy === UNPLACED_STARTER ? "a process in no session" : `agent ${group.startedBy}`}, not the user`);
+    for (const one of records(group.sessions)) lines.push(`${at}  ${session(one)}`);
   }
   const ungrouped = records(value.ungrouped);
   if (ungrouped.length) lines.push("in no arranged project team:");
