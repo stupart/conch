@@ -5427,6 +5427,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     if (target.lead === parseWindowKey(sessionId).sessionId) return true;
     const replacing = resumingLeads.get(group);
     if (replacing && target.lead === replacing.next && replacing.old === sessionId) return true;
+    // A lead is its own team's, wherever it was placed: a team's pause, and its parent's, take it once.
+    if (sidebarLayout.groups.some((one) => one.id !== group && one.lead === parseWindowKey(sessionId).sessionId)) return false;
     const placed = sidebarLayout.placements[sessionId];
     if (placed) return placed === group;
     const now = teamLiveness.state(sessionId);

@@ -45,6 +45,26 @@ the one below it and only what is truly his (a final design, a matter of taste) 
   leaves a link unpinned, or an Approve unchecked, and says so; it never refuses either.
 - Stored, an item in review or ready is `working` with a `stage`, so a daemon from before this keeps it as open work.
 
+## Teams inside teams
+
+Since 2026-12-08 a team's lead may run areas of its work as teams of their own, each with a lead, up to four deep
+(src/sidebar-groups.ts `parent`). The daemon decides who may do what, from the session it proves on the connection
+(src/chief-route.ts `provenCaller`), never from a claim in the request:
+
+| Of a team under another | Who may |
+| --- | --- |
+| make it (`teams new <name> --under <team>`) | the chief, the lead of that team or of one above it, the Mac app (its layout save may set or clear a `parent`) |
+| name or clear its lead (`teams lead`, `start --team --lead`) | the chief, or the lead of any team above it: never its own lead, a sibling's or one below |
+| rename it, set its folder or priority | the chief, its own lead, or the lead of a team above it; the Mac app for the name and priority |
+| hand an item down to its lead (`route`) | the lead of a team above it, for an item that is with that lead now; everything else about a route stays the chief's |
+| pause or resume it | the Mac app, the chief, or the lead of a team above it, under the chief's own gate |
+
+A top-level team's lead and folder stay the chief's (and the user's own template start's). Pausing, resuming or
+forking a team does the teams under it too. A hop down is a route in every other way: his exact words in the same
+frame, the delay, his Cancel and Take back; taken back, the item is the lead's that handed it down again
+(src/chief-inbox.ts `holder`). A daemon from before this drops `parent` at its next save, so every sub-team becomes
+a team of its own, and reads a handed-down item that was taken back as no one's.
+
 ## Threat model
 
 Written 2026-12-02, from the sandbox probes in `scripts/chief-e2e.ts` and a review of what an app-held key could add,

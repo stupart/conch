@@ -226,8 +226,9 @@ export function roomToStart(reading: LoadReading | undefined, lastStart: number 
 }
 
 /**
- * The most sessions the chief's resume starts in one call: the rest stay in the snapshot, and its next `resume --for`
- * continues. The app's resume isn't capped; the Mac asks the user first above as many (ConchDesign TeamBurst).
+ * The most sessions the chief's resume (or a lead's) starts in one call, a team's and the teams' under it together:
+ * the rest stay in the snapshots, and its next `resume --for` continues. The app's resume isn't capped; the Mac asks
+ * the user first above as many (ConchDesign TeamBurst).
  */
 export const CHIEF_RESUME_MAX = 8;
 
@@ -313,9 +314,10 @@ export class TeamPause {
       return this.forkTree(group.id, under, request.name, request.newWorktrees === true, request.host);
     }
     const teams: Array<Record<string, unknown> & { group: string; name: string }> = [];
+    const budget = { left: CHIEF_RESUME_MAX };
     for (const id of [group.id, ...under]) {
       const name = this.deps.layout().groups.find((one) => one.id === id)?.name ?? id;
-      teams.push({ group: id, name, ...(await this.one(request, id, caller)) });
+      teams.push({ group: id, name, ...(await this.one(request, id, caller, budget)) });
     }
     const ok = teams.filter((team) => team.kind === "focus-groups");
     const list = (field: string) => ok.flatMap((team) => Array.isArray(team[field]) ? team[field] as unknown[] : []);
@@ -335,8 +337,8 @@ export class TeamPause {
         ...(count("invalidMembers") ? { invalidMembers: count("invalidMembers") } : {}), teams };
   }
 
-  /** One team's pause, resume or fork, as `handle` does it for a team with none under it. */
-  private async one(request: TeamPauseRequest, id: string, caller: TeamPauseCaller): Promise<Record<string, unknown>> {
+  /** One team's pause, resume or fork, as `handle` does it for a team with none under it; `budget`, an agent's resume's starts left. */
+  private async one(request: TeamPauseRequest, id: string, caller: TeamPauseCaller, budget = { left: CHIEF_RESUME_MAX }): Promise<Record<string, unknown>> {
     const group = this.deps.layout().groups.find((one) => one.id === id);
     if (!group) return this.no("there is no such project team");
     // The chief's, or a lead's above the team: either closes only what it, or a lead it started, started.
@@ -371,7 +373,7 @@ export class TeamPause {
     if (request.action === "fork" && request.preview) return { kind: "focus-groups", planned: (await this.forkMembers(group.id)).filter((member) => this.deps.eligible(group.id, member)).length };
     if (this.running.has(group.id)) return this.no("another operation is already running for this team");
     const task = request.action === "pause" ? this.pause(group.id, request.whenIdle === true, agent)
-      : request.action === "resume" ? this.resume(group.id, request.host, caller.by === "app")
+      : request.action === "resume" ? this.resume(group.id, request.host, caller.by === "app", budget)
       : this.fork(group.id, request.name, request.newWorktrees === true, request.host);
     this.running.set(group.id, task);
     try { return await task; }
@@ -565,7 +567,7 @@ export class TeamPause {
     this.deps.mark(group, { ...(paused ? { paused } : {}), members, closed });
   }
 
-  private async resume(group: string, host: "terminal" | "background" | undefined, app: boolean): Promise<Record<string, unknown>> {
+  private async resume(group: string, host: "terminal" | "background" | undefined, app: boolean, budget = { left: CHIEF_RESUME_MAX }): Promise<Record<string, unknown>> {
     const snapshot = this.deps.store.get(group);
     if (!snapshot && this.stuck(group)) {
       // Nothing to start; left as it was, the team could neither be paused again nor resumed.
@@ -608,7 +610,7 @@ export class TeamPause {
       if (!closedSet.has(member.sessionId)) {
         reported.push({ id: member.sessionId, label: member.label, error: "the pause left it running and didn't close it, so a resume doesn't start it" }); continue;
       }
-      if (!app && launched >= CHIEF_RESUME_MAX) { capped += 1; continue; }
+      if (!app && launched >= budget.left) { capped += 1; continue; }
       if (left || !(await this.room(lastStart))) { reported.push({ id: member.sessionId, label: member.label, error: NO_ROOM }); left += 1; continue; }
       const result = await this.deps.start(member, false, false, host);
       lastStart = this.deps.now();
@@ -623,6 +625,7 @@ export class TeamPause {
         reported.push({ id: member.sessionId, label: member.label, error: `started as ${result.sessionId}, but ${error instanceof Error ? error.message : String(error)}` });
       }
     }
+    budget.left = Math.max(0, budget.left - launched);
     this.deps.restoreStarters(group, started, order, false);
     if (left || capped) {
       // The snapshot keeps every member, so the next resume starts those left and finds the rest running. Once some
