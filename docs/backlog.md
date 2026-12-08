@@ -274,7 +274,7 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
 ### Engineering
 - **done** (2026-12-08) — the nested sidebar for project teams inside project teams. The Mac and the phone draw each
   team under its parent, by its own name (ConchDesign/SidebarTree.swift); the Mac moves a team under another by
-  dragging its header onto that team's, or with Move Under, and out with Move to Top Level or a drop on a folder's
+  dragging its header onto that team's and holding it on its middle a moment (a quick drop reorders), or with Move Under, and out with Move to Top Level or a drop on a folder's
   header, and its save sends every team's `parent`. A sub-team that takes its parent's tier shows none of its own, its
   Priority menu offers the parent's to take again, and a save sends its tier as null (src/sidebar-groups.ts
   `keepLeads`), so a save never ends the inheritance by itself (docs/chief-of-staff.md, "Teams inside teams").

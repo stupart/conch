@@ -938,22 +938,31 @@ final class StateStore: ObservableObject {
         return failure
     }
 
-    /// The sidebar's layout after a drag or a Move to (ConchDesign/SidebarLayout.swift), saved by the daemon, which
-    /// publishes it back. Nil when it was saved (the ledger shows its own copy until the published one catches up), else
-    /// why not, for the sidebar to say.
-    func saveSidebarGroups(_ layout: SidebarLayout) async -> String? {
-        let failure: String?
-        switch await socketClient.request(ConchSidebarGroupsRequest(layout: layout), timeout: 3) {
+    /// What a layout save came to: saved, with the layout as the daemon merged it (what an agent made meanwhile kept, at
+    /// its new revision) when it said, or refused, with why.
+    enum SidebarSaveOutcome: Sendable {
+        case saved(SidebarLayout?)
+        /// Why, and the layout that stands when the daemon sent it (a save built from a layout it no longer keeps).
+        case refused(String, SidebarLayout?)
+    }
+
+    /// The sidebar's layout after a drag or a Move to (ConchDesign/SidebarLayout.swift), saved by the daemon with the
+    /// revision it was built from (`SidebarLayoutSave`), merged with what changed since, and published back. The ledger
+    /// builds its next save on the merged layout (`SidebarLayoutSaves`, one on its way at a time), or says why not.
+    func saveSidebarGroups(_ layout: SidebarLayout) async -> SidebarSaveOutcome {
+        let outcome: SidebarSaveOutcome
+        switch await socketClient.request(SidebarLayoutSave(layout), timeout: 3) {
         case let .reply(data):
-            let reply = try? JSONDecoder().decode(ConchSidebarReply.self, from: data)
-            failure = reply?.kind == "sidebar-groups" ? nil : Self.nonempty(reply?.error) ?? "Unexpected reply from daemon"
+            let reply = try? JSONDecoder().decode(ConchSidebarSaveReply.self, from: data)
+            outcome = reply?.kind == "sidebar-groups" ? .saved(reply?.layout)
+                : .refused(Self.nonempty(reply?.error) ?? "Unexpected reply from daemon", reply?.layout)
         case .connectFailed:
-            failure = "Daemon not running"
+            outcome = .refused("Daemon not running", nil)
         case .timeout:
-            failure = "Daemon did not reply"
+            outcome = .refused("Daemon did not reply", nil)
         }
-        if let failure { reportAppError(operation: "sidebar-groups", message: failure) }
-        return failure
+        if case let .refused(failure, _) = outcome { reportAppError(operation: "sidebar-groups", message: failure) }
+        return outcome
     }
 
     func userRouteAction(_ kind: String, item: String, to: String) async -> ChiefRouteActionResult {

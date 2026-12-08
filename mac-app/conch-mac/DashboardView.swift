@@ -690,8 +690,8 @@ private struct SessionLedger: View {
     var chiefInboxOpen: Bool? = nil
     var onToggleChiefInbox: () -> Void = {}
     var onRouteAction: (String, String, String) async -> ChiefRouteActionResult = { _, _, _ in .init(message: "Not connected to conch.") }
-    /// Saves the sidebar's layout (StateStore `saveSidebarGroups`): nil when it was saved, else why not.
-    var onSaveLayout: (SidebarLayout) async -> String? = { _ in "Not connected to conch" }
+    /// Saves the sidebar's layout (StateStore `saveSidebarGroups`): saved, with the layout as the daemon merged it, or why not.
+    var onSaveLayout: (SidebarLayout) async -> StateStore.SidebarSaveOutcome = { _ in .refused("Not connected to conch", nil) }
     var onTeamPause: (String, String, Bool, String?, Bool, String?) async -> String = { _, _, _, _, _, _ in "Not connected to conch" }
     /// What pausing a team would close and leave open now (StateStore `teamPausePlan`), for the Pause dialog to say.
     var onTeamPausePlan: (String) async -> StateStore.TeamPausePlan = { _ in StateStore.TeamPausePlan(message: "Not connected to conch", ok: false) }
@@ -719,8 +719,13 @@ private struct SessionLedger: View {
     }
     /// The folder a header drag is currently over, for the tint that says "this slot".
     @State private var dropTargetFolderID: String?
-    /// The team whose header's upper edge a team's header is over: it goes just above it, beside it (the line).
+    /// The section a dragged header goes just above (the line above its header) or just after (the line below it).
     @State private var dropBeforeFolderID: String?
+    @State private var dropAfterFolderID: String?
+    /// Where a dragged header rests, read at each move of the pointer (`SidebarHeaderHit`).
+    @State private var headerRest = HeaderDragRest()
+    /// A section header's height, as `FolderHeader` draws it: its top padding, a 12 pt line and its bottom padding.
+    private static let headerHeight: CGFloat = 25
     /// The section whose header is being dragged, as `draggingSessionID` is the session's.
     @State private var draggingSectionID: String?
     /// How far a team under another is drawn in, for each team above it.
@@ -738,10 +743,10 @@ private struct SessionLedger: View {
     /// Dismissed sessions start folded away, as the lab starts them (`showDismissed: false`).
     @State private var showsDismissed = false
     /// The user's groups and order (2026-11-12, he asked to organise by drag and drop; ConchDesign/
-    /// SidebarLayout.swift): the daemon's, as published, or this list's own copy of a change until it is published back.
-    @State private var pendingLayout: SidebarLayout?
-    /// Why the last change to the layout was undone, said under the list's top until the next change or a few seconds.
-    @State private var layoutFailure: String?
+    /// SidebarLayout.swift): the daemon's, as published, or this list's own changes until it publishes them back. One save
+    /// is on its way at a time; changes made meanwhile are made again on its answer and sent next (2026-12-08,
+    /// SidebarLayoutSave.swift `SidebarLayoutSaves`), and a refused save's reason is said under the list's top.
+    @State private var saves = SidebarLayoutSaves()
     @State private var pausingTeam: SessionFolder?
     /// The pause's preview for `pausingTeam`: whom it closes, and whom it leaves open mid-turn or asking.
     @State private var pausePlan = ""
@@ -792,7 +797,7 @@ private struct SessionLedger: View {
         state?.teams.first(where: { $0.id == id })
     }
 
-    private var layout: SidebarLayout { pendingLayout ?? state?.sidebarGroups ?? .empty }
+    private var layout: SidebarLayout { saves.current(published: state?.sidebarGroups) }
 
     /// A dragged session, as its drag carries it. A folder's header carries its path or group id, as before.
     private static let sessionDrag = "conch-session:"
@@ -803,18 +808,20 @@ private struct SessionLedger: View {
         return plan.canDrag(id) ? id : nil
     }
 
-    /// A section's header dropped on another takes its slot (SessionGrouping.order); a team's dropped on a team's goes
-    /// under it, or just above it on its upper edge (`zone`, 2026-12-08: `SidebarLayout.droppingSection`), and on a
-    /// folder's or a running team's is back at the top level. A session dropped on a header goes to the end of that
-    /// section, if it may (`SidebarLayout.accepts`). Anything else that lands here as text — a dragged selection from the
-    /// transcript — is refused.
-    private func dropFolder(_ items: [String], onto target: String, zone: SidebarSectionDrop = .into) -> Bool {
+    /// A section's header dropped on another's goes beside it, before or after it as `zone` says, in the same tree, or
+    /// at the top level beside a folder's or a running team's; under a team (`into`) only after the pointer rested on
+    /// its header's middle (2026-12-08: `SidebarHeaderHit`, `SidebarLayout.droppingSection`). A session dropped on a
+    /// header goes to the end of that section, if it may (`SidebarLayout.accepts`). Anything else that lands here as
+    /// text — a dragged selection from the transcript — is refused.
+    private func dropFolder(_ items: [String], onto target: String, zone: SidebarSectionDrop = .before) -> Bool {
         let plan = arrangement
         if let session = draggedSession(items, plan: plan) { return move(session, into: target, before: nil) }
+        let shown = plan.underlyingSections
+        let order = folderOrder
         guard let dragged = items.first, dragged != target, plan.sections.contains(where: { $0.id == dragged }),
-              let next = layout.droppingSection(dragged, onto: target, at: zone, shown: plan.underlyingSections, fallbackOrder: folderOrder)
+              layout.droppingSection(dragged, onto: target, at: zone, shown: shown, fallbackOrder: order) != nil
         else { return false }
-        apply(next)
+        apply { $0.droppingSection(dragged, onto: target, at: zone, shown: shown, fallbackOrder: order) }
         return true
     }
 
@@ -827,23 +834,51 @@ private struct SessionLedger: View {
         return nil
     }
 
-    /// Whether what is being dragged may land on `target`'s header there: the same rules the drop keeps. `plan` is the
-    /// body's: this is asked at every move of the pointer.
-    private func headerDropAccepted(onto target: String, zone: SidebarSectionDrop, plan: ChiefSidebar.Arrangement) -> Bool {
-        guard let dragged = draggedNow else { return false }
-        if let session = draggedSession([dragged], plan: plan) { return plan.canMove(session, into: target, before: nil) }
-        return dragged != target && layout.droppingSection(dragged, onto: target, at: zone, shown: plan.underlyingSections, fallbackOrder: folderOrder) != nil
+    /// Where `dragged` (a section's id, or a session's drag) lands on `target`'s header at `y`, or nil where it can't: the
+    /// same rules the drop keeps (`SidebarHeaderHit`, `SidebarLayout.droppingSection`). A session goes into the section.
+    /// `drawnBelow`: rows or teams are drawn under that header. `plan` is the body's: this is asked at every move.
+    private func headerZone(_ dragged: String, onto target: String, y: CGFloat, drawnBelow: Bool, plan: ChiefSidebar.Arrangement) -> SidebarSectionDrop? {
+        if let session = draggedSession([dragged], plan: plan) { return plan.canMove(session, into: target, before: nil) ? .into : nil }
+        guard dragged != target else { return nil }
+        let resting = headerRest.target == target ? max(0, Date().timeIntervalSince(headerRest.since)) : 0
+        let zone = SidebarHeaderHit.zone(y: y, height: Self.headerHeight, restingFor: resting,
+                                         canNest: layout.group(target) != nil && layout.canNest(dragged, under: target), drawnBelow: drawnBelow)
+        return layout.droppingSection(dragged, onto: target, at: zone, shown: plan.underlyingSections, fallbackOrder: folderOrder) == nil ? nil : zone
     }
 
-    /// The ring round a header for what lands in it or takes its slot, or the line above a team's for a team going just
-    /// above it; nil when the drag has left it.
+    /// A drag moved over `target`'s header: a header's rest on its middle is timed (asked again once it is long enough,
+    /// since a pointer at rest asks nothing), and the line or the ring is drawn where it would land. Whether it may land.
+    private func headerDragMoved(onto target: String, y: CGFloat, drawnBelow: Bool, plan: ChiefSidebar.Arrangement) -> Bool {
+        if draggingSectionID != nil, SidebarHeaderHit.inMiddle(y: y, height: Self.headerHeight) {
+            if headerRest.target != target {
+                headerRest.target = target
+                headerRest.since = Date()
+                DispatchQueue.main.asyncAfter(deadline: .now() + SidebarHeaderHit.nestDelay + 0.05) {
+                    guard headerRest.target == target else { return }
+                    _ = headerDragMoved(onto: target, y: headerRest.y, drawnBelow: headerRest.drawnBelow, plan: arrangement)
+                }
+            }
+        } else if headerRest.target == target {
+            headerRest.target = nil
+        }
+        headerRest.y = y
+        headerRest.drawnBelow = drawnBelow
+        let zone = draggedNow.flatMap { headerZone($0, onto: target, y: y, drawnBelow: drawnBelow, plan: plan) }
+        showHeaderDrop(onto: target, zone: zone)
+        return zone != nil
+    }
+
+    /// The ring round a header for what goes into it (a session, or a team after a rest on its middle), or the line
+    /// above or below it for a header going beside it; none when the drag has left it.
     private func showHeaderDrop(onto target: String, zone: SidebarSectionDrop?) {
-        let line = zone == .before && draggingSectionID.flatMap { layout.group($0) } != nil && layout.group(target) != nil
-        let before = line ? target : (dropBeforeFolderID == target ? nil : dropBeforeFolderID)
-        let ring = zone != nil && !line ? target : (dropTargetFolderID == target ? nil : dropTargetFolderID)
+        func mark(_ shown: String?, _ here: Bool) -> String? { here ? target : (shown == target ? nil : shown) }
+        let ring = mark(dropTargetFolderID, zone == .into)
+        let above = mark(dropBeforeFolderID, zone == .before)
+        let below = mark(dropAfterFolderID, zone == .after)
         // Asked at every move of the pointer: the list is drawn again only when what it shows changes.
-        if before != dropBeforeFolderID { dropBeforeFolderID = before }
         if ring != dropTargetFolderID { dropTargetFolderID = ring }
+        if above != dropBeforeFolderID { dropBeforeFolderID = above }
+        if below != dropAfterFolderID { dropAfterFolderID = below }
     }
 
     /// A session dropped on a row lands just above it, in that row's section; a header dropped on a row takes the slot
@@ -856,8 +891,9 @@ private struct SessionLedger: View {
     }
 
     private func move(_ session: String, into section: String, before: String?) -> Bool {
-        guard let next = arrangement.moving(session, into: section, before: before) else { return false }
-        apply(next)
+        let plan = arrangement
+        guard plan.moving(session, into: section, before: before) != nil else { return false }
+        apply { plan.moving(session, into: section, before: before, on: $0) }
         return true
     }
 
@@ -870,24 +906,42 @@ private struct SessionLedger: View {
             groupName = ""
             naming = GroupNaming(renaming: nil, placing: session)
         case .up, .down:
-            if let next = arrangement.nudging(session, by: move.kind == .up ? -1 : 1) { apply(next) }
+            let plan = arrangement
+            let offset = move.kind == .up ? -1 : 1
+            if plan.nudging(session, by: offset) != nil { apply { plan.nudging(session, by: offset, on: $0) } }
         }
     }
 
-    /// A change shown at once and sent to the daemon, which saves it and publishes it back; one it refused is undone,
-    /// and why is said where the drag was, not only in Failures.
-    private func apply(_ next: SidebarLayout) {
-        guard next != layout else { return }
-        layoutFailure = nil
-        // §4: a list changing shape is a morph, and Reduce Motion drops the bounce rather
-        // than the move (mac-phase1-source.test.ts guards the form).
-        withAnimation(ConchMotion.morph.animation(reduceMotion: reduceMotion)) { pendingLayout = next }
+    /// A change, as a rule for any layout: shown at once, and saved, one save on its way at a time. A change made while
+    /// one is on its way is made again on the daemon's answer, the layout as it merged it, and sent with that layout's
+    /// revision, so two quick changes can't both name the same base (`SidebarLayoutSaves`). A refused save is undone, and
+    /// why is said where the drag was, not only in Failures.
+    private func apply(_ change: @escaping SidebarLayoutSaves.Change) {
+        var next: SidebarLayout?
+        // §4: a list changing shape is a morph, and Reduce Motion drops the bounce rather than the move.
+        withAnimation(ConchMotion.morph.animation(reduceMotion: reduceMotion)) { next = saves.change(change, published: state?.sidebarGroups) }
+        if let next { send(next) }
+    }
+
+    /// One save, its answer taken in, and the next one sent when changes were made meanwhile.
+    private func send(_ layout: SidebarLayout) {
         Task { @MainActor in
-            guard let failure = await onSaveLayout(next), pendingLayout == next else { return }
-            withAnimation(ConchMotion.morph.animation(reduceMotion: reduceMotion)) { pendingLayout = nil }
-            layoutFailure = failure
+            let outcome = await onSaveLayout(layout)
+            var next: SidebarLayout?
+            var refused: String?
+            withAnimation(ConchMotion.morph.animation(reduceMotion: reduceMotion)) {
+                switch outcome {
+                case let .saved(merged):
+                    next = saves.saved(as: merged)
+                case let .refused(why, standing):
+                    refused = why
+                    next = saves.refused(why, standing: standing)
+                }
+            }
+            if let next { send(next) }
+            guard let refused else { return }
             try? await Task.sleep(for: .seconds(8))
-            if layoutFailure == failure { layoutFailure = nil }
+            saves.forget(refused)
         }
     }
 
@@ -903,10 +957,12 @@ private struct SessionLedger: View {
             return
         }
         if let id = naming.renaming {
-            apply(layout.renamingGroup(id, to: name))
+            apply { $0.renamingGroup(id, to: name) }
         } else {
-            apply(layout.creatingGroup(named: name, placing: naming.placing, under: naming.under,
-                                       shown: arrangement.underlyingSections, fallbackOrder: folderOrder))
+            let id = SidebarLayout.newGroupID()
+            let shown = arrangement.underlyingSections
+            let order = folderOrder
+            apply { $0.creatingGroup(named: name, id: id, placing: naming.placing, under: naming.under, shown: shown, fallbackOrder: order) }
         }
         self.naming = nil
     }
@@ -1083,8 +1139,8 @@ private struct SessionLedger: View {
                 PeriodicClock(every: 10) { now in pinnedChief(state, now: now, plan: plan) }
                     .padding(.horizontal, 8)
                     .padding(.top, 8)
-                if let layoutFailure {
-                    Text("Not saved: \(layoutFailure)")
+                if let refusal = saves.refusal {
+                    Text("Not saved: \(refusal)")
                         .font(.system(size: 11)).foregroundStyle(ConchPalette.textDim)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1142,6 +1198,8 @@ private struct SessionLedger: View {
                                 ForEach(outline) { entry in
                                     let folder = entry.section
                                     let indent = CGFloat(entry.depth) * Self.nestIndent
+                                    // Rows, a group's "Drag a session here", or teams drawn under its header.
+                                    let drawnBelow = !entry.isFolded && (folder.isGroup || !folder.sessionIDs.isEmpty || entry.hasSubTeams)
                                     if let team = folder.team {
                                         // A running team's members under its name and task, wherever each works
                                         // (2026-11-12). Dragged and dropped as a folder's header is.
@@ -1188,6 +1246,7 @@ private struct SessionLedger: View {
                                             openItems: entry.openItems,
                                             subTeamOf: entry.parentTitle,
                                             dropsBefore: dropBeforeFolderID == folder.id,
+                                            dropsAfter: dropAfterFolderID == folder.id,
                                             onToggle: { toggleFolder(folder.id) }
                                         )
                                         .equatable()
@@ -1195,9 +1254,9 @@ private struct SessionLedger: View {
                                         // Drag a section onto another to take its slot, and a session onto
                                         // a header to put it at the end of that section (2026-11-12): any of
                                         // the user's groups, or its own folder, never another folder, which
-                                        // would contradict where it runs (`SidebarLayout.accepts`). A team's
-                                        // header dropped on a team's goes under it, or beside it on its upper
-                                        // edge (2026-12-08, `SectionHeaderDrop`).
+                                        // would contradict where it runs (`SidebarLayout.accepts`). A header
+                                        // dropped at once goes beside the one it lands on; under a team, only
+                                        // after a rest on its middle (2026-12-08, `SidebarHeaderHit`).
                                         // ponytail: the payload is the path as plain text;
                                         // a custom UTType if a stray text drop ever misfires.
                                         .onDrag {
@@ -1206,10 +1265,14 @@ private struct SessionLedger: View {
                                             return NSItemProvider(object: folder.id as NSString)
                                         }
                                         .onDrop(of: [.text], delegate: SectionHeaderDrop(
-                                            accepts: { zone in headerDropAccepted(onto: folder.id, zone: zone, plan: plan) },
-                                            over: { zone in showHeaderDrop(onto: folder.id, zone: zone) },
-                                            perform: { payload, zone in
-                                                defer { draggingSessionID = nil; draggingSectionID = nil; dropTargetRowID = nil }
+                                            moved: { y in headerDragMoved(onto: folder.id, y: y, drawnBelow: drawnBelow, plan: plan) },
+                                            left: {
+                                                if headerRest.target == folder.id { headerRest.target = nil }
+                                                showHeaderDrop(onto: folder.id, zone: nil)
+                                            },
+                                            perform: { payload, y in
+                                                defer { draggingSessionID = nil; draggingSectionID = nil; dropTargetRowID = nil; headerRest.target = nil }
+                                                guard let zone = headerZone(payload, onto: folder.id, y: y, drawnBelow: drawnBelow, plan: plan) else { return false }
                                                 return dropFolder([payload], onto: folder.id, zone: zone)
                                             }
                                         ))
@@ -1465,7 +1528,7 @@ private struct SessionLedger: View {
             Text(ElsewhereText.confirmation(agent, background: sessionHost == "background")?.message ?? "")
         }
         // The published layout caught up with this list's own copy, or moved on without it.
-        .onChange(of: state?.sidebarGroups) { _, _ in pendingLayout = nil }
+        .onChange(of: state?.sidebarGroups) { _, published in saves.published(published) }
     }
 
     /// A section header's menu, and its VoiceOver actions: a project team's Priority, Rename and Delete, and New Project
@@ -1494,7 +1557,7 @@ private struct SessionLedger: View {
                 // VoiceOver's actions are flat: one each, named for what it sets.
                 ForEach(priorityOptions(folder.id), id: \.title) { option in
                     if !option.isCurrent {
-                        Button("Priority: \(option.title)") { apply(layout.settingPriority(option.priority, of: folder.id)) }
+                        Button("Priority: \(option.title)") { apply { $0.settingPriority(option.priority, of: folder.id) } }
                     }
                 }
             }
@@ -1505,7 +1568,7 @@ private struct SessionLedger: View {
             }
             // 2026-12-08: teams inside teams. Made here, under this one, as its last (never past four deep); and taken
             // back out to the top level, which dragging its header onto a folder's or a running team's does too.
-            if tree.depth(of: folder.id) < SidebarTree.maxDepth, layout.groups.count < SidebarLayout.maxGroups {
+            if layout.canHoldSubTeam(folder.id) {
                 Button("New Sub-team…") {
                     groupName = ""
                     naming = GroupNaming(renaming: nil, placing: nil, under: folder.id)
@@ -1513,7 +1576,9 @@ private struct SessionLedger: View {
             }
             if tree.parent(of: folder.id) != nil {
                 Button("Move to Top Level") {
-                    apply(layout.nesting(folder.id, under: nil, shown: arrangement.underlyingSections, fallbackOrder: folderOrder))
+                    let shown = arrangement.underlyingSections
+                    let order = folderOrder
+                    apply { $0.nesting(folder.id, under: nil, shown: shown, fallbackOrder: order) }
                 }
             }
             if divided {
@@ -1526,7 +1591,9 @@ private struct SessionLedger: View {
                     Menu("Move Under") {
                         ForEach(targets) { target in
                             Button(tree.path(of: target.id) ?? target.name) {
-                                apply(layout.nesting(folder.id, under: target.id, shown: arrangement.underlyingSections, fallbackOrder: folderOrder))
+                                let shown = arrangement.underlyingSections
+                                let order = folderOrder
+                                apply { $0.nesting(folder.id, under: target.id, shown: shown, fallbackOrder: order) }
                             }
                         }
                     }
@@ -1534,7 +1601,7 @@ private struct SessionLedger: View {
             }
             // Its sessions go back under their folders, and the teams under it to the top level; nothing else is lost,
             // so it isn't asked about.
-            Button("Delete Project Team") { apply(layout.deletingGroup(folder.id)) }
+            Button("Delete Project Team") { apply { $0.deletingGroup(folder.id) } }
             if divided { Divider() }
         }
         Button("New Project Team…") {
@@ -1596,7 +1663,7 @@ private struct SessionLedger: View {
     @ViewBuilder
     private func priorityChoices(_ folder: SessionFolder) -> some View {
         ForEach(priorityOptions(folder.id), id: \.title) { option in
-            Button { apply(layout.settingPriority(option.priority, of: folder.id)) } label: {
+            Button { apply { $0.settingPriority(option.priority, of: folder.id) } } label: {
                 if option.isCurrent { Label(option.title, systemImage: "checkmark") } else { Text(option.title) }
             }
         }
@@ -1855,8 +1922,9 @@ private struct FolderHeader: View {
     var openItems = 0
     /// The team a sub-team is drawn under, by name, for VoiceOver (its place is the indent on screen).
     var subTeamOf: String? = nil
-    /// A team's header is being dragged onto this one's upper edge, to go just above it: the line there.
+    /// A header being dragged here goes just above this one, or just after it: the line there.
     var dropsBefore = false
+    var dropsAfter = false
     let onToggle: () -> Void
 
     @State private var hovering = false
@@ -1906,6 +1974,9 @@ private struct FolderHeader: View {
         .overlay(alignment: .top) {
             if dropsBefore { SidebarDropLine(color: ConchPalette.dropTarget).offset(y: -2) }
         }
+        .overlay(alignment: .bottom) {
+            if dropsAfter { SidebarDropLine(color: ConchPalette.dropTarget).offset(y: 3) }
+        }
         .onHover { hovering = $0 }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityName ?? [name, subTeamOf.map { "sub-team of \($0)" }, priority?.headerLabel.map { "\($0) priority" },
@@ -1922,42 +1993,43 @@ extension FolderHeader: Equatable {
         a.name == b.name && a.count == b.count && a.isCollapsed == b.isCollapsed && a.isDropTarget == b.isDropTarget
             && a.alwaysCounts == b.alwaysCounts && a.accessibilityName == b.accessibilityName && a.priority == b.priority
             && a.pausedSummary == b.pausedSummary && a.openItems == b.openItems && a.subTeamOf == b.subTeamOf
-            && a.dropsBefore == b.dropsBefore
+            && a.dropsBefore == b.dropsBefore && a.dropsAfter == b.dropsAfter
     }
 }
 
-/// A section header's drop (2026-12-08), which, unlike a row's, says where on the header it is: a team's header dragged
-/// onto the upper edge of a team's goes just above it, beside it; anywhere else on a team's header, under it; on a
-/// folder's or a running team's, into its slot. A session goes to the end of the section, as it did. `accepts` and the
-/// drop keep the same rules (`SidebarLayout.droppingSection`), so the ring or the line is drawn only where it will land.
+/// A section header's drop (2026-12-08), which, unlike a row's, says where on the header it is (`SidebarHeaderHit`): a
+/// header dropped at once goes beside the one it lands on, above it on its upper half; under a team only after the
+/// pointer rested on that header's middle. A session goes into the section, as it did. `moved` draws the line or the
+/// ring where it will land, by the same rules the drop keeps.
 private struct SectionHeaderDrop: DropDelegate {
-    let accepts: (SidebarSectionDrop) -> Bool
-    let over: (SidebarSectionDrop?) -> Void
-    let perform: (String, SidebarSectionDrop) -> Bool
+    let moved: (CGFloat) -> Bool
+    let left: () -> Void
+    let perform: (String, CGFloat) -> Bool
 
-    /// The header's top padding and a little more (`FolderHeader`): the gap above its name, where a line reads as between.
-    static let upperEdge: CGFloat = 9
-
-    private func zone(_ info: DropInfo) -> SidebarSectionDrop { info.location.y < Self.upperEdge ? .before : .into }
-
-    func dropEntered(info: DropInfo) { _ = dropUpdated(info: info) }
+    func dropEntered(info: DropInfo) { _ = moved(info.location.y) }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        let zone = zone(info)
-        let ok = accepts(zone)
-        over(ok ? zone : nil)
-        return DropProposal(operation: ok ? .move : .forbidden)
+        DropProposal(operation: moved(info.location.y) ? .move : .forbidden)
     }
 
-    func dropExited(info: DropInfo) { over(nil) }
+    func dropExited(info: DropInfo) { left() }
 
     func performDrop(info: DropInfo) -> Bool {
-        let zone = zone(info)
-        over(nil)
         // What this app's drags carry, read as the rows' drops read it; text from elsewhere is refused by `perform`.
-        guard let payload = NSPasteboard(name: .drag).string(forType: .string) else { return false }
-        return perform(payload, zone)
+        let payload = NSPasteboard(name: .drag).string(forType: .string)
+        let done = payload.map { perform($0, info.location.y) } ?? false
+        left()
+        return done
     }
+}
+
+/// Where a dragged header rests, kept out of the view's state: read and written at every move of the pointer, which
+/// must not draw the list again.
+private final class HeaderDragRest {
+    var target: String?
+    var since = Date.distantFuture
+    var y: CGFloat = 0
+    var drawnBelow = true
 }
 
 private extension VerticalAlignment {
