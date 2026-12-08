@@ -404,7 +404,7 @@ export function keepLeads(saved: SidebarGroups, held: SidebarGroups, parents: Re
  * from before the restart is one the app had in flight, and the restart failed it.
  */
 export class LayoutHistory {
-  /** How many of the latest layouts are kept: a save built from one older is merged as an older app's is. */
+  /** How many of the latest layouts are kept: a save built from one older is refused, with the layout that stands. */
   static readonly KEPT = 32;
   private readonly layouts = new Map<number, SidebarGroups>();
   private readonly made = new Map<string, { at: number; byApp: boolean }>();
@@ -458,6 +458,9 @@ export class LayoutHistory {
   }
 }
 
+/** Why a save built from a layout too old to merge is refused (`appLayoutSave`): said under the Mac's sidebar. */
+export const LAYOUT_SAVE_STALE = "the sidebar changed too much while this was on its way, so it shows the latest now: make the change again";
+
 /** How recently an agent may have made a team for an older app's save, which names no `base`, to keep it though it omits it. */
 export const RECENT_TEAM_MS = 60_000;
 
@@ -473,7 +476,8 @@ const sameList = (a: readonly string[] | undefined, b: readonly string[] | undef
  * earlier save of the app's made), with its parent, lead, members and the teams under it.
  *
  * With no `base` (an app from before revisions) the save stands as sent, as it always did, but for the teams `unseen`
- * says were made just now: those are kept, with their members.
+ * says were made just now: those are kept, with their members. A `base` no longer kept never gets here: such a save is
+ * refused (`appLayoutSave`).
  *
  * A save never makes a team again by listing it: a team made only by a new id the daemon never held (or by an agent),
  * so one in `base` the daemon no longer holds, or one it saw deleted (`deleted`), was deleted since and stays so. A
@@ -563,6 +567,8 @@ export function appLayoutSave(deps: {
   checkMs?: number;
   /** The layout's recent revisions (`LayoutHistory`): what a save is merged against. None: saved as sent. */
   history?: Pick<LayoutHistory, "at" | "madeByAgent" | "deleted">;
+  /** The layout as the apps get it, sent with a refusal of a save too old to merge, for the app to show and build on. */
+  published?(): SidebarGroups;
   now?(): number;
 }): (saved: SidebarGroups, peer: ConnectionPeer | null, parents?: ReadonlyMap<string, string | null>, inherits?: ReadonlySet<string>, base?: number) => Promise<Record<string, unknown>> {
   return async (saved, peer, parents, inherits, base) => {
@@ -576,6 +582,12 @@ export function appLayoutSave(deps: {
     // Merged with what changed since the copy it was built from, read only now, after the wait above (`rebaseAppSave`).
     const history = deps.history;
     const seen = base === undefined ? undefined : history?.at(base);
+    // A base no longer kept (more changes since than `LayoutHistory.KEPT`, or a revision this daemon never had) can't be
+    // merged, and saved as sent it would undo every one of them: refused, with the layout that stands, for the app to
+    // show and the user to make his change on again. Only an app that names no base at all is saved as sent.
+    if (history && base !== undefined && !seen) {
+      return { kind: "sidebar-groups-error", error: LAYOUT_SAVE_STALE, layout: (deps.published ?? deps.held)() };
+    }
     const since = (deps.now ?? Date.now)() - RECENT_TEAM_MS;
     const rebased = history
       ? rebaseAppSave(saved, held, seen, { parents: parents ?? new Map(), inherits: inherits ?? new Set() },

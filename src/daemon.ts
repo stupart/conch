@@ -6054,7 +6054,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     elsewhere: { act: actOnElsewhere },
     sidebarGroups: {
       // Answered with the merged layout as the apps get it, at its new revision: the Mac builds its next change from it.
-      save: appLayoutSave({ peers: appPeers, held: () => sidebarLayout, history: layoutHistory, save: (layout) => {
+      save: appLayoutSave({ peers: appPeers, held: () => sidebarLayout, history: layoutHistory, published: publishedLayout, save: (layout) => {
         const held = sidebarLayout.groups.filter((group) => pausedTeams.get(group.id));
         if (held.some((group) => !layout.groups.some((one) => one.id === group.id))) return { ok: false, error: "resume a paused team before deleting it" };
         const frozen = new Set(held.map((group) => group.id));

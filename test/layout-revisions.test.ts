@@ -109,6 +109,18 @@ test("a team the user deleted stays deleted when a later save, built from a copy
   expect(world.layout().sections).toEqual(["group:product"]);
 });
 
+test("a save built from a layout the daemon no longer keeps is refused, with the layout that stands, and changes nothing", async () => {
+  const world = daemon();
+  for (let n = 1; n <= 40; n++) world.agent((held) => ({ ...held, placements: { ...held.placements, [`member-${n}`]: "group:product" } }));
+  const before = world.layout();
+  const reply = await world.app({ groups: [{ id: "group:product", name: "Product", priority: "top" }, { id: "group:other", name: "Other" }],
+    placements: { worker: "group:product", loose: "group:other" }, rows: {}, sections: ["group:product", "group:other"] }, 5);
+  expect(reply.kind).toBe("sidebar-groups-error");
+  expect((reply.layout as SidebarGroups).rev).toBe(45);
+  expect(world.layout()).toEqual(before);
+  expect(Object.keys(world.layout().placements).length).toBe(41);
+});
+
 test("an older app's save, with no revision, keeps a team an agent made a moment ago and drops one made an hour ago", async () => {
   const world = daemon();
   world.agent((held) => ({ ...held, groups: [...held.groups, { id: "group:old", name: "Old" }], sections: [...held.sections, "group:old"] }));
