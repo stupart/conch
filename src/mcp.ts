@@ -510,6 +510,8 @@ export function buildMcpToolDefinitions(text: AgentInstructions = AGENT_INSTRUCT
           },
           host: { type: "string", enum: ["terminal", "background"], description: "Optional. terminal (a Terminal window, the default) or background (conch's background host, no window)." },
           label: { type: "string", minLength: 1, maxLength: 80, description: "Optional. Its label in conch, e.g. \"Fable · research\"." },
+          team: { type: "string", minLength: 1, description: "Optional. The project team it goes in, by name or id; left out, the team you are in." },
+          lead: { type: "boolean", description: "Optional, with team. It leads that team. The chief of staff's alone to say." },
         },
         additionalProperties: false,
       },
@@ -2297,7 +2299,7 @@ export function createMcpToolHandlers(
     // answered once conch sees the session running, as conch_fork is; its reply is then conch_transcript_tail's to wait on.
     async conch_start(argumentsValue, meta) {
       const argumentsObject = toolArguments(argumentsValue);
-      allowOnly(argumentsObject, ["backend", "folder", "signIn", "model", "effort", "prompt", "host", "label"], {
+      allowOnly(argumentsObject, ["backend", "folder", "signIn", "model", "effort", "prompt", "host", "label", "team", "lead"], {
         account: "signIn, one of conch's Claude sign-ins by label or id", cwd: "folder", message: "prompt",
       });
       const backend = optionalString(argumentsObject, "backend")?.trim() ?? "claude";
@@ -2307,6 +2309,9 @@ export function createMcpToolHandlers(
       if (host !== undefined && host !== "terminal" && host !== "background") throw new ToolInputError("host must be terminal or background");
       const label = optionalString(argumentsObject, "label")?.trim();
       if (label !== undefined && label.length > 80) throw new ToolInputError("label must be at most 80 characters");
+      const team = optionalString(argumentsObject, "team")?.trim();
+      if (argumentsObject.lead !== undefined && argumentsObject.lead !== true) throw new ToolInputError("lead is true when present");
+      if (argumentsObject.lead === true && !team) throw new ToolInputError("lead needs team: which project team it leads");
       // Your own cwd unless you name another: this process's cwd is the calling session's.
       const folder = resolve(process.cwd(), optionalString(argumentsObject, "folder")?.trim() ?? ".");
       if (!(await stat(folder).catch(() => null))?.isDirectory()) throw new ToolInputError(`refused: ${folder} is not a folder that exists`);
@@ -2385,11 +2390,31 @@ export function createMcpToolHandlers(
         account: signIn ? signIn.label : "Default (its rotating login)",
         ...(model ? { model } : {}),
       };
+      // Into a project team of its starter's choosing, and as its lead when the chief of staff says so: the same requests
+      // `conch agent teams add` and `teams lead` send, so the daemon's rules for each are the rules here.
+      let placed: Record<string, string> = {};
+      if (team && response.sessionId) {
+        const ask = async (request: Record<string, unknown>): Promise<string | undefined> => {
+          const checked = decodeFocusGroupsRequest({ kind: "focus-groups", ...request });
+          if (!checked || "error" in checked) return checked?.error ?? "not a project team request";
+          const sent = await (dependencies.focusGroups ?? requestFocusGroups)(config.socketPath, checked);
+          if (!sent.ok) return "conch's daemon didn't answer";
+          return sent.reply.kind === "focus-groups-error" ? String(sent.reply.error ?? "the daemon refused it") : undefined;
+        };
+        const added = await ask({ action: "add", group: team, sessions: [response.sessionId] });
+        const led = added === undefined && argumentsObject.lead === true
+          ? await ask({ action: "lead", group: team, session: response.sessionId, caller: starter.status === "verified" ? starter.session.sessionId : "unverified" })
+          : undefined;
+        placed = added !== undefined ? { teamProblem: `it started, but isn't in ${team}: ${added}` }
+          : led !== undefined ? { team, teamProblem: `it is in ${team}, but isn't its lead: ${led}` }
+          : { team, ...(argumentsObject.lead === true ? { lead: "yes" } : {}) };
+      }
       if (response.sessionId) {
         return {
           outcome: "started",
           sessionId: response.sessionId,
           ...(response.label ? { label: response.label } : {}),
+          ...placed,
           ...started,
           note: "conch sees it running, as a session of its own in conch's Mac app and phone",
           ...(prompt ? {

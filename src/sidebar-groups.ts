@@ -298,6 +298,19 @@ export function familyHead(sessionId: string, parentOf: (sessionId: string) => s
   return current;
 }
 
+/**
+ * The layout with a newly started session in its starter's project team (`starterTeam`), or undefined when it stays
+ * where it is: its starter is in no team or is the chief of staff (what the chief starts is for whichever team it
+ * names), the team is paused or gone, or the session already has a place or leads a team.
+ */
+export function joinStartersTeam(
+  layout: SidebarGroups, sessionId: string, starterTeam: string | undefined, starter: { chief: boolean; paused: boolean },
+): SidebarGroups | undefined {
+  if (starterTeam === undefined || starter.chief || starter.paused || !layout.groups.some((group) => group.id === starterTeam)) return undefined;
+  if (layout.placements[sessionId] !== undefined || layout.groups.some((group) => group.lead === sessionId)) return undefined;
+  return { ...layout, placements: { ...layout.placements, [sessionId]: starterTeam } };
+}
+
 /** Which tier a session is handed off in: its family's project team's priority, else working. */
 export function focusPriority(layout: SidebarGroups, sessionId: string, parentOf: (sessionId: string) => string | undefined = () => undefined): FocusPriority {
   const head = familyHead(sessionId, parentOf);
