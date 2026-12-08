@@ -103,9 +103,9 @@ final class ChiefSidebarTests: XCTestCase {
 
         let layout = try JSONDecoder().decode(SidebarLayout.self, from: Data(#"{"groups":[{"id":"group:a","name":"A","lead":"lead"}]}"#.utf8))
         XCTAssertEqual(layout.groups.first?.lead, "lead")
-        let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(layout)) as? [String: Any])
-        let groups = try XCTUnwrap(encoded["groups"] as? [[String: String]])
-        XCTAssertEqual(groups, [["id": "group:a", "name": "A"]])
+        struct Save: Decodable { let groups: [[String: String?]] }
+        let groups = try JSONDecoder().decode(Save.self, from: JSONEncoder().encode(layout)).groups
+        XCTAssertEqual(groups, [["id": "group:a", "name": "A", "parent": nil]])
     }
 
     func testChiefIsSeparateAndLeadMovesWithItsFamilyWithoutChangingSectionOrder() {

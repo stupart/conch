@@ -69,21 +69,6 @@ final class SidebarLayoutTests: XCTestCase {
         XCTAssertEqual(SessionGrouping.sidebar(sessions, home: home, order: [], layout: layout).first(where: { $0.id == "group:h" })?.sessionIDs, ["c", "c-started"])
     }
 
-    /// A team under another (2026-12-08) is still a section of its own in today's flat list, named for its place in the
-    /// tree as the daemon publishes it; what goes back to the daemon is its own short name, and no place in the tree.
-    func testATeamUnderAnotherIsItsOwnSectionNamedForItsPlaceInTheTree() throws {
-        let published = #"{"v":1,"groups":[{"id":"group:p","name":"Product"},{"id":"group:w","name":"Web","parent":"group:p","displayName":"Product › Web"}],"placements":{"a":"group:w"},"rows":{},"sections":["group:p","group:w"]}"#
-        let layout = try JSONDecoder().decode(SidebarLayout.self, from: Data(published.utf8))
-        let list = shown(layout)
-        XCTAssertEqual(list.prefix(2).map(\.name), ["Product", "Product › Web"])
-        XCTAssertEqual(list[1].sessionIDs, ["a", "a-agent"])
-        XCTAssertEqual(SidebarMove.moves(for: "c", layout: layout, shown: list, topLevel: top, folder: nil).prefix(2).map(\.title), ["Product", "Product › Web"])
-        let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(layout)) as? [String: Any]
-        let groups = sent?["groups"] as? [[String: Any]]
-        XCTAssertEqual(groups?.map { $0["name"] as? String }, ["Product", "Web"])
-        XCTAssertEqual(groups?.map { $0.keys.sorted() }, [["id", "name"], ["id", "name"]])
-    }
-
     func testAGroupWhoseSessionsAllClosedStaysAsAPlaceToDropInto() {
         let layout = SidebarLayout.empty.creatingGroup(named: "Later", id: "group:l", shown: shown(.empty))
         XCTAssertEqual(shown(layout).first, SessionFolder(id: "group:l", name: "Later", sessionIDs: []))
@@ -226,13 +211,14 @@ final class SidebarLayoutTests: XCTestCase {
         XCTAssertEqual(FocusPriority.allCases.map { $0.headerLabel != nil }, [true, false, true])
     }
 
-    /// The daemon saves Working by leaving it out (src/sidebar-groups.ts); a priority a newer daemon has and this build
-    /// doesn't is Working here, and the group still draws.
+    /// The daemon saves a top-level team's Working by leaving it out (src/sidebar-groups.ts); a priority a newer daemon
+    /// has and this build doesn't is Working here, and the group still draws. Every group says it is at the top level, so
+    /// a save can take a team out from under another (SidebarTreeTests).
     func testWorkingIsLeftOutOfTheSavedLayoutAndAnUnknownPriorityReadsAsWorking() throws {
+        struct Save: Decodable { let groups: [[String: String?]] }
         let layout = SidebarLayout(groups: [SidebarLayout.Group(id: "group:h", name: "Harbor", priority: .top), SidebarLayout.Group(id: "group:s", name: "Site")])
-        let saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(layout)) as? [String: Any]
-        let groups = saved?["groups"] as? [[String: String]]
-        XCTAssertEqual(groups, [["id": "group:h", "name": "Harbor", "priority": "top"], ["id": "group:s", "name": "Site"]])
+        let groups = try JSONDecoder().decode(Save.self, from: JSONEncoder().encode(layout)).groups
+        XCTAssertEqual(groups, [["id": "group:h", "name": "Harbor", "parent": nil, "priority": "top"], ["id": "group:s", "name": "Site", "parent": nil]])
         let json = #"{"v":1,"groups":[{"id":"group:h","name":"Harbor","priority":"urgent"},{"id":"group:s","name":"Site","priority":"shelf"}]}"#
         let read = try JSONDecoder().decode(SidebarLayout.self, from: Data(json.utf8))
         XCTAssertEqual(read.groups.map(\.priority), [.working, .shelf])
