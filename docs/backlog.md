@@ -272,13 +272,12 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   conch's own TextKit 1 text view with checking set once (ComposerEditor.swift:138).
 
 ### Engineering
-- **open** — the nested sidebar for project teams inside project teams (2026-12-08). The daemon keeps `parent` and
-  publishes each sub-team's `displayName`; today's Mac and phone draw every team flat, under that name. The second PR
-  nests them, and with it: a way to move a team under another or out from under it (the layout save already takes a
-  `parent`, or null for none, from the app: src/sidebar-groups.ts `keepLeads`), so deleting the parent stops being the
-  only way out; and a sub-team's priority shown as its parent's when it takes it, with a choice to take it again, so
-  that saving a priority from the header no longer quietly ends the inheritance (docs/chief-of-staff.md, "Teams
-  inside teams").
+- **done** (2026-12-08) — the nested sidebar for project teams inside project teams. The Mac and the phone draw each
+  team under its parent, by its own name (ConchDesign/SidebarTree.swift); the Mac moves a team under another by
+  dragging its header onto that team's, or with Move Under, and out with Move to Top Level or a drop on a folder's
+  header, and its save sends every team's `parent`. A sub-team that takes its parent's tier shows none of its own, its
+  Priority menu offers the parent's to take again, and a save sends its tier as null (src/sidebar-groups.ts
+  `keepLeads`), so a save never ends the inheritance by itself (docs/chief-of-staff.md, "Teams inside teams").
 - **open** — a plugin or MCP switch's preview reads any folder's agent config for anyone (2026-12-02). The apply and a
   rollback are the Mac app's alone (src/settings.ts `MAC_ONLY_REQUESTS`), but a `config-toggle` preview is anyone's, the
   phone's included, and it names its own `projectDir`: its diff shows the lines around the switch in that folder's
