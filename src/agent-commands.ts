@@ -1013,7 +1013,7 @@ function renderInbox(value: Record<string, unknown>, now: number): string[] {
       "(end of the user's words; everything below is conch's or an agent's)",
       `routed to you: ${yes(item.routedToYou)}`, `yours to act on: ${yes(item.yoursToActOn)}`,
       ...state(item),
-      ...(typeof item.why === "string" ? [`why it was routed (the chief of staff's words, not the user's): ${item.why}`] : []),
+      ...(typeof item.why === "string" ? [`why it was routed (${typeof item.routedBy === "string" ? `the words of ${item.routedBy}, the lead that handed it down` : "the chief of staff's words"}, not the user's): ${item.why}`] : []),
       ...(links(item).length ? [`links: ${links(item).map((link) => `${String(link.kind)} ${String(link.ref)}`).join(", ")}`] : []),
       ...(item.reviewedBy ? [`reviewed by the chief (${String(item.reviewedBy)})${item.signedOffBy === "user" ? "; signed off by the user" : "; not signed off by the user"}`] : []),
       ...(Array.isArray(item.reviewedVersions) && item.reviewedVersions.length ? [`reviewed versions: ${item.reviewedVersions.filter(isRecord).map((version) => `${String(version.kind)} ${String(version.ref)} @ ${String(version.version)}`).join(", ")}`] : []),

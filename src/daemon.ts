@@ -5711,6 +5711,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     sessions: routeSessions,
     isHelp: isHelpSession,
     groupOf: projectOf,
+    // A lead hands an item down only to the lead of a team under its own, as the teams are when it asks and when it goes.
+    layout: () => sidebarLayout,
     delaySeconds: () => cfg.chiefRouteDelaySecs,
     // A route read back after a restart is sent only once the chief has been told it resumed (chief-notify.ts).
     notifying: () => cfg.chiefNotify,
@@ -6086,16 +6088,18 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         }) };
       }
       // A route, a cancel, a take-back or an update moves his items: the caller is the process on the other end of this
-      // connection, walked up to its session, not the id the request names (chief-route.ts `provenCaller`).
-      const chiefOnly = request.action !== "update";
+      // connection, walked up to its session, not the id the request names (chief-route.ts `provenCaller`). A route may
+      // also be a lead's hop down to a team under its own, which the router decides for the session proved here.
+      const ownProcess = request.action !== "update";
+      const chiefOnly = ownProcess && request.action !== "route";
       const infos = [...panelSessions.values()];
       const proven = await provenCaller(request.caller, peerPid(), {
         chiefOnly,
         isChief: (sessionId) => request.action === "digest" ? chief.met(sessionId) : chief.isChief(sessionId),
         // An update from a Codex app-server's thread is placed as `conch agent` places it in that thread's shell: among
-        // the threads that app-server hosts (caller-session.ts `sessionForShell`). A route is the chief's alone, and
-        // has to be its own process.
-        walk: (pid) => chiefOnly
+        // the threads that app-server hosts (caller-session.ts `sessionForShell`). A route, the chief's or a lead's,
+        // has to come from its own process.
+        walk: (pid) => ownProcess
           ? sessionForCallerPid(pid, { infos, claudeDir: cfg.claudeDir })
           : sessionForShell({ pid, env: { [CODEX_THREAD_ENV]: request.caller }, infos, claudeDir: cfg.claudeDir }).then((found) => found.binding),
       });
