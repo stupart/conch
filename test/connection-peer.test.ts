@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { waitFor } from "./wait-for.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -43,7 +44,7 @@ function perl(path: string, then: string) {
 }
 
 async function until(done: () => boolean): Promise<void> {
-  for (const end = Date.now() + 3_000; !done() && Date.now() < end;) await Bun.sleep(10);
+  await waitFor(done, { everyMs: 10 });
 }
 
 test("a process that writes and then execs another program is no longer the one that connected", async () => {

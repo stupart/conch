@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { waitFor } from "./wait-for.ts";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -437,7 +438,7 @@ describe("which sessions run on which sign-in", () => {
       try {
         const event = sessionStartEvent({ session_id: SESSION, cwd: "/work/demo", source: "startup" }, null, "demo", 1, "abc-1");
         expect(await deliverToDaemon(socketPath, event, 2_000)).toBe(true);
-        for (let i = 0; i < 50 && !turns.length; i += 1) await Bun.sleep(20);
+        await waitFor(() => turns.length);
         expect(turns.map((turn) => [turn.type, turn.sessionId, turn.claudeSignIn])).toEqual([["session-start", SESSION, "abc-1"]]);
         const ledger = new SessionSignInLedger(join(root, "map.json"));
         expect(ledger.note(turns[0]!.sessionId, turns[0]!.claudeSignIn)).toBe(true);

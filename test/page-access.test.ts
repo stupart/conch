@@ -200,7 +200,8 @@ describe("the look without cookies: what a device with none of the Mac's sign-in
   test("a server that never answers is unchecked within the bound", async () => {
     const started = performance.now();
     expect(await checkAnonymously(`${base}/hang`, { timeoutMs: 200 })).toMatchObject({ state: "unchecked" });
-    expect(performance.now() - started).toBeLessThan(2_000);
+    // Its 200 ms, not the default 5 s: a loaded Mac's pause of a few seconds is no reason to fail.
+    expect(performance.now() - started).toBeLessThan(ANONYMOUS_CHECK_MS);
   });
 
   test("a picture is a page; nothing listening is unchecked; neither throws", async () => {
@@ -360,7 +361,8 @@ describe("the verdict: what each look found, the Mac's picture, and what to do",
     const { dependencies, discarded } = deps({ mac: new Promise((resolve) => { answer = resolve; }), timeoutMs: 50 });
     const started = performance.now();
     const found = await checkPageAccess("https://acme.dev/x", dependencies);
-    expect(performance.now() - started).toBeLessThan(1_000);
+    // Its 50 ms, not the default: a loaded Mac's pause of a few seconds is no reason to fail.
+    expect(performance.now() - started).toBeLessThan(ACCESS_CHECK_MS);
     expect(found.access).toMatchObject({ mac: "unchecked", anonymous: "page" });
     expect(found.snapshot).toBeUndefined();
     answer(shot("/captures/late.png", false));

@@ -249,7 +249,7 @@ describe("2. keystroke-fallback is a real setting", () => {
     });
     expect(h.typed()).toEqual(["hi"]);
     expect(pasteCalls(h.calls)).toBe(0);
-  }, 15_000);
+  }, 60_000);
 
   test("undelivered ordinary injections return an explicit failure or interruption", async () => {
     const results: Array<Awaited<ReturnType<typeof injectText>>> = [];
@@ -280,7 +280,7 @@ describe("2. keystroke-fallback is a real setting", () => {
     // Not vacuous: every route was reached, the stop included.
     expect(new Set(results.map((r) => r.via))).toEqual(new Set(["clipboard", "osascript-focused", "none"]));
     expect(results.filter((r) => r.interrupted)).toHaveLength(4);
-  }, 15_000);
+  }, 60_000);
 
   test("a session with no tty cannot be focused, so it is the clipboard", async () => {
     const f = fakeOsa(() => "/dev/ttys001");

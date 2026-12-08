@@ -1,4 +1,4 @@
-import { afterAll } from "bun:test";
+import { afterAll, setDefaultTimeout } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +27,12 @@ process.env.TMPDIR = runRoot;
 // it, as TMPDIR did before: a test that needs a disk outside every temp folder builds one beside it.
 process.env.CONCH_USER_TEMP_DIR = runRoot;
 afterAll(() => rmSync(runRoot, { recursive: true, force: true }));
+
+// Every test's time limit, unless it gives its own: 20 s, not bun's 5. The gate runs on a Mac shared with a dozen agent
+// sessions and other gates, at load averages of 20 to 40, and on 2026-12-08 two tests that take 0.6 s alone (each runs
+// `ps`) passed 5 s in the same minute. A test that really hangs now costs 20 s rather than 5, and still fails. Set here
+// rather than in bunfig.toml, which bun 1.4 doesn't read a timeout from, so a plain `bun test` gets it too.
+setDefaultTimeout(20_000);
 
 // Default config/provider discovery and IPC must stay away from a running install.
 const testConfigRoot = mkdtempSync(join(tmpdir(), "conch-test-config-"));

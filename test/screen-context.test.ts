@@ -361,8 +361,9 @@ describe("the port lookup", () => {
 
   test("probeCommand kills a probe that outlives its leash and answers null", async () => {
     const started = Date.now();
-    expect(await probeCommand(["sleep", "5"], [0], 100)).toBeNull();
-    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(await probeCommand(["sleep", "60"], [0], 100)).toBeNull();
+    // A minute's sleep, so answering inside 15 s is the leash's doing, however loaded the Mac.
+    expect(Date.now() - started).toBeLessThan(15_000);
     expect(await probeCommand(["echo", "p1"], [0], 1_000)).toBe("p1\n");
   });
 

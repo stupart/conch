@@ -1,4 +1,5 @@
 import { describe, test, expect, afterEach } from "bun:test";
+import { waitFor } from "./wait-for.ts";
 import { createPhoneBridge, createPhoneBridgeApplication, type PhoneBridgeHandle } from "../src/phone-bridge.ts";
 import { AudioSinkLease } from "../src/daemon.ts";
 
@@ -10,8 +11,7 @@ afterEach(() => {
   for (const bridge of bridges.splice(0)) bridge.stop();
 });
 async function until(check: () => boolean) {
-  const end = Date.now() + 2000;
-  while (!check() && Date.now() < end) await Bun.sleep(5);
+  await waitFor(check, { everyMs: 5 });
   expect(check()).toBe(true);
 }
 function fixture() {

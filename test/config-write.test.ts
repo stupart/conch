@@ -596,7 +596,7 @@ describe("the wire", () => {
       capability: "plugin" as const, id: "conch@conch-local", enabled: false,
     };
 
-    const preview = await sendControlMessage(socketPath, { ...request, preview: true });
+    const preview = await sendControlMessage(socketPath, { ...request, preview: true }, 10_000);
     expect(preview.ok && preview.response.kind === "config-toggle" && preview.response).toMatchObject({
       file, applied: false, beforeHash: contentHash(CODEX_CONFIG), appliesNextSession: true,
     });
@@ -604,25 +604,25 @@ describe("the wire", () => {
     expect(diff).toContain("-enabled = true\n+enabled = false");
     expect(readFileSync(file, "utf8")).toBe(CODEX_CONFIG);
 
-    await expect(sendControlMessage(socketPath, { ...request, expectBeforeHash: "0".repeat(64) })).resolves.toEqual({
+    await expect(sendControlMessage(socketPath, { ...request, expectBeforeHash: "0".repeat(64) }, 10_000)).resolves.toEqual({
       ok: true,
       response: { kind: "session-error", error: `${file} changed since the preview; ask for a new preview.` },
     });
     expect(readFileSync(file, "utf8")).toBe(CODEX_CONFIG);
 
-    const applied = await sendControlMessage(socketPath, { ...request, expectBeforeHash: contentHash(CODEX_CONFIG) });
+    const applied = await sendControlMessage(socketPath, { ...request, expectBeforeHash: contentHash(CODEX_CONFIG) }, 10_000);
     expect(applied.ok && applied.response.kind === "config-toggle" && applied.response).toMatchObject({ file, diff, applied: true });
     const backup = applied.ok && applied.response.kind === "config-toggle" ? applied.response.backup : undefined;
     expect(backup).toStartWith(`${file}.conch-backup-`);
     expect(readFileSync(file, "utf8")).toContain('[plugins."conch@conch-local"]\nenabled = false');
 
     // The module's refusal text reaches the client verbatim.
-    await expect(sendControlMessage(socketPath, { ...request, id: "ghost@x" })).resolves.toEqual({
+    await expect(sendControlMessage(socketPath, { ...request, id: "ghost@x" }, 10_000)).resolves.toEqual({
       ok: true,
       response: { kind: "session-error", error: `Codex plugin "ghost@x" is not named in ${file}; conch does not install plugins.` },
     });
 
-    await expect(sendControlMessage(socketPath, { kind: "config-rollback", file })).resolves.toEqual({
+    await expect(sendControlMessage(socketPath, { kind: "config-rollback", file }, 10_000)).resolves.toEqual({
       ok: true,
       response: { kind: "config-rollback", file, restoredFrom: backup! },
     });

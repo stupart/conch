@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { waitFor } from "./wait-for.ts";
 import { chmodSync, constants, copyFileSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -111,7 +112,7 @@ test("codesign says so when a running program's file was replaced under it", asy
   copyFileSync(process.execPath, program, constants.COPYFILE_FICLONE);
   const child = Bun.spawn([program, "-e", "setTimeout(() => {}, 20_000)"], { stdout: "ignore", stderr: "ignore" });
   try {
-    for (const end = Date.now() + 3_000; Date.now() < end && !(await codesignProbe("anchor apple generic")(child.pid)).ok;) await Bun.sleep(50);
+    await waitFor(async () => (await codesignProbe("anchor apple generic")(child.pid)).ok, { everyMs: 50 });
     copyFileSync("/bin/cat", join(root, "next"));
     renameSync(join(root, "next"), program);
     expect(await codesignProbe("anchor apple generic")(child.pid)).toMatchObject({ ok: false, settled: false, updated: true });
@@ -161,9 +162,10 @@ test("codesign that refuses the process, or is slow, means it isn't the app", as
   const root = realpathSync(mkdtempSync(join(tmpdir(), "conch-codesign-")));
   roots.push(root);
   const slow = join(root, "codesign");
-  writeFileSync(slow, "#!/bin/sh\nexec sleep 5\n");
+  writeFileSync(slow, "#!/bin/sh\nexec sleep 60\n");
   chmodSync(slow, 0o755);
   const started = Date.now();
   expect(await codesignProbe(requirement, 100, slow)(process.pid)).toMatchObject({ ok: false, settled: false });
-  expect(Date.now() - started).toBeLessThan(2_000);
+  // The stand-in runs a minute: answering inside 15 s is not waiting for it, however loaded the Mac.
+  expect(Date.now() - started).toBeLessThan(15_000);
 });

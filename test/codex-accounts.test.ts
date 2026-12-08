@@ -74,12 +74,18 @@ test("public identity and quota projection preserves unknowns and discards crede
   expect(decodeCodexUsage(decodeCodexAccount(profile, { account: { type: "apiKey" } }), undefined).status).toBe("api_key");
 });
 
+/**
+ * How long a stand-in Codex that does answer is given: a bun process to start and a handshake, which a loaded Mac can
+ * stretch past the 3 s these once had (2026-12-08). It answers as soon as it can, so a passing run never waits it out.
+ */
+const ANSWERS_MS = 15_000;
+
 test("read-only app-server handshake requests only identity and limits; failed usage retains identity", async () => {
   const profile = addCodexAccount("Probe");
   const executable = join(root, "mock-codex");
   writeFileSync(executable, `#!${process.execPath}\nimport { createInterface } from 'node:readline';\nimport { appendFileSync } from 'node:fs';\nfor await (const line of createInterface({input: process.stdin})) {\nconst msg = JSON.parse(line);\nappendFileSync(process.env.CODEX_HOME+'/calls', msg.method+'\\n');\nif(!msg.id) continue;\nconsole.log(JSON.stringify(msg.method === 'account/rateLimits/read' ? {id:msg.id,error:{message:'offline'}} : {id:msg.id,result:msg.method === 'account/read' ? {account:{type:'chatgpt',email:'fixture@example.com',planType:'pro',token:'never publish'}} : {}}));\n}\n`);
   chmodSync(executable, 0o700);
-  const result = await readCodexAccount(profile, executable, 3000);
+  const result = await readCodexAccount(profile, executable, ANSWERS_MS);
   expect(result.account.status).toBe("signed-in");
   expect(result.usage.status).toBe("unavailable");
   expect(JSON.stringify(result)).not.toContain("never publish");
@@ -88,7 +94,7 @@ test("read-only app-server handshake requests only identity and limits; failed u
   writeFileSync(stalled, `#!${process.execPath}\nsetInterval(() => {},1000);`);
   chmodSync(stalled, 0o700);
   expect((await readCodexAccount(profile, stalled, 100)).account.status).toBe("unavailable");
-});
+}, 60_000);
 
 test("a check that fails says why, rather than a bare unavailable (2026-11-12)", async () => {
   const profile = addCodexAccount("Probe");
@@ -99,16 +105,16 @@ test("a check that fails says why, rather than a bare unavailable (2026-11-12)",
     return path;
   };
   // Nothing to run.
-  const missing = await readCodexAccount(profile, join(root, "no-such-codex"), 3000);
+  const missing = await readCodexAccount(profile, join(root, "no-such-codex"), ANSWERS_MS);
   expect(missing.account).toMatchObject({ status: "unavailable", statusDetail: expect.stringContaining("couldn't find Codex") });
   // Codex says no, in its own words.
   const refuses = script("refusing-codex", `for await (const line of createInterface({input: process.stdin})) { const m = JSON.parse(line); if (!m.id) continue;
 console.log(JSON.stringify(m.method === 'initialize' ? {id:m.id,result:{}} : {id:m.id,error:{code:-32600,message:'auth.json is not readable'}})); }`);
-  expect((await readCodexAccount(profile, refuses, 3000)).account.statusDetail)
+  expect((await readCodexAccount(profile, refuses, ANSWERS_MS)).account.statusDetail)
     .toBe("Codex account/read failed. Codex refused it: auth.json is not readable");
   // Codex exits, saying why on stderr.
   const exits = script("exiting-codex", `console.error('\\x1b[31mERROR\\x1b[0m failed to load config.toml: unknown field'); process.exit(1);`);
-  expect((await readCodexAccount(profile, exits, 3000)).account.statusDetail)
+  expect((await readCodexAccount(profile, exits, ANSWERS_MS)).account.statusDetail)
     .toBe("Codex initialize failed. Codex exited before it answered: ERROR failed to load config.toml: unknown field");
   // Codex never answers.
   const stalled = script("silent-codex", "setInterval(() => {}, 1000);");
@@ -124,7 +130,7 @@ console.log(JSON.stringify(m.method === 'initialize' ? {id:m.id,result:{}} : {id
     { ...readCodexAccounts()[0]!, status: "signed-in", statusDetail: "stale" },
   ] });
   expect(reply.ok && (reply.value as any).accounts.map((a: any) => a.statusDetail)).toEqual(["Codex didn't answer within 12 s.", undefined]);
-});
+}, 60_000);
 
 test("signing in again is refused only over threads a process has open, and names them (2026-11-12)", async () => {
   const work = addCodexAccount("Work");

@@ -19,6 +19,7 @@
 #   gap      commits on HEAD since the latest GitHub release — informational, never fails
 #
 #   CONCH_GATE_JOBS=n  the cores it may use (default a third of this Mac's, at least 4)
+#   CONCH_GATE_SLOTS=n gates this Mac runs at once, from any worktree; the next waits for one (default 3, 0: no limit)
 #   CONCH_GATE_BASE=r  what "changed" is measured from (default origin/main)
 #
 # GitHub Actions credits ran out on 2026-09-17, so .github/workflows/ci.yml is
@@ -256,6 +257,38 @@ case " ${WORK[*]:-} " in
 esac
 [ "$TEST_WORKERS" -ge 2 ] || TEST_WORKERS=2
 
+# 2026-12-08: a gate's slot on the Mac. Every session's gate ran whenever it was started, from whichever worktree, beside
+# a dozen agent sessions; a timing-sensitive test failed the gate almost daily at load averages of 20 to 40. Measured
+# that day, three suites side by side beside nine busy processes passed and took about 70 s each, against 45 s alone and
+# about 140 s one after another, so three run at once, and a fourth waits for one of them rather than slowing all four.
+# A slot is a lock (flock, through lockf on fd 9) on a file in this user's own temp folder, whatever TMPDIR a session
+# sets, so every gate of the user's sees the same ones. The kernel lets it go when the gate ends, however it ends: only
+# this shell holds it. Each stage's subshell closes fd 9 first, so nothing a stage leaves running (a tmux server, a
+# daemon) keeps a slot: `stage 9>&-` was not enough, as bash 3.2 hands a copy of the fd it saved to what it runs.
+GATE_SLOTS=${CONCH_GATE_SLOTS:-3}
+GATE_LOCKS=${CONCH_GATE_LOCK_DIR:-$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || echo "${TMPDIR:-/tmp}/")conch-gate}
+take_slot() {
+  [ "$GATE_SLOTS" -gt 0 ] 2>/dev/null && mkdir -p "$GATE_LOCKS" 2>/dev/null || return 0
+  local i waited=""
+  while :; do
+    for ((i = 1; i <= GATE_SLOTS; i++)); do
+      exec 9>>"$GATE_LOCKS/slot-$i"
+      if lockf -s -t 0 9; then
+        echo "$(pwd) (pid $$, since $(date +%H:%M:%S))" >"$GATE_LOCKS/slot-$i.who"
+        [ -n "$waited" ] && echo "  · a gate slot came free after $((SECONDS - waited))s"
+        return 0
+      fi
+      exec 9>&-
+    done
+    if [ -z "$waited" ]; then
+      waited=$SECONDS
+      echo "→ waiting for a gate slot: $GATE_SLOTS gates are running on this Mac (CONCH_GATE_SLOTS sets how many)"
+      for ((i = 1; i <= GATE_SLOTS; i++)); do sed 's/^/    /' "$GATE_LOCKS/slot-$i.who" 2>/dev/null; done
+    fi
+    sleep 2
+  done
+}
+
 FAILED=""
 NEWLY_PASSED=""
 PIDS=()
@@ -265,7 +298,7 @@ NAMES=()
 launch() { # <check>
   local name=$1
   rm -f "$LOGS/$name.rc"
-  ( start=$SECONDS; stage "$name" >"$LOGS/$name.log" 2>&1; echo "$? $((SECONDS - start))" >"$LOGS/$name.rc" ) &
+  ( exec 9>&-; start=$SECONDS; stage "$name" >"$LOGS/$name.log" 2>&1; echo "$? $((SECONDS - start))" >"$LOGS/$name.rc" ) &
   PIDS+=($!)
   NAMES+=("$name")
 }
@@ -319,6 +352,7 @@ wait_all() {
   NAMES=()
 }
 
+if [ -n "$RUN_INSTALL" ] || { [ "${#WORK[@]}" -gt 0 ] && [ "${WORK[*]}" != gap ]; }; then take_slot; fi
 if [ -n "$RUN_INSTALL" ]; then
   echo "→ install"
   launch install

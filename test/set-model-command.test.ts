@@ -99,7 +99,7 @@ test("over the real socket, the CLI's client gets a validated set-model ack", as
 
   await expect(sendControlMessage(socketPath, {
     kind: "session-command", sessionId: "s1", command: "set-model", model: "opus",
-  })).resolves.toEqual({
+  }, 10_000)).resolves.toEqual({
     ok: true,
     response: { kind: "session-ack", sessionId: "s1", command: "set-model", changed: true, label: "morrow" },
   });
@@ -108,7 +108,7 @@ test("over the real socket, the CLI's client gets a validated set-model ack", as
   // Hostile input is refused at the one validation boundary, in words.
   await expect(sendControlMessage(socketPath, {
     kind: "session-command", sessionId: "s1", command: "set-model", model: "-opus",
-  })).resolves.toEqual({
+  }, 10_000)).resolves.toEqual({
     ok: true,
     response: { kind: "session-error", error: "set-model: model cannot start with -" },
   });

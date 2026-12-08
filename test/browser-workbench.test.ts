@@ -17,6 +17,7 @@ import {
 import {
   BROWSER_APP_DOWN,
   BROWSER_KINDS,
+  BROWSER_OPEN_RESOLVE_MS,
   BROWSER_TABS_PER_SESSION,
   BrowserWorkbench,
   pausedRefusal,
@@ -268,8 +269,10 @@ async function served(options: { appRunning?: () => boolean; ackMs?: number; tim
     folder: () => folder,
     now: options.now ?? Date.now,
     profiles: () => profiles,
-    ackMs: options.ackMs ?? 2_000,
-    timeoutMs: options.timeoutMs ?? 4_000,
+    // The app's stand-in here answers as soon as it can: room for a loaded Mac's pauses, which the 2 s ack and 4 s
+    // command these had did not leave (2026-12-08). A test of the deadlines passes its own.
+    ackMs: options.ackMs ?? 10_000,
+    timeoutMs: options.timeoutMs ?? 15_000,
     ...(options.appRunning ? { appRunning: options.appRunning } : {}),
     ...(options.store ? { store: fileTabStore(options.store) } : {}),
   });
@@ -426,7 +429,8 @@ describe("agent B's open is answered inside the shim's wait", () => {
     const started = Date.now();
     expect(await service.handle({ kind: "browser-open", url: "https://acme.dev", callerPid: 4242 }))
       .toEqual({ kind: "browser-error", error: "conch can't tell which session opened it: finding its session took too long" });
-    expect(Date.now() - started).toBeLessThan(2_000);
+    // Its 30 ms, not the default: a loaded Mac's pause of a few seconds is no reason to fail.
+    expect(Date.now() - started).toBeLessThan(BROWSER_OPEN_RESOLVE_MS);
     expect(workbench.tabs()).toEqual([]);
   });
 });

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { waitFor } from "./wait-for.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -441,7 +442,7 @@ describe("the daemon fetches what the app cannot carry, and says where it stands
     expect(h.statuses.at(-1)!.state).toBe("off");
     mkdirSync(join(root, "models"), { recursive: true });
     writeFileSync(join(root, "models", "whisper.bin"), "placed by setup");
-    for (let i = 0; i < 100 && h.statuses.at(-1)!.state !== "ready"; i++) await Bun.sleep(10);
+    await waitFor(() => h.statuses.at(-1)!.state === "ready", { everyMs: 10 });
     await h.manager.settled();
     expect(h.statuses.at(-1)!.state).toBe("ready");
     expect(await ready).toBeTrue(); // and whisper-server starts

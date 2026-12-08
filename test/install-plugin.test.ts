@@ -186,7 +186,7 @@ describe("plugin installer helpers", () => {
     );
     expect(mcp.mcpServers.conch.command).toEndWith("/conch");
     expect(mcp.mcpServers.conch.args).toEqual(["mcp"]);
-  }, 15_000);
+  }, 60_000);
 });
 
 describe("a Homebrew upgrade of bun", () => {

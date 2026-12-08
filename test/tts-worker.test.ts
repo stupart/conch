@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { WAIT_MS } from "./wait-for.ts";
 import {
   mkdtempSync,
   readFileSync,
@@ -139,7 +140,7 @@ function protocolRecords(path: string): Array<{
     .map((line) => JSON.parse(line));
 }
 
-async function waitUntil(predicate: () => boolean, timeoutMs = 1_000): Promise<void> {
+async function waitUntil(predicate: () => boolean, timeoutMs = WAIT_MS): Promise<void> {
   const deadline = performance.now() + timeoutMs;
   while (!predicate()) {
     if (performance.now() >= deadline) throw new Error("condition did not become true before timeout");
@@ -486,7 +487,7 @@ describe("Kokoro by mode (D1)", () => {
     await Bun.sleep(60);
     expect(busy.worker.snapshot().status).not.toBe("unloaded");
     await expect(pending).rejects.toBeInstanceOf(TtsWorkerTimeoutError);
-    await waitUntil(() => busy.worker.snapshot().status === "unloaded", 3_000);
+    await waitUntil(() => busy.worker.snapshot().status === "unloaded");
     expect(busy.pids).toHaveLength(2);
     expect(busy.kills.map((kill) => kill.pid).sort()).toEqual([...busy.pids].sort());
   });
@@ -562,9 +563,9 @@ describe("a sleeping Mac is not a hung worker (2026-10-23)", () => {
     expect(harness.worker.snapshot().requests).toBe(0);
     // Awake for good: the first check waits an interval from the wake, then runs, and its WAV is deleted unplayed.
     clock.asleep = false;
-    await waitUntil(() => harness.worker.snapshot().requests >= 1, 2_000);
+    await waitUntil(() => harness.worker.snapshot().requests >= 1);
     expect(harness.worker.snapshot()).toMatchObject({ status: "ready", hardRestarts: 0, spawnAttempts: 1 });
-    await Bun.sleep(30);
+    await waitUntil(() => !readdirSync(harness.root).some((name) => name.endsWith(".wav")));
     expect(readdirSync(harness.root).filter((name) => name.endsWith(".wav"))).toEqual([]);
   });
 
@@ -577,7 +578,7 @@ describe("a sleeping Mac is not a hung worker (2026-10-23)", () => {
     expect(harness.worker.isReady()).toBeTrue();
 
     harness.worker.setHealthChecks(true);
-    await waitUntil(() => harness.worker.snapshot().requests >= 1, 2_000);
+    await waitUntil(() => harness.worker.snapshot().requests >= 1);
 
     // And off again stops the next one: the count holds.
     harness.worker.setHealthChecks(false);
