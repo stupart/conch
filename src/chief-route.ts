@@ -745,6 +745,11 @@ export class ChiefRouter {
       return marked;
     });
     if (user) this.#deps.event?.({ id, kind: "route-cancelled-user" });
+    // A lead whose hop was stopped last heard it was on its way: it is told the item is still its own.
+    if (pending.by) {
+      const now = this.#deps.file.inbox.items.find((item) => item.id === id);
+      if (now) void this.#tellOwner({ ...now, owner: { sessionId: pending.by } }, CHIEF_OF_STAFF.notHandedDown(id));
+    }
     this.#deps.log(`inbox: the route of ${id} to "${label}" was cancelled`);
     this.#deps.changed?.();
     return { kind: "chief-inbox", done: `cancelled: ${id} won't go to "${label}"` };

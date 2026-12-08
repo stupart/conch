@@ -1312,6 +1312,14 @@ describe("a lead hands an item down to a team under its own", () => {
     expect(d.typed.filter(([to]) => to === "lead-c")).toEqual([]);
     expect(itemFor(d.inbox(), "i-1", "lead-a")?.yoursToActOn).toBe(true);
     expect(d.held("i-1").routeHistory?.at(-1)).toMatchObject({ to: "lead-c", by: "lead-a", cancelledBy: "user" });
+    // The lead, last told the hop was on its way, hears that it wasn't, once.
+    expect(d.typed.filter(([to, text]) => to === "lead-a" && text.includes("i-1") && framed(text) === undefined)).toHaveLength(1);
+
+    d.route("i-1", "lead-c", "Dock does the berths", "lead-a");
+    expect(await d.takeBack("i-1")).toMatchObject({ kind: "chief-inbox" });
+    await d.elapse();
+    expect(d.typed.filter(([to]) => to === "lead-c")).toEqual([]);
+    expect(d.typed.filter(([to, text]) => to === "lead-a" && text.includes("i-1") && framed(text) === undefined)).toHaveLength(2);
 
     d.route("i-1", "lead-c", "Dock does the berths", "lead-a");
     await d.elapse();
