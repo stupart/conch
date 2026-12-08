@@ -492,7 +492,11 @@ export type FocusGroupsRequest = { kind: "focus-groups" } & (
   | { action: "add"; group: string; sessions: string[] }
   | { action: "remove"; sessions: string[] }
   /** `session` null: the group has no lead now. `caller`, the session the CLI verified: only the chief of staff's is taken. */
-  | { action: "lead"; group: string; session: string | null; caller: string }
+  /**
+   * `check`: whether `caller` may name this team's lead at all, changing nothing (`conch agent start --lead` asks before it
+   * starts anything); `session` is null then. The answer names the team (`team`), for the lead's brief.
+   */
+  | { action: "lead"; group: string; session: string | null; caller: string; check?: true }
   | { action: "lead-new"; group: string; item: string; caller: string }
   | { action: "pause"; group: string; caller?: string; whenIdle?: true; preview?: true }
   | { action: "resume"; group: string; caller?: string; item?: string; preview?: true; host?: "terminal" | "background" }
@@ -558,7 +562,8 @@ export function decodeFocusGroupsRequest(body: unknown): FocusGroupsRequest | { 
   if (action === "lead") {
     if (body.session !== null && !sessionKey(body.session)) return { error: "session is the lead's session id, or null for none" };
     if (!sessionKey(body.caller)) return { error: "caller is the calling session's id: only the chief of staff, or for a sub-team a lead above it, sets a lead" };
-    return { kind: "focus-groups", action, group: body.group as string, session: body.session as string | null, caller: body.caller };
+    if (body.check !== undefined && (body.check !== true || body.session !== null)) return { error: "check is true when present, with session null: it asks, and names no one" };
+    return { kind: "focus-groups", action, group: body.group as string, session: body.session as string | null, caller: body.caller, ...(body.check === true ? { check: true as const } : {}) };
   }
   if (action === "priority") {
     if (!isFocusPriority(body.priority)) return { error: "priority is top, working or shelf" };
@@ -610,7 +615,7 @@ export function editSidebarGroups(
     /** conch's Mac app asked, proved by its signature: it may make a team under any (a fork of a team with sub-teams). */
     app?: boolean;
   },
-): { ok: true; value: SidebarGroups; said: string } | { ok: false; error: string } {
+): { ok: true; value: SidebarGroups; said: string; team?: { id: string; name: string; goal?: string } } | { ok: false; error: string } {
   const next: SidebarGroups = { ...layout, groups: layout.groups.map((group) => ({ ...group })), placements: { ...layout.placements }, sections: [...layout.sections] };
   const nameProblem = (name: string, renaming?: string): string | undefined => {
     const trimmed = name.trim();
@@ -697,6 +702,8 @@ export function editSidebarGroups(
       if (!chief && !leadsAbove(layout, request.caller, group.id)) {
         return { ok: false, error: `only conch's chief of staff, or the lead of a team above ${group.name}, sets its lead` };
       }
+      // Asked before a start: the session it will start is the caller's by construction, so only the rest is asked.
+      if (request.check) return { ok: true, value: layout, said: `you may name ${group.name}'s lead`, team: { id: group.id, name: group.name, ...(group.goal ? { goal: group.goal } : {}) } };
       if (request.session === null) {
         if (group.lead) group.previousLead = group.lead;
         delete group.lead;

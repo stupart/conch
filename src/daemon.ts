@@ -2156,6 +2156,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       if (old && old !== request.session && [...panelSessions.keys()].some((id) => parseWindowKey(id).sessionId === old)) {
         return { kind: "focus-groups-error", error: "close the existing lead before clearing or replacing it" };
       }
+      // A start with --lead puts its session in the team first, which a paused team refuses.
+      if (request.check && group && pausedTeams.get(group.id)) return { kind: "focus-groups-error", error: "resume this team before adding members" };
     }
     const edited = editSidebarGroups(sidebarLayout, request, {
       newId: () => `group:${crypto.randomUUID()}`,
@@ -2172,6 +2174,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       },
     });
     if (!edited.ok) return { kind: "focus-groups-error", error: edited.error };
+    if (request.action === "lead" && request.check) return { kind: "focus-groups", done: edited.said, ...(edited.team ? { team: edited.team } : {}) };
     const saved = saveLayout(edited.value, "an agent's change");
     if (!saved.ok) return { kind: "focus-groups-error", error: saved.error };
     log(`project teams, by an agent: ${edited.said}`);
@@ -6050,7 +6053,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         isChief: (id) => chief.met(id),
         walk: (pid) => sessionForCallerPid(pid, { infos: [...panelSessions.values()], claudeDir: cfg.claudeDir }),
         edit: (checked) => {
-          const group = checked.action === "lead" ? projectTeam(sidebarLayout, checked.group)?.id : undefined;
+          const group = checked.action === "lead" && !checked.check ? projectTeam(sidebarLayout, checked.group)?.id : undefined;
           const result = editFocusGroups(checked);
           if (group && result.kind === "focus-groups" && inboxFile.inbox.leadPending?.some((one) => one.group === group)) {
             if (!inboxFile.save({ ...inboxFile.inbox, leadPending: inboxFile.inbox.leadPending.filter((one) => one.group !== group) })) {

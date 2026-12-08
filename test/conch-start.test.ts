@@ -16,6 +16,7 @@ import { startedSessionFor, type PendingStart } from "../src/session-start-wait.
 import { validateControlMessage, validateControlResponse, type ControlResult, type RuntimeControlMessage } from "../src/settings.ts";
 import type { ClaudeSessionSignIn } from "../src/claude-session-sign-ins.ts";
 import type { SessionInfo } from "../src/sessions.ts";
+import { editSidebarGroups, type FocusGroupsRequest, type SidebarGroups } from "../src/sidebar-groups.ts";
 
 // 2026-11-10: the user wanted a session that was out of credits to have conch start a Fable agent for him on another
 // account. `conch_start` starts a session through the daemon, on a
@@ -285,5 +286,43 @@ describe("knowing the session a start opened", () => {
     const ask = { ...pending({ tty: "ttys012" }), resuming: "old" };
     expect((await startedSessionFor([resumed], ask, look({ 9: "ttys012" })))?.sessionId).toBe("old");
     expect(await startedSessionFor([resumed], ask, look({ 9: "ttys009" }))).toBeUndefined();
+  });
+});
+
+// 2026-12-08: a lead may start the lead of a team under its own with --lead. Whether it may is asked of the daemon's own
+// rule before anything starts: a session told it leads a team must be that team's lead.
+describe("conch_start --lead asks first", () => {
+  const layout: SidebarGroups = { v: 1, placements: {}, rows: {}, sections: [], groups: [
+    { id: "group:product", name: "Product", lead: "p-lead" },
+    { id: "group:web", name: "Web", parent: "group:product", goal: "Ship the web app" },
+    { id: "group:docs", name: "Docs", lead: "d-lead", parent: "group:product" },
+  ] };
+  /** The daemon, as far as a project team's request goes: the edit the socket applies, for the session asking. */
+  const daemon = (asked: FocusGroupsRequest[]): McpDependencies["focusGroups"] => async (_socket, request) => {
+    asked.push(request);
+    if (request.action !== "lead" && request.action !== "add") return { ok: true, reply: { kind: "focus-groups" } };
+    const edited = editSidebarGroups(layout, request, { newId: () => "group:new", headOf: (id) => id, isChief: (id) => id === "chief" });
+    return { ok: true, reply: edited.ok ? { kind: "focus-groups", done: edited.said, ...(edited.team ? { team: edited.team } : {}) } : { kind: "focus-groups-error", error: edited.error } };
+  };
+  const as = (session: string): Partial<McpDependencies> => ({ shellCaller: async () => ({ binding: { status: "verified", session: { sessionId: session } as SessionInfo } }) });
+
+  test("a sibling's lead and a session that leads nothing are refused, and nothing is started", async () => {
+    for (const who of ["d-lead", "worker"]) {
+      const sent: Array<{ message: Sent; timeoutMs?: number }> = [];
+      const asked: FocusGroupsRequest[] = [];
+      const reply = await call(createMcpToolHandlers(CONFIG, fakes(() => started(), sent, { ...as(who), focusGroups: daemon(asked) })), { team: "Web", lead: true, host: "background" });
+      expect(reply.error).toBe(true);
+      expect(sent).toEqual([]);
+      expect(asked.map((one) => one.action)).toEqual(["lead"]);
+    }
+  });
+
+  test("a lead above the team starts it on a lead's brief, then names it", async () => {
+    const sent: Array<{ message: Sent; timeoutMs?: number }> = [];
+    const asked: FocusGroupsRequest[] = [];
+    const reply = await call(createMcpToolHandlers(CONFIG, fakes(() => started(), sent, { ...as("p-lead"), focusGroups: daemon(asked) })), { team: "Product › Web", lead: true, host: "background" });
+    expect(reply.json()).toMatchObject({ outcome: "started", sessionId: "new-1", team: "Product › Web", lead: "yes" });
+    expect(sent.map(({ message }) => (message as StartMessage).prompt?.includes('"Web"'))).toEqual([true]);
+    expect(asked.map((one) => [one.action, "session" in one ? one.session : null])).toEqual([["lead", null], ["add", null], ["lead", "new-1"]]);
   });
 });

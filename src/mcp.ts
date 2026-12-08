@@ -2350,20 +2350,23 @@ export function createMcpToolHandlers(
         options[entry.name] = effort;
       }
       let prompt = optionalString(argumentsObject, "prompt")?.trim();
-      // A lead with nothing to start on starts on a lead's brief, as a fresh lead does (chief-leads.ts); a prompt given is
-      // the caller's brief, and nothing is put before it.
-      if (argumentsObject.lead === true && team && !prompt) {
-        const listed = await (dependencies.focusGroups ?? requestFocusGroups)(config.socketPath, { kind: "focus-groups", action: "list" });
-        if (!listed.ok) throw new Error(`failed: conch's daemon didn't say what ${team} is, so nothing was started`);
-        const groups = Array.isArray(listed.reply.groups) ? listed.reply.groups as Array<{ id?: unknown; name?: unknown; goal?: unknown }> : [];
-        const wanted = team.toLowerCase();
-        const found = groups.find((group) => group.id === team) ?? groups.find((group) => typeof group.name === "string" && group.name.toLowerCase() === wanted);
-        if (typeof found?.name !== "string") throw refusal(`refused: there is no project team called ${team}, so nothing was started`);
-        prompt = PROJECT_TEAM_LEAD.brief(found.name, typeof found.goal === "string" ? found.goal : undefined);
+      const starter = await callerBinding(config, dependencies, meta).catch(() => unverified("conch couldn't look"));
+      // Whether this caller may name the team's lead is asked before anything starts, by the daemon's own rule (the
+      // `check` form of `teams lead`): a session told it leads a team must lead it. With nothing to start on, it starts
+      // on a lead's brief, as a fresh lead does (chief-leads.ts); a prompt given is the caller's brief, and nothing is
+      // put before it.
+      if (argumentsObject.lead === true && team) {
+        if (starter.status !== "verified") throw refusal(`refused: conch couldn't tell which session is asking (${starter.reason}), so it started nothing to lead ${team}`);
+        const checked = decodeFocusGroupsRequest({ kind: "focus-groups", action: "lead", group: team, session: null, caller: starter.session.sessionId, check: true });
+        if (!checked || "error" in checked) throw new ToolInputError(checked?.error ?? "not a project team request");
+        const asked = await (dependencies.focusGroups ?? requestFocusGroups)(config.socketPath, checked);
+        if (!asked.ok) throw new Error(`failed: conch's daemon didn't say whether you may name ${team}'s lead, so nothing was started`);
+        if (asked.reply.kind === "focus-groups-error") throw refusal(`refused: ${String(asked.reply.error ?? "the daemon refused it")}; nothing was started`);
+        const named = isRecord(asked.reply.team) ? asked.reply.team : {};
+        if (!prompt) prompt = PROJECT_TEAM_LEAD.brief(typeof named.name === "string" ? named.name : team, typeof named.goal === "string" ? named.goal : undefined);
       }
       const invalid = startOptionsError({ backend, options }) ?? startPromptError({ prompt });
       if (invalid) throw new ToolInputError(`refused: ${invalid}`);
-      const starter = await callerBinding(config, dependencies, meta).catch(() => unverified("conch couldn't look"));
       const result = await dependencies.sendControlMessage(
         config.socketPath,
         {
