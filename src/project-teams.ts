@@ -74,7 +74,8 @@ export function planProjectTeam(layout: SidebarGroups, input: {
     sections: !existing && layout.sections.length ? [id, ...layout.sections] : layout.sections };
   const selected = validateSidebarGroups({ v: 1, groups: [group], placements: {}, rows: {}, sections: [] }, { templateExists: (template) => template === input.template });
   if (!selected.ok) return selected;
-  const canonical = selected.value.groups[0]!;
+  // Checked alone, a sub-team's parent isn't there to keep, nor its own working: both come back, and are checked below.
+  const canonical = { ...selected.value.groups[0]!, ...(group.parent !== undefined ? { parent: group.parent } : {}), ...(group.priority ? { priority: group.priority } : {}) };
   const checked = validateSidebarGroups({ ...next, groups: next.groups.map((one) => one.id === id ? canonical : one) },
     { preserveStoredFolders: true, templateExists: (template) => template === input.template || layout.groups.some((one) => one.template === template) });
   if (!checked.ok) return checked;

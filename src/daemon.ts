@@ -320,7 +320,7 @@ import { jobHasBackgroundTasks, ParkedJobAttacher } from "./parked-jobs.ts";
 import { claudeSwapRuns } from "./claude-swap-runs.ts";
 import { canonicalDir, elsewhereAccountLabel, elsewhereResumeRequest, ElsewhereWatch, registeredAccount, type ElsewhereRequest } from "./elsewhere.ts";
 import {
-  editSidebarGroups, familyHead, FOCUS_RANK, focusPriority, hasSidebarGroups, joinStartersTeam as startersTeamLayout, layoutForSave, listFocusGroups, readSidebarGroups, appLayoutSave,
+  editSidebarGroups, familyHead, FOCUS_RANK, focusPriority, hasSidebarGroups, publishedSidebarGroups, joinStartersTeam as startersTeamLayout, layoutForSave, listFocusGroups, readSidebarGroups, appLayoutSave,
   writeSidebarGroups, type FocusGroupsRequest, type SidebarGroups,
 } from "./sidebar-groups.ts";
 import { transcriptFolder } from "./review-roots.ts";
@@ -3702,7 +3702,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       // order (sidebar-groups.ts): each only when it says something.
       const outside = elsewhere.published();
       if (outside.length) lastPublishedPanelState.elsewhere = outside;
-      if (hasSidebarGroups(sidebarLayout)) lastPublishedPanelState.sidebarGroups = { ...sidebarLayout, groups: sidebarLayout.groups.map((group) => {
+      // A sub-team carries its "Parent › Child" (`displayName`), for a sidebar that draws teams flat.
+      if (hasSidebarGroups(sidebarLayout)) lastPublishedPanelState.sidebarGroups = { ...sidebarLayout, groups: publishedSidebarGroups(sidebarLayout).groups.map((group) => {
         const snapshot = pausedTeams.get(group.id);
         if (!snapshot) return group;
         // Partly paused: how many of its recorded members still run, for the sidebar to say so (SidebarLayout.pauseState).

@@ -39,7 +39,7 @@ import {
   type RuntimeControlMessage,
   type SettingKey,
 } from "./settings.ts";
-import { AGENT_COMMANDS, AGENT_INSTRUCTIONS, MAX_SPEAK_CHARS, movedToolDescription, type AgentInstructions } from "./agent-instructions.ts";
+import { AGENT_COMMANDS, AGENT_INSTRUCTIONS, MAX_SPEAK_CHARS, movedToolDescription, PROJECT_TEAM_LEAD, type AgentInstructions } from "./agent-instructions.ts";
 import { AgentUsageError, cliWorded, cliWording, parseAgentCommand, renderAgentAnswer, splitCommandLine, usageErrorText } from "./agent-commands.ts";
 import { checkBugReport, requestBugReport, bugRecord, BUG_REPORT_KIND, BUG_REPORT_REPLY_MS, type BugReportRequest } from "./bug-report.ts";
 import { decodeFocusGroupsRequest, requestFocusGroups, type FocusGroupsRequest } from "./sidebar-groups.ts";
@@ -511,7 +511,7 @@ export function buildMcpToolDefinitions(text: AgentInstructions = AGENT_INSTRUCT
           host: { type: "string", enum: ["terminal", "background"], description: "Optional. terminal (a Terminal window, the default) or background (conch's background host, no window)." },
           label: { type: "string", minLength: 1, maxLength: 80, description: "Optional. Its label in conch, e.g. \"Fable · research\"." },
           team: { type: "string", minLength: 1, description: "Optional. The project team it goes in, by name or id; left out, the team you are in." },
-          lead: { type: "boolean", description: "Optional, with team. It leads that team. The chief of staff's alone to say." },
+          lead: { type: "boolean", description: "Optional, with team. It leads that team: the chief of staff's to say, or for a team under another, a lead's above it. Without a prompt it starts on a lead's brief." },
         },
         additionalProperties: false,
       },
@@ -2033,7 +2033,7 @@ export function createMcpToolHandlers(
     // fits one.
     async conch_focus_groups(argumentsValue, meta) {
       const args = toolArguments(argumentsValue);
-      allowOnly(args, ["action", "name", "group", "priority", "sessions", "lead", "item", "folder", "whenIdle", "newWorktrees", "preview", "host"], { session: "sessions (a list)", tier: "priority" });
+      allowOnly(args, ["action", "name", "group", "priority", "sessions", "lead", "item", "folder", "whenIdle", "newWorktrees", "preview", "host", "parent"], { session: "sessions (a list)", tier: "priority", under: "parent" });
       // A group's lead: a session named as add names one, or none.
       let lead: string | null | undefined;
       if (args.lead !== undefined) {
@@ -2048,9 +2048,12 @@ export function createMcpToolHandlers(
         sessions = [];
         for (const query of args.sessions as string[]) sessions.push((await resolveSession(query, config, dependencies)).sessionId);
       }
-      // A lead, and the folder a fresh one starts in, are the chief of staff's to set (sidebar-groups.ts): the daemon checks who is asking.
-      const caller = args.action === "lead" || args.action === "lead-new" || args.action === "folder" || args.action === "pause" || args.action === "resume" || args.action === "fork" ? (await verifiedCaller(args.action === "folder" ? "set a project team's folder" : "change a project team", config, dependencies, meta)).sessionId
-        : args.action === "rename" ? await callerBinding(config, dependencies, meta).then((binding) => binding.status === "verified" ? binding.session.sessionId : undefined, () => undefined)
+      // A lead, and the folder a fresh one starts in, are the chief of staff's to set, or a lead's above a sub-team, and so is
+      // a team made under another (sidebar-groups.ts): the daemon checks who is asking.
+      const underAnother = args.action === "new" && args.parent !== undefined;
+      const caller = args.action === "lead" || args.action === "lead-new" || args.action === "folder" || args.action === "pause" || args.action === "resume" || args.action === "fork" || underAnother
+        ? (await verifiedCaller(args.action === "folder" ? "set a project team's folder" : underAnother ? "make a team under another" : "change a project team", config, dependencies, meta)).sessionId
+        : args.action === "rename" || args.action === "priority" ? await callerBinding(config, dependencies, meta).then((binding) => binding.status === "verified" ? binding.session.sessionId : undefined, () => undefined)
         : undefined;
       const { lead: _lead, ...rest } = args;
       const checked = decodeFocusGroupsRequest({ ...rest, kind: "focus-groups", action: args.action ?? "list", ...(sessions ? { sessions } : {}), ...(lead !== undefined ? { session: lead } : {}), ...(caller ? { caller } : {}) });
@@ -2346,7 +2349,18 @@ export function createMcpToolHandlers(
         if (!entry?.choices?.includes(effort)) throw new ToolInputError(`effort for ${adapter.displayName} is one of ${entry?.choices?.join(", ") ?? "nothing: it takes none"}`);
         options[entry.name] = effort;
       }
-      const prompt = optionalString(argumentsObject, "prompt")?.trim();
+      let prompt = optionalString(argumentsObject, "prompt")?.trim();
+      // A lead with nothing to start on starts on a lead's brief, as a fresh lead does (chief-leads.ts); a prompt given is
+      // the caller's brief, and nothing is put before it.
+      if (argumentsObject.lead === true && team && !prompt) {
+        const listed = await (dependencies.focusGroups ?? requestFocusGroups)(config.socketPath, { kind: "focus-groups", action: "list" });
+        if (!listed.ok) throw new Error(`failed: conch's daemon didn't say what ${team} is, so nothing was started`);
+        const groups = Array.isArray(listed.reply.groups) ? listed.reply.groups as Array<{ id?: unknown; name?: unknown; goal?: unknown }> : [];
+        const wanted = team.toLowerCase();
+        const found = groups.find((group) => group.id === team) ?? groups.find((group) => typeof group.name === "string" && group.name.toLowerCase() === wanted);
+        if (typeof found?.name !== "string") throw refusal(`refused: there is no project team called ${team}, so nothing was started`);
+        prompt = PROJECT_TEAM_LEAD.brief(found.name, typeof found.goal === "string" ? found.goal : undefined);
+      }
       const invalid = startOptionsError({ backend, options }) ?? startPromptError({ prompt });
       if (invalid) throw new ToolInputError(`refused: ${invalid}`);
       const starter = await callerBinding(config, dependencies, meta).catch(() => unverified("conch couldn't look"));

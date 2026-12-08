@@ -465,10 +465,12 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
     },
   },
   teams: {
-    flags: { priority: "value", new: "bool", for: "value", "when-idle": "bool", "new-worktrees": "bool", host: "value" },
+    flags: { priority: "value", new: "bool", for: "value", "when-idle": "bool", "new-worktrees": "bool", host: "value", under: "value" },
     build(parsed, context, command) {
       const [action = "list", ...rest] = parsed.words;
       const priority = parsed.values.get("priority");
+      const under = parsed.values.get("under");
+      if (under !== undefined && action !== "new") fail(command, "--under goes with teams new: the team to make it under");
       const fresh = parsed.bools.has("new");
       const item = parsed.values.get("for");
       const whenIdle = parsed.bools.has("when-idle");
@@ -491,7 +493,7 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
           return { action };
         case "new":
           if (!rest.length) fail(command, "the new team's name is missing");
-          return defined({ action, name: rest.join(" "), priority: priority === undefined ? undefined : tier(priority) });
+          return defined({ action, name: rest.join(" "), priority: priority === undefined ? undefined : tier(priority), parent: under });
         case "rename":
           if (rest.length < 2) fail(command, "the team and its new name are missing (quote a team's name that has spaces in it)");
           return { action, group: rest[0], name: rest.slice(1).join(" ") };
