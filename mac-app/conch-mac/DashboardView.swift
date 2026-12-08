@@ -1,6 +1,7 @@
 import AppKit
 import ConchDesign
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension Notification.Name {
     /// ⌘B, from the menu — posted like the palette's, so the shortcut works whatever has focus.
@@ -718,6 +719,12 @@ private struct SessionLedger: View {
     }
     /// The folder a header drag is currently over, for the tint that says "this slot".
     @State private var dropTargetFolderID: String?
+    /// The team whose header's upper edge a team's header is over: it goes just above it, beside it (the line).
+    @State private var dropBeforeFolderID: String?
+    /// The section whose header is being dragged, as `draggingSessionID` is the session's.
+    @State private var draggingSectionID: String?
+    /// How far a team under another is drawn in, for each team above it.
+    private static let nestIndent: CGFloat = 14
     /// The order the user dragged the folders into, newline-joined like the other sidebar
     /// preferences (`conch.sidebarWidth`, `conch.sidebarCollapsed`) so it survives a relaunch;
     /// `WorkspaceModel` is in-memory and forgets everything at quit. The rule for what the
@@ -796,20 +803,51 @@ private struct SessionLedger: View {
         return plan.canDrag(id) ? id : nil
     }
 
-    /// A section's header dropped on another takes its slot (SessionGrouping.order); a session dropped on a header goes
-    /// to the end of that section, if it may (`SidebarLayout.accepts`). Anything else that lands here as text — a
-    /// dragged selection from the transcript — is refused.
-    private func dropFolder(_ items: [String], onto target: String) -> Bool {
+    /// A section's header dropped on another takes its slot (SessionGrouping.order); a team's dropped on a team's goes
+    /// under it, or just above it on its upper edge (`zone`, 2026-12-08: `SidebarLayout.droppingSection`), and on a
+    /// folder's or a running team's is back at the top level. A session dropped on a header goes to the end of that
+    /// section, if it may (`SidebarLayout.accepts`). Anything else that lands here as text — a dragged selection from the
+    /// transcript — is refused.
+    private func dropFolder(_ items: [String], onto target: String, zone: SidebarSectionDrop = .into) -> Bool {
         let plan = arrangement
         if let session = draggedSession(items, plan: plan) { return move(session, into: target, before: nil) }
-        guard let dragged = items.first, dragged != target,
-              plan.sections.contains(where: { $0.id == dragged }) else { return false }
-        apply(layout.movingSection(dragged, onto: target, shown: plan.underlyingSections, fallbackOrder: folderOrder))
+        guard let dragged = items.first, dragged != target, plan.sections.contains(where: { $0.id == dragged }),
+              let next = layout.droppingSection(dragged, onto: target, at: zone, shown: plan.underlyingSections, fallbackOrder: folderOrder)
+        else { return false }
+        apply(next)
         return true
     }
 
+    /// What this app is dragging now, as its drag carries it: a session's or a section's, never a drag that was cancelled
+    /// and left its id behind, nor text from elsewhere.
+    private var draggedNow: String? {
+        let payload = NSPasteboard(name: .drag).string(forType: .string)
+        if let session = draggingSessionID, payload == "\(Self.sessionDrag)\(session)" { return payload }
+        if let section = draggingSectionID, payload == section { return payload }
+        return nil
+    }
+
+    /// Whether what is being dragged may land on `target`'s header there: the same rules the drop keeps. `plan` is the
+    /// body's: this is asked at every move of the pointer.
+    private func headerDropAccepted(onto target: String, zone: SidebarSectionDrop, plan: ChiefSidebar.Arrangement) -> Bool {
+        guard let dragged = draggedNow else { return false }
+        if let session = draggedSession([dragged], plan: plan) { return plan.canMove(session, into: target, before: nil) }
+        return dragged != target && layout.droppingSection(dragged, onto: target, at: zone, shown: plan.underlyingSections, fallbackOrder: folderOrder) != nil
+    }
+
+    /// The ring round a header for what lands in it or takes its slot, or the line above a team's for a team going just
+    /// above it; nil when the drag has left it.
+    private func showHeaderDrop(onto target: String, zone: SidebarSectionDrop?) {
+        let line = zone == .before && draggingSectionID.flatMap { layout.group($0) } != nil && layout.group(target) != nil
+        let before = line ? target : (dropBeforeFolderID == target ? nil : dropBeforeFolderID)
+        let ring = zone != nil && !line ? target : (dropTargetFolderID == target ? nil : dropTargetFolderID)
+        // Asked at every move of the pointer: the list is drawn again only when what it shows changes.
+        if before != dropBeforeFolderID { dropBeforeFolderID = before }
+        if ring != dropTargetFolderID { dropTargetFolderID = ring }
+    }
+
     /// A session dropped on a row lands just above it, in that row's section; a header dropped on a row takes the slot
-    /// of the row's section.
+    /// of the row's section, or for a team's in a team's section goes under that team.
     private func dropOnRow(_ items: [String], row: SessionRow.ID) -> Bool {
         let plan = arrangement
         guard let section = plan.sections.first(where: { $0.sessionIDs.contains(row) }) else { return false }
@@ -858,15 +896,26 @@ private struct SessionLedger: View {
         let name = groupName
         if layout.nameProblem(name, renaming: naming.renaming) != nil {
             // Asked again, with what was wrong, once this alert has gone.
-            DispatchQueue.main.async { self.naming = GroupNaming(renaming: naming.renaming, placing: naming.placing, problem: layout.nameProblem(name, renaming: naming.renaming)) }
+            DispatchQueue.main.async {
+                self.naming = GroupNaming(renaming: naming.renaming, placing: naming.placing, under: naming.under,
+                                          problem: layout.nameProblem(name, renaming: naming.renaming))
+            }
             return
         }
         if let id = naming.renaming {
             apply(layout.renamingGroup(id, to: name))
         } else {
-            apply(layout.creatingGroup(named: name, placing: naming.placing, shown: arrangement.underlyingSections, fallbackOrder: folderOrder))
+            apply(layout.creatingGroup(named: name, placing: naming.placing, under: naming.under,
+                                       shown: arrangement.underlyingSections, fallbackOrder: folderOrder))
         }
         self.naming = nil
+    }
+
+    /// The naming alert's title: a new team, one under another, or a rename.
+    private var namingTitle: String {
+        if naming?.renaming != nil { return "Rename Project Team" }
+        if let under = naming?.under { return "New Sub-team of \(layout.group(under)?.name ?? "this team")" }
+        return "New Project Team"
     }
 
     /// Not in conch's button: Resume and Add ask first (`ElsewhereText.confirmation`); Resume… opens New session.
@@ -1048,6 +1097,9 @@ private struct SessionLedger: View {
                         // Once a body: read in the loop below, it mapped every browser tab again for each row.
                         let browserAsks = self.browserAsks
                         let inboxBySession = Dictionary(state.rows.map { ($0.id, $0.inboxItems) }, uniquingKeysWith: { first, _ in first })
+                        // The headers, each team under its parent and none under a folded one, with their counts: once a
+                        // body, never per row (ConchDesign/SidebarTree.swift).
+                        let outline = plan.outline(collapsed: collapsedFolders, itemsBySession: inboxBySession)
                         ScrollView {
                             // Eager, not lazy (2026-10-05). The app froze five times, the main thread pegged
                             // in a LazyVStack that never stopped re-placing its rows (LazySubviewPlacements,
@@ -1085,8 +1137,11 @@ private struct SessionLedger: View {
                                 // in. The rule — and the cases that make it interesting, two
                                 // checkouts of one repo and a child whose folder differs from
                                 // its parent's — is ConchDesign/SessionGrouping.swift; the user's
-                                // own groups and order on top of it, ConchDesign/SidebarLayout.swift.
-                                ForEach(plan.sections) { folder in
+                                // own groups and order on top of it, ConchDesign/SidebarLayout.swift. A team under
+                                // another is drawn under it, indented, by its own name (2026-12-08, SidebarTree.swift).
+                                ForEach(outline) { entry in
+                                    let folder = entry.section
+                                    let indent = CGFloat(entry.depth) * Self.nestIndent
                                     if let team = folder.team {
                                         // A running team's members under its name and task, wherever each works
                                         // (2026-11-12). Dragged and dropped as a folder's header is.
@@ -1106,10 +1161,11 @@ private struct SessionLedger: View {
                                         }
                                         .onDrag {
                                             draggingSessionID = nil
+                                            draggingSectionID = folder.id
                                             return NSItemProvider(object: folder.id as NSString)
                                         }
                                         .dropDestination(for: String.self) { items, _ in
-                                            defer { draggingSessionID = nil; dropTargetRowID = nil }
+                                            defer { draggingSessionID = nil; draggingSectionID = nil; dropTargetRowID = nil }
                                             return dropFolder(items, onto: folder.id)
                                         } isTargeted: { over in
                                             if over {
@@ -1121,43 +1177,48 @@ private struct SessionLedger: View {
                                         .id("folder:\(folder.id)")
                                     } else if !folder.name.isEmpty {
                                         FolderHeader(
-                                            name: folder.name,
-                                            count: folder.sessionIDs.count,
-                                            isCollapsed: collapsedFolders.contains(folder.id),
+                                            name: entry.title,
+                                            count: entry.count,
+                                            isCollapsed: entry.isFolded,
                                             isDropTarget: dropTargetFolderID == folder.id,
-                                            // A project team's Top or Shelf, quietly (2026-11-23); a folder has none.
-                                            priority: layout.priority(of: folder.id),
+                                            // A project team's Top or Shelf, quietly (2026-11-23); a folder has none, and a
+                                            // sub-team that takes its parent's shows none of its own.
+                                            priority: layout.ownPriority(of: folder.id),
                                             pausedSummary: layout.pausedSummary(of: folder.id),
-                                            openItems: folder.isGroup ? ChiefSidebar.openItems(in: folder, itemsBySession: inboxBySession) : 0,
+                                            openItems: entry.openItems,
+                                            subTeamOf: entry.parentTitle,
+                                            dropsBefore: dropBeforeFolderID == folder.id,
                                             onToggle: { toggleFolder(folder.id) }
                                         )
                                         .equatable()
+                                        .padding(.leading, indent)
                                         // Drag a section onto another to take its slot, and a session onto
                                         // a header to put it at the end of that section (2026-11-12): any of
                                         // the user's groups, or its own folder, never another folder, which
-                                        // would contradict where it runs (`SidebarLayout.accepts`).
+                                        // would contradict where it runs (`SidebarLayout.accepts`). A team's
+                                        // header dropped on a team's goes under it, or beside it on its upper
+                                        // edge (2026-12-08, `SectionHeaderDrop`).
                                         // ponytail: the payload is the path as plain text;
                                         // a custom UTType if a stray text drop ever misfires.
                                         .onDrag {
                                             draggingSessionID = nil
+                                            draggingSectionID = folder.id
                                             return NSItemProvider(object: folder.id as NSString)
                                         }
-                                        .dropDestination(for: String.self) { items, _ in
-                                            defer { draggingSessionID = nil; dropTargetRowID = nil }
-                                            return dropFolder(items, onto: folder.id)
-                                        } isTargeted: { over in
-                                            if over {
-                                                dropTargetFolderID = folder.id
-                                            } else if dropTargetFolderID == folder.id {
-                                                dropTargetFolderID = nil
+                                        .onDrop(of: [.text], delegate: SectionHeaderDrop(
+                                            accepts: { zone in headerDropAccepted(onto: folder.id, zone: zone, plan: plan) },
+                                            over: { zone in showHeaderDrop(onto: folder.id, zone: zone) },
+                                            perform: { payload, zone in
+                                                defer { draggingSessionID = nil; draggingSectionID = nil; dropTargetRowID = nil }
+                                                return dropFolder([payload], onto: folder.id, zone: zone)
                                             }
-                                        }
-                                        .contextMenu { sectionMenu(folder) }
-                                        .accessibilityActions { sectionMenu(folder, divided: false) }
+                                        ))
+                                        .contextMenu { sectionMenu(folder, tree: plan.tree) }
+                                        .accessibilityActions { sectionMenu(folder, tree: plan.tree, divided: false) }
                                         .id("folder:\(folder.id)")
                                     }
 
-                                    if !collapsedFolders.contains(folder.id) {
+                                    if !entry.isFolded {
                                         // A session's agents fold under it as a small group
                                         // rather than rows of their own (C4).
                                         let folderRows = rows(in: folder)
@@ -1167,7 +1228,7 @@ private struct SessionLedger: View {
                                                 .font(ConchTypography.font(size: 11))
                                                 .foregroundStyle(ConchPalette.textFaint)
                                                 .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
-                                                .padding(.leading, 20)
+                                                .padding(.leading, 20 + indent)
                                         }
                                         ForEach(folderRows.filter { $0.parentSessionId == nil }, id: \.id) { row in
                                           VStack(alignment: .leading, spacing: 0) {
@@ -1186,6 +1247,7 @@ private struct SessionLedger: View {
                                                 .padding(.leading, row.startedBySessionId == nil ? 0 : 30)
                                             }
                                           }
+                                          .padding(.leading, indent)
                                           // Drag a session to reorder it in its section, or into another group
                                           // (2026-11-12). It lands just above the row it is dropped on, where the
                                           // line is drawn; its agents and the sessions it started go with it.
@@ -1195,7 +1257,7 @@ private struct SessionLedger: View {
                                               }
                                           }
                                           .modifier(SessionDrag(id: plan.canDrag(row.id) ? "\(Self.sessionDrag)\(row.id)" : nil,
-                                                                onBegin: { draggingSessionID = row.id }))
+                                                                onBegin: { draggingSessionID = row.id; draggingSectionID = nil }))
                                           .dropDestination(for: String.self) { items, _ in
                                               defer { draggingSessionID = nil; dropTargetRowID = nil }
                                               return dropOnRow(items, row: row.id)
@@ -1381,14 +1443,15 @@ private struct SessionLedger: View {
             Text(team.group == nil ? "Its sessions keep running and return to their folders." : "Its sessions keep running. The project team and its sidebar section remain.")
         }
         // Naming a project team, new or renamed: one field, and what was wrong with the last try said under it.
-        .alert(naming?.renaming == nil ? "New Project Team" : "Rename Project Team", isPresented: Binding(
+        .alert(namingTitle, isPresented: Binding(
             get: { naming != nil }, set: { if !$0 { naming = nil } }
         )) {
             TextField("Name", text: $groupName)
             Button(naming?.renaming == nil ? "Create" : "Rename", action: commitNaming)
             Button("Cancel", role: .cancel) { naming = nil }
         } message: {
-            Text(naming?.problem ?? (naming?.placing == nil ? "A project team in the sidebar. Drag sessions into it; they keep running where they are." : "A project team with this session in it."))
+            Text(naming?.problem ?? (naming?.under != nil ? "A team inside this one, with a lead of its own once the chief names one. Drag sessions into it."
+                : naming?.placing == nil ? "A project team in the sidebar. Drag sessions into it; they keep running where they are." : "A project team with this session in it."))
         }
         // Not in conch's Resume and Add, asked first: what happens, and that the original is never stopped.
         .alert(
@@ -1408,7 +1471,7 @@ private struct SessionLedger: View {
     /// A section header's menu, and its VoiceOver actions: a project team's Priority, Rename and Delete, and New Project
     /// Team on any.
     @ViewBuilder
-    private func sectionMenu(_ folder: SessionFolder, divided: Bool = true) -> some View {
+    private func sectionMenu(_ folder: SessionFolder, tree: SidebarTree, divided: Bool = true) -> some View {
         if folder.isGroup {
             if layout.group(folder.id)?.paused == true || layout.group(folder.id)?.pausePending == true {
                 Button("Resume team…") { planResume(folder) }
@@ -1429,9 +1492,9 @@ private struct SessionLedger: View {
                 Menu("Priority") { priorityChoices(folder) }
             } else {
                 // VoiceOver's actions are flat: one each, named for what it sets.
-                ForEach(FocusPriority.allCases, id: \.self) { priority in
-                    if layout.priority(of: folder.id) != priority {
-                        Button("Priority: \(priority.title)") { apply(layout.settingPriority(priority, of: folder.id)) }
+                ForEach(priorityOptions(folder.id), id: \.title) { option in
+                    if !option.isCurrent {
+                        Button("Priority: \(option.title)") { apply(layout.settingPriority(option.priority, of: folder.id)) }
                     }
                 }
             }
@@ -1440,7 +1503,37 @@ private struct SessionLedger: View {
                 groupName = layout.groups.first { $0.id == folder.id }?.name ?? folder.name
                 naming = GroupNaming(renaming: folder.id, placing: nil)
             }
-            // Its sessions go back under their folders; nothing else is lost, so it isn't asked about.
+            // 2026-12-08: teams inside teams. Made here, under this one, as its last (never past four deep); and taken
+            // back out to the top level, which dragging its header onto a folder's or a running team's does too.
+            if tree.depth(of: folder.id) < SidebarTree.maxDepth, layout.groups.count < SidebarLayout.maxGroups {
+                Button("New Sub-team…") {
+                    groupName = ""
+                    naming = GroupNaming(renaming: nil, placing: nil, under: folder.id)
+                }
+            }
+            if tree.parent(of: folder.id) != nil {
+                Button("Move to Top Level") {
+                    apply(layout.nesting(folder.id, under: nil, shown: arrangement.underlyingSections, fallbackOrder: folderOrder))
+                }
+            }
+            if divided {
+                // The keyboard's way to put a team under another, as dragging its header onto that team's does.
+                // Built with the body, for every header: one tree for all of them (`plan.tree`), not one each.
+                let targets = layout.groups.filter {
+                    $0.id != tree.parent(of: folder.id) && !$0.paused && !$0.pausePending && tree.canNest(folder.id, under: $0.id)
+                }
+                if !targets.isEmpty {
+                    Menu("Move Under") {
+                        ForEach(targets) { target in
+                            Button(tree.path(of: target.id) ?? target.name) {
+                                apply(layout.nesting(folder.id, under: target.id, shown: arrangement.underlyingSections, fallbackOrder: folderOrder))
+                            }
+                        }
+                    }
+                }
+            }
+            // Its sessions go back under their folders, and the teams under it to the top level; nothing else is lost,
+            // so it isn't asked about.
             Button("Delete Project Team") { apply(layout.deletingGroup(folder.id)) }
             if divided { Divider() }
         }
@@ -1482,7 +1575,8 @@ private struct SessionLedger: View {
     /// The fork's name is always asked; above a few sessions, the question names how many it starts (`TeamBurst`).
     private func planFork(_ folder: SessionFolder) {
         Task {
-            let name = "\(folder.name) copy"
+            // Its own name: a sub-team's section is named by its place in the tree, which no team's name may hold.
+            let name = "\(layout.group(folder.id)?.name ?? folder.name) copy"
             switch await onTeamStartCount(.fork, folder.id, name) {
             case let .failure(refusal): teamPauseResult = refusal.message
             case let .success(count): forkCount = count; forkTeamName = name; forkingTeam = folder
@@ -1497,16 +1591,18 @@ private struct SessionLedger: View {
         Task { teamPauseResult = await onTeamPause("fork", team.id, false, name, newWorktrees, sessionHost) }
     }
 
-    /// Top, Working and Shelf, with a check on the group's own.
+    /// Top, Working and Shelf, with a check on the group's own; for a sub-team, first its parent's to take (again), checked
+    /// while it sets none of its own (`SidebarLayout.priorityOptions`).
     @ViewBuilder
     private func priorityChoices(_ folder: SessionFolder) -> some View {
-        let current = layout.priority(of: folder.id)
-        ForEach(FocusPriority.allCases, id: \.self) { priority in
-            Button { apply(layout.settingPriority(priority, of: folder.id)) } label: {
-                if current == priority { Label(priority.title, systemImage: "checkmark") } else { Text(priority.title) }
+        ForEach(priorityOptions(folder.id), id: \.title) { option in
+            Button { apply(layout.settingPriority(option.priority, of: folder.id)) } label: {
+                if option.isCurrent { Label(option.title, systemImage: "checkmark") } else { Text(option.title) }
             }
         }
     }
+
+    private func priorityOptions(_ id: String) -> [SidebarLayout.PriorityOption] { layout.priorityOptions(of: id) }
 
     /// Not in conch (2026-11-12): what discovery found running on this Mac with no row, at the bottom of the list, folded
     /// away until opened, and counted on its header (src/elsewhere.ts; ConchDesign/Elsewhere.swift says what each is).
@@ -1546,9 +1642,11 @@ private struct SessionLedger: View {
     private func scrollTargets(_ plan: ChiefSidebar.Arrangement) -> Set<String> {
         guard let state else { return [] }
         var targets: Set<String> = Set(plan.chiefChildren.filter { !$0.isAgent }.map(\.id))
-        for folder in plan.sections {
+        // The headers drawn: a team folded away under another isn't.
+        for entry in plan.outline(collapsed: collapsedFolders) {
+            let folder = entry.section
             if !folder.name.isEmpty { targets.insert("folder:\(folder.id)") }
-            guard !collapsedFolders.contains(folder.id) else { continue }
+            guard !entry.isFolded else { continue }
             for row in rows(in: folder) where row.parentSessionId == nil {
                 targets.insert(row.id)
             }
@@ -1563,16 +1661,15 @@ private struct SessionLedger: View {
     }
 
     /// Where the list shows a session, or nil when it is nowhere on it: its own row; for a sub-agent, its
-    /// session's row, which draws it; its folder's header while the folder is folded; and for a
-    /// dismissed session its row while the group is open, else the group's header.
+    /// session's row, which draws it; its folder's header while the folder is folded, or the header of the folded team
+    /// it is under; and for a dismissed session its row while the group is open, else the group's header.
     private func scrollTarget(for sessionID: SessionRow.ID, plan: ChiefSidebar.Arrangement) -> String? {
         guard let state else { return nil }
         let target: String?
         if let row = state.rows.first(where: { $0.id == sessionID }) {
             let shownID = row.parentSessionId ?? row.id
-            if let folder = plan.sections.first(where: { $0.sessionIDs.contains(shownID) }),
-               collapsedFolders.contains(folder.id) {
-                target = "folder:\(folder.id)"
+            if let folded = plan.header(showing: shownID, collapsed: collapsedFolders)?.folded {
+                target = "folder:\(folded)"
             } else {
                 target = shownID
             }
@@ -1616,13 +1713,14 @@ private struct SessionLedger: View {
         return asks
     }
 
-    /// The folder holding a session's row unfolded, and the row brought into view: a sub-agent's is its session's row,
-    /// which draws it. A dismissed session, or one the list doesn't hold, is left where it is.
+    /// The folder holding a session's row unfolded, and every team above it, and the row brought into view: a sub-agent's
+    /// is its session's row, which draws it. A dismissed session, or one the list doesn't hold, is left where it is.
     private func reveal(_ sessionID: SessionRow.ID, plan: ChiefSidebar.Arrangement) {
         guard let row = state?.rows.first(where: { $0.id == sessionID }) else { return }
         let shownID = row.parentSessionId ?? row.id
-        if let folder = plan.sections.first(where: { $0.sessionIDs.contains(shownID) }), collapsedFolders.contains(folder.id) {
-            collapsedFolders.remove(folder.id)
+        if let section = plan.header(showing: shownID, collapsed: collapsedFolders)?.section {
+            let folded = collapsedFolders.intersection([section] + plan.tree.ancestors(of: section))
+            if !folded.isEmpty { collapsedFolders.subtract(folded) }
         }
         revealing = LedgerReveal(id: sessionID)
     }
@@ -1644,10 +1742,12 @@ extension SessionLedger: Equatable {
     }
 }
 
-/// A group being named: a new one (with the session whose menu made it, if any), or one being renamed.
+/// A group being named: a new one (with the session whose menu made it, if any, or under the team whose menu made it),
+/// or one being renamed.
 private struct GroupNaming: Equatable {
     let renaming: String?
     let placing: String?
+    var under: String? = nil
     /// What was wrong with the name tried last, said in the alert asked again.
     var problem: String? = nil
 }
@@ -1753,6 +1853,10 @@ private struct FolderHeader: View {
     var pausedSummary: String? = nil
     /// Open inbox items in a folded project team, distinct across any shared windows.
     var openItems = 0
+    /// The team a sub-team is drawn under, by name, for VoiceOver (its place is the indent on screen).
+    var subTeamOf: String? = nil
+    /// A team's header is being dragged onto this one's upper edge, to go just above it: the line there.
+    var dropsBefore = false
     let onToggle: () -> Void
 
     @State private var hovering = false
@@ -1799,9 +1903,13 @@ private struct FolderHeader: View {
             RoundedRectangle(cornerRadius: 6)
                 .strokeBorder(ConchPalette.dropTarget, lineWidth: isDropTarget ? 2 : 0)
         )
+        .overlay(alignment: .top) {
+            if dropsBefore { SidebarDropLine(color: ConchPalette.dropTarget).offset(y: -2) }
+        }
         .onHover { hovering = $0 }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityName ?? [name, priority?.headerLabel.map { "\($0) priority" }, isCollapsed ? "\(count) sessions, collapsed" : nil,
+        .accessibilityLabel(accessibilityName ?? [name, subTeamOf.map { "sub-team of \($0)" }, priority?.headerLabel.map { "\($0) priority" },
+                                                   isCollapsed ? "\(count) sessions, collapsed" : nil,
                                                    isCollapsed && openItems > 0 ? "\(openItems) open inbox \(openItems == 1 ? "item" : "items")" : nil]
             .compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(.isHeader)
@@ -1813,7 +1921,42 @@ extension FolderHeader: Equatable {
     static func == (a: Self, b: Self) -> Bool {
         a.name == b.name && a.count == b.count && a.isCollapsed == b.isCollapsed && a.isDropTarget == b.isDropTarget
             && a.alwaysCounts == b.alwaysCounts && a.accessibilityName == b.accessibilityName && a.priority == b.priority
-            && a.openItems == b.openItems
+            && a.pausedSummary == b.pausedSummary && a.openItems == b.openItems && a.subTeamOf == b.subTeamOf
+            && a.dropsBefore == b.dropsBefore
+    }
+}
+
+/// A section header's drop (2026-12-08), which, unlike a row's, says where on the header it is: a team's header dragged
+/// onto the upper edge of a team's goes just above it, beside it; anywhere else on a team's header, under it; on a
+/// folder's or a running team's, into its slot. A session goes to the end of the section, as it did. `accepts` and the
+/// drop keep the same rules (`SidebarLayout.droppingSection`), so the ring or the line is drawn only where it will land.
+private struct SectionHeaderDrop: DropDelegate {
+    let accepts: (SidebarSectionDrop) -> Bool
+    let over: (SidebarSectionDrop?) -> Void
+    let perform: (String, SidebarSectionDrop) -> Bool
+
+    /// The header's top padding and a little more (`FolderHeader`): the gap above its name, where a line reads as between.
+    static let upperEdge: CGFloat = 9
+
+    private func zone(_ info: DropInfo) -> SidebarSectionDrop { info.location.y < Self.upperEdge ? .before : .into }
+
+    func dropEntered(info: DropInfo) { _ = dropUpdated(info: info) }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        let zone = zone(info)
+        let ok = accepts(zone)
+        over(ok ? zone : nil)
+        return DropProposal(operation: ok ? .move : .forbidden)
+    }
+
+    func dropExited(info: DropInfo) { over(nil) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let zone = zone(info)
+        over(nil)
+        // What this app's drags carry, read as the rows' drops read it; text from elsewhere is refused by `perform`.
+        guard let payload = NSPasteboard(name: .drag).string(forType: .string) else { return false }
+        return perform(payload, zone)
     }
 }
 
