@@ -127,7 +127,12 @@ const ROUTE_RESUME_MAX_AGE_MS = 15 * 60_000;
 export const TAKE_BACK_TOLD_MS = 6_000;
 
 /** How long conch looks for the session a route or an update came from before it refuses: one walk up the process table. */
-export const PROVE_CALLER_MS = 2_000;
+export const PROVE_CALLER_MS = 6_000;
+/** A walk slower than this is said in the log with how long it took, so a busy Mac can be told from a slow walk. */
+const SLOW_WALK_MS = 2_000;
+let slowWalk: ((ms: number, pid: number) => void) | undefined;
+/** Where a slow walk is said (the daemon's log). */
+export function onSlowCallerWalk(say: ((ms: number, pid: number) => void) | undefined): void { slowWalk = say; }
 
 /**
  * The session a route, a cancel, a take-back or an update came from, proved, or why it is refused.
@@ -138,7 +143,10 @@ export const PROVE_CALLER_MS = 2_000;
  * runs under (`walk`, caller-session.ts): `conch agent …` in a session's shell is under that session, and so is its
  * MCP server. The session the request names must be that one; for a route, a cancel or a take-back (`chiefOnly`) it
  * must be the chief as well. An update's owner-or-chief rule is then applied to the session proved. A connection
- * conch can't place, or not in `PROVE_CALLER_MS`, is refused.
+ * conch can't place, or not in `PROVE_CALLER_MS`, is refused. The limit is how long conch waits, not what proves the
+ * caller: it was 2 s until 2026-12-08, when a busy Mac had the chief's own routes refused for taking longer, so it is
+ * 6 s, and a walk over 2 s is logged with its time. (Each command is a connection of its own, so there is nothing to
+ * keep between requests on one.)
  */
 export async function provenCaller(
   claimed: string,
@@ -153,6 +161,8 @@ export async function provenCaller(
   let stop = (): void => {};
   const late = new Promise<null>((resolve) => { const timer = setTimeout(() => resolve(null), ms); stop = () => clearTimeout(timer); });
   const walked = deps.walk(peerPid).catch((error: unknown) => unverified(error instanceof Error ? error.message : String(error)));
+  const began = Date.now();
+  void walked.then(() => { const took = Date.now() - began; if (took > SLOW_WALK_MS) slowWalk?.(took, peerPid); });
   const peer = await Promise.race([walked, late]).finally(stop);
   if (peer === null) return couldnt(`looking took over ${ms / 1_000} s; try again`);
   if (peer.status === "unverified") return couldnt(peer.reason);

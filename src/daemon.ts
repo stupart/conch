@@ -334,7 +334,7 @@ import { ChiefNotesStore, chiefNotesHistoryDir } from "./chief-notes-store.ts";
 import { chiefInstructions } from "./chief-notes.ts";
 import { CHIEF_OF_STAFF } from "./agent-instructions.ts";
 import { ChiefWake, closedOwnerEvents, OwnersLive } from "./chief-notify.ts";
-import { buildRoster, ChiefRouter, liveRouteSessions, provenCaller, routeJournal, type RouteSession } from "./chief-route.ts";
+import { buildRoster, ChiefRouter, liveRouteSessions, provenCaller, routeJournal, type RouteSession, onSlowCallerWalk } from "./chief-route.ts";
 import { peerDeliveryReason } from "./peer-message-send.ts";
 import {
   acceptStarter, checkAgentClose, closeStarted, dropStarted, heardSinceClose, readStartedSessions, reconcileStarters, recordStarted, resumedSinceClose,
@@ -2437,6 +2437,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   });
   // Whether this Mac's kernel says who is asking on the socket (socket-ownership.ts `verifyPeerProof`): when it doesn't,
   // every proof is refused, saying so, and the user is told once.
+  onSlowCallerWalk((ms, pid) => log(`finding which session pid ${pid} runs under took ${(ms / 1000).toFixed(1)} s`));
   void verifyPeerProof({
     log,
     notify: (body) => { void notifier.notify({ title: "conch can't verify who is asking", body, source: "conch" }).catch((error: unknown) => log(`peer proof notice: ${error}`)); },

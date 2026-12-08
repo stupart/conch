@@ -285,7 +285,7 @@ const fromWhom = (origin: Origin): string => origin.kind === "app" ? "you" : ori
 const askerOf = (origin: Origin): string | null | undefined => origin.kind === "app" ? undefined : origin.kind === "session" ? origin.caller.sessionId : null;
 
 /** How long conch looks for the session a connection's process is under before refusing it (as chief-route.ts `PROVE_CALLER_MS`). */
-export const ORIGIN_PROOF_MS = 2_000;
+export const ORIGIN_PROOF_MS = 6_000;
 const bare = (id: string) => parseWindowKey(id).sessionId;
 type TeamErrorReply = Extract<TeamReply, { kind: "team-error" }>;
 
