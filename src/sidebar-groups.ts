@@ -18,8 +18,10 @@ import { parseWindowKey } from "./window-key.ts";
  *
  * The daemon owns the file and publishes it with the sessions (`PublishedState.sidebarGroups`), so the phone draws the
  * same list; the Mac app works out each change (ConchDesign/SidebarLayout.swift, where the rules are tested) and sends
- * the whole layout back, which is checked here and saved as sent. Last write wins, which with one Mac editing it is
- * the only write.
+ * the whole layout back, which is checked here and saved. Since 2026-12-08 it is not saved as sent: agents make teams,
+ * name leads and place sessions while the user drags, so a save built from an older copy would drop what it never saw.
+ * Every change the daemon keeps raises the layout's revision (`rev`); the app sends the revision its save was built
+ * from (`base`), and the save is merged against what changed since (`LayoutHistory`, `rebaseAppSave`).
  *
  * Project teams organize the sidebar without moving sessions. Each has a priority that orders the hand-off
  * (event-queue.ts `takeNextQueuedEvent`). `conch agent teams` edits them here through the daemon (`editSidebarGroups`),
@@ -55,6 +57,11 @@ export interface SidebarGroups {
   rows: Record<string, string[]>;
   /** The sections' order: group ids and folder paths. Those never placed follow, as they arrive. */
   sections: string[];
+  /**
+   * The layout's revision: one more for every change the daemon keeps (`LayoutHistory.stamp`). Saved and published; a
+   * file from before it has none, which is revision 0, and a daemon from before it drops it at its next save.
+   */
+  rev?: number;
 }
 
 export const EMPTY_SIDEBAR_GROUPS: SidebarGroups = { v: 1, groups: [], placements: {}, rows: {}, sections: [] };
@@ -280,7 +287,9 @@ export function validateSidebarGroups(value: unknown, options: { templateExists?
     return { ok: false, error: "the sections' order is group ids and folder paths" };
   }
   const order = [...new Set(sections as string[])].filter((section) => !GROUP_ID.test(section) || ids.has(section));
-  return { ok: true, value: { v: 1, groups: kept, placements: placed, rows: ordered, sections: order } };
+  // Read leniently: a revision that isn't a count is none, so the layout still reads.
+  const rev = Number.isSafeInteger(value.rev) && (value.rev as number) >= 0 ? value.rev as number : undefined;
+  return { ok: true, value: { v: 1, groups: kept, placements: placed, rows: ordered, sections: order, ...(rev !== undefined ? { rev } : {}) } };
 }
 
 /**
@@ -380,6 +389,145 @@ export function keepLeads(saved: SidebarGroups, held: SidebarGroups, parents: Re
 }
 
 /**
+ * The layout's recent revisions, kept in memory beside it (2026-12-08): what an app save is merged against.
+ *
+ * The Mac app saves the whole layout, built from the copy it last had. Agents make teams (`teams new --under`, a template
+ * start, a fork), name leads and place sessions meanwhile, and an app save can wait two seconds on the app's signature
+ * before it is read, so a save saved as sent dropped a team it never saw, with its lead and its sessions' places. Every
+ * change the daemon keeps is stamped with the next revision (`stamp`), and the layouts of the last `KEPT` revisions are
+ * kept, so a save that names the revision it was built from (`base`) is merged against the layout it saw then
+ * (`rebaseAppSave`). Who made each team, and when, is kept too: a team the app made it saw, and an older app's save, with
+ * no `base`, still keeps a team an agent made in the last minute (`RECENT_TEAM_MS`).
+ *
+ * Started, the daemon knows only the layout it read, at the file's revision: a team in it was made before this run, at
+ * no known time. An app reads the published layout before it saves, and that revision is the file's, so a save built
+ * from before the restart is one the app had in flight, and the restart failed it.
+ */
+export class LayoutHistory {
+  /** How many of the latest layouts are kept: a save built from one older is merged as an older app's is. */
+  static readonly KEPT = 32;
+  private readonly layouts = new Map<number, SidebarGroups>();
+  private readonly made = new Map<string, { at: number; byApp: boolean }>();
+  private latest: number;
+
+  constructor(current: SidebarGroups) {
+    this.latest = current.rev ?? 0;
+    this.layouts.set(this.latest, current);
+    for (const group of current.groups) this.made.set(group.id, { at: 0, byApp: false });
+  }
+
+  /** The revision of the layout the daemon holds. */
+  get rev(): number { return this.latest; }
+
+  /** `next` as the daemon will hold it: the next revision when it changes anything from `current`, else the same one. */
+  stamp(current: SidebarGroups, next: SidebarGroups): SidebarGroups {
+    const { rev: _was, ...was } = current;
+    const { rev: _next, ...changed } = next;
+    return { ...changed, rev: JSON.stringify(was) === JSON.stringify(changed) ? this.latest : this.latest + 1 };
+  }
+
+  /** A stamped layout the daemon now holds. `byApp`: the Mac app's save made it, so a team new in it is one the app saw. */
+  kept(layout: SidebarGroups, by: { byApp: boolean; now: number }): void {
+    const rev = layout.rev ?? 0;
+    if (rev <= this.latest) return;
+    const before = new Set(this.layouts.get(this.latest)?.groups.map((group) => group.id));
+    for (const group of layout.groups) if (!before.has(group.id)) this.made.set(group.id, { at: by.now, byApp: by.byApp });
+    const ids = new Set(layout.groups.map((group) => group.id));
+    for (const id of this.made.keys()) if (!ids.has(id)) this.made.delete(id);
+    this.layouts.set(rev, layout);
+    this.latest = rev;
+    for (const old of [...this.layouts.keys()].sort((a, b) => a - b).slice(0, Math.max(0, this.layouts.size - LayoutHistory.KEPT))) this.layouts.delete(old);
+  }
+
+  /** The layout at revision `rev`, while it is kept. */
+  at(rev: number): SidebarGroups | undefined { return this.layouts.get(rev); }
+
+  /** Whether team `id` was made by something other than an app save (an agent, a start, a fork), at `since` or later. */
+  madeByAgent(id: string, since = -Infinity): boolean {
+    const made = this.made.get(id);
+    return made !== undefined && !made.byApp && made.at >= since;
+  }
+}
+
+/** How recently an agent may have made a team for an older app's save, which names no `base`, to keep it though it omits it. */
+export const RECENT_TEAM_MS = 60_000;
+
+const sameList = (a: readonly string[] | undefined, b: readonly string[] | undefined): boolean =>
+  (a ?? []).length === (b ?? []).length && (a ?? []).every((one, index) => one === b![index]);
+
+/**
+ * An app save merged with what changed since the layout it was built from (`base`, that revision's layout), before
+ * `keepLeads`: each thing the save says as it was at `base` the user didn't change, so what the daemon holds now stands
+ * (an agent's rename, placement, priority, a session's place in a section); what it says otherwise he did, and it is
+ * applied, over an agent's change to the same thing too. A team in `base` the save leaves out he deleted; a team made
+ * since that the save leaves out he never saw, and it is kept (`unseen`: an agent's, a start's or a fork's, not one an
+ * earlier save of the app's made), with its parent, lead, members and the teams under it.
+ *
+ * With no `base` (an app from before revisions, or one built from a revision no longer kept) the save stands as sent,
+ * as it always did, but for the teams `unseen` says were made just now: those are kept, with their members.
+ */
+export function rebaseAppSave(
+  saved: SidebarGroups, held: SidebarGroups, base: SidebarGroups | undefined,
+  sent: { parents: ReadonlyMap<string, string | null>; inherits: ReadonlySet<string> }, unseen: (id: string) => boolean,
+): { layout: SidebarGroups; parents: ReadonlyMap<string, string | null>; inherits: ReadonlySet<string> } {
+  const named = new Set(saved.groups.map((group) => group.id));
+  const seen = new Set(base?.groups.map((group) => group.id));
+  const kept = held.groups.filter((group) => !named.has(group.id) && !seen.has(group.id) && unseen(group.id));
+  const keptIds = new Set(kept.map((group) => group.id));
+  const parents = new Map(sent.parents);
+  let groups: SidebarGroups["groups"] = saved.groups;
+  if (base) {
+    groups = saved.groups.map((group) => {
+      const was = base.groups.find((one) => one.id === group.id);
+      const now = held.groups.find((one) => one.id === group.id);
+      if (!was || !now) return group;
+      const merged = { ...group };
+      if (group.name === was.name) merged.name = now.name;
+      if (group.priority === was.priority) {
+        if (now.priority) merged.priority = now.priority; else delete merged.priority;
+      }
+      if ((parents.get(group.id) ?? undefined) === was.parent) parents.delete(group.id);
+      return merged;
+    });
+  }
+  groups = [...groups, ...kept];
+
+  let placements: Record<string, string>;
+  let rows: Record<string, string[]>;
+  if (base) {
+    placements = {};
+    for (const session of new Set([...Object.keys(saved.placements), ...Object.keys(held.placements), ...Object.keys(base.placements)])) {
+      const said = saved.placements[session];
+      const place = said === base.placements[session] ? held.placements[session] : said;
+      if (place !== undefined) placements[session] = place;
+    }
+    rows = {};
+    for (const section of new Set([...Object.keys(saved.rows), ...Object.keys(held.rows), ...Object.keys(base.rows)])) {
+      const order = sameList(saved.rows[section], base.rows[section]) ? held.rows[section] : saved.rows[section];
+      if (order !== undefined) rows[section] = order;
+    }
+  } else {
+    placements = { ...saved.placements };
+    for (const [session, group] of Object.entries(held.placements)) if (keptIds.has(group) && saved.placements[session] === undefined) placements[session] = group;
+    rows = { ...saved.rows };
+    for (const id of keptIds) if (held.rows[id] && !rows[id]) rows[id] = held.rows[id];
+  }
+
+  let sections: string[];
+  if (base && sameList(saved.sections, base.sections)) sections = [...held.sections];
+  else {
+    // A kept team goes where the daemon has it: after the section it follows there.
+    sections = [...saved.sections];
+    held.sections.forEach((id, index) => {
+      if (!keptIds.has(id) || sections.includes(id)) return;
+      const after = held.sections.slice(0, index).reverse().find((one) => sections.includes(one));
+      sections.splice(after === undefined ? 0 : sections.indexOf(after) + 1, 0, id);
+    });
+  }
+  return { layout: { ...saved, groups, placements, rows, sections }, parents, inherits: sent.inherits };
+}
+
+/**
  * How long a layout save may spend making sure it came from the app (its Info.plist, `codesign`) before it is refused:
  * under the 3 s the Mac app waits (StateStore.swift `saveSidebarGroups`), so what the app shows is what happened, never
  * "Daemon did not reply" for a move the daemon then saves. The check carries on, and a retry finds its answer.
@@ -397,8 +545,11 @@ export function appLayoutSave(deps: {
   held(): SidebarGroups;
   save(layout: SidebarGroups): { ok: true; value: SidebarGroups } | { ok: false; error: string };
   checkMs?: number;
-}): (saved: SidebarGroups, peer: ConnectionPeer | null, parents?: ReadonlyMap<string, string | null>, inherits?: ReadonlySet<string>) => Promise<Record<string, unknown>> {
-  return async (saved, peer, parents, inherits) => {
+  /** The layout's recent revisions (`LayoutHistory`): what a save is merged against. None: saved as sent. */
+  history?: Pick<LayoutHistory, "at" | "madeByAgent">;
+  now?(): number;
+}): (saved: SidebarGroups, peer: ConnectionPeer | null, parents?: ReadonlyMap<string, string | null>, inherits?: ReadonlySet<string>, base?: number) => Promise<Record<string, unknown>> {
+  return async (saved, peer, parents, inherits, base) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), deps.checkMs ?? APP_CHECK_MS); });
     const refused = await Promise.race([deps.peers.refusal(peer), late]).finally(() => clearTimeout(timer));
@@ -406,7 +557,15 @@ export function appLayoutSave(deps: {
     // Said to the Mac app as much as to an agent; an app updated under itself only needs reopening.
     if (refused) return { kind: "sidebar-groups-error", error: refused === APP_UPDATED ? refused : `${refused}. Agents change one project team at a time with conch agent teams.` };
     const held = deps.held();
-    const kept = keepLeads(saved, held, parents, inherits);
+    // Merged with what changed since the copy it was built from, read only now, after the wait above (`rebaseAppSave`).
+    const history = deps.history;
+    const seen = base === undefined ? undefined : history?.at(base);
+    const since = (deps.now ?? Date.now)() - RECENT_TEAM_MS;
+    const rebased = history
+      ? rebaseAppSave(saved, held, seen, { parents: parents ?? new Map(), inherits: inherits ?? new Set() },
+        (id) => seen ? history.madeByAgent(id) : history.madeByAgent(id, since))
+      : { layout: saved, parents, inherits };
+    const kept = keepLeads(rebased.layout, held, rebased.parents, rebased.inherits);
     const named = kept.groups.find((group) => group.name.includes(TEAM_PATH_SEPARATOR) && held.groups.find((one) => one.id === group.id)?.name !== group.name);
     if (named) return { kind: "sidebar-groups-error", error: `${TEAM_NAME_SEPARATOR_REFUSED}: name ${named.name} another way` };
     const result = deps.save(kept);
@@ -426,6 +585,8 @@ export interface SidebarGroupsRequest {
   parents: ReadonlyMap<string, string | null>;
   /** The groups the save sent with a null priority: none of their own, so a sub-team takes its parent's (`keepLeads`). */
   inherits: ReadonlySet<string>;
+  /** The revision of the layout the save was built from (`LayoutHistory`); none from an app from before revisions. */
+  base?: number;
 }
 
 /** The Mac app's whole layout after a change. Null for any other body. */
@@ -443,7 +604,9 @@ export function decodeSidebarGroupsRequest(body: unknown): SidebarGroupsRequest 
     const named = checked.value.groups.find((one) => one.id === group.id)?.parent;
     parents.set(group.id, named ?? null);
   }
-  return { kind: "sidebar-groups", layout: checked.value, parents, inherits };
+  // A base that isn't a revision is none: the save is merged as an older app's is.
+  const base = Number.isSafeInteger(body.base) && (body.base as number) >= 0 ? body.base as number : undefined;
+  return { kind: "sidebar-groups", layout: checked.value, parents, inherits, ...(base !== undefined ? { base } : {}) };
 }
 
 // ---- Project teams' priority, for the hand-off ----

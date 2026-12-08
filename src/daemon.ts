@@ -320,7 +320,7 @@ import { jobHasBackgroundTasks, ParkedJobAttacher } from "./parked-jobs.ts";
 import { claudeSwapRuns } from "./claude-swap-runs.ts";
 import { canonicalDir, elsewhereAccountLabel, elsewhereResumeRequest, ElsewhereWatch, registeredAccount, type ElsewhereRequest } from "./elsewhere.ts";
 import {
-  editSidebarGroups, familyHead, FOCUS_RANK, focusPriority, hasSidebarGroups, publishedSidebarGroups, joinStartersTeam as startersTeamLayout, layoutForSave, listFocusGroups, readSidebarGroups, appLayoutSave,
+  editSidebarGroups, familyHead, FOCUS_RANK, focusPriority, hasSidebarGroups, publishedSidebarGroups, joinStartersTeam as startersTeamLayout, layoutForSave, listFocusGroups, readSidebarGroups, appLayoutSave, LayoutHistory,
   writeSidebarGroups, type FocusGroupsRequest, type SidebarGroups,
 } from "./sidebar-groups.ts";
 import { transcriptFolder } from "./review-roots.ts";
@@ -1152,6 +1152,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    * hand-off.
    */
   let sidebarLayout: SidebarGroups = readSidebarGroups(undefined, log);
+  /** Its recent revisions, what the Mac's save is merged against (sidebar-groups.ts `LayoutHistory`). */
+  const layoutHistory = new LayoutHistory(sidebarLayout);
   const pausedTeams = new PausedTeams();
   if (pausedTeams.error) log(`paused teams: ${pausedTeams.error}`);
   for (const why of pausedTeams.skipped) log(`paused teams: skipped ${why}; the other paused teams are kept`);
@@ -1160,7 +1162,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    * Every write of the layout the daemon makes, fitted and checked first (sidebar-groups.ts `layoutForSave`), so the file
    * always reads back: one refused leaves the layout held, and the file, as they were, and is logged.
    */
-  function saveLayout(next: SidebarGroups, what: string): { ok: true; value: SidebarGroups } | { ok: false; error: string } {
+  function saveLayout(next: SidebarGroups, what: string, byApp = false): { ok: true; value: SidebarGroups } | { ok: false; error: string } {
     const running = new Set([...panelSessions.keys()].map((id) => parseWindowKey(id).sessionId));
     const fitted = layoutForSave(next, {
       running: (session) => running.has(parseWindowKey(session).sessionId),
@@ -1175,16 +1177,32 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       log(`project teams: kept the layout as it was, since ${what} would have saved one that doesn't read back: ${fitted.error}`);
       return fitted;
     }
-    try { writeSidebarGroups(fitted.value); }
+    // Every change kept is the next revision, the Mac's save merged against the one it was built from (`appLayoutSave`).
+    const stamped = layoutHistory.stamp(sidebarLayout, fitted.value);
+    try { writeSidebarGroups(stamped); }
     catch (error) {
       const why = error instanceof Error ? error.message : String(error);
       log(`project teams: couldn't save ${what}: ${why}`);
       return { ok: false, error: `conch couldn't save the project teams: ${why}` };
     }
     if (fitted.pruned.length) log(`project teams: let go of the places of ${fitted.pruned.length} sessions gone a month or more, to make room for ${what}`);
-    sidebarLayout = fitted.value;
+    layoutHistory.kept(stamped, { byApp, now: Date.now() });
+    sidebarLayout = stamped;
     void renderSessionPanel();
-    return fitted;
+    return { ...fitted, value: stamped };
+  }
+  /**
+   * The layout as the apps get it: a sub-team with its "Parent › Child" (`displayName`), for a sidebar that draws teams
+   * flat, and a paused team with its count. Published with the sessions, and the Mac's save is answered with it.
+   */
+  function publishedLayout(): SidebarGroups {
+    return { ...sidebarLayout, groups: publishedSidebarGroups(sidebarLayout).groups.map((group) => {
+      const snapshot = pausedTeams.get(group.id);
+      if (!snapshot) return group;
+      // Partly paused: how many of its recorded members still run, for the sidebar to say so (SidebarLayout.pauseState).
+      const running = snapshot.members.filter((member) => teamLiveness.state(member.sessionId).state === "live").length;
+      return { ...group, pausedCount: snapshot.members.length + (snapshot.invalidMembers ?? 0), ...(!group.paused ? { pausePending: true as const, pausedRunning: running } : {}) };
+    }) };
   }
   /** Who started which session through conch (agent-close.ts): what an agent may close. */
   let startedSessions: StartedSessions = readStartedSessions();
@@ -3713,14 +3731,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       // order (sidebar-groups.ts): each only when it says something.
       const outside = elsewhere.published();
       if (outside.length) lastPublishedPanelState.elsewhere = outside;
-      // A sub-team carries its "Parent › Child" (`displayName`), for a sidebar that draws teams flat.
-      if (hasSidebarGroups(sidebarLayout)) lastPublishedPanelState.sidebarGroups = { ...sidebarLayout, groups: publishedSidebarGroups(sidebarLayout).groups.map((group) => {
-        const snapshot = pausedTeams.get(group.id);
-        if (!snapshot) return group;
-        // Partly paused: how many of its recorded members still run, for the sidebar to say so (SidebarLayout.pauseState).
-        const running = snapshot.members.filter((member) => teamLiveness.state(member.sessionId).state === "live").length;
-        return { ...group, pausedCount: snapshot.members.length + (snapshot.invalidMembers ?? 0), ...(!group.paused ? { pausePending: true as const, pausedRunning: running } : {}) };
-      }) };
+      if (hasSidebarGroups(sidebarLayout)) lastPublishedPanelState.sidebarGroups = publishedLayout();
       // The chief of staff's journal (chief-route.ts): which items each session has, and the routes waiting, as ids from
       // the daemon's record, for the apps to draw without reading anyone's words.
       const routed = routeJournal(chief.readable());
@@ -6042,7 +6053,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     teams: teamDesk,
     elsewhere: { act: actOnElsewhere },
     sidebarGroups: {
-      save: appLayoutSave({ peers: appPeers, held: () => sidebarLayout, save: (layout) => {
+      // Answered with the merged layout as the apps get it, at its new revision: the Mac builds its next change from it.
+      save: appLayoutSave({ peers: appPeers, held: () => sidebarLayout, history: layoutHistory, save: (layout) => {
         const held = sidebarLayout.groups.filter((group) => pausedTeams.get(group.id));
         if (held.some((group) => !layout.groups.some((one) => one.id === group.id))) return { ok: false, error: "resume a paused team before deleting it" };
         const frozen = new Set(held.map((group) => group.id));
@@ -6051,7 +6063,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         }
         const placements = { ...layout.placements };
         for (const [id, group] of Object.entries(sidebarLayout.placements)) if (frozen.has(group)) placements[id] = group;
-        return saveLayout({ ...layout, placements }, "the Mac's change");
+        const saved = saveLayout({ ...layout, placements }, "the Mac's change", true);
+        return saved.ok ? { ok: true, value: publishedLayout() } : saved;
       } }),
       edit: (request, peerPid, peer) => {
         if (request.action === "pause" || request.action === "resume" || request.action === "fork") {
