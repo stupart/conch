@@ -272,6 +272,13 @@ extends the conversation panel (the overlay, `Fog*` in code) and the pill; it is
   conch's own TextKit 1 text view with checking set once (ComposerEditor.swift:138).
 
 ### Engineering
+- **open** — the nested sidebar for project teams inside project teams (2026-12-08). The daemon keeps `parent` and
+  publishes each sub-team's `displayName`; today's Mac and phone draw every team flat, under that name. The second PR
+  nests them, and with it: a way to move a team under another or out from under it (the layout save already takes a
+  `parent`, or null for none, from the app: src/sidebar-groups.ts `keepLeads`), so deleting the parent stops being the
+  only way out; and a sub-team's priority shown as its parent's when it takes it, with a choice to take it again, so
+  that saving a priority from the header no longer quietly ends the inheritance (docs/chief-of-staff.md, "Teams
+  inside teams").
 - **open** — a plugin or MCP switch's preview reads any folder's agent config for anyone (2026-12-02). The apply and a
   rollback are the Mac app's alone (src/settings.ts `MAC_ONLY_REQUESTS`), but a `config-toggle` preview is anyone's, the
   phone's included, and it names its own `projectDir`: its diff shows the lines around the switch in that folder's

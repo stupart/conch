@@ -53,14 +53,22 @@ Since 2026-12-08 a team's lead may run areas of its work as teams of their own, 
 
 | Of a team under another | Who may |
 | --- | --- |
-| make it (`teams new <name> --under <team>`) | the chief, the lead of that team or of one above it, the Mac app (its layout save may set or clear a `parent`) |
-| name or clear its lead (`teams lead`, `start --team --lead`) | the chief, or the lead of any team above it: never its own lead, a sibling's or one below |
+| make it (`teams new <name> --under <team>`) | the chief, the lead of that team or of one above it; the Mac app's layout save may set or clear a `parent`, though today's app never sends one |
+| name or clear its lead (`teams lead`, `start --team --lead`) | the chief, any session; the lead of any team above it, only a session it started or one started under it (`start --team --lead` asks first, and starts nothing if it may not): never its own lead, a sibling's or one below |
 | rename it, set its folder or priority | the chief, its own lead, or the lead of a team above it; the Mac app for the name and priority |
 | hand an item down to its lead (`route`) | the lead of a team above it, for an item that is with that lead now; everything else about a route stays the chief's |
 | pause or resume it | the Mac app, the chief, or the lead of a team above it, under the chief's own gate |
 
 A top-level team's lead and folder stay the chief's (and the user's own template start's). Pausing, resuming or
-forking a team does the teams under it too. A hop down is a route in every other way: his exact words in the same
+forking a team does the teams under it too. A team's own name never holds " › ": that is how a team under another
+is written ("Product › Web"), which commands accept as well as its id or name. A hop that may have gone in holds the
+item, not to be handed down again, until conch sees it in the target's conversation or it is taken back.
+
+Two things the Mac app can't do until its sidebar nests teams (docs/backlog.md): today's app never sends a `parent`,
+so the user takes a sub-team out from under its parent only by deleting the parent, which makes each team under it
+top-level, keeping the lead a lead named. And a sub-team that takes its parent's tier shows as working in the apps,
+which draw a team's own priority; once the app saves a priority for it (any change in its header's menu), it has one
+of its own and no longer takes its parent's. A hop down is a route in every other way: his exact words in the same
 frame, the delay, his Cancel and Take back; taken back, the item is the lead's that handed it down again
 (src/chief-inbox.ts `holder`). A daemon from before this drops `parent` at its next save, so every sub-team becomes
 a team of its own, and reads a handed-down item that was taken back as no one's.
