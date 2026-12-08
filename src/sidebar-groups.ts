@@ -621,6 +621,8 @@ export function editSidebarGroups(
      * chief nor conch's help session: the only sessions a lead may name as a sub-team's lead. None given, none is.
      */
     startedUnder?(caller: string, session: string): boolean;
+    /** Why the caller the request named couldn't be proved (chief-leads.ts): said instead of a refusal that turns on who asks. */
+    unproved?: string;
   },
 ): { ok: true; value: SidebarGroups; said: string; team?: { id: string; name: string; goal?: string } } | { ok: false; error: string } {
   const next: SidebarGroups = { ...layout, groups: layout.groups.map((group) => ({ ...group })), placements: { ...layout.placements }, sections: [...layout.sections] };
@@ -632,7 +634,7 @@ export function editSidebarGroups(
   };
   const chief = "caller" in request && request.caller !== undefined && options.isChief?.(request.caller) === true;
   const underOnly = (name: string, does: string) =>
-    ({ ok: false as const, error: `only conch's chief of staff, ${name}'s lead or the lead of a team above it ${does} ${name}` });
+    ({ ok: false as const, error: options.unproved ?? `only conch's chief of staff, ${name}'s lead or the lead of a team above it ${does} ${name}` });
   switch (request.action) {
     case "new": {
       const name = request.name.trim();
@@ -642,7 +644,7 @@ export function editSidebarGroups(
       const parent = request.parent === undefined ? undefined : findGroup(next, request.parent);
       if (request.parent !== undefined && !parent) return noSuchGroup(layout, request.parent);
       if (parent && !chief && !options.app && !(request.caller && leadsOrAbove(layout, request.caller, parent.id))) {
-        return { ok: false, error: `only conch's chief of staff, or the lead of ${parent.name} or of a team above it, makes a team under ${parent.name}` };
+        return { ok: false, error: options.unproved ?? `only conch's chief of staff, or the lead of ${parent.name} or of a team above it, makes a team under ${parent.name}` };
       }
       const depth = parent ? teamAncestors(layout, parent.id).length + 2 : 1;
       if (depth > TEAM_DEPTH_MAX) return { ok: false, error: `project teams go at most ${TEAM_DEPTH_MAX} deep, and a team under ${parent!.name} would be ${depth}` };
@@ -664,7 +666,7 @@ export function editSidebarGroups(
       if (group.parent !== undefined && !chief && !(request.caller && leadsOrAbove(layout, request.caller, group.id))) return underOnly(group.name, "renames");
       // The chief routes by a group's name and its lead together: a lead must not rename its way to another's work.
       if (group.parent === undefined && group.lead && !chief) {
-        return { ok: false, error: `${group.name} has a lead, so only conch's chief of staff renames it: ask the user to tell it` };
+        return { ok: false, error: options.unproved ?? `${group.name} has a lead, so only conch's chief of staff renames it: ask the user to tell it` };
       }
       const name = request.name.trim();
       const problem = nameProblem(name, group.id);

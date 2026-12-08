@@ -38,16 +38,18 @@ const tree = (): SidebarGroups => ({
  */
 function socket(start: SidebarGroups = tree()) {
   let layout = start;
-  const sessions = ["chief", "p-lead", "w-lead", "d-lead", "f-lead", "o-lead", "worker", "newcomer", "helper", "d-member", "mine"];
+  const sessions = ["chief", "p-lead", "w-lead", "d-lead", "f-lead", "o-lead", "worker", "newcomer", "helper", "d-member", "mine", "shared-thread"];
   const live: LiveSession[] = sessions.map((sessionId) => ({ sessionId, label: sessionId }));
   const started: StartedSessions = { v: 1, started: [{ sessionId: "newcomer", by: "p-lead", at: 1 }, { sessionId: "helper", by: "newcomer", at: 1 }, { sessionId: "d-member", by: "d-lead", at: 1 }] };
   const ask = async (body: Record<string, unknown>, as: string) => {
     const request = decodeFocusGroupsRequest({ kind: "focus-groups", ...body, caller: as }) as FocusGroupsRequest;
     return authorizeProjectEdit(request, sessions.indexOf(as) + 1, {
       isChief: (id) => id === "chief",
-      walk: async (pid) => ({ status: "verified" as const, session: { sessionId: sessions[pid - 1]! } as SessionInfo }),
-      edit: (checked) => {
-        const edited = editSidebarGroups(layout, checked as Parameters<typeof editSidebarGroups>[1], { newId: () => "group:made", headOf: (id) => id, isChief: (id) => id === "chief",
+      // A thread of a process many sessions share can't be told from the others by its process.
+      walk: async (pid) => sessions[pid - 1] === "shared-thread" ? { status: "unverified" as const, reason: "its process hosts many sessions" }
+        : { status: "verified" as const, session: { sessionId: sessions[pid - 1]! } as SessionInfo },
+      edit: (checked, unproved) => {
+        const edited = editSidebarGroups(layout, checked as Parameters<typeof editSidebarGroups>[1], { newId: () => "group:made", headOf: (id) => id, isChief: (id) => id === "chief", ...(unproved ? { unproved } : {}),
           startedUnder: (caller, session) => session !== "chief" && startedUnder(caller, live, started).some((one) => one.sessionId === session) });
         if (!edited.ok) return { kind: "focus-groups-error", error: edited.error };
         const saved = validateSidebarGroups(edited.value, { preserveStoredFolders: true });
@@ -210,4 +212,17 @@ test("a lead names as a sub-team's lead only a session it started or one started
     expect(await world.ask({ action: "lead", group: "Web", session }, who!)).toEqual({ kind: "focus-groups" });
     expect(world.layout().groups.find((group) => group.id === "group:web")?.lead).toBe(session);
   }
+});
+
+test("an edit that turns on who asks, from a session conch can't prove, says that rather than that the session may not", async () => {
+  for (const body of [{ action: "new", name: "Search", parent: "Web" }, { action: "rename", group: "Forms", name: "Signup" }, { action: "priority", group: "Forms", priority: "shelf" }]) {
+    const world = socket();
+    const answer = await world.ask(body, "shared-thread") as { kind: string; error: string };
+    expect(answer.kind).toBe("focus-groups-error");
+    expect(answer.error).toContain("its process hosts many sessions");
+    expect(world.layout()).toEqual(tree());
+  }
+  // Where who asks doesn't matter, it still goes through: a team with no lead and no parent is anyone's to rename.
+  const world = socket({ ...tree(), groups: tree().groups.map((group) => group.id === "group:other" ? { id: group.id, name: group.name } : group) });
+  expect(await world.ask({ action: "rename", group: "Other", name: "Misc" }, "shared-thread")).toEqual({ kind: "focus-groups" });
 });

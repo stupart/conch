@@ -2132,7 +2132,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    * one, applied to the layout held here and checked as the Mac's save is, then saved and published, so the Mac and the
    * phone redraw it at once. The list names the running sessions at the top of their families, as the sidebar does.
    */
-  function editFocusGroups(request: FocusGroupsRequest): Record<string, unknown> {
+  function editFocusGroups(request: FocusGroupsRequest, unproved?: string): Record<string, unknown> {
     const listed = () => listFocusGroups(sidebarLayout, [...panelSessions.keys()]
       .filter((id) => projectAbove(id) === undefined)
       .map((id) => ({ id, label: labelForSessionId(id) })));
@@ -2163,6 +2163,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       newId: () => `group:${crypto.randomUUID()}`,
       headOf: (sessionId) => familyHead(sessionId, projectAbove),
       isChief: (sessionId) => chief.isChief(sessionId),
+      ...(unproved ? { unproved } : {}),
       // Whom a lead may name as a sub-team's lead: one of the sessions `conch agent close` would let it close.
       startedUnder: (caller, session) => {
         const id = parseWindowKey(session).sessionId;
@@ -6064,9 +6065,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         return authorizeProjectEdit(request, peerPid(), {
         isChief: (id) => chief.met(id),
         walk: (pid) => sessionForCallerPid(pid, { infos: [...panelSessions.values()], claudeDir: cfg.claudeDir }),
-        edit: (checked) => {
+        edit: (checked, unproved) => {
           const group = checked.action === "lead" && !checked.check ? projectTeam(sidebarLayout, checked.group)?.id : undefined;
-          const result = editFocusGroups(checked);
+          const result = editFocusGroups(checked, unproved);
           if (group && result.kind === "focus-groups" && inboxFile.inbox.leadPending?.some((one) => one.group === group)) {
             if (!inboxFile.save({ ...inboxFile.inbox, leadPending: inboxFile.inbox.leadPending.filter((one) => one.group !== group) })) {
               return { kind: "focus-groups-error", error: "the lead was changed, but conch couldn't save that the earlier start was checked" };
