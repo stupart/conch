@@ -1019,7 +1019,7 @@ describe("a phone inject waiting on its keystrokes", () => {
 
   test("does not hold a later control behind it, and still starts first", async () => {
     const run = await race({ awaitDelivery: true });
-    await settle(run.claimAnswered, "the audio claim's answer", 2_000);
+    await settle(run.claimAnswered, "the audio claim's answer");
     expect(run.forwarded).toEqual(["inject", "audio-sink"]);
     const early = await openSent(run.h.phone, run.h.sent);
     expect(early.some((frame) => frame.header.id === "audio-claim" && frame.header.kind === "response-end")).toBe(true);
@@ -1151,7 +1151,7 @@ describe("a settled relay socket that drops", () => {
       await new Promise((resolve) => setTimeout(resolve, 30));
       expect(link.first.pings).toBe(0);
       setSystemTime(new Date(T0.getTime() + 45_000));
-      await settle(() => link.first.pings === 1, "a keepalive ping", 1_000);
+      await settle(() => link.first.pings === 1, "a keepalive ping");
       await new Promise((resolve) => setTimeout(resolve, 30));
       expect(link.first.pings).toBe(1);
     } finally { link.done(); }

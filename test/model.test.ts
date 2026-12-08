@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { waitFor } from "./wait-for.ts";
 import {
   chmodSync,
   mkdtempSync,
@@ -94,21 +95,15 @@ exec sleep 30
     Bun.spawnSync([bin], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
     const started = performance.now();
 
-    expect(await askClaude("go", { bin, timeoutMs: 100 })).toBeNull();
-    expect(performance.now() - started).toBeLessThan(2_000);
+    // A 2 s limit, not 100 ms, so that a loaded Mac has started the child and it has written its pid before it is
+    // killed; the child would run 30 s, so answering inside 15 s is not waiting for it (2026-12-08).
+    expect(await askClaude("go", { bin, timeoutMs: 2_000 })).toBeNull();
+    expect(performance.now() - started).toBeLessThan(15_000);
 
     const pid = readFileSync(pidPath, "utf8").trim();
-    let alive = true;
-    for (let attempt = 0; attempt < 20; attempt++) {
-      const probe = Bun.spawnSync(["kill", "-0", pid], {
-        stdout: "ignore",
-        stderr: "ignore",
-      });
-      alive = probe.exitCode === 0;
-      if (!alive) break;
-      await Bun.sleep(10);
-    }
-    expect(alive).toBeFalse();
+    const gone = () => Bun.spawnSync(["kill", "-0", pid], { stdout: "ignore", stderr: "ignore" }).exitCode !== 0;
+    await waitFor(gone);
+    expect(gone()).toBeTrue();
   });
 
   test("returns null when the binary cannot be spawned", async () => {

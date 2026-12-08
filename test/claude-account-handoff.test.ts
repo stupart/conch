@@ -79,7 +79,7 @@ test("histories larger than 128 MB retain every byte and the original without wh
   expect(after.size).toBe(before.size);
   expect(after.mtimeNs).toBe(before.mtimeNs);
   expect(await sha256(file)).toBe(sourceHash);
-}, 15_000);
+}, 60_000);
 
 test("records and UTF-8 characters spanning copy chunks preserve native bytes and original main-session cwd", async () => {
   const prefix = JSON.stringify({ type: "user", sessionId: original, cwd }).slice(0, -1) + ',"message":"';

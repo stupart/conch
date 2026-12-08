@@ -13,6 +13,7 @@ import { shellQuote } from "../src/agent-adapter.ts";
 import { startBackgroundProcess } from "../src/background-sessions.ts";
 import { probeCommand } from "../src/probe.ts";
 import { paneTarget, resolveTmux } from "../src/tmux-binary.ts";
+import { waitFor } from "./wait-for.ts";
 
 /**
  * 2026-11-12: the user found the account had not switched by itself, the sessions being stuck on a terminal message,
@@ -532,18 +533,13 @@ async function press(pane: string, ...keys: string[]): Promise<boolean> {
   const target = paneTarget(pane)!;
   return await probeCommand([...target.tmux, "send-keys", "-t", target.pane, ...keys], [0]) !== null;
 }
-async function told(out: string, lines: number): Promise<string[]> {
-  for (let tries = 0; tries < 50; tries++) {
-    try {
-      const said = readFileSync(out, "utf8").trim().split("\n");
-      if (said.length >= lines) return said;
-    } catch {}
-    await Bun.sleep(100);
-  }
-  try { return readFileSync(out, "utf8").trim().split("\n"); } catch { return []; }
+/** What the stand-in wrote down, once it holds `lines` lines or `ms` have passed. */
+async function told(out: string, lines: number, ms?: number): Promise<string[]> {
+  const read = () => { try { return readFileSync(out, "utf8").trim().split("\n"); } catch { return null; } };
+  return await waitFor(() => { const said = read(); return said && said.length >= lines ? said : null; }, { ms }) ?? read() ?? [];
 }
 async function drawn(pane: string): Promise<void> {
-  for (let tries = 0; tries < 50 && !(await screenOf(pane))?.includes(CLAUDE_LIMIT_STOP); tries++) await Bun.sleep(100);
+  await waitFor(async () => (await screenOf(pane))?.includes(CLAUDE_LIMIT_STOP));
 }
 const io = (pane: string, sent: string[] = []) => ({
   look: () => screenOf(pane),
@@ -560,21 +556,22 @@ describe.skipIf(!tmux)("choosing \"Stop and wait\" in a stand-in for Claude Code
     expect(await answerLimitMenu(io(pane, sent))).toBe("answered");
     expect(sent).toEqual(["Up", "Enter"]);
     expect(await told(out, 1)).toEqual([`chose: ${CLAUDE_LIMIT_STOP}`]);
-  }, 15_000);
+  }, 60_000);
 
   test("keys the menu was too new to hear are pressed again", async () => {
     const { pane, out } = await fakeClaude("stop,wait,funds", 0, 1_500);
     await drawn(pane);
     expect(await answerLimitMenu(io(pane))).toBe("answered");
     expect(await told(out, 1)).toEqual([`chose: ${CLAUDE_LIMIT_STOP}`]);
-  }, 15_000);
+  }, 60_000);
 
   test("a menu that never takes the keys is still asking, and nothing is chosen", async () => {
     const { pane, out } = await fakeClaude("stop,wait,funds", 0, 60_000);
     await drawn(pane);
     expect(await answerLimitMenu(io(pane), { waitMs: 1_500 })).toBe("still asking");
-    expect(await told(out, 0)).toEqual([]);
-  }, 15_000);
+    // Watched for five seconds: nothing comes.
+    expect(await told(out, 0, 5_000)).toEqual([]);
+  }, 60_000);
 
   test("two stopped sessions resumed end to end: the menu answered, Claude's \"continue\" typed over, one message each", async () => {
     const sessions = [await fakeClaude("stop,wait,funds", 0, 0, "continue"), await fakeClaude("stop,wait,funds", 1)];
@@ -606,5 +603,5 @@ describe.skipIf(!tmux)("choosing \"Stop and wait\" in a stand-in for Claude Code
     for (const { out } of sessions) {
       expect(await told(out, 2)).toEqual([`chose: ${CLAUDE_LIMIT_STOP}`, `said: ${resumeMessage(3, false)}`]);
     }
-  }, 30_000);
+  }, 60_000);
 });

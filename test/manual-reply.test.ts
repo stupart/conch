@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { WAIT_MS } from "./wait-for.ts";
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -64,7 +65,7 @@ function readyHeldSend(payload = "spoken reply"): {
   return { reducer, action: ready };
 }
 
-async function waitUntil(predicate: () => boolean, timeoutMs = 500): Promise<void> {
+async function waitUntil(predicate: () => boolean, timeoutMs = WAIT_MS): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!predicate()) {
     if (Date.now() >= deadline) throw new Error("timed out waiting for playback cancellation");

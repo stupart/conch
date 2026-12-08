@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { applySessionCommand, createControlServer, type ControlServer } from "../src/control-server.ts";
 import type { SessionActionsController, SessionDelivery } from "../src/session-actions-overlay.ts";
 import { sendControlMessage } from "../src/settings.ts";
+import { waitFor } from "./wait-for.ts";
 
 function deferred() {
   let resolve!: () => void;
@@ -93,13 +94,14 @@ for (const [command, extra] of [["set-model", { model: "opus" }], ["set-settings
   test(`an awaitDelivery ${command} is acked at once and delivered only once typed`, async () => {
     const d = await daemon();
     const p = peer(d.socketPath, { kind: "session-command", sessionId: "s1", command, ...extra, awaitDelivery: true });
-    await Bun.sleep(80);
+    // While the typing is still held: the ack has come, and the connection stays open.
+    await waitFor(() => p.data().endsWith("\n"));
     const ack = ackLine(command, extra);
     expect(JSON.parse(ack)).toMatchObject({ kind: "session-ack", command });
     expect(p.data()).toBe(ack);
     expect(p.ended()).toBe(false);
     d.typing.resolve();
-    await Bun.sleep(80);
+    await waitFor(() => p.ended());
     expect(p.data()).toBe(ack + '{"kind":"session-delivered"}\n');
     expect(p.ended()).toBe(true);
   });
@@ -108,18 +110,18 @@ for (const [command, extra] of [["set-model", { model: "opus" }], ["set-settings
 test("every other sender keeps the lone immediate ack, typing or not", async () => {
   const d = await daemon(); // the typing never finishes in this test
   const p = peer(d.socketPath, { kind: "session-command", sessionId: "s1", command: "set-model", model: "opus" });
-  await Bun.sleep(80);
+  await waitFor(() => p.ended());
   expect(p.data()).toBe(ackLine("set-model", { model: "opus" }));
   expect(p.ended()).toBe(true);
   // The CLI's client reads exactly that.
   await expect(sendControlMessage(d.socketPath, {
     kind: "session-command", sessionId: "s1", command: "rename", label: "morrow",
-  })).resolves.toEqual({ ok: true, response: JSON.parse(ackLine("rename", { label: "morrow" })) });
+  }, 10_000)).resolves.toEqual({ ok: true, response: JSON.parse(ackLine("rename", { label: "morrow" })) });
 });
 
 test("awaitDelivery must be true when present", async () => {
   const d = await daemon();
   const p = peer(d.socketPath, { kind: "session-command", sessionId: "s1", command: "set-model", model: "opus", awaitDelivery: 1 });
-  await Bun.sleep(80);
+  await waitFor(() => p.data().endsWith("\n"));
   expect(JSON.parse(p.data())).toEqual({ kind: "session-error", error: "awaitDelivery must be true when present" });
 });

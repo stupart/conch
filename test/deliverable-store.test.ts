@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { waitFor } from "./wait-for.ts";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -285,7 +286,7 @@ describe("a copy lives exactly as long as a held deliverable names it", () => {
     ledger.sessionStates.set("s1", { label: "a", status: "waiting", at: 0 });
     ledger.saveReviews();
     expect(existsSync(copy)).toBe(true);
-    await Bun.sleep(200);
+    await waitFor(() => !existsSync(copy));
     expect(existsSync(copy)).toBe(false);
   });
 

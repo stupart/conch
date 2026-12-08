@@ -9,6 +9,7 @@ import { validateControlResponse, validateRuntimeControlMessage } from "../src/s
 import { injectText } from "../src/inject.ts";
 import { probeCommand } from "../src/probe.ts";
 import type { Config } from "../src/config.ts";
+import { waitFor } from "./wait-for.ts";
 
 const name = "conch-5e5e5e15-0015-4000-8000-000000000015";
 test("host choices survive wire validation; unknown hosts are refused", () => {
@@ -87,7 +88,7 @@ test.skipIf(!tmux)("a detached session runs on conch's own server and accepts me
   const target = paneTarget(pane)!;
   expect(await probeCommand([...target.tmux, "capture-pane", "-p", "-t", target.pane], [0])).toContain("background round trip");
   expect((await probeCommand([...target.tmux, "list-clients"], [0]))?.trim()).toBe("");
-}, 10_000);
+}, 60_000);
 
 /**
  * The 2026-10-02 outage, run for real: something inside a background session runs `tmux kill-server`, as an agent
@@ -104,11 +105,10 @@ test.skipIf(!tmux || !suiteServer)("a tmux kill-server run inside a background s
   const killer = await startBackgroundProcess(
     `echo "TMUX=[$TMUX]"; TMUX_TMPDIR=${shellQuote(suiteTmux!)} ${shellQuote(tmuxBin)} kill-server; echo "kill-server exited $?"; exec /bin/cat`, "/tmp");
   const target = paneTarget(killer.pane)!;
-  let screen = "";
-  for (let tries = 0; tries < 40 && !screen.includes("kill-server exited"); tries++) {
-    await Bun.sleep(100);
-    screen = (await probeCommand([...target.tmux, "capture-pane", "-p", "-t", target.pane], [0])) ?? "";
-  }
+  const screen = await waitFor(async () => {
+    const now = (await probeCommand([...target.tmux, "capture-pane", "-p", "-t", target.pane], [0])) ?? "";
+    return now.includes("kill-server exited") && now;
+  }) || "";
   // The agent saw no TMUX, and its kill-server found no server of its own to stop.
   expect(screen).toContain("TMUX=[]");
   expect(screen).toMatch(/kill-server exited [1-9]/);
@@ -117,7 +117,7 @@ test.skipIf(!tmux || !suiteServer)("a tmux kill-server run inside a background s
   expect(sessions?.has(first.name)).toBe(true);
   expect(sessions?.has(killer.name)).toBe(true);
   rmSync(suiteTmux, { recursive: true, force: true });
-}, 15_000);
+}, 60_000);
 
 /**
  * Closing the app closes its daemon: the sessions must not go with it. tmux's server is its own process, so a
@@ -133,12 +133,12 @@ test.skipIf(!tmux)("a background session outlives the process that started it, a
   expect(await starter.exited).toBe(0);
   await Bun.sleep(300);
   expect((await conchServerSessions())?.has(name)).toBe(true);
-}, 15_000);
+}, 60_000);
 
 test.skipIf(!tmux)("conch's server stays up when its last session ends, so a missing server always means it was stopped", async () => {
   const solo = await startBackgroundProcess("sleep 0.3", "/tmp");
-  await Bun.sleep(900);
+  await waitFor(async () => !(await conchServerSessions())?.has(solo.name));
   const sessions = await conchServerSessions();
   expect(sessions).not.toBeNull();
   expect(sessions!.has(solo.name)).toBe(false);
-}, 10_000);
+}, 60_000);

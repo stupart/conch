@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { WAIT_MS } from "./wait-for.ts";
 import { connect, createServer, type Socket, type Server } from "node:net";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -15,7 +16,7 @@ afterEach(async () => {
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
 });
 function path(): string { const root = mkdtempSync("/tmp/conch-frame-"); roots.push(root); return join(root, "c.sock"); }
-function within<T>(work: Promise<T>, ms = 500): Promise<T> {
+function within<T>(work: Promise<T>, ms = WAIT_MS): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   return Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("test deadline")), ms); })])
     .finally(() => clearTimeout(timer));
@@ -94,7 +95,7 @@ test("a forward timeout closes its daemon socket", async () => {
   let closed!: () => void; const didClose = new Promise<void>((resolve) => { closed = resolve; });
   const socketPath = await responder((sock) => { sock.once("close", closed); });
   await expect(forwardToDaemonSocket(socketPath, '{"kind":"get-config"}', 15)).rejects.toThrow("timed out");
-  await within(didClose, 100);
+  await within(didClose);
 });
 
 test.each(["staged", undefined])("staged and unknown outcomes never imply delivery: %j", async (outcome) => {
@@ -131,7 +132,7 @@ test("settings client preserves split UTF-8 replies", async () => {
   const reply = Buffer.from('{"kind":"config-error","error":"猫🐚"}\n');
   const split = reply.indexOf(Buffer.from("猫")) + 1;
   const socketPath = await responder((sock) => { sock.write(reply.subarray(0, split)); setTimeout(() => sock.end(reply.subarray(split)), 10); });
-  expect(await sendControlMessage(socketPath, { kind: "get-config" })).toEqual({ ok: true, response: { kind: "config-error", error: "猫🐚" } });
+  expect(await sendControlMessage(socketPath, { kind: "get-config" }, 10_000)).toEqual({ ok: true, response: { kind: "config-error", error: "猫🐚" } });
 });
 
 test.each([Buffer.from('{"kind":"config-error","error":"fixture"}'), Buffer.from('{"kind":"config-error","error":"' + "x".repeat(MAX) + '"}\n')])

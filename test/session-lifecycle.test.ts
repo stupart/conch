@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { WAIT_MS } from "./wait-for.ts";
 import { withUITransaction } from "../src/inject.ts";
 import {
   closeTerminalSession,
@@ -26,7 +27,7 @@ const identityFor = (pid: number) => ({ pid, birth: "1000.000001", birthTimeMs: 
  */
 const uiQueueDrained = (): Promise<void> => withUITransaction(async () => {});
 
-function within<T>(work: Promise<T>, ms = 1_000): Promise<T> {
+function within<T>(work: Promise<T>, ms = WAIT_MS): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   return Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("test deadline")), ms); })])
     .finally(() => clearTimeout(timer));

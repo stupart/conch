@@ -479,11 +479,11 @@ describe("on the wire", () => {
     });
     servers.push(server);
     expect(await server.start()).toBe(true);
-    const reply = await sendControlMessage(socketPath, { kind: "terminal-screen", sessionId: "s1" }, 2_000);
+    const reply = await sendControlMessage(socketPath, { kind: "terminal-screen", sessionId: "s1" }, 10_000);
     expect(reply).toEqual({ ok: true, response: {
       kind: "terminal-screen", sessionId: "s1", host: "tmux", pane: "%7", columns: 120, rows: 40, cursor: { x: 3, y: 38 }, screen: SCREEN,
     } });
-    const stranger = await sendControlMessage(socketPath, { kind: "terminal-screen", sessionId: "nobody" }, 2_000);
+    const stranger = await sendControlMessage(socketPath, { kind: "terminal-screen", sessionId: "nobody" }, 10_000);
     expect(stranger).toEqual({ ok: true, response: { kind: "terminal-screen", sessionId: "nobody", host: "none", reason: UNKNOWN_SESSION } });
   });
 });

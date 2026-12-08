@@ -289,9 +289,13 @@ describe("the recorder", () => {
     expect(written.map((record) => record.tool)).toEqual(["browser_read"]);
     const stuck = new McpCallLog({ caller: () => new Promise(() => {}), append: (record) => written.push(record) });
     stuck.observe({ ts: 3, tool: "browser_read", ms: 1, outcome: "ok" });
-    const started = performance.now();
+    // Its own 50 ms, well inside a second: told by a timer due at one second rather than by the clock, since expired
+    // timers fire in due order however long a loaded Mac stalls this process, and the clock doesn't stop for it.
+    let aSecond = false;
+    const reference = setTimeout(() => { aSecond = true; }, 1_000);
     await stuck.flush(50);
-    expect(performance.now() - started).toBeLessThan(1_000);
+    clearTimeout(reference);
+    expect(aSecond).toBe(false);
   });
 
   test("the stdio server writes one line per call, with the backend its client named and no argument values", async () => {

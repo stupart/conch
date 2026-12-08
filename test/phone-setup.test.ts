@@ -452,9 +452,13 @@ describe("the Mac's name is known before any phone asks, and asking never holds 
 
   test("an answer that never comes, fails, or is empty: the host name, within the timeout", async () => {
     const hangs = new ComputerName(() => "tylers-mbp");
-    const started = Date.now();
+    // Within its 40 ms, well inside a second: told by a timer due at one second rather than by the clock, since expired
+    // timers fire in due order however long a loaded Mac stalls this process, and the clock doesn't stop for it.
+    let aSecond = false;
+    const reference = setTimeout(() => { aSecond = true; }, 1_000);
     expect(await hangs.resolve({ timeoutMs: 40, ask: () => new Promise(() => {}) })).toBe("tylers-mbp");
-    expect(Date.now() - started).toBeLessThan(1_000);
+    clearTimeout(reference);
+    expect(aSecond).toBe(false);
     expect(await new ComputerName(() => "tylers-mbp").resolve({ ask: async () => { throw new Error("no scutil"); } })).toBe("tylers-mbp");
     expect(await new ComputerName(() => "tylers-mbp").resolve({ ask: async () => "  " })).toBe("tylers-mbp");
     expect((await new ComputerName(() => "h").resolve({ ask: async () => "M".repeat(200) })).length).toBe(PHONE_DEVICE_MAX_CHARS);

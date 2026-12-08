@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { WAIT_MS } from "./wait-for.ts";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -127,7 +128,7 @@ function makeDeps(world: FakeWorld, overrides: Partial<AgentUpdaterDeps> & { bre
   };
 }
 
-async function waitFor(condition: () => boolean, ms = 1_000): Promise<void> {
+async function waitFor(condition: () => boolean, ms = WAIT_MS): Promise<void> {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     if (condition()) return;

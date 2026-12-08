@@ -23,6 +23,7 @@ import { hasUnreapedUIChild, runUICommand } from "../src/pasteboard.ts";
 import { startBackgroundProcess } from "../src/background-sessions.ts";
 import { paneTarget, resolveTmux } from "../src/tmux-binary.ts";
 import { probeCommand } from "../src/probe.ts";
+import { WAIT_MS, waitFor as waitUntil } from "./wait-for.ts";
 import { shellQuote } from "../src/agent-adapter.ts";
 import type { ProviderCommandResult } from "../src/provider-rename.ts";
 import { collectContinuousResult, createDictationSession, type ListenHooks, type ListenResult, type RuntimeDictationSession } from "../src/listen.ts";
@@ -76,7 +77,7 @@ function deferred<T = void>() {
   return { promise, resolve };
 }
 
-async function waitFor(what: string, condition: () => boolean, ms = 2_000): Promise<void> {
+async function waitFor(what: string, condition: () => boolean, ms = WAIT_MS): Promise<void> {
   const deadline = Date.now() + ms;
   while (!condition()) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
@@ -1209,11 +1210,7 @@ describe.skipIf(!resolveTmux().found || !suiteTmux)("a first message, typed into
     const target = paneTarget(pane)!;
     const pid = Number((await probeCommand([...target.tmux, "display-message", "-p", "-t", target.pane, "#{pane_pid}"], [0]))?.trim());
     // Typed only once it has drawn: keys a shell takes before the agent runs are not the case under test.
-    for (let tries = 0; tries < 50; tries++) {
-      const screen = await probeCommand([...target.tmux, "capture-pane", "-p", "-t", target.pane], [0]);
-      if (screen && /ready|Starting/.test(screen)) break;
-      await Bun.sleep(100);
-    }
+    await waitUntil(async () => /ready|Starting/.test((await probeCommand([...target.tmux, "capture-pane", "-p", "-t", target.pane], [0])) ?? ""));
     const submitted: NonNullable<VoiceLoopDeps["promptSubmitted"]> = (_id, since, words) =>
       readFileSync(evidence, "utf8").split("\n").some((line) => {
         const [at, digest] = line.split(" ");
@@ -1281,7 +1278,7 @@ describe.skipIf(!resolveTmux().found || !suiteTmux)("a first message, typed into
       expect(receipt).toMatchObject({ state: "delivered", code: "prompt-hook-confirmed" });
       expect(readFileSync(a.evidence, "utf8").trim().split("\n")).toHaveLength(1);
     } finally { await a.cleanup(); }
-  }, 20_000);
+  }, 60_000);
 
   test("a lost Return: the words are read in its box, Return is pressed again, and then it counts", async () => {
     const a = await agent({ lostReturns: 1 });
@@ -1293,7 +1290,7 @@ describe.skipIf(!resolveTmux().found || !suiteTmux)("a first message, typed into
       // Sent once: the second Return did not send it twice.
       expect(readFileSync(a.evidence, "utf8").trim().split("\n")).toHaveLength(1);
     } finally { await a.cleanup(); }
-  }, 20_000);
+  }, 60_000);
 
   test("an agent still starting drops the keys: never reported delivered (the 2026-10-02 'Sent')", async () => {
     const a = await agent({ startingMs: 60_000 });
@@ -1306,7 +1303,7 @@ describe.skipIf(!resolveTmux().found || !suiteTmux)("a first message, typed into
       expect(h.logs.some((line) => line.includes("pressing Return again"))).toBe(false);
       expect(a.clipboard).toEqual(["hello from conch"]);
     } finally { await a.cleanup(); }
-  }, 20_000);
+  }, 60_000);
 
   // 2026-10-05: only part of the user's message went in, and he had to send the whole of it from the terminal.
   test("a long message goes in as one paste and arrives whole", async () => {
@@ -1326,7 +1323,7 @@ describe.skipIf(!resolveTmux().found || !suiteTmux)("a first message, typed into
       // The send's own tmux buffer went with the paste.
       expect(await a.buffers()).toEqual([]);
     } finally { await a.cleanup(); }
-  }, 20_000);
+  }, 60_000);
 
   test("a message across lines is one paste: its newlines stay in it, and only the Return sends it", async () => {
     const text = "first line\nsecond line\nthird line";
@@ -1337,7 +1334,7 @@ describe.skipIf(!resolveTmux().found || !suiteTmux)("a first message, typed into
       expect(receipt).toMatchObject({ state: "delivered", code: "prompt-hook-confirmed" });
       expect(a.prompts()).toEqual([text]);
     } finally { await a.cleanup(); }
-  }, 20_000);
+  }, 60_000);
 
   test("with no hook, the transcript confirms a long paste by its opening, tags and all", async () => {
     const a = await agent({ transcript: true });
@@ -1346,7 +1343,7 @@ describe.skipIf(!resolveTmux().found || !suiteTmux)("a first message, typed into
       expect(outcome).toBe(true);
       expect(receipt).toMatchObject({ state: "delivered", code: "transcript-advanced" });
     } finally { await a.cleanup(); }
-  }, 20_000);
+  }, 60_000);
 
   // The route it went by: `send-keys -l`. tmux wrote it in 1,022-byte reads, the agent took each long one as a
   // paste of its own and kept none of them, and what it recorded was the tail. The real Claude Code 2.1.280, sent
@@ -1372,7 +1369,7 @@ describe.skipIf(!resolveTmux().found || !suiteTmux)("a first message, typed into
       // The box is empty once it took the tail, so no Return went after words that were not there.
       expect(h.logs.some((line) => line.includes("pressing Return again"))).toBe(false);
     } finally { await a.cleanup(); }
-  }, 20_000);
+  }, 60_000);
 });
 
 describe("A14: an immediate interrupt leaves the running exchange's stop and mic alone", () => {

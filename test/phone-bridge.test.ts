@@ -1,6 +1,7 @@
 import { injectTimeoutFor } from "../src/daemon.ts";
 import { TAKE_BACK_TOLD_MS } from "../src/chief-route.ts";
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { WAIT_MS, waitFor } from "./wait-for.ts";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -279,7 +280,7 @@ describe("websocket push", () => {
         }
       };
       ws.onerror = () => reject(new Error("ws error"));
-      setTimeout(() => reject(new Error("timed out")), 3000);
+      setTimeout(() => reject(new Error("timed out")), WAIT_MS);
     });
     ws.close();
     expect(JSON.parse(frames[0]!).v).toBe(1);
@@ -894,7 +895,7 @@ describe("client presence", () => {
     const connect = (ws: WebSocket) => new Promise<void>((resolve, reject) => {
       ws.onmessage = () => resolve();
       ws.onerror = () => reject(new Error("ws error"));
-      setTimeout(() => reject(new Error("timed out")), 3000);
+      setTimeout(() => reject(new Error("timed out")), WAIT_MS);
     });
     const first = new WebSocket(`ws://127.0.0.1:${b.port}/ws?token=${TOKEN}`);
     const second = new WebSocket(`ws://127.0.0.1:${b.port}/ws?token=${TOKEN}`);
@@ -903,12 +904,12 @@ describe("client presence", () => {
     expect(counts.at(-1)).toBe(2);
 
     first.close();
-    for (let i = 0; i < 20 && b.clientCount() !== 1; i++) await Bun.sleep(20);
+    await waitFor(() => b.clientCount() === 1);
     expect(b.clientCount()).toBe(1);
     expect(counts.at(-1)).toBe(1);
 
     second.close();
-    for (let i = 0; i < 20 && b.clientCount() !== 0; i++) await Bun.sleep(20);
+    await waitFor(() => b.clientCount() === 0);
     expect(b.clientCount()).toBe(0);
     expect(counts.at(-1)).toBe(0);
   });
@@ -922,7 +923,7 @@ describe("the audio lease", () => {
     await new Promise<void>((resolve, reject) => {
       ws.onmessage = () => resolve();
       ws.onerror = () => reject(new Error("ws error"));
-      setTimeout(() => reject(new Error("timed out")), 3000);
+      setTimeout(() => reject(new Error("timed out")), WAIT_MS);
     });
     expect(counts.at(-1)).toBe(1);
     // Turning the bridge off must release the lease; otherwise disabling the

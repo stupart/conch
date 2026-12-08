@@ -94,7 +94,9 @@ test("a listening window records through conch Microphone, starts with the pre-r
     whisperModel: join(root, "model.bin"),
     whisperPort: 0,
     endSilenceSecs: 1,
-    listenWindowSecs: 5,
+    // Far past the pause that should end it (about 2.4 s in, once the stand-in is up), so a loaded Mac's slow start
+    // can't make the two look alike: with 5 s, the bound below had about a second to spare.
+    listenWindowSecs: 30,
     startThresholdPct: 2,
     endThresholdPct: 2,
   };
@@ -112,9 +114,9 @@ test("a listening window records through conch Microphone, starts with the pre-r
   expect(seconds).toBeLessThan(1.3 + cfg.endSilenceSecs + 0.6);
   // Armed, speech, and the next recorder armed behind it while this one is transcribed (#553).
   expect(states.slice(0, 2)).toEqual(["armed", "capturing"]);
-  // Ended by the pause after the tone (it ends at 1.4s), not by the 5s window.
-  expect(elapsed).toBeLessThan(4);
-}, 15_000);
+  // Ended by the pause after the tone (it ends at 1.4s), not by the 30 s window.
+  expect(elapsed).toBeLessThan(15);
+}, 60_000);
 
 test("under launchd, a narration records whole through conch Microphone's installed copy, to its --seconds", async () => {
   const root = scratch("conch-native-narration-");
@@ -130,4 +132,4 @@ test("under launchd, a narration records whole through conch Microphone's instal
   const file = readFileSync(wav);
   expect(file.readUInt32LE(40)).toBe(32_000);
   expect(file.byteLength).toBe(44 + 32_000);
-}, 10_000);
+}, 60_000);

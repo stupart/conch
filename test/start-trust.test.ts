@@ -11,6 +11,7 @@ import { conchHome } from "../src/home.ts";
 import { shellQuote } from "../src/agent-adapter.ts";
 import { probeCommand } from "../src/probe.ts";
 import { paneTarget, resolveTmux } from "../src/tmux-binary.ts";
+import { waitFor } from "./wait-for.ts";
 
 /**
  * 2026-10-05: the user tried to start a new background session on a Claude account; it never started and the sheet
@@ -131,14 +132,7 @@ async function fakeClaude(delayMs: number, deafMs = 0): Promise<{ pane: string; 
 }
 
 async function answerIn(out: string): Promise<string> {
-  for (let tries = 0; tries < 40; tries++) {
-    try {
-      const text = readFileSync(out, "utf8").trim();
-      if (text) return text;
-    } catch {}
-    await Bun.sleep(100);
-  }
-  return "";
+  return await waitFor(() => { try { return readFileSync(out, "utf8").trim(); } catch { return ""; } });
 }
 
 async function screenOf(pane: string): Promise<string> {
@@ -146,13 +140,16 @@ async function screenOf(pane: string): Promise<string> {
   return (await probeCommand([...target.tmux, "capture-pane", "-p", "-t", target.pane], [0])) ?? "";
 }
 
+/** Until the stand-in has drawn its prompt: a loaded Mac can take seconds to start it. */
+const promptShowing = (pane: string) => waitFor(async () => (await screenOf(pane)).includes("Yes, I trust this folder"));
+
 describe.skipIf(!tmux)("typing the yes into a background session's trust prompt", () => {
   test("answered when the prompt is already showing", async () => {
     const { pane, out } = await fakeClaude(0);
-    for (let tries = 0; tries < 50 && !(await screenOf(pane)).includes("Yes, I trust this folder"); tries++) await Bun.sleep(100);
+    await promptShowing(pane);
     expect(await acceptBackgroundTrust(pane)).toBe("answered");
     expect(await answerIn(out)).toBe("trusted");
-  }, 15_000);
+  }, 60_000);
 
   test("answered when the prompt is drawn late", async () => {
     const { pane, out } = await fakeClaude(1_500);
@@ -160,7 +157,7 @@ describe.skipIf(!tmux)("typing the yes into a background session's trust prompt"
     expect(await acceptBackgroundTrust(pane)).toBe("answered");
     expect(Date.now() - began).toBeGreaterThan(1_000);
     expect(await answerIn(out)).toBe("trusted");
-  }, 15_000);
+  }, 60_000);
 
   test("a capture that fails is looked at again, not taken as the end", async () => {
     const { pane, out } = await fakeClaude(300);
@@ -172,14 +169,14 @@ describe.skipIf(!tmux)("typing the yes into a background session's trust prompt"
     expect(await acceptBackgroundTrust(pane, flaky)).toBe("answered");
     expect(failed).toBe(1);
     expect(await answerIn(out)).toBe("trusted");
-  }, 15_000);
+  }, 60_000);
 
   // 2026-11-09: a new background session sat on this prompt, logged "answered". The menu was drawn and not yet listening.
   test("keys the menu was too new to hear are pressed again, and it is answered only once the prompt has gone", async () => {
     const { pane, out } = await fakeClaude(0, 1_500);
     expect(await acceptBackgroundTrust(pane)).toBe("answered");
     expect(await answerIn(out)).toBe("trusted");
-  }, 15_000);
+  }, 60_000);
 
   test("one key at a time, and never Enter on No: a lost Down does not choose to exit", async () => {
     const { pane, out } = await fakeClaude(300);
@@ -195,27 +192,28 @@ describe.skipIf(!tmux)("typing the yes into a background session's trust prompt"
     expect(await acceptBackgroundTrust(pane, dropsTheFirstDown)).toBe("answered");
     expect(sent).toEqual([["Down"], ["Down"], ["Enter"]]);
     expect(await answerIn(out)).toBe("trusted");
-  }, 15_000);
+  }, 60_000);
 
   test("a prompt that never takes the keys is reported as still asking, and nothing is chosen", async () => {
     const { pane, out } = await fakeClaude(0, 60_000);
+    await promptShowing(pane);
     expect(await acceptBackgroundTrust(pane, probeCommand, { waitMs: 1_500 })).toBe("still asking");
     expect(existsSync(out)).toBe(false);
-  }, 15_000);
+  }, 60_000);
 
   test("a prompt that never comes is reported as never appeared, the session still there", async () => {
     const { pane, out } = await fakeClaude(60_000);
     expect(await acceptBackgroundTrust(pane, probeCommand, { waitMs: 800 })).toBe("never appeared");
     expect(existsSync(out)).toBe(false);
-  }, 15_000);
+  }, 60_000);
 
   test("a session whose process exits is reported as ended", async () => {
     const { pane } = await startBackgroundProcess("sleep 0.8", tmpdir());
-    expect(await acceptBackgroundTrust(pane, probeCommand, { waitMs: 10_000 })).toBe("the session ended");
-  }, 15_000);
+    expect(await acceptBackgroundTrust(pane, probeCommand, { waitMs: 30_000 })).toBe("the session ended");
+  }, 60_000);
 
   test("a session at its input box without asking is left alone", async () => {
     const { pane } = await startBackgroundProcess(`printf '%s\\n' '──────────' '❯ ' '──────────'; exec /bin/cat`, tmpdir());
-    expect(await acceptBackgroundTrust(pane, probeCommand, { waitMs: 5_000 })).toBe("not asked");
-  }, 15_000);
+    expect(await acceptBackgroundTrust(pane, probeCommand, { waitMs: 30_000 })).toBe("not asked");
+  }, 60_000);
 });

@@ -493,7 +493,7 @@ describe("the microphone check", () => {
   });
 
   test("speaking then a pause ends it early; the app going away stops the recorder and lets go of the mic", async () => {
-    // Real time: sox writes as it hears, a voice then a second of quiet, and the check stops it rather than waiting out six.
+    // Real time: sox writes as it hears, a voice then a second of quiet, and the check stops it rather than waiting out its window.
     const f = fixture();
     let stopped = 0;
     f.deps.mic.record = (path) => {
@@ -511,11 +511,13 @@ describe("the microphone check", () => {
       }, 100);
       return { exited, stop: () => { stopped++; clearInterval(timer); done(0); } };
     };
+    // A 30 s window, so that ending at the pause (about 4 s in) and running the window out are far apart, however
+    // loaded the Mac: with the app's 6 s, the bound had a fifth of a second to spare.
     const started = Date.now();
-    const reply = await createSetup(f.deps).handle({ kind: "mic-check", seconds: 6 }, () => {}, new Promise(() => {}));
+    const reply = await createSetup(f.deps).handle({ kind: "mic-check", seconds: 30 }, () => {}, new Promise(() => {}));
     expect(reply).toMatchObject({ kind: "mic-check-done", heard: "Testing, one, two, three." });
     expect(stopped).toBeGreaterThan(0);
-    expect(Date.now() - started).toBeLessThan(4_000);
+    expect(Date.now() - started).toBeLessThan(15_000);
 
     const g = fixture();
     let recorderStops = 0;
@@ -529,7 +531,7 @@ describe("the microphone check", () => {
     expect(recorderStops).toBeGreaterThan(0);
     expect(g.calls.releases).toBe(1);
     expect(g.calls.transcribed).toBe(0);
-  });
+  }, 60_000);
 });
 
 describe("over the control socket", () => {

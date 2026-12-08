@@ -275,9 +275,10 @@ test("a transcript appended to steadily keeps rendering instead of starving", as
 
     // Not "exactly n", and not "within 600 ms": FSEvents coalesces on its own schedule, and on a busy Mac it held the
     // whole of a 600 ms run for one report (the gate, 2026-12-04). The point is that a turn still running produces
-    // renders while it runs, rather than one at the very end: appended to until a second render comes, 5 s at most.
-    // 20 s, not 5: beside the gate's builds macOS took over five seconds to bring the watch up at all (2026-12-05).
-    const until = Date.now() + 20_000;
+    // renders while it runs, rather than one at the very end: appended to until a second render comes.
+    // A minute at most: beside the gate's builds macOS took over five seconds to bring the watch up at all
+    // (2026-12-05), and with fseventsd busy, 17 s on a run of the suite alone and past 20 s beside two more (2026-12-08).
+    const until = Date.now() + 60_000;
     for (let i = 0; Date.now() < until && renders < 2; i++) {
       appendFileSync(path, `{"i":${i}}\n`);
       await Bun.sleep(10);
@@ -287,4 +288,4 @@ test("a transcript appended to steadily keeps rendering instead of starving", as
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-}, 30_000);
+}, 90_000);

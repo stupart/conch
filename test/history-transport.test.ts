@@ -64,8 +64,8 @@ test("runtime history callbacks receive only their validated request fields", as
 
 test("socket history bypasses live session resolution and rejects foreign owners before service", async () => {
   const f = await socket();
-  expect(await sendControlMessage(f.path, page)).toEqual({ ok: true, response: off });
-  expect(await sendControlMessage(f.path, item)).toEqual({ ok: true, response: off });
+  expect(await sendControlMessage(f.path, page, 10_000)).toEqual({ ok: true, response: off });
+  expect(await sendControlMessage(f.path, item, 10_000)).toEqual({ ok: true, response: off });
   const foreign = await forwardToDaemonSocket(f.path, JSON.stringify({ kind: "control-envelope", ownerDeviceId: "elsewhere", body: page }));
   expect(JSON.parse(foreign)).toMatchObject({ kind: "routing-error", code: "foreign-owner" });
   expect(f.received).toEqual([page, item]);

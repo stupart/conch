@@ -15,6 +15,7 @@ import {
   type SetupDependencies,
   type SetupLine,
 } from "../src/setup.ts";
+import { WAIT_MS } from "./wait-for.ts";
 
 // Setup's installers, its microphone check's recording and its voice sample (review 2026-09-28, D2, D3, D5, D6).
 //
@@ -39,7 +40,7 @@ function scratch(): string {
   return root;
 }
 
-async function until(what: string, condition: () => boolean, ms = 5_000): Promise<void> {
+async function until(what: string, condition: () => boolean, ms = WAIT_MS): Promise<void> {
   const deadline = Date.now() + ms;
   while (!condition()) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
@@ -218,7 +219,7 @@ describe("an installer is stopped whole, and answers on its own exit (D3)", () =
     expect(await run.exited).not.toBe(0);
     expect(Date.now() - started).toBeLessThan(2_000);
     // The SIGTERM-proof child goes at the grace's end, with the rest of its group.
-    await until("the whole group gone", () => !groupAlive(run.pid), 5_000);
+    await until("the whole group gone", () => !groupAlive(run.pid));
     expect(alive(stubborn)).toBe(false);
   });
 
@@ -229,7 +230,8 @@ describe("an installer is stopped whole, and answers on its own exit (D3)", () =
     await until("the stubborn child", () => existsSync(join(dir, "stubborn.pid")));
     run.kill({ immediate: true });
     await run.exited;
-    await until("the whole group gone", () => !groupAlive(run.pid), 2_000);
+    // At once: well inside the minute's grace it was given.
+    await until("the whole group gone", () => !groupAlive(run.pid), 15_000);
   });
 
   test("an installer that exits leaving a child holding its output answers at once", async () => {
@@ -241,7 +243,8 @@ describe("an installer is stopped whole, and answers on its own exit (D3)", () =
     groups.push(run.pid);
     const started = Date.now();
     expect(await run.exited).toBe(0);
-    expect(Date.now() - started).toBeLessThan(2_000);
+    // The child it left runs ten minutes: answering inside 15 s is not waiting for it, however loaded the Mac.
+    expect(Date.now() - started).toBeLessThan(15_000);
     expect(output).toContain("installed");
   });
 
@@ -252,7 +255,7 @@ describe("an installer is stopped whole, and answers on its own exit (D3)", () =
     const reply = await install(setup, never, lines);
     expect(reply).toMatchObject({ kind: "setup-error", agent: "codex", reason: "timeout", command: "npm i -g @openai/codex" });
     expect(lines).toContainEqual({ kind: "setup-install-line", agent: "codex", line: "==> Downloading" });
-    await until("the whole group gone", () => groups.every((group) => !groupAlive(group)), 5_000);
+    await until("the whole group gone", () => groups.every((group) => !groupAlive(group)));
     // Not "already installing": the flag went with it, and the next install runs (and is stopped in its turn).
     expect(await install(setup, never)).toMatchObject({ reason: "timeout" });
   });

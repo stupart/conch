@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { WAIT_MS } from "./wait-for.ts";
 import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { LOG_FILE, MAX_LOG_BYTES, STATE_FILE, logAbove, setState } from "../src/status.ts";
 
@@ -24,7 +25,7 @@ test("under test, setState writes to the redirected state file, not the daemon's
   expect(STATE_FILE).toBe(process.env.CONCH_STATE_FILE ?? "");
   const marker = `state-file test marker ${process.pid}`;
   setState("idle", marker);
-  const deadline = Date.now() + 2_000;
+  const deadline = Date.now() + WAIT_MS;
   while (!(existsSync(STATE_FILE) && readFileSync(STATE_FILE, "utf8").includes(marker))) {
     if (Date.now() > deadline) throw new Error("the redirected state file never got the write");
     await Bun.sleep(5);
