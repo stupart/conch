@@ -45,6 +45,12 @@ test("a working session is published before an idle one, and conch's own latch c
   expect(sessionsToPublish(sessions, 2, latched).map((s) => s.sessionId)).toEqual(["working-long", "latched"]);
 });
 
+test("the session conch's window shows keeps its conversation though others were active since, and none loses one for it", () => {
+  const sessions = [row("working", 5_000, "busy"), row("recent", 9_000), row("looked-at", 1_000)];
+  expect(sessionsToPublish(sessions, 2, undefined, new Set(["looked-at"])).map((s) => s.sessionId))
+    .toEqual(["working", "recent", "looked-at"]);
+});
+
 test("equally quiet sessions keep the registry's order, so a still dashboard does not reshuffle", () => {
   const sessions = [row("a", 0), row("b", 0), row("c", 0)];
   expect(sessionsToPublish(sessions, 3).map((s) => s.sessionId)).toEqual(["a", "b", "c"]);

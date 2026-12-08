@@ -223,6 +223,12 @@ struct ContentView: View {
             guard let id = workspace.viewing else { return }
             store.reportShowing(.conch(sessionId: id, view: "main"))
         }
+        // A daemon that has seen nothing on screen is a new one (a restart): told again which session this window shows,
+        // since that session's live window is published whatever its activity only once the daemon knows (`sessionsToPublish`).
+        .onChange(of: store.state != nil && store.state?.showing == nil) { _, fresh in
+            guard fresh, let id = workspace.viewing else { return }
+            store.reportShowing(.conch(sessionId: id, view: "main"))
+        }
         .onChange(of: rowIDs) { _, currentIDs in
             // A pick for a session that has ended is no pick: the fallbacks take over rather
             // than the pane staying pinned to something that is gone.
