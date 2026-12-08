@@ -241,7 +241,7 @@ import {
 } from "./session-lifecycle.ts";
 import { backgroundHookReviewError, codexHookReview, readCodexHooks } from "./codex-hook-trust.ts";
 import { SessionStartOverlay } from "./session-start-overlay.ts";
-import { PromptSubmissions } from "./delivery-evidence.ts";
+import { claudeTranscriptSince, PromptSubmissions } from "./delivery-evidence.ts";
 import { TerminalComposer } from "./terminal-composer.ts";
 import {
   answerableTerminalQuestion,
@@ -5727,6 +5727,11 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     // Through the inject `deliverFromUser` takes, as a route's (voice-loop: delivered quietly, exactly as framed).
     deliver: (target, text) => deliverChiefMessage(target, text, "route"),
     notifyOwner: (target, text) => deliverChiefMessage(target, text, "conch", false),
+    // A hop that may have gone in, seen in its target's Claude transcript (a Codex one is ended only by a take-back).
+    landed: async (target, since, text) => {
+      const written = await claudeTranscriptSince(findTranscript(cfg.claudeDir, parseWindowKey(target.id).sessionId), since, text);
+      return written.submitted || written.queued;
+    },
     event: (event) => chiefWakeReady?.event(event),
     versions: (item, fresh) => reviewVersions(item, ledger.sessionStates, (ref) => readPullRequest(ref, fresh)),
     log,

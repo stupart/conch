@@ -570,6 +570,7 @@ Answer them in a line or two, leading with what they need to know. When they ask
   /** To a lead whose hop of an item down to a team under its own went, didn't, or was taken back to it (chief-route.ts). */
   handedDown: (id: string) => `conch inbox: item ${id} was handed down as you asked, and is with that team's lead now, not you.`,
   notHandedDown: (id: string) => `conch inbox: item ${id} couldn't be handed down, so it is still yours to act on.`,
+  mayBeHandedDown: (id: string) => `conch inbox: item ${id} may have reached that team's lead, but conch couldn't see it go in: it is held, not to be handed down again, until conch sees it there or the chief or the user takes it back.`,
   handedBack: (id: string) => `conch inbox: item ${id} was taken back from the team you handed it to, and is yours to act on again: conch agent inbox show ${id}.`,
 };
 

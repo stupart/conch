@@ -104,9 +104,11 @@ export interface InboxItem {
   /**
    * The last route that couldn't be typed into its session, and why: the chief's to tell him, and to route again.
    * `uncertain`: it may have gone in (conch couldn't see it land or fail), so the session is checked before it goes again.
-   * `routeWhy` is the chief's reason for this attempt, separate from any earlier successful route.
+   * `routeWhy` is the chief's reason for this attempt, separate from any earlier successful route. `by`: the lead whose
+   * hop down this was (chief-route.ts); one that may have gone in holds the item until conch sees it there or it is
+   * taken back.
    */
-  held?: { to: string; why: string; at: number; tries?: number; uncertain?: true; routeWhy?: string };
+  held?: { to: string; why: string; at: number; tries?: number; uncertain?: true; routeWhy?: string; by?: string };
   /** Taken back, and the session that had it wasn't told so (or not yet): it may still be working on it. */
   notTold?: { to: string; why: string; at: number };
   /** Heard by the mic while something else was playing (`voiceUnconfirmed`): never acted on or routed until he confirms it. */
@@ -216,7 +218,8 @@ function checkItem(raw: unknown, now: number): InboxItem | null {
     .slice(0, INBOX_LIMITS.links);
   const held = object(raw.held) && key(raw.held.to) && typeof raw.held.why === "string" && raw.held.why.length <= INBOX_LIMITS.why && time(raw.held.at)
     ? { to: raw.held.to, why: raw.held.why, at: stamp(raw.held.at), ...(count(raw.held.tries) ? { tries: raw.held.tries } : {}), ...(raw.held.uncertain === true ? { uncertain: true as const } : {}),
-      ...(typeof raw.held.routeWhy === "string" && raw.held.routeWhy.length <= INBOX_LIMITS.why ? { routeWhy: raw.held.routeWhy } : {}) } : undefined;
+      ...(typeof raw.held.routeWhy === "string" && raw.held.routeWhy.length <= INBOX_LIMITS.why ? { routeWhy: raw.held.routeWhy } : {}),
+      ...(key(raw.held.by) ? { by: raw.held.by } : {}) } : undefined;
   const notTold = object(raw.notTold) && key(raw.notTold.to) && typeof raw.notTold.why === "string" && raw.notTold.why.length <= INBOX_LIMITS.why && time(raw.notTold.at)
     ? { to: raw.notTold.to, why: raw.notTold.why, at: stamp(raw.notTold.at) } : undefined;
   const deliveries = (Array.isArray(raw.deliveries) ? raw.deliveries : []).filter((one): one is ItemDelivery =>

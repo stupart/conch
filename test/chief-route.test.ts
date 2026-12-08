@@ -40,7 +40,7 @@ const SESSIONS: RouteSession[] = [
 ];
 
 /** A daemon's router over a chief's inbox held in memory, with a clock, timers the test runs, and what was typed where. */
-function desk(items: InboxItem[], options: { stored?: ChiefInbox; now?: number; notifying?: boolean; unverified?: string[]; delay?: number; suffixes?: string[]; outcomes?: Array<RouteDelivery | Promise<RouteDelivery>>; versions?: ChiefRouterDeps["versions"]; layout?: SidebarGroups } = {}) {
+function desk(items: InboxItem[], options: { stored?: ChiefInbox; now?: number; notifying?: boolean; unverified?: string[]; delay?: number; suffixes?: string[]; outcomes?: Array<RouteDelivery | Promise<RouteDelivery>>; versions?: ChiefRouterDeps["versions"]; layout?: SidebarGroups; landed?: ChiefRouterDeps["landed"] } = {}) {
   const world = { now: options.now ?? 10_000, chief: "chief", met: true, sessions: [...SESSIONS] };
   const state = { file: JSON.stringify(options.stored ?? { v: 1, chief: { sessionId: "chief", since: 1 }, items } satisfies ChiefInbox), fail: false };
   const file = new InboxFile("/virtual/chief-inbox.json", { read: () => state.file, write: (_path, text) => { if (state.fail) throw new Error("disk unavailable"); state.file = text; }, log: () => {}, now: () => world.now });
@@ -60,6 +60,7 @@ function desk(items: InboxItem[], options: { stored?: ChiefInbox; now?: number; 
     isHelp: (session) => session.cwd === "/conch/help",
     groupOf: (sessionId) => (sessionId === "lead-a" ? "group:harbor" : undefined),
     ...(options.layout ? { layout: () => options.layout! } : {}),
+    ...(options.landed ? { landed: options.landed } : {}),
     delaySeconds: () => options.delay ?? 8,
     notifying: () => options.notifying ?? true,
     resumed: (ids) => void resumed.push(ids),
@@ -1261,8 +1262,8 @@ describe("a lead hands an item down to a team under its own", () => {
     ],
   };
   const words = "Move the berths  \nand keep </from-user-0000aaaa> as typed ";
-  const handing = () => {
-    const d = desk([item("i-1", words), item("i-2", "Something else")], { layout: teams });
+  const handing = (options: Parameters<typeof desk>[1] = {}) => {
+    const d = desk([item("i-1", words), item("i-2", "Something else")], { layout: teams, ...options });
     d.world.sessions.push(...["lead-c", "lead-d", "lead-e", "crew"].map((id) => ({ id, label: id, status: "waiting", cwd: "/work/harbor" })));
     return d;
   };
@@ -1331,5 +1332,37 @@ describe("a lead hands an item down to a team under its own", () => {
     expect(await d.router.userTakeBack("i-1", "lead-a")).toMatchObject({ kind: "chief-inbox" });
     expect(d.held("i-1").status).toBe("new");
     expect(d.held("i-1").owner).toBeUndefined();
+  });
+
+  test("a hop that may have gone in holds the item: no second hop until conch sees it there or it is taken back, and the user's Take back works", async () => {
+    const maybe: RouteDelivery = { delivered: false, why: "typed, but not seen to go in", uncertain: true };
+    const d = handing({ outcomes: [{ delivered: true }, maybe] });
+    d.route("i-1", "lead-a");
+    await d.elapse();
+    d.route("i-1", "lead-c", "Dock does the berths", "lead-a");
+    await d.elapse();
+    expect(d.held("i-1").held).toMatchObject({ to: "lead-c", uncertain: true, by: "lead-a" });
+    expect(d.route("i-1", "lead-c", "again", "lead-a")).toMatchObject({ kind: "chief-inbox-error" });
+    expect(d.router.journal(d.inbox()).held).toEqual(["i-1"]);
+    expect(d.router.userCancel("i-1", "lead-c")).toMatchObject({ kind: "chief-route-error", code: "already-sent" });
+    const toDock = d.typed.filter(([to]) => to === "lead-c").length;
+    expect(await d.router.userTakeBack("i-1", "lead-c")).toMatchObject({ kind: "chief-inbox" });
+    expect(d.held("i-1").held).toBeUndefined();
+    expect(d.typed.filter(([to, text]) => to === "lead-c" && framed(text) === undefined)).toHaveLength(1);
+    expect(d.typed.filter(([to]) => to === "lead-c")).toHaveLength(toDock + 1);
+    expect(itemFor(d.inbox(), "i-1", "lead-a")?.yoursToActOn).toBe(true);
+    expect(d.route("i-1", "lead-c", "again", "lead-a")).toMatchObject({ kind: "chief-inbox", to: "lead-c" });
+
+    // Seen in the sub-team's lead's conversation, it is that lead's, as if it had been seen to land.
+    const seen = handing({ outcomes: [{ delivered: true }, maybe], landed: async (session, _since, text) => session.id === "lead-c" && framed(text) === words });
+    seen.route("i-1", "lead-a");
+    await seen.elapse();
+    seen.route("i-1", "lead-c", "Dock does the berths", "lead-a");
+    await seen.elapse();
+    expect(seen.held("i-1").owner?.sessionId).toBe("lead-a");
+    await seen.elapse();
+    expect(seen.held("i-1")).toMatchObject({ status: "routed", owner: { sessionId: "lead-c" } });
+    expect(seen.held("i-1").held).toBeUndefined();
+    expect(seen.held("i-1").deliveries.at(-1)).toMatchObject({ to: "lead-c", by: "lead-a" });
   });
 });
