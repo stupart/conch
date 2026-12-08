@@ -95,7 +95,8 @@ function world() {
     load: () => load(clock), wait: async (ms) => { clock += ms; },
     schedule: (_ms, run) => { scheduled = run; return () => { scheduled = undefined; }; },
   };
-  return { folder, work, record, store, deps, members, started, starts, setLoad: (reading: typeof load) => { load = reading; }, restored: () => restored, layout: () => layout, schedule: () => scheduled, desk: new TeamPause(deps) };
+  return { folder, work, record, store, deps, members, started, starts, setLoad: (reading: typeof load) => { load = reading; }, restored: () => restored, layout: () => layout,
+    setLayout: (next: SidebarGroups) => { layout = next; }, schedule: () => scheduled, desk: new TeamPause(deps) };
 }
 
 test("pause records all live members before closing an idle one and leaves a working member", async () => {
@@ -391,4 +392,67 @@ test("the chief's resume starts at most eight sessions a call and its next resum
   await byApp.desk.handle({ action: "pause", group: "A" }, app);
   expect(await byApp.desk.handle({ action: "resume", group: "A" }, app)).toMatchObject({ kind: "focus-groups", reported: [] });
   expect(byApp.starts).toHaveLength(10);
+});
+
+/** The world's team A with team B under it, led by a session A's lead started, and (with `sibling`) team C beside B. */
+function nested(sibling = false) {
+  const w = world();
+  w.record("sublead", "claude", w.work);
+  w.setLayout({ ...w.layout(), groups: [...w.layout().groups, { id: "group:b", name: "B", lead: "sublead", parent: "group:a" },
+    ...(sibling ? [{ id: "group:c", name: "C", lead: "clead", parent: "group:a" }] : [])], placements: { ...w.layout().placements, sublead: "group:b" } });
+  w.members.set("sublead", { saved: { sessionId: "sublead", conversationId: "sublead", backend: "claude", cwd: w.work, label: "Sublead", startedBy: "lead", lead: true }, status: "waiting" });
+  w.started.started.push({ sessionId: "sublead", by: "lead", at: 0 });
+  return w;
+}
+
+test("pausing a team pauses the teams under it, each on its own; resuming starts them again, each parent's lead first", async () => {
+  const w = nested();
+  w.members.get("worker")!.status = "waiting";
+  expect(await w.desk.handle({ action: "pause", group: "A" }, app)).toMatchObject({ kind: "focus-groups", closed: ["worker", "lead", "sublead"],
+    teams: [{ group: "group:a", closed: ["worker", "lead"] }, { group: "group:b", closed: ["sublead"] }] });
+  expect(w.layout().groups.map((group) => [group.id, group.paused ?? false])).toEqual([["group:a", true], ["group:b", true]]);
+  expect(w.store.get("group:b")?.members.map((member) => member.sessionId)).toEqual(["sublead"]);
+  expect(w.members.size).toBe(0);
+  expect(await w.desk.handle({ action: "resume", group: "A" }, app)).toMatchObject({ kind: "focus-groups", planned: 3 });
+  expect(w.starts).toEqual(["lead", "worker", "sublead"]);
+  expect(w.layout().groups.map((group) => [group.id, group.paused ?? false, group.lead])).toEqual([["group:a", false, "new-lead"], ["group:b", false, "new-sublead"]]);
+  expect([w.store.get("group:a"), w.store.get("group:b")]).toEqual([undefined, undefined]);
+});
+
+test("a lead pauses and resumes the teams under its own as the chief does, never its own team or one beside it", async () => {
+  const w = nested(true);
+  const sessions = ["chief", "lead", "sublead", "clead"];
+  const deps = {
+    appRefusal: async () => "not the app",
+    walk: async (pid: number) => ({ status: "verified" as const, session: { sessionId: sessions[pid - 1]! } as SessionInfo }),
+    isChief: (id: string) => id === "chief", enabled: () => true, layout: () => w.layout(),
+    readable: () => ({ v: 1 as const, items: [{ id: "i-open", text: "test words", at: 1, source: "terminal" as const, status: "new" as const, links: [], deliveries: [] }] }),
+    handle: (request: Parameters<TeamPause["handle"]>[0], caller: Parameters<TeamPause["handle"]>[1]) => w.desk.handle(request, caller),
+  };
+  const peer = { pid: 1, version: 1, image: "test" };
+  const from = (who: string) => () => sessions.indexOf(who) + 1;
+  for (const [who, group] of [["sublead", "B"], ["clead", "B"], ["lead", "A"], ["sublead", "C"]] as const) {
+    expect(await authorizeTeamPause({ action: "pause", group, caller: who }, peer, from(who), deps)).toMatchObject({ kind: "focus-groups-error" });
+  }
+  expect(w.members.has("sublead")).toBe(true);
+  expect(w.store.get("group:b")).toBeUndefined();
+  expect(await authorizeTeamPause({ action: "pause", group: "B", caller: "lead" }, peer, from("lead"), deps)).toMatchObject({ kind: "focus-groups", closed: ["sublead"] });
+  expect(w.layout().groups.find((group) => group.id === "group:b")?.paused).toBe(true);
+  expect(await authorizeTeamPause({ action: "resume", group: "B", caller: "lead", item: "i-open" }, peer, from("lead"), deps)).toMatchObject({ kind: "focus-groups", planned: 1 });
+  expect(w.starts).toEqual(["sublead"]);
+});
+
+test("a fork of a team copies the teams under it, under the copy, each member forked into its own team's copy", async () => {
+  const w = nested();
+  let made = 0;
+  w.deps.newTeam = (name, parent) => {
+    const id = `group:copy-${++made}`;
+    w.setLayout({ ...w.layout(), groups: [...w.layout().groups, { id, name, ...(parent ? { parent } : {}) }] });
+    return { id };
+  };
+  expect(await w.desk.handle({ action: "fork", group: "A", name: "A again" }, app)).toMatchObject({ kind: "focus-groups", group: "group:copy-1", planned: 3, reported: [] });
+  expect(w.layout().groups.slice(2)).toEqual([{ id: "group:copy-1", name: "A again" }, { id: "group:copy-2", name: "B copy", parent: "group:copy-1" }]);
+  expect(Object.entries(w.layout().placements).filter(([, group]) => group.startsWith("group:copy")).sort()).toEqual([
+    ["new-lead", "group:copy-1"], ["new-sublead", "group:copy-2"], ["new-worker", "group:copy-1"],
+  ]);
 });

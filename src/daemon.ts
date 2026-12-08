@@ -5516,7 +5516,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         return { closed: true as const };
       } catch (error) { return { closed: false as const, why: error instanceof Error ? error.message : String(error) }; }
     },
-    // What `conch agent close` would let the chief close, plus what a lead it started started (team-pause.ts).
+    // What `conch agent close` would let the chief, or a lead above the team, close, plus what a lead it started started (team-pause.ts).
     chiefClosable: (chiefSession, group) => chiefClosable(chiefSession, sidebarLayout.groups.find((one) => one.id === group)?.lead, liveForAgents(), startedSessions),
     mark: (group, state) => {
       const next = { ...sidebarLayout, groups: sidebarLayout.groups.map((one) => {
@@ -5602,8 +5602,10 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       }
       resumingLeads.delete(group);
     },
-    newTeam: (name) => {
-      const made = editSidebarGroups(sidebarLayout, { kind: "focus-groups", action: "new", name }, { newId: () => `group:${crypto.randomUUID()}`, headOf: (id) => id });
+    // A fork is the Mac app's alone (team-pause.ts `authorizeTeamPause`): its copies of a team's sub-teams go under the copy.
+    newTeam: (name, parent) => {
+      const made = editSidebarGroups(sidebarLayout, { kind: "focus-groups", action: "new", name, ...(parent ? { parent } : {}) },
+        { newId: () => `group:${crypto.randomUUID()}`, headOf: (id) => id, app: true });
       if (!made.ok) return { error: made.error };
       const saved = saveLayout(made.value, "a forked team");
       if (!saved.ok) return { error: saved.error };
@@ -6038,7 +6040,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
           return authorizeTeamPause(request, peer, peerPid, {
             appRefusal: (connection) => appPeers.refusal(connection),
             walk: (pid) => sessionForCallerPid(pid, { infos: [...panelSessions.values()], claudeDir: cfg.claudeDir }),
-            isChief: (id) => chief.met(id), enabled: () => cfg.chiefLeads, readable: () => chief.readable(),
+            isChief: (id) => chief.met(id), enabled: () => cfg.chiefLeads, readable: () => chief.readable(), layout: () => sidebarLayout,
             handle: (checked, caller) => teamPause.handle(checked, caller),
           });
         }

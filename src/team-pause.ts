@@ -1,4 +1,4 @@
-import { placeProjectMember, projectTeam } from "./project-teams.ts";
+import { placeProjectMember, projectTeam, uniqueTeamName } from "./project-teams.ts";
 import { provenCaller } from "./chief-route.ts";
 import { startedUnder, type LiveSession, type StartedSessions } from "./agent-close.ts";
 import type { CallerBinding } from "./caller-session.ts";
@@ -6,7 +6,7 @@ import type { ChiefInbox } from "./chief-inbox.ts";
 import { PAUSED_TEAM_LIMITS, PausedTeamsLimit, type PausedMember, type PausedTeam, type PausedTeams } from "./paused-teams.ts";
 import { MissingClock } from "./session-ledger.ts";
 import type { SessionInfo } from "./sessions.ts";
-import type { SidebarGroups } from "./sidebar-groups.ts";
+import { leadsAbove, teamDescendants, type SidebarGroups } from "./sidebar-groups.ts";
 import type { ConnectionPeer } from "./socket-ownership.ts";
 import { parseWindowKey } from "./window-key.ts";
 
@@ -99,7 +99,7 @@ export interface TeamPauseDeps {
   eligible(group: string, member: PausedMember): boolean;
   rememberStarters?(members: readonly PausedMember[]): void;
   close(group: string, session: string): Promise<{ closed: true } | { closed: false; why: string }>;
-  /** The members the chief's pause may close now (`chiefClosable`). */
+  /** The members the chief's pause, or a lead's of a team under its own, may close now (`chiefClosable`, for that session). */
   chiefClosable(chief: string, group: string): ReadonlySet<string>;
   /**
    * Save the team's pause in the layout: whether it is paused, the sessions its pause recorded (`recordedMember`), and
@@ -112,7 +112,8 @@ export interface TeamPauseDeps {
   place(group: string, original: PausedMember, started: string, lead: boolean, fork: boolean): void;
   /** Record who started whom among the started sessions (`starterRecords`). */
   restoreStarters(group: string, started: ReadonlyMap<string, string>, members: readonly PausedMember[], fork: boolean): void;
-  newTeam(name: string): { id: string } | { error: string };
+  /** A team for a fork, under `parent` (a fork of a team that has teams under it copies them too). */
+  newTeam(name: string, parent?: string): { id: string } | { error: string };
   changed(): void;
   now(): number;
   /** The latest look at agents' load against their budget (resource-ledger.ts), or none yet. */
@@ -174,20 +175,32 @@ function closedByPause(layout: SidebarGroups, group: string): Set<string> {
   return new Set(layout.groups.find((one) => one.id === group)?.pausedClosed ?? []);
 }
 
-/** The wire's claims are not authority: the app's signature or the chief's proved process is. */
+/**
+ * The wire's claims are not authority: the app's signature, or the chief's proved process, or the proved process of the
+ * lead of a team above the one asked about (2026-12-08: a lead pauses and resumes the teams under its own, never its own
+ * team or a sibling), under the chief's own gate.
+ */
 export async function authorizeTeamPause(
   request: TeamPauseRequest & { caller?: string; item?: string }, peer: ConnectionPeer | null, peerPid: () => number | null,
   deps: { appRefusal(peer: ConnectionPeer | null): Promise<string | undefined>; walk(pid: number): Promise<CallerBinding>;
-    isChief(id: string): boolean; enabled(): boolean; readable(): ChiefInbox; handle(request: TeamPauseRequest, caller: TeamPauseCaller): Promise<Record<string, unknown>> },
+    isChief(id: string): boolean; enabled(): boolean; readable(): ChiefInbox; layout?(): SidebarGroups; handle(request: TeamPauseRequest, caller: TeamPauseCaller): Promise<Record<string, unknown>> },
 ): Promise<Record<string, unknown>> {
   const no = (error: string) => ({ kind: "focus-groups-error", error });
   const refused = await deps.appRefusal(peer);
   if (!refused) return deps.handle(request, { by: "app" });
   if (request.action === "fork") return no("only conch's Mac app can fork a project team");
   if (!request.caller) return no(refused);
-  const proven = await provenCaller(request.caller, peerPid(), { walk: deps.walk, isChief: deps.isChief, chiefOnly: true,
-    chiefAction: request.action === "pause" ? "pauses a project team" : "resumes a project team" });
+  const chiefAction = request.action === "pause" ? "pauses a project team" : "resumes a project team";
+  const proven = await provenCaller(request.caller, peerPid(), { walk: deps.walk, isChief: deps.isChief, chiefOnly: false });
   if ("error" in proven) return no(proven.error);
+  const chief = deps.isChief(proven.caller);
+  if (!chief) {
+    const layout = deps.layout?.();
+    const team = layout ? projectTeam(layout, request.group) : undefined;
+    if (!layout || !team || !leadsAbove(layout, proven.caller, team.id)) {
+      return no(`only conch's chief of staff, or the lead of a team above it, ${chiefAction}, and this came from session ${parseWindowKey(proven.caller).sessionId}`);
+    }
+  }
   if (request.action === "resume") {
     if (!deps.enabled()) return no("the user hasn't turned fresh leads on (chief-leads is off)");
     const item = deps.readable().items.find((one) => one.id === request.item);
@@ -195,7 +208,7 @@ export async function authorizeTeamPause(
       return no("--for must name a verified, open, confirmed inbox item");
     }
   }
-  return deps.handle(request, { by: "chief", session: proven.caller });
+  return deps.handle(request, chief ? { by: "chief", session: proven.caller } : { by: "lead", session: proven.caller });
 }
 
 /** One look at agents' load against their budget (resource-load.ts `budgetOf`): when it was taken, and its level. */
@@ -223,8 +236,11 @@ export const ROOM_WAIT_MS = 2 * 60_000;
 const ROOM_POLL_MS = 5_000;
 const NO_ROOM = "not started: no room under the agents' load budget; resume again to continue";
 
-/** Who asked, as the socket proved it: conch's Mac app, the user's, or the chief of staff's session. */
-export type TeamPauseCaller = { by: "app" } | { by: "chief"; session: string };
+/**
+ * Who asked, as the socket proved it: conch's Mac app, the user's, the chief of staff's session, or the session leading
+ * a team above the one asked about, which may do as the chief does there.
+ */
+export type TeamPauseCaller = { by: "app" } | { by: "chief" | "lead"; session: string };
 
 /**
  * The members the chief of staff's pause may close: those `conch agent close` already lets it close (agent-close.ts
@@ -275,10 +291,56 @@ export class TeamPause {
 
   constructor(private readonly deps: TeamPauseDeps) {}
 
+  /**
+   * A pause, resume or fork of a team does the teams under it too (2026-12-08), parents first, so a resume starts each
+   * parent's lead before its teams'. Each team is paused or resumed as it would be alone, snapshotted on its own, and
+   * its result is reported with it (`teams`); the answer's own lists hold every team's. A team with none under it is
+   * answered exactly as before.
+   */
   async handle(request: TeamPauseRequest, caller: TeamPauseCaller): Promise<Record<string, unknown>> {
-    const group = projectTeam(this.deps.layout(), request.group);
+    const layout = this.deps.layout();
+    const group = projectTeam(layout, request.group);
     if (!group) return this.no("there is no such project team");
     if (this.deps.store.error) return this.no(this.deps.store.error);
+    const under = teamDescendants(layout, group.id);
+    if (!under.length) return this.one(request, group.id, caller);
+    if (request.action === "fork") {
+      if (request.preview) {
+        let planned = 0;
+        for (const id of [group.id, ...under]) planned += (await this.forkMembers(id)).filter((member) => this.deps.eligible(id, member)).length;
+        return { kind: "focus-groups", planned };
+      }
+      return this.forkTree(group.id, under, request.name, request.newWorktrees === true, request.host);
+    }
+    const teams: Array<Record<string, unknown> & { group: string; name: string }> = [];
+    for (const id of [group.id, ...under]) {
+      const name = this.deps.layout().groups.find((one) => one.id === id)?.name ?? id;
+      teams.push({ group: id, name, ...(await this.one(request, id, caller)) });
+    }
+    const ok = teams.filter((team) => team.kind === "focus-groups");
+    const list = (field: string) => ok.flatMap((team) => Array.isArray(team[field]) ? team[field] as unknown[] : []);
+    const count = (field: string) => ok.reduce((sum, team) => sum + (typeof team[field] === "number" ? team[field] as number : 0), 0);
+    if (!ok.length) return { ...this.no(teams.map((team) => `${team.name}: ${String(team.error)}`).join("; ")), teams };
+    if (request.preview) {
+      return request.action === "pause" ? { kind: "focus-groups", close: list("close"), leave: list("leave"), teams } : { kind: "focus-groups", planned: count("planned"), teams };
+    }
+    const refusedTeams = teams.length - ok.length;
+    const done = `${request.action === "pause" ? "paused" : "resumed"} ${group.name} and the ${under.length} team${under.length === 1 ? "" : "s"} under it`
+      + `${refusedTeams ? `, ${refusedTeams} of them not (each team's own answer is in teams)` : ""}`;
+    const remaining = count("remaining");
+    return request.action === "pause"
+      ? { kind: "focus-groups", done, closed: list("closed"), waiting: list("waiting"), ...(ok.some((team) => team.whenIdle) ? { whenIdle: true } : {}),
+        ...(list("reported").length ? { reported: list("reported") } : {}), ...(count("invalidMembers") ? { invalidMembers: count("invalidMembers") } : {}), teams }
+      : { kind: "focus-groups", done, planned: count("planned"), started: list("started"), reported: list("reported"), ...(remaining ? { remaining } : {}),
+        ...(count("invalidMembers") ? { invalidMembers: count("invalidMembers") } : {}), teams };
+  }
+
+  /** One team's pause, resume or fork, as `handle` does it for a team with none under it. */
+  private async one(request: TeamPauseRequest, id: string, caller: TeamPauseCaller): Promise<Record<string, unknown>> {
+    const group = this.deps.layout().groups.find((one) => one.id === id);
+    if (!group) return this.no("there is no such project team");
+    // The chief's, or a lead's above the team: either closes only what it, or a lead it started, started.
+    const agent = caller.by === "app" ? undefined : caller.session;
     if (request.action === "resume" && request.preview) {
       const snapshot = this.deps.store.get(group.id);
       if (!snapshot) return this.stuck(group.id) ? { kind: "focus-groups", planned: 0 } : this.no("that team is not paused");
@@ -305,10 +367,10 @@ export class TeamPause {
       // The initial pause may have installed its waiter while the resume waited for that close.
       cancel();
     }
-    if (request.action === "pause" && request.preview) return this.pausePreview(group.id, caller.by === "chief" ? caller.session : undefined);
+    if (request.action === "pause" && request.preview) return this.pausePreview(group.id, agent);
     if (request.action === "fork" && request.preview) return { kind: "focus-groups", planned: (await this.forkMembers(group.id)).filter((member) => this.deps.eligible(group.id, member)).length };
     if (this.running.has(group.id)) return this.no("another operation is already running for this team");
-    const task = request.action === "pause" ? this.pause(group.id, request.whenIdle === true, caller.by === "chief" ? caller.session : undefined)
+    const task = request.action === "pause" ? this.pause(group.id, request.whenIdle === true, agent)
       : request.action === "resume" ? this.resume(group.id, request.host, caller.by === "app")
       : this.fork(group.id, request.name, request.newWorktrees === true, request.host);
     this.running.set(group.id, task);
@@ -341,7 +403,7 @@ export class TeamPause {
       const allowed = this.deps.chiefClosable(chief, group);
       if (!running.some((saved) => allowed.has(saved.sessionId))) {
         const named = running.map((saved) => saved.label).join(", ");
-        return { ...this.no(`the chief may close none of this team's running members${named ? ` (${named})` : ""}: neither it nor its lead started them. `
+        return { ...this.no(`you may close none of this team's running members${named ? ` (${named})` : ""}: neither you nor its lead started them. `
           + "The user can pause the team from conch's Mac app"), notClosable: running.map((saved) => ({ id: saved.sessionId, label: saved.label })) };
       }
     }
@@ -594,30 +656,58 @@ export class TeamPause {
   }
 
   private async fork(group: string, name: string, newWorktrees: boolean, host?: "terminal" | "background"): Promise<Record<string, unknown>> {
-    const snapshot = this.deps.store.get(group);
-    const members = await this.forkMembers(group);
-    if (members.length > PAUSED_TEAM_LIMITS.members) return this.limit(new PausedTeamsLimit("too-many-members", PAUSED_TEAM_LIMITS.members));
+    return this.forkTree(group, [], name, newWorktrees, host);
+  }
+
+  /**
+   * A fork of a team and the teams under it (`under`, parents first): a new team named `name` for the team, and under it
+   * a copy of each of its teams, named for it ("Web copy"), with each member started as a fork in its own team's copy.
+   * A copy that can't be made is reported with its members, and the teams under it with theirs.
+   */
+  private async forkTree(group: string, under: readonly string[], name: string, newWorktrees: boolean, host?: "terminal" | "background"): Promise<Record<string, unknown>> {
+    const teams = [group, ...under];
+    const members = new Map<string, PausedMember[]>();
+    for (const id of teams) members.set(id, await this.forkMembers(id));
+    if ([...members.values()].some((list) => list.length > PAUSED_TEAM_LIMITS.members)) return this.limit(new PausedTeamsLimit("too-many-members", PAUSED_TEAM_LIMITS.members));
     // Refuse before creating a team or starting anything: the original worktree may still have a live session in it.
-    if (!newWorktrees && members.some((member) => member.worktree)) return this.no("a member uses a git worktree; pass --new-worktrees to fork it");
-    const created = this.deps.newTeam(name);
-    if ("error" in created) return this.no(created.error);
-    const started = new Map<string, string>();
+    if (!newWorktrees && [...members.values()].some((list) => list.some((member) => member.worktree))) return this.no("a member uses a git worktree; pass --new-worktrees to fork it");
+    const created = new Map<string, string>();
     const reported: Array<{ id: string; label: string; error: string }> = [];
+    for (const id of teams) {
+      const layout = this.deps.layout();
+      const original = layout.groups.find((one) => one.id === id);
+      const parent = id === group ? undefined : created.get(original?.parent ?? "");
+      const made = id === group ? this.deps.newTeam(name)
+        : parent ? this.deps.newTeam(uniqueTeamName(layout, `${original?.name ?? "Team"} copy`), parent) : { error: "the team above it wasn't copied" };
+      if ("error" in made) {
+        if (id === group) return this.no(made.error);
+        for (const member of members.get(id) ?? []) reported.push({ id: member.sessionId, label: member.label, error: `its team's copy couldn't be made: ${made.error}` });
+        continue;
+      }
+      created.set(id, made.id);
+    }
+    const started = new Map<string, string>();
     let lastStart: number | undefined;
     let left = false;
-    for (const member of [...members].sort((a, b) => Number(b.lead === true) - Number(a.lead === true))) {
-      if (!this.deps.eligible(group, member)) { reported.push({ id: member.sessionId, label: member.label, error: "no longer a member of this team" }); continue; }
-      if (left || !(await this.room(lastStart))) { left = true; reported.push({ id: member.sessionId, label: member.label, error: "not started: no room under the agents' load budget" }); continue; }
-      const result = await this.deps.start(member, true, newWorktrees, host);
-      lastStart = this.deps.now();
-      if ("error" in result) { reported.push({ id: member.sessionId, label: member.label, error: result.error }); continue; }
-      try { this.deps.place(created.id, member, result.sessionId, false, true); started.set(member.sessionId, result.sessionId); }
-      catch (error) { reported.push({ id: member.sessionId, label: member.label, error: `started as ${result.sessionId}, but ${error instanceof Error ? error.message : String(error)}` }); }
+    for (const id of teams) {
+      const copy = created.get(id);
+      if (!copy) continue;
+      for (const member of [...members.get(id)!].sort((a, b) => Number(b.lead === true) - Number(a.lead === true))) {
+        if (!this.deps.eligible(id, member)) { reported.push({ id: member.sessionId, label: member.label, error: "no longer a member of this team" }); continue; }
+        if (left || !(await this.room(lastStart))) { left = true; reported.push({ id: member.sessionId, label: member.label, error: "not started: no room under the agents' load budget" }); continue; }
+        const result = await this.deps.start(member, true, newWorktrees, host);
+        lastStart = this.deps.now();
+        if ("error" in result) { reported.push({ id: member.sessionId, label: member.label, error: result.error }); continue; }
+        try { this.deps.place(copy, member, result.sessionId, false, true); started.set(member.sessionId, result.sessionId); }
+        catch (error) { reported.push({ id: member.sessionId, label: member.label, error: `started as ${result.sessionId}, but ${error instanceof Error ? error.message : String(error)}` }); }
+      }
     }
-    this.deps.restoreStarters(created.id, started, members, true);
+    const all = teams.flatMap((id) => members.get(id)!);
+    this.deps.restoreStarters(created.get(group)!, started, all, true);
     this.deps.changed();
-    return { kind: "focus-groups", done: `forked ${started.size} team members`, group: created.id, planned: members.length,
+    const invalidMembers = teams.reduce((sum, id) => sum + (this.deps.store.get(id)?.invalidMembers ?? 0), 0);
+    return { kind: "focus-groups", done: `forked ${started.size} team members${under.length ? ` into ${created.size} teams` : ""}`, group: created.get(group)!, planned: all.length,
       started: [...started.entries()].map(([from, session]) => ({ from, session })), reported,
-      ...(snapshot?.invalidMembers ? { invalidMembers: snapshot.invalidMembers } : {}) };
+      ...(invalidMembers ? { invalidMembers } : {}) };
   }
 }

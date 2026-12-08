@@ -24,7 +24,7 @@ export function agentMayFill(group: SidebarGroups["groups"][number], chain: read
 }
 
 /** A name no other project team has, in any case: `base`, else `base 2`, `base 3`… within the name limit. */
-function uniqueName(layout: SidebarGroups, wanted: string): string {
+export function uniqueTeamName(layout: Pick<SidebarGroups, "groups">, wanted: string): string {
   let base = wanted.slice(0, SIDEBAR_LIMITS.name).trim();
   if (/[\uD800-\uDBFF]$/.test(base)) base = base.slice(0, -1);
   let name = base;
@@ -66,9 +66,9 @@ export function planProjectTeam(layout: SidebarGroups, input: {
   if (!existing && layout.groups.length >= SIDEBAR_LIMITS.groups) return { ok: false, error: "there is no room for another project team" };
   const id = existing?.id ?? input.id;
   // A team an agent made that the user then starts a run into is the user's from then on.
-  const { startedBy: _agents, ...kept } = existing ?? { id, name: uniqueName(layout, goal) };
+  const { startedBy: _agents, ...kept } = existing ?? { id, name: uniqueTeamName(layout, goal) };
   const group: SidebarGroups["groups"][number] = input.agent
-    ? { id, name: uniqueName(layout, input.templateName), template: input.template, startedBy: input.agent.session }
+    ? { id, name: uniqueTeamName(layout, input.templateName), template: input.template, startedBy: input.agent.session }
     : { ...kept, folder: existing?.folder ?? input.cwd, goal, template: input.template };
   const next = { ...layout, groups: existing ? layout.groups.map((one) => one.id === id ? group : one) : [...layout.groups, group],
     sections: !existing && layout.sections.length ? [id, ...layout.sections] : layout.sections };
