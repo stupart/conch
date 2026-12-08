@@ -1364,5 +1364,15 @@ describe("a lead hands an item down to a team under its own", () => {
     expect(seen.held("i-1")).toMatchObject({ status: "routed", owner: { sessionId: "lead-c" } });
     expect(seen.held("i-1").held).toBeUndefined();
     expect(seen.held("i-1").deliveries.at(-1)).toMatchObject({ to: "lead-c", by: "lead-a" });
+
+    // Closed by the chief while the hop was still looked for, it stays closed when the words turn up.
+    const closed = handing({ outcomes: [{ delivered: true }, maybe], landed: async (session, _since, text) => session.id === "lead-c" && framed(text) === words });
+    closed.route("i-1", "lead-a");
+    await closed.elapse();
+    closed.route("i-1", "lead-c", "Dock does the berths", "lead-a");
+    await closed.elapse();
+    expect(closed.router.update({ kind: "chief-inbox", action: "update", caller: "chief", id: "i-1", status: "dropped" }).kind).toBe("chief-inbox");
+    await closed.elapse();
+    expect(closed.held("i-1").status).toBe("dropped");
   });
 });

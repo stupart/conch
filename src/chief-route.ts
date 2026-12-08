@@ -750,8 +750,10 @@ export class ChiefRouter {
     this.#confirming.get(id)?.();
     if (!this.#deps.landed) return;
     const still = () => {
-      const held = this.#deps.file.inbox.items.find((item) => item.id === id)?.held;
-      return held?.uncertain === true && held.by === route.by && held.to === bare(route.to.id);
+      // An item closed while the hop was looked for stays closed: its words turning up late don't reopen it.
+      const item = this.#deps.file.inbox.items.find((one) => one.id === id);
+      const held = item?.held;
+      return item !== undefined && open(item) && held?.uncertain === true && held.by === route.by && held.to === bare(route.to.id);
     };
     const look = (): void => {
       this.#confirming.delete(id);
