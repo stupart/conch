@@ -98,6 +98,17 @@ test("a session an agent placed after the app's copy keeps its place; one the us
   expect(world.layout().sections).toEqual(["group:other", "group:product"]);
 });
 
+test("a team the user deleted stays deleted when a later save, built from a copy that still showed it, lists it", async () => {
+  const world = daemon();
+  world.agent((held) => ({ ...held, placements: { ...held.placements, loose: "group:product" } }));
+  // His delete of Other, from revision 5, lands as revision 7; his next change was built from revision 6, with Other in it.
+  await world.app({ groups: [{ id: "group:product", name: "Product", priority: "top" }], placements: { worker: "group:product" }, rows: {}, sections: ["group:product"] }, 5);
+  await world.app({ groups: [{ id: "group:product", name: "Product", priority: "top" }, { id: "group:other", name: "Other" }],
+    placements: { worker: "group:product", loose: "group:product" }, rows: {}, sections: ["group:other", "group:product"] }, 6);
+  expect(world.layout().groups.map((group) => group.id)).toEqual(["group:product"]);
+  expect(world.layout().sections).toEqual(["group:product"]);
+});
+
 test("an older app's save, with no revision, keeps a team an agent made a moment ago and drops one made an hour ago", async () => {
   const world = daemon();
   world.agent((held) => ({ ...held, groups: [...held.groups, { id: "group:old", name: "Old" }], sections: [...held.sections, "group:old"] }));

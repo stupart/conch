@@ -408,6 +408,8 @@ export class LayoutHistory {
   static readonly KEPT = 32;
   private readonly layouts = new Map<number, SidebarGroups>();
   private readonly made = new Map<string, { at: number; byApp: boolean }>();
+  /** Teams the daemon held and deleted in this run: a save that still lists one doesn't make it again. */
+  private readonly gone = new Set<string>();
   private latest: number;
 
   constructor(current: SidebarGroups) {
@@ -433,7 +435,11 @@ export class LayoutHistory {
     const before = new Set(this.layouts.get(this.latest)?.groups.map((group) => group.id));
     for (const group of layout.groups) if (!before.has(group.id)) this.made.set(group.id, { at: by.now, byApp: by.byApp });
     const ids = new Set(layout.groups.map((group) => group.id));
-    for (const id of this.made.keys()) if (!ids.has(id)) this.made.delete(id);
+    for (const id of this.made.keys()) {
+      if (ids.has(id)) continue;
+      this.made.delete(id);
+      this.gone.add(id);
+    }
     this.layouts.set(rev, layout);
     this.latest = rev;
     for (const old of [...this.layouts.keys()].sort((a, b) => a - b).slice(0, Math.max(0, this.layouts.size - LayoutHistory.KEPT))) this.layouts.delete(old);
@@ -441,6 +447,9 @@ export class LayoutHistory {
 
   /** The layout at revision `rev`, while it is kept. */
   at(rev: number): SidebarGroups | undefined { return this.layouts.get(rev); }
+
+  /** Whether the daemon held team `id` in this run and it was deleted. */
+  deleted(id: string): boolean { return this.gone.has(id); }
 
   /** Whether team `id` was made by something other than an app save (an agent, a start, a fork), at `since` or later. */
   madeByAgent(id: string, since = -Infinity): boolean {
@@ -463,21 +472,28 @@ const sameList = (a: readonly string[] | undefined, b: readonly string[] | undef
  * since that the save leaves out he never saw, and it is kept (`unseen`: an agent's, a start's or a fork's, not one an
  * earlier save of the app's made), with its parent, lead, members and the teams under it.
  *
- * With no `base` (an app from before revisions, or one built from a revision no longer kept) the save stands as sent,
- * as it always did, but for the teams `unseen` says were made just now: those are kept, with their members.
+ * With no `base` (an app from before revisions) the save stands as sent, as it always did, but for the teams `unseen`
+ * says were made just now: those are kept, with their members.
+ *
+ * A save never makes a team again by listing it: a team made only by a new id the daemon never held (or by an agent),
+ * so one in `base` the daemon no longer holds, or one it saw deleted (`deleted`), was deleted since and stays so. A
+ * save built from a copy published before its own delete landed would otherwise bring it back, without its lead.
  */
 export function rebaseAppSave(
   saved: SidebarGroups, held: SidebarGroups, base: SidebarGroups | undefined,
   sent: { parents: ReadonlyMap<string, string | null>; inherits: ReadonlySet<string> }, unseen: (id: string) => boolean,
+  deleted: (id: string) => boolean = () => false,
 ): { layout: SidebarGroups; parents: ReadonlyMap<string, string | null>; inherits: ReadonlySet<string> } {
   const named = new Set(saved.groups.map((group) => group.id));
   const seen = new Set(base?.groups.map((group) => group.id));
+  const holds = new Set(held.groups.map((group) => group.id));
+  const listed = saved.groups.filter((group) => holds.has(group.id) || !(seen.has(group.id) || deleted(group.id)));
   const kept = held.groups.filter((group) => !named.has(group.id) && !seen.has(group.id) && unseen(group.id));
   const keptIds = new Set(kept.map((group) => group.id));
   const parents = new Map(sent.parents);
-  let groups: SidebarGroups["groups"] = saved.groups;
+  let groups: SidebarGroups["groups"] = listed;
   if (base) {
-    groups = saved.groups.map((group) => {
+    groups = listed.map((group) => {
       const was = base.groups.find((one) => one.id === group.id);
       const now = held.groups.find((one) => one.id === group.id);
       if (!was || !now) return group;
@@ -546,7 +562,7 @@ export function appLayoutSave(deps: {
   save(layout: SidebarGroups): { ok: true; value: SidebarGroups } | { ok: false; error: string };
   checkMs?: number;
   /** The layout's recent revisions (`LayoutHistory`): what a save is merged against. None: saved as sent. */
-  history?: Pick<LayoutHistory, "at" | "madeByAgent">;
+  history?: Pick<LayoutHistory, "at" | "madeByAgent" | "deleted">;
   now?(): number;
 }): (saved: SidebarGroups, peer: ConnectionPeer | null, parents?: ReadonlyMap<string, string | null>, inherits?: ReadonlySet<string>, base?: number) => Promise<Record<string, unknown>> {
   return async (saved, peer, parents, inherits, base) => {
@@ -563,7 +579,7 @@ export function appLayoutSave(deps: {
     const since = (deps.now ?? Date.now)() - RECENT_TEAM_MS;
     const rebased = history
       ? rebaseAppSave(saved, held, seen, { parents: parents ?? new Map(), inherits: inherits ?? new Set() },
-        (id) => seen ? history.madeByAgent(id) : history.madeByAgent(id, since))
+        (id) => seen ? history.madeByAgent(id) : history.madeByAgent(id, since), (id) => history.deleted(id))
       : { layout: saved, parents, inherits };
     const kept = keepLeads(rebased.layout, held, rebased.parents, rebased.inherits);
     const named = kept.groups.find((group) => group.name.includes(TEAM_PATH_SEPARATOR) && held.groups.find((one) => one.id === group.id)?.name !== group.name);
