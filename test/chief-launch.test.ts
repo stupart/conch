@@ -24,7 +24,8 @@ test("every launch in the chief's folder carries its instructions file, and othe
       "--permission-mode", "default", "--append-system-prompt-file", "/x/instructions.md", "--model", "haiku"],
   ]) {
     const relaunch = restartRequest({ sessionId: "abc", backend: "claude", cwd: `${config}/chief` }, args);
-    expect({ args, notCarriedOver: relaunch.notCarriedOver, options: relaunch.request.options }).toEqual({ args, notCarriedOver: [], options: { model: "haiku" } });
+    // Its model too: the setting names it at each launch, so a restart is how a change of it arrives.
+    expect({ args, notCarriedOver: relaunch.notCarriedOver, options: relaunch.request.options }).toEqual({ args, notCarriedOver: [], options: {} });
   }
 });
 

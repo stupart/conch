@@ -118,6 +118,9 @@ export function chiefLaunchArgs(instructions: string): string[] {
 export const CHIEF_LAUNCH_FLAGS: Readonly<Record<string, boolean>> = {
   "--append-system-prompt-file": true,
   "--setting-sources": true, "--settings": true, "--strict-mcp-config": false, "--mcp-config": true, "--tools": true, "--permission-mode": true,
+  // Its model is the `chief-model` setting on every launch (daemon.ts `prepareChiefLaunch`), never the one it last ran
+  // on: a restart is how a changed setting reaches it.
+  "--model": true,
 };
 
 /** Writes the chief's instructions when they differ from the file's, atomically and privately. */

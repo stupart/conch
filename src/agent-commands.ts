@@ -346,7 +346,7 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
     },
   },
   start: {
-    flags: { backend: "value", folder: "value", "sign-in": "value", model: "value", effort: "value", prompt: "value", host: "value", label: "value" },
+    flags: { backend: "value", folder: "value", "sign-in": "value", model: "value", effort: "value", prompt: "value", host: "value", label: "value", team: "value", lead: "bool" },
     build(parsed, context, command) {
       words(parsed, command, 0, 0, "");
       const folder = parsed.values.get("folder");
@@ -359,6 +359,8 @@ export const AGENT_COMMAND_PARSERS: Readonly<Record<string, CommandParser>> = {
         prompt: parsed.values.get("prompt"),
         host: parsed.values.get("host"),
         label: parsed.values.get("label"),
+        team: parsed.values.get("team"),
+        lead: parsed.bools.has("lead") ? true : undefined,
       });
     },
   },
