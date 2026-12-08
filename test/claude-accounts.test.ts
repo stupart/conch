@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { waitFor } from "./wait-for.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -230,7 +231,7 @@ test("a status check is never killed, and one profile never has two running at o
     // Too slow for the caller: it hears "unavailable", and the check still finishes and saves what it renewed.
     writeFileSync(log, "");
     expect((await readClaudeAccountStatus(account, false, 100)).status).toBe("unavailable");
-    await Bun.sleep(900);
+    await waitFor(() => readFileSync(log, "utf8").includes("done"));
     expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["start", "done"]);
   } finally {
     process.env.PATH = path;

@@ -147,7 +147,7 @@ describe("settings control IPC", () => {
       snapshot: configSnapshot(),
     }));
     try {
-      const result = await sendControlMessage(f.socketPath, { kind: "get-config" }, 1_000);
+      const result = await sendControlMessage(f.socketPath, { kind: "get-config" }, 10_000);
       expect(result.ok).toBe(true);
       if (!result.ok) throw new Error(result.diagnostic);
       expect(result.response.kind).toBe("config-snapshot");

@@ -88,8 +88,8 @@ test("a watched root: a transcript written anywhere in it is read without waitin
   const claudeHome = join(root, "claude");
   mkdirSync(join(claudeHome, "projects"), { recursive: true });
   const store = new RecordStore({ configDir: join(root, "config") });
-  // The default reconcile: its first walk is 30 s away, far past this test.
-  const indexer = new RecordsIndexer(store, { ownerDeviceId: "test-device", claudeHome, codexHome: join(root, "codex"), pollMs: 5 });
+  // A reconcile ten minutes away, far past this test: only the watch can read the file in time.
+  const indexer = new RecordsIndexer(store, { ownerDeviceId: "test-device", claudeHome, codexHome: join(root, "codex"), pollMs: 5, reconcileMs: 10 * 60_000 });
   cleanups.push(async () => { await indexer.stop(); store.close(); rmSync(root, { recursive: true, force: true }); });
   indexer.start();
   // Let the start's walk of the (empty) root finish.
@@ -98,12 +98,13 @@ test("a watched root: a transcript written anywhere in it is read without waitin
   mkdirSync(join(path, ".."), { recursive: true });
   writeFileSync(path, message("written later"));
   // A watch only reports what is written once it is up, and macOS takes it up when it gets to it: beside the gate's
-  // builds the write above was over before the watch was (2026-12-03 and 12-04, three times). So the file is touched
-  // again until it has been read: the reconcile is 30 s away, and being read inside 20 s is the watcher's doing.
-  const deadline = Date.now() + 20_000;
+  // builds the write above was over before the watch was (2026-12-03 and 12-04, three times), and with fseventsd busy
+  // the first report took 15 s on a run of the suite alone (2026-12-08). So the file is touched again until it has been
+  // read, for up to a minute: the reconcile is ten minutes away, so being read at all is the watcher's doing.
+  const deadline = Date.now() + 60_000;
   while (Date.now() < deadline && store.counts().items < 1) {
     appendFileSync(path, "\n");
     await Bun.sleep(250);
   }
   expect(store.counts().items).toBe(1);
-}, 30_000);
+}, 90_000);

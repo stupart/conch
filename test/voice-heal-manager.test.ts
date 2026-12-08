@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { WAIT_MS } from "./wait-for.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,7 +47,7 @@ function goodReport() {
   return { python: `${VOICE_LOCK.python}.14`, versions, import_error: null };
 }
 
-async function until(what: string, check: () => boolean, timeoutMs = 3_000): Promise<void> {
+async function until(what: string, check: () => boolean, timeoutMs = WAIT_MS): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
@@ -88,6 +89,7 @@ function heal(overrides: Partial<World> & { root?: string; legacy?: string | nul
   const logs: string[] = [];
   let builds = 0;
   let prefetches = 0;
+  let offlineLooks = 0;
   const manager = new VoiceEnvManager({
     engine: "worker", explicitPython: "", serverBin: "mlx_audio.server", model: "mock/Kokoro", voices: ["af_heart"], speed: 1.35,
     usePython: (python, source) => { used.push([python, source]); },
@@ -116,7 +118,7 @@ function heal(overrides: Partial<World> & { root?: string; legacy?: string | nul
     verifyModel: async () => world.model,
     modelBytes: () => 0,
     packagesUnpacked: () => world.unpacked,
-    probeNetwork: async () => world.online,
+    probeNetwork: async () => { if (!world.online) offlineLooks++; return world.online; },
     freeBytes: () => world.free,
     fingerprint: () => world.fingerprint,
     conchVersion: world.conch,
@@ -129,6 +131,8 @@ function heal(overrides: Partial<World> & { root?: string; legacy?: string | nul
     manager, paths, world, statuses, used, logs,
     builds: () => builds,
     prefetches: () => prefetches,
+    /** How many times it looked at the network and found it gone. */
+    offlineLooks: () => offlineLooks,
     last: () => manager.snapshot(),
   };
 }
@@ -320,7 +324,8 @@ describe("the count of attempts, and when it starts over", () => {
     expect(h.last().state).toBe("off");
     (h.world as World & { fixed?: boolean }).fixed = true;
     h.world.online = false;
-    await Bun.sleep(80); // long enough for the cool-down's watch to look at the network and find it gone
+    // Until the cool-down's watch has looked at the network and found it gone: a fixed 80 ms, a loaded Mac outran.
+    await until("a look at the network while it was gone", () => h.offlineLooks() > 0);
     h.world.online = true;
     await until("ready", () => h.last().state === "ready");
     expect(h.logs).toContain("natural voices: the count of failed attempts starts over — the network came back");

@@ -75,9 +75,18 @@ describe("a native capture", () => {
     const recording = startNativeRecording({ argv: [standIn(root), "--mode", "speech", "--sample-rate", "16000"], path: raw, format: gate });
     expect(statSync(raw).size).toBe(0);
     expect(statSync(raw).mode & 0o777).toBe(0o600);
-    // Half a second of floor at twice real time: still nothing.
-    await Bun.sleep(150);
-    expect(statSync(raw).size).toBe(0);
+    // Half a second of floor before the tone: nothing in the file while the helper's stream holds no tone yet. Told by
+    // the stream rather than by a fixed 150 ms, which a loaded Mac that starved this process and not the stand-in
+    // outran (2026-12-08). Read in that order, the file then the stream: a file with anything in it had a tone in its
+    // stream already, so the look can't be raced.
+    const toneAt = 0.5 * 16_000 * 2;
+    const streamed = () => { try { return statSync(`${raw}.stream`).size; } catch { return 0; } };
+    for (;;) {
+      const size = statSync(raw).size;
+      if (streamed() >= toneAt) break;
+      expect(size).toBe(0);
+      await Bun.sleep(10);
+    }
     while (statSync(raw).size === 0) await Bun.sleep(20);
     await Bun.sleep(700);
     recording.kill("SIGINT");

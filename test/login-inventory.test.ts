@@ -269,7 +269,8 @@ describe("running a CLI", () => {
     const started = Date.now();
     const slow = await runProbe("/bin/sh", ["-c", "sleep 30"], env, 200);
     expect(slow).toMatchObject({ code: null, timedOut: true });
-    expect(Date.now() - started).toBeLessThan(5_000);
+    // Its 30 s sleep was cut short: inside 15 s, however loaded the Mac.
+    expect(Date.now() - started).toBeLessThan(15_000);
     expect(await runProbe("/nonexistent/cli", [], env)).toMatchObject({ code: null, timedOut: false });
   });
 });

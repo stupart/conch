@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { WAIT_MS, waitFor } from "./wait-for.ts";
 import { connect, type Socket } from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
@@ -36,7 +37,7 @@ async function within<T>(promise: Promise<T>, label = "socket response"): Promis
     return await Promise.race([
       promise,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`timed out waiting for ${label}`)), 1_000);
+        timer = setTimeout(() => reject(new Error(`timed out waiting for ${label}`)), WAIT_MS);
       }),
     ]);
   } finally {
@@ -625,7 +626,7 @@ describe("control server over a real Unix socket", () => {
     let answered = false;
     void p.done.then(() => { answered = true; });
     p.socket.write(JSON.stringify({ ...inject, awaitDelivery: true }) + "\n");
-    await Bun.sleep(50);
+    await waitFor(() => f.calls.turn.length);
     expect(f.calls.turn).toHaveLength(1);
     expect(f.calls.turn[0]).toMatchObject({ type: "inject", awaitDelivery: true });
     expect(answered).toBe(false);
