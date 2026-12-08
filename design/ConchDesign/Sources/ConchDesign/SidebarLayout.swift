@@ -149,13 +149,18 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
     public var rows: [String: [String]]
     /// The sections' order, group ids and folder paths. Those never placed follow, as they arrive.
     public var sections: [String]
+    /// The daemon's revision of this layout (src/sidebar-groups.ts `LayoutHistory`), 0 from a daemon from before them. A
+    /// change worked out here keeps the revision it was built from, which its save names (`SidebarLayoutSave`). Never
+    /// sent back inside the layout.
+    public var rev: Int
 
-    public init(groups: [Group] = [], placements: [String: String] = [:], rows: [String: [String]] = [:], sections: [String] = []) {
+    public init(groups: [Group] = [], placements: [String: String] = [:], rows: [String: [String]] = [:], sections: [String] = [], rev: Int = 0) {
         v = 1
         self.groups = groups
         self.placements = placements
         self.rows = rows
         self.sections = sections
+        self.rev = rev
     }
 
     public static let empty = SidebarLayout()
@@ -223,7 +228,7 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
         fallbackOrder: [String] = []
     ) -> SidebarLayout {
         guard nameProblem(name) == nil else { return self }
-        if let parent { guard group(parent) != nil, SidebarTree(self).depth(of: parent) < SidebarTree.maxDepth else { return self } }
+        if let parent { guard canHoldSubTeam(parent) else { return self } }
         var next = self
         next.groups.append(Group(id: id, name: name.trimmingCharacters(in: .whitespacesAndNewlines), parent: parent))
         var order = frozen(shown: shown, fallback: fallbackOrder)
@@ -364,7 +369,7 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
 
     // MARK: decoding
 
-    private enum CodingKeys: String, CodingKey { case v, groups, placements, rows, sections }
+    private enum CodingKeys: String, CodingKey { case v, groups, placements, rows, sections, rev }
 
     /// The save, with each team's parent as the list draws it (`SidebarTree`): one a bad daemon sent that is gone or runs
     /// in a circle goes back as none, so one wrong link can't have every later save refused.
@@ -390,6 +395,7 @@ public struct SidebarLayout: Codable, Equatable, Sendable {
         placements = (try? container.decodeIfPresent([String: String].self, forKey: .placements)) ?? [:]
         rows = (try? container.decodeIfPresent([String: [String]].self, forKey: .rows)) ?? [:]
         sections = (try? container.decodeIfPresent([String].self, forKey: .sections)) ?? []
+        rev = max(0, (try? container.decodeIfPresent(Int.self, forKey: .rev)) ?? 0)
     }
 }
 

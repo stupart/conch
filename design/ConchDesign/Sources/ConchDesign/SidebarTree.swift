@@ -171,11 +171,36 @@ public struct SidebarTree: Equatable, Sendable {
     }
 }
 
-/// Where a section's header is dropped on a team's: on its upper edge, to go just before that team, beside it; or on the
-/// rest of it, to go under it.
+/// Where a section's header dropped on another's goes: just before it, beside it (the line above it); just after it and
+/// what is under it, beside it (the line below it); or under it, a team's (the ring).
 public enum SidebarSectionDrop: Equatable, Sendable {
     case before
+    case after
     case into
+}
+
+/// Where on a header a dragged header lands (2026-12-08). Before teams nested, a header dropped on another's took its
+/// place, and that is still what a drop does at once, so a habit never moves a team under another by surprise: on the
+/// upper half it goes before that section, on the lower half after it (only when nothing is drawn under that header, so
+/// the line below it is where it lands; else before). To go under a team, the pointer rests on the middle of its header
+/// for `nestDelay` first: then, and only then, the ring shows and a drop nests.
+public enum SidebarHeaderHit {
+    /// How long the pointer rests on the middle of a team's header before a drop there goes under it.
+    public static let nestDelay: TimeInterval = 0.6
+    /// The middle of a header, where resting nests: this share of its height off each edge is left out.
+    public static let edge: Double = 0.2
+
+    /// `y`: from the header's top; `restingFor`: how long the pointer has stayed on that header's middle; `canNest`: the
+    /// header is a team's that this one may go under; `drawnBelow`: rows or teams are drawn under the header.
+    public static func zone(y: Double, height: Double, restingFor: TimeInterval, canNest: Bool, drawnBelow: Bool) -> SidebarSectionDrop {
+        if canNest, inMiddle(y: y, height: height), restingFor >= nestDelay { return .into }
+        return y >= height / 2 && !drawnBelow ? .after : .before
+    }
+
+    /// Whether `y` is on the middle of the header, where the pointer's rest is timed.
+    public static func inMiddle(y: Double, height: Double) -> Bool {
+        y >= height * edge && y <= height * (1 - edge)
+    }
 }
 
 extension SidebarLayout {
@@ -232,36 +257,37 @@ extension SidebarLayout {
         return next
     }
 
-    /// A section's header dropped on another's (the Mac's sidebar), or nil when it can't go there. A team dropped `into`
-    /// a team goes under it; dropped `before` one, it goes just above it, beside it, whatever tree that is in; dropped on
-    /// a folder's or a running team's header, it is at the top level, in that header's slot (`movingSection`). A folder
-    /// or a running team is only ever at the top level: dropped on a team under another, it takes the slot of that tree's
-    /// top team.
+    /// A section's header dropped on another's (the Mac's sidebar, `SidebarHeaderHit`), or nil when it can't go there. A
+    /// team dropped `into` a team goes under it, as its last; `before` or `after` a section, it goes beside it, in
+    /// whatever tree that is in (at the top level beside a folder or a running team), and after it means after the teams
+    /// under it too. A folder or a running team is only ever at the top level: dropped on a team under another, it goes
+    /// beside the top team of that tree.
     public func droppingSection(_ id: String, onto target: String, at zone: SidebarSectionDrop, shown: [SessionFolder], fallbackOrder: [String] = []) -> SidebarLayout? {
         guard id != target else { return nil }
         let tree = SidebarTree(self)
         let index = groups.firstIndex { $0.id == id }
-        guard group(target) != nil else {
-            var next = self
-            if let index { next.groups[index].parent = nil }
-            return next.movingSection(id, onto: target, shown: shown, fallbackOrder: fallbackOrder)
-        }
-        guard let index else { return movingSection(id, onto: tree.root(of: target), shown: shown, fallbackOrder: fallbackOrder) }
-        switch zone {
-        case .into:
-            guard canNest(id, under: target) else { return nil }
+        if zone == .into {
+            guard index != nil, group(target) != nil, canNest(id, under: target) else { return nil }
             return nesting(id, under: target, shown: shown, fallbackOrder: fallbackOrder)
-        case .before:
-            let parent = tree.parent(of: target)
-            guard canNest(id, under: parent) else { return nil }
-            var next = self
-            next.groups[index].parent = parent
-            var order = frozen(shown: shown, fallback: fallbackOrder)
-            order.removeAll { $0 == id }
-            order.insert(id, at: order.firstIndex(of: target) ?? order.count)
-            next.sections = order
-            return next
         }
+        let beside = index == nil ? tree.root(of: target) : target
+        let parent = index == nil ? nil : tree.parent(of: beside)
+        guard beside != id, index == nil || canNest(id, under: parent) else { return nil }
+        var next = self
+        if let index { next.groups[index].parent = parent }
+        var order = frozen(shown: shown, fallback: fallbackOrder)
+        order.removeAll { $0 == id }
+        let at = zone == .before ? order.firstIndex(of: beside) ?? order.count : next.afterFamily(of: beside, in: order, leaving: id)
+        order.insert(id, at: at)
+        next.sections = order
+        return next
+    }
+
+    /// Whether a new team may be made under team `id` (its header's New Sub-team): not past `SidebarTree.maxDepth`, not
+    /// past as many teams as conch keeps, and not under a paused team or one still pausing, which takes no session.
+    public func canHoldSubTeam(_ id: String) -> Bool {
+        guard let team = group(id), !team.paused, !team.pausePending else { return false }
+        return SidebarTree(self).depth(of: id) < SidebarTree.maxDepth && groups.count < Self.maxGroups
     }
 
     /// Where in `order` a team goes to be the last in `team`'s tree: just after the last of `team` and the teams under

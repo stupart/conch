@@ -153,8 +153,14 @@ final class SidebarTreeTests: XCTestCase {
         ])
         XCTAssertEqual(try sent(top)[1]["parent"], .some(nil))
 
-        let onFolder = try XCTUnwrap(tree.droppingSection("group:forms", onto: "/work", at: .into, shown: shown))
+        let onFolder = try XCTUnwrap(tree.droppingSection("group:forms", onto: "/work", at: .after, shown: shown))
         XCTAssertEqual(drawn(arrange(onFolder).outline(collapsed: [])).suffix(2), ["/work 0 work", "group:forms 0 Forms"])
+        // After a team is after the teams under it too, beside it; nothing goes under a folder.
+        let after = try XCTUnwrap(tree.droppingSection("group:other", onto: "group:web", at: .after, shown: shown))
+        XCTAssertEqual(drawn(arrange(after).outline(collapsed: [])).prefix(5), [
+            "group:product 0 Product", "group:docs 1 Docs", "group:web 1 Web", "group:forms 2 Forms", "group:other 1 Other",
+        ])
+        XCTAssertNil(tree.droppingSection("group:other", onto: "/work", at: .into, shown: shown))
 
         let before = try XCTUnwrap(tree.droppingSection("group:other", onto: "group:docs", at: .before, shown: shown))
         XCTAssertEqual(drawn(arrange(before).outline(collapsed: [])).prefix(3), ["group:product 0 Product", "group:other 1 Other", "group:docs 1 Docs"])
@@ -175,5 +181,8 @@ final class SidebarTreeTests: XCTestCase {
         XCTAssertNotNil(withChild.droppingSection("group:other", onto: "group:web", at: .into, shown: arrange(withChild).underlyingSections))
         // A team under another can't be named the way a team under another is written.
         XCTAssertNotNil(tree.nameProblem("Product › Web"))
+        // Nor made under a paused team, which takes no session.
+        XCTAssertEqual([tree.canHoldSubTeam("group:docs"), tree.canHoldSubTeam("group:web")], [false, true])
+        XCTAssertEqual(tree.creatingGroup(named: "Search", under: "group:docs", shown: shown), tree)
     }
 }

@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Project teams inside project teams (2026-12-08), as the Mac's sidebar nests them: a team with two sub-teams (one with
 /// its own lead, one paused), three deep, a folded parent counting what is under it, and a team's header dragged onto
-/// another's (under it: the ring; on its upper edge, beside it: the line). The tree, the indents and the counts are
+/// another's (held a moment on its middle, under it: the ring; dropped at once, beside it: the line). The tree, the indents and the counts are
 /// ConchDesign's (`ChiefSidebar.arrange`, `SidebarTree.outline`); the headers and rows are the gallery's drawings of the
 /// Mac's (`GalleryFolderHeader`, `SidebarSessionRow`). Names are made up.
 func renderNestedSidebar() throws {
@@ -63,8 +63,8 @@ func renderNestedSidebar() throws {
             SidebarColumn(title: "Web (own lead), Docs (paused)") { list(collapsed: ["group:web"]) }
             SidebarColumn(title: "Three deep") { list() }
             SidebarColumn(title: "Folded: \(folded.count) sessions, \(folded.openItems) items") { list(collapsed: ["group:product"]) }
-            SidebarColumn(title: "Ops onto Web: goes under it") { list(collapsed: ["group:forms"], ringOn: "group:web") }
-            SidebarColumn(title: "Onto Web's upper edge: beside it") { list(collapsed: ["group:forms"], lineOn: "group:web") }
+            SidebarColumn(title: "Held on Web's middle: under it") { list(collapsed: ["group:forms"], ringOn: "group:web") }
+            SidebarColumn(title: "Dropped at once: beside it") { list(collapsed: ["group:forms"], lineOn: "group:web") }
         }
         HStack(alignment: .top, spacing: 28) {
             SidebarColumn(title: "A sub-team's header menu") {

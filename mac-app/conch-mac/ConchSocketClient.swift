@@ -363,11 +363,6 @@ struct ConchElsewhereRequest: Encodable, Sendable {
     var host: String? = nil
 }
 
-/// The sidebar's whole layout after a change (src/sidebar-groups.ts), which the daemon saves and publishes.
-struct ConchSidebarGroupsRequest: Encodable, Sendable {
-    let kind = "sidebar-groups"
-    let layout: SidebarLayout
-}
 
 struct ConchTeamPauseRequest: Encodable, Sendable {
     let kind = "focus-groups"
@@ -402,6 +397,23 @@ struct ConchTeamPauseReply: Decodable, Sendable {
 struct ConchSidebarReply: Decodable, Sendable {
     let kind: String
     let error: String?
+}
+
+/// The daemon's answer to a layout save (src/sidebar-groups.ts `appLayoutSave`): the layout as it merged and saved it,
+/// at its new revision, or why not. A layout this build can't read is none: the published one follows anyway.
+struct ConchSidebarSaveReply: Decodable, Sendable {
+    let kind: String
+    let error: String?
+    let layout: SidebarLayout?
+
+    private enum CodingKeys: String, CodingKey { case kind, error, layout }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decode(String.self, forKey: .kind)
+        error = try? container.decodeIfPresent(String.self, forKey: .error)
+        layout = try? container.decodeIfPresent(SidebarLayout.self, forKey: .layout)
+    }
 }
 
 /// The same conversation again as a new session beside this one, holding its deliverables (daemon `forkLiveSession`).
