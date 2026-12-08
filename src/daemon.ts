@@ -670,19 +670,30 @@ export function withoutDismissedSessions<T extends Pick<SessionInfo, "sessionId"
  * the Mac drew "Nothing from … yet" over an entire conversation. Its newest activity is the
  * registry's status time or conch's own latch for it, whichever is later. Ties keep the
  * registry's order, so a quiet dashboard does not reshuffle.
+ *
+ * And the sessions in `shown`, what conch's own window shows, on top of those: the one being read
+ * must never be the one without a window. On 2026-12-08 the user watched the newest part of a
+ * session's conversation vanish from the Mac's pane, which then ended several messages back, and
+ * come back the moment he sent it a message. The session had gone quiet among a dozen others
+ * still working, so it fell outside the eight; with no live window the Mac draws only what its
+ * record reader holds, which stops at the newest page it read when the pane opened. Sending made
+ * it the latest active session, back inside. On top, not instead: no other session gives its
+ * window up for it.
  */
 export function sessionsToPublish<T extends Pick<SessionInfo, "sessionId" | "status" | "statusUpdatedAt">>(
   sessions: readonly T[],
   limit: number,
   latchedAt: (sessionId: string) => number | undefined = () => undefined,
+  shown: ReadonlySet<string> = new Set(),
 ): T[] {
   const busy = (session: T) => Number(session.status === "busy");
   const lastActive = (session: T) => Math.max(session.statusUpdatedAt ?? 0, latchedAt(session.sessionId) ?? 0);
-  return sessions
+  const ranked = sessions
     .map((session, index) => ({ session, index, busy: busy(session), at: lastActive(session) }))
     .sort((a, b) => b.busy - a.busy || b.at - a.at || a.index - b.index)
-    .slice(0, Math.max(0, limit))
     .map(({ session }) => session);
+  const budget = Math.max(0, limit);
+  return [...ranked.slice(0, budget), ...ranked.slice(budget).filter((session) => shown.has(session.sessionId))];
 }
 
 /**
@@ -1112,6 +1123,12 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   for (const dir of ledger.sweepStoredCopies()) log(`removed a copy no deliverable holds: ${dir}`);
   /** When the Mac app was last heard from (its health check's pings, its screen reports): `surfaces.mac`. */
   const macApp = new MacAppPresence();
+  /**
+   * The session conch's own window last said it shows (a `conch` screen observation, sent as the user picks a session
+   * and as the app comes forward), kept when another app comes in front: the window still shows it beside that app.
+   * Its conversation is published whatever its activity while the app is running (`sessionsToPublish`).
+   */
+  let conchWindowSession: string | undefined;
   // The ledger owns the per-session/window runtime facts, but exposes the raw
   // collections so render and controller paths keep their existing shape.
   const {
@@ -3396,11 +3413,14 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         || shownSession?.transcriptPath
         || findTranscript(cfg.claudeDir, shownSessionId)
       : undefined;
-    // One per published row, beside the one showing. Each budget is chosen by activity.
+    // One per published row, beside the one showing. Each budget is chosen by activity, and the session conch's own
+    // window shows is published whatever its activity, while the app is there to show it (`sessionsToPublish`).
+    const appRunning = macApp.surface(Date.now(), undefined) !== "not-running";
+    const inConchWindow = new Set(conchWindowSession && appRunning ? [conchWindowSession] : []);
     const publishedReads = [
-      ...sessionsToPublish(live, MAX_PUBLISHED_CONVERSATIONS, (id) => sessionStates.get(id)?.at),
+      ...sessionsToPublish(live, MAX_PUBLISHED_CONVERSATIONS, (id) => sessionStates.get(id)?.at, inConchWindow),
       // Its own budget, or seven sessions left an agent's row nothing to open (C4).
-      ...sessionsToPublish(nested, MAX_PUBLISHED_AGENT_CONVERSATIONS, (id) => sessionStates.get(id)?.at),
+      ...sessionsToPublish(nested, MAX_PUBLISHED_AGENT_CONVERSATIONS, (id) => sessionStates.get(id)?.at, inConchWindow),
     ].map((session) => ({ session, path: session.transcriptPath ?? findTranscript(cfg.claudeDir, session.sessionId) }));
     // Exactly these transcripts stay parsed until the next render, so one that has not moved is not read again
     // and one that grew is read from where it ended (conversation.ts); a session no longer shown is let go.
@@ -5961,7 +5981,15 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     // The Mac app heard from (its health check every 5 s, a screen report): `surfaces.mac` for a publication.
     onMacApp: () => macApp.seen(Date.now()),
     // Resolving can wait on a port lookup now; whatever goes wrong there is logged, never thrown at the daemon.
-    onScreenObservation: (observation) => void screen.observe(observation).catch((error) => log(`screen: ${error}`)),
+    onScreenObservation: (observation) => {
+      const { surface } = observation;
+      if (surface.kind === "conch" && surface.sessionId !== conchWindowSession) {
+        conchWindowSession = surface.sessionId;
+        // A session outside the published budget gets its live window now, not at the next render something else starts.
+        void renderSessionPanel();
+      }
+      void screen.observe(observation).catch((error) => log(`screen: ${error}`));
+    },
     onReviewPreview: (message) => windowPreviews.answer(message),
     failureTickets: failureDesk,
     notices: handleNoticeRequest,
