@@ -320,7 +320,7 @@ import { jobHasBackgroundTasks, ParkedJobAttacher } from "./parked-jobs.ts";
 import { claudeSwapRuns } from "./claude-swap-runs.ts";
 import { canonicalDir, elsewhereAccountLabel, elsewhereResumeRequest, ElsewhereWatch, registeredAccount, type ElsewhereRequest } from "./elsewhere.ts";
 import {
-  editSidebarGroups, familyHead, FOCUS_RANK, focusPriority, hasSidebarGroups, layoutForSave, listFocusGroups, readSidebarGroups, appLayoutSave,
+  editSidebarGroups, familyHead, FOCUS_RANK, focusPriority, hasSidebarGroups, joinStartersTeam as startersTeamLayout, layoutForSave, listFocusGroups, readSidebarGroups, appLayoutSave,
   writeSidebarGroups, type FocusGroupsRequest, type SidebarGroups,
 } from "./sidebar-groups.ts";
 import { transcriptFolder } from "./review-roots.ts";
@@ -4240,7 +4240,23 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   const keepStarter = (sessionId: string, startedBy: string): void => {
     const accepted = acceptStarter(sessionId, startedBy, liveForAgents());
     if (!accepted.ok) log(`not keeping ${startedBy} as the starter of "${labelForSessionId(sessionId)}": ${accepted.why}`);
-    else saveStartedSessions(recordStarted(startedSessions, { sessionId, by: startedBy, at: Date.now() }), "who started it");
+    else {
+      saveStartedSessions(recordStarted(startedSessions, { sessionId, by: startedBy, at: Date.now() }), "who started it");
+      joinStartersTeam(sessionId, startedBy);
+    }
+  };
+  /**
+   * A session an agent starts joins that agent's project team, unless it is put in another (`conch agent start --team`):
+   * a lead's workers are its team's. Not the chief of staff's: what it starts is for whichever team it names.
+   */
+  const joinStartersTeam = (sessionId: string, startedBy: string): void => {
+    const id = parseWindowKey(sessionId).sessionId;
+    const team = projectOf(startedBy);
+    const next = startersTeamLayout(sidebarLayout, id, team, { chief: chief.isChief(startedBy), paused: team !== undefined && pausedTeams.get(team) !== undefined });
+    if (!next) return;
+    if (saveLayout(next, "a started session joining its starter's team").ok) {
+      log(`"${labelForSessionId(sessionId)}" joins "${sidebarLayout.groups.find((group) => group.id === team)?.name ?? team}", its starter's project team`);
+    }
   };
   const agentSessions = async (request: AgentSessionsRequest): Promise<Record<string, unknown>> => {
     const gone = new Set<string>();
@@ -5679,7 +5695,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     const blocked = chiefNotes ? chiefNotes.launchBlocker() : "conch hasn't checked the chief of staff's files yet.";
     if (blocked) throw new Error(blocked);
     writeChiefInstructions(chiefInstructionsNow());
-    return { ...request, bypassPermissions: cfg.bypassPermissions };
+    return { ...request, bypassPermissions: cfg.bypassPermissions, options: { ...request.options, model: cfg.chiefModel } };
   };
   // The chief's folder (its NOTES.md) and the notes' history whole; in conch's config folder only the hint and those two.
   const chiefWatched = new Set(["chief-session.json", basename(chiefSessionDir()), basename(chiefNotesHistoryDir())]);

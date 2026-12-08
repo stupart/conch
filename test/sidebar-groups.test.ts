@@ -7,8 +7,7 @@ import { createControlServer, type ControlApplication } from "../src/control-ser
 import type { ElsewhereRequest } from "../src/elsewhere.ts";
 import {
   decodeFocusGroupsRequest, decodeSidebarGroupsRequest, editSidebarGroups, EMPTY_SIDEBAR_GROUPS, focusPriority, hasSidebarGroups,
-  keepLeads, layoutForSave, listFocusGroups, readSidebarGroups, validateSidebarGroups, writeSidebarGroups, type SidebarGroups,
-} from "../src/sidebar-groups.ts";
+  keepLeads, layoutForSave, listFocusGroups, readSidebarGroups, validateSidebarGroups, writeSidebarGroups, type SidebarGroups, joinStartersTeam } from "../src/sidebar-groups.ts";
 
 // 2026-11-12: the user asked for drag and drop to organise the sidebar. His groups, which session is in which, and the
 // order he dragged things into, owned by the daemon and published so the phone shows the same list.
@@ -292,3 +291,16 @@ test("the socket saves a layout and acts on an agent, and says what was wrong wi
     rmSync(join(socketPath, ".."), { recursive: true, force: true });
   }
 });
+
+test("a session an agent starts joins that agent's project team, unless it has a place, its starter is the chief, or the team is paused", () => {
+  const layout = { ...EMPTY_SIDEBAR_GROUPS, groups: [{ id: "group:a", name: "Harbor", lead: "lead-1" }, { id: "group:b", name: "Reef" }], placements: { "placed-1": "group:b" } };
+  const worker = { chief: false, paused: false };
+  expect(joinStartersTeam(layout, "worker-1", "group:a", worker)?.placements).toEqual({ "placed-1": "group:b", "worker-1": "group:a" });
+  expect(joinStartersTeam(layout, "worker-1", undefined, worker)).toBeUndefined();
+  expect(joinStartersTeam(layout, "worker-1", "group:a", { chief: true, paused: false })).toBeUndefined();
+  expect(joinStartersTeam(layout, "worker-1", "group:a", { chief: false, paused: true })).toBeUndefined();
+  expect(joinStartersTeam(layout, "placed-1", "group:a", worker)).toBeUndefined();
+  expect(joinStartersTeam(layout, "lead-1", "group:b", worker)).toBeUndefined();
+  expect(joinStartersTeam(layout, "worker-1", "group:gone", worker)).toBeUndefined();
+});
+
