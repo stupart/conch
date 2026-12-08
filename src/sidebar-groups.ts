@@ -598,6 +598,8 @@ function noSuchGroup(layout: SidebarGroups, ref: string): { ok: false; error: st
  * - **lead**: set or cleared by the chief of staff alone (`isChief`), since the chief routes the user's words to a lead:
  *   a session that could name itself one would be sent them. A session at the top of its family, leading no other group.
  *   A sub-team's is also the lead's of any team above it (`leadsAbove`): never its own lead's, a sibling's or one below.
+ *   Such a lead names only a session it started, or one started under it (`startedUnder`): never the user's own
+ *   session, another team's member or the chief. The chief may name any session.
  * - **folder**: where a fresh lead starts, set by the chief alone, as a lead is: canonical, so a link moved later doesn't
  *   move the lead. A sub-team's, and its name and priority, are also its own lead's and those of the teams above it.
  * - **new** under a team (`parent`): the chief's, or the lead's of that team or one above it, `TEAM_DEPTH_MAX` deep at
@@ -614,6 +616,11 @@ export function editSidebarGroups(
     folderRefusal?(group: string, folder: string): string | undefined;
     /** conch's Mac app asked, proved by its signature: it may make a team under any (a fork of a team with sub-teams). */
     app?: boolean;
+    /**
+     * Whether `session` is one `caller` started, or one started under it (agent-close.ts `startedUnder`), and neither the
+     * chief nor conch's help session: the only sessions a lead may name as a sub-team's lead. None given, none is.
+     */
+    startedUnder?(caller: string, session: string): boolean;
   },
 ): { ok: true; value: SidebarGroups; said: string; team?: { id: string; name: string; goal?: string } } | { ok: false; error: string } {
   const next: SidebarGroups = { ...layout, groups: layout.groups.map((group) => ({ ...group })), placements: { ...layout.placements }, sections: [...layout.sections] };
@@ -708,6 +715,9 @@ export function editSidebarGroups(
         if (group.lead) group.previousLead = group.lead;
         delete group.lead;
         return { ok: true, value: next, said: `${group.name} has no lead` };
+      }
+      if (!chief && !options.startedUnder?.(request.caller, request.session)) {
+        return { ok: false, error: `a lead names as ${group.name}'s lead only a session it started, or one started under it: start one with conch agent start --team ${JSON.stringify(group.name)} --lead` };
       }
       const head = options.headOf(request.session);
       if (head !== request.session) return { ok: false, error: `${request.session} goes with the session above it, ${head}: make that one the lead instead` };

@@ -301,7 +301,8 @@ describe("conch_start --lead asks first", () => {
   const daemon = (asked: FocusGroupsRequest[]): McpDependencies["focusGroups"] => async (_socket, request) => {
     asked.push(request);
     if (request.action !== "lead" && request.action !== "add") return { ok: true, reply: { kind: "focus-groups" } };
-    const edited = editSidebarGroups(layout, request, { newId: () => "group:new", headOf: (id) => id, isChief: (id) => id === "chief" });
+    // The session it started is the starter's (agent-close.ts `startedUnder`): here, the one this start made.
+    const edited = editSidebarGroups(layout, request, { newId: () => "group:new", headOf: (id) => id, isChief: (id) => id === "chief", startedUnder: (_caller, session) => session === "new-1" });
     return { ok: true, reply: edited.ok ? { kind: "focus-groups", done: edited.said, ...(edited.team ? { team: edited.team } : {}) } : { kind: "focus-groups-error", error: edited.error } };
   };
   const as = (session: string): Partial<McpDependencies> => ({ shellCaller: async () => ({ binding: { status: "verified", session: { sessionId: session } as SessionInfo } }) });

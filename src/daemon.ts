@@ -2163,6 +2163,13 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       newId: () => `group:${crypto.randomUUID()}`,
       headOf: (sessionId) => familyHead(sessionId, projectAbove),
       isChief: (sessionId) => chief.isChief(sessionId),
+      // Whom a lead may name as a sub-team's lead: one of the sessions `conch agent close` would let it close.
+      startedUnder: (caller, session) => {
+        const id = parseWindowKey(session).sessionId;
+        const row = panelSessions.get(session) ?? [...panelSessions.values()].find((one) => parseWindowKey(one.sessionId).sessionId === id);
+        if (chief.isChief(id) || (row && isHelpSession({ id: row.sessionId, label: "", ...(row.cwd ? { cwd: row.cwd } : {}) }))) return false;
+        return startedUnder(caller, liveForAgents(), startedSessions).some((one) => parseWindowKey(one.sessionId).sessionId === id);
+      },
       // Only where one of the team's running sessions works, in a git work tree, never a private place (chief-session.ts).
       folderRefusal: (groupId, folder) => {
         const team = sidebarLayout.groups.find((one) => one.id === groupId);

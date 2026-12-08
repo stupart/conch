@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { startedUnder, type LiveSession, type StartedSessions } from "../src/agent-close.ts";
 import { authorizeProjectEdit } from "../src/chief-leads.ts";
 import type { SessionInfo } from "../src/sessions.ts";
 import {
@@ -30,17 +31,24 @@ const tree = (): SidebarGroups => ({
   sections: ["group:other", "group:product", "group:docs", "group:web", "group:forms"],
 });
 
-/** The daemon's way in, with the caller proved from the process on the connection: pid 1 is the chief, pid n the n-th session named. */
+/**
+ * The daemon's way in, with the caller proved from the process on the connection: pid 1 is the chief, pid n the n-th
+ * session named. conch's record of who started whom: p-lead started newcomer, and newcomer started helper; d-lead
+ * started its member d-member; the user started mine.
+ */
 function socket(start: SidebarGroups = tree()) {
   let layout = start;
-  const sessions = ["chief", "p-lead", "w-lead", "d-lead", "f-lead", "o-lead", "worker", "newcomer"];
+  const sessions = ["chief", "p-lead", "w-lead", "d-lead", "f-lead", "o-lead", "worker", "newcomer", "helper", "d-member", "mine"];
+  const live: LiveSession[] = sessions.map((sessionId) => ({ sessionId, label: sessionId }));
+  const started: StartedSessions = { v: 1, started: [{ sessionId: "newcomer", by: "p-lead", at: 1 }, { sessionId: "helper", by: "newcomer", at: 1 }, { sessionId: "d-member", by: "d-lead", at: 1 }] };
   const ask = async (body: Record<string, unknown>, as: string) => {
     const request = decodeFocusGroupsRequest({ kind: "focus-groups", ...body, caller: as }) as FocusGroupsRequest;
     return authorizeProjectEdit(request, sessions.indexOf(as) + 1, {
       isChief: (id) => id === "chief",
       walk: async (pid) => ({ status: "verified" as const, session: { sessionId: sessions[pid - 1]! } as SessionInfo }),
       edit: (checked) => {
-        const edited = editSidebarGroups(layout, checked as Parameters<typeof editSidebarGroups>[1], { newId: () => "group:made", headOf: (id) => id, isChief: (id) => id === "chief" });
+        const edited = editSidebarGroups(layout, checked as Parameters<typeof editSidebarGroups>[1], { newId: () => "group:made", headOf: (id) => id, isChief: (id) => id === "chief",
+          startedUnder: (caller, session) => session !== "chief" && startedUnder(caller, live, started).some((one) => one.sessionId === session) });
         if (!edited.ok) return { kind: "focus-groups-error", error: edited.error };
         const saved = validateSidebarGroups(edited.value, { preserveStoredFolders: true });
         if (!saved.ok) return { kind: "focus-groups-error", error: saved.error };
@@ -188,4 +196,18 @@ test("a team's own name never holds the \" › \" a team under another is writte
   expect(saves).toEqual([]);
   expect(await save(sent({ "group:forms": "Product › Web › Forms" }).layout, null)).toMatchObject({ kind: "sidebar-groups" });
   expect(saves[0]?.groups.find((group) => group.id === "group:forms")?.name).toBe("Forms");
+});
+
+test("a lead names as a sub-team's lead only a session it started or one started under it; the chief names any", async () => {
+  const leadless = (): SidebarGroups => ({ ...tree(), groups: tree().groups.map((group) => group.id === "group:web" ? { id: group.id, name: group.name, parent: group.parent! } : group) });
+  for (const session of ["mine", "d-member", "chief"]) {
+    const world = socket(leadless());
+    expect(await world.ask({ action: "lead", group: "Web", session }, "p-lead")).toMatchObject({ kind: "focus-groups-error" });
+    expect(world.layout().groups.find((group) => group.id === "group:web")?.lead).toBeUndefined();
+  }
+  for (const [session, who] of [["helper", "p-lead"], ["mine", "chief"]]) {
+    const world = socket(leadless());
+    expect(await world.ask({ action: "lead", group: "Web", session }, who!)).toEqual({ kind: "focus-groups" });
+    expect(world.layout().groups.find((group) => group.id === "group:web")?.lead).toBe(session);
+  }
 });
