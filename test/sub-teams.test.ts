@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { authorizeProjectEdit } from "../src/chief-leads.ts";
 import type { SessionInfo } from "../src/sessions.ts";
 import {
-  decodeFocusGroupsRequest, decodeSidebarGroupsRequest, editSidebarGroups, focusPriority, keepLeads, listFocusGroups, publishedSidebarGroups,
+  appLayoutSave, decodeFocusGroupsRequest, decodeSidebarGroupsRequest, editSidebarGroups, focusPriority, keepLeads, listFocusGroups, publishedSidebarGroups,
   readSidebarGroups, validateSidebarGroups, type FocusGroupsRequest, type SidebarGroups,
 } from "../src/sidebar-groups.ts";
 
@@ -140,14 +140,14 @@ test("a sub-team is handed off in its own tier when it has one, else its nearest
 
 test("the Mac's save keeps each sub-team under its parent unless it names one, and puts its flat sidebar's own words right", () => {
   const held = { ...tree(), groups: tree().groups.map((group) => group.id === "group:docs" ? { ...group, priority: "shelf" as const } : group) };
-  // As today's app sends it: no parents, no working, and a rename typed over the "Product › Web" it showed.
+  // As today's app sends it: no parents, no working, and Web named the "Product › Web" its rename field showed.
   const sent = { kind: "sidebar-groups", layout: { ...held, groups: held.groups.map(({ id, name, priority }) => ({
-    id, name: id === "group:web" ? "Product › Website" : name, ...(priority && priority !== "working" && id !== "group:docs" ? { priority } : {}) })) } };
+    id, name: id === "group:web" ? "Product › Web" : name, ...(priority && priority !== "working" && id !== "group:docs" ? { priority } : {}) })) } };
   const decoded = decodeSidebarGroupsRequest(sent);
   if (!decoded || "error" in decoded) throw new Error("not decoded");
   const saved = keepLeads(decoded.layout, held, decoded.parents);
   expect(saved.groups.map((group) => [group.name, group.parent ?? null, group.priority ?? null])).toEqual([
-    ["Product", null, "top"], ["Website", "group:product", null], ["Docs", "group:product", "working"], ["Forms", "group:web", null], ["Other", null, null],
+    ["Product", null, "top"], ["Web", "group:product", null], ["Docs", "group:product", "working"], ["Forms", "group:web", null], ["Other", null, null],
   ]);
   const moved = decodeSidebarGroupsRequest({ kind: "sidebar-groups", layout: { ...held, groups: held.groups.map(({ id, name }) => ({ id, name, ...(id === "group:forms" ? { parent: null } : id === "group:other" ? { parent: "group:docs" } : {}) })) } });
   if (!moved || "error" in moved) throw new Error("not decoded");
@@ -165,4 +165,27 @@ test("teams list as a tree, each session once, and the apps get a sub-team's pla
     ["Forms", 3, "top", "f-lead", []],
   ]);
   expect(publishedSidebarGroups(tree()).groups.map((group) => group.displayName ?? null)).toEqual([null, "Product › Web", "Product › Docs", "Product › Web › Forms", null]);
+});
+
+test("a team's own name never holds the \" › \" a team under another is written with, and a team is found by that path", async () => {
+  for (const [body, who] of [[{ action: "new", name: "Product › Web" }, "chief"], [{ action: "new", name: "A › B", parent: "Web" }, "w-lead"],
+    [{ action: "rename", group: "Other", name: "Product › Web" }, "chief"]] as const) {
+    const world = socket();
+    expect(await world.ask(body, who)).toMatchObject({ kind: "focus-groups-error" });
+    expect(world.layout()).toEqual(tree());
+  }
+  const world = socket();
+  expect(await world.ask({ action: "rename", group: "Product › Web › Forms", name: "Signup" }, "w-lead")).toEqual({ kind: "focus-groups" });
+  expect(world.layout().groups.find((group) => group.id === "group:forms")?.name).toBe("Signup");
+
+  const saves: SidebarGroups[] = [];
+  const save = appLayoutSave({ peers: { refusal: async () => undefined }, held: () => tree(), save: (layout) => { saves.push(layout); return { ok: true, value: layout }; } });
+  const sent = (rename: Record<string, string>) => decodeSidebarGroupsRequest({ kind: "sidebar-groups",
+    layout: { ...tree(), groups: tree().groups.map(({ id, name }) => ({ id, name: rename[id] ?? name })) } }) as { layout: SidebarGroups };
+  for (const rename of [{ "group:web": "Product › Website" }, { "group:other": "Product › Web" }] as Array<Record<string, string>>) {
+    expect(await save(sent(rename).layout, null)).toMatchObject({ kind: "sidebar-groups-error" });
+  }
+  expect(saves).toEqual([]);
+  expect(await save(sent({ "group:forms": "Product › Web › Forms" }).layout, null)).toMatchObject({ kind: "sidebar-groups" });
+  expect(saves[0]?.groups.find((group) => group.id === "group:forms")?.name).toBe("Forms");
 });

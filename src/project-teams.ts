@@ -1,12 +1,11 @@
 import { realpathSync } from "node:fs";
 import { oneLine } from "./one-line.ts";
 import { parseWindowKey } from "./window-key.ts";
-import { SIDEBAR_LIMITS, validateSidebarGroups, type SidebarGroups } from "./sidebar-groups.ts";
+import { findTeam, SIDEBAR_LIMITS, TEAM_PATH_SEPARATOR, validateSidebarGroups, type SidebarGroups } from "./sidebar-groups.ts";
 
-/** Find a project team by id or by its unique name, case insensitively. */
+/** Find a project team by id, by its unique name, case insensitively, or by its place in the tree ("Product › Web"). */
 export function projectTeam(layout: SidebarGroups, ref: string): SidebarGroups["groups"][number] | undefined {
-  const name = ref.trim();
-  return layout.groups.find((group) => group.id === name) ?? layout.groups.find((group) => group.name.toLowerCase() === name.toLowerCase());
+  return findTeam(layout, ref);
 }
 
 /** `startedBy` for a team a process in no session made (team-desk.ts `origin`): no session's, so no one may fill it. */
@@ -25,7 +24,8 @@ export function agentMayFill(group: SidebarGroups["groups"][number], chain: read
 
 /** A name no other project team has, in any case: `base`, else `base 2`, `base 3`… within the name limit. */
 export function uniqueTeamName(layout: Pick<SidebarGroups, "groups">, wanted: string): string {
-  let base = wanted.slice(0, SIDEBAR_LIMITS.name).trim();
+  // A task's first line may hold what reads as a team's path; a name never does (sidebar-groups.ts `TEAM_PATH_SEPARATOR`).
+  let base = wanted.replaceAll(TEAM_PATH_SEPARATOR, " - ").slice(0, SIDEBAR_LIMITS.name).trim();
   if (/[\uD800-\uDBFF]$/.test(base)) base = base.slice(0, -1);
   let name = base;
   for (let number = 2; layout.groups.some((group) => group.name.toLowerCase() === name.toLowerCase()); number += 1) {

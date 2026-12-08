@@ -131,10 +131,27 @@ export function leadsOrAbove(layout: Groups, session: string, id: string): boole
   return ledTeam(layout, session)?.id === id || leadsAbove(layout, session, id);
 }
 
+/** What joins a sub-team's path, "Parent › Child": never part of a team's own name (`TEAM_NAME_SEPARATOR_REFUSED`). */
+export const TEAM_PATH_SEPARATOR = " › ";
+/**
+ * Why a name can't hold the separator: a team named "Product › Web" would read, in a flat sidebar and in a command,
+ * as the team Web under Product. Refused for a new name or a changed one, from an agent or the app; a name an older
+ * conch saved is kept.
+ */
+export const TEAM_NAME_SEPARATOR_REFUSED = `a project team's name can't contain "${TEAM_PATH_SEPARATOR.trim()}" between spaces: conch writes a team under another as "Parent${TEAM_PATH_SEPARATOR}Child"`;
+
 /** A team's name with the teams above it, "Parent › Child", as a flat list shows a sub-team. */
 export function teamPath(layout: Groups, id: string): string {
   const name = (one: string) => layout.groups.find((group) => group.id === one)?.name ?? one;
-  return [...teamAncestors(layout, id).filter((one) => one !== id).reverse(), id].map(name).join(" › ");
+  return [...teamAncestors(layout, id).filter((one) => one !== id).reverse(), id].map(name).join(TEAM_PATH_SEPARATOR);
+}
+
+/** A team named by its id, by its name (unique, in any case), or by its place in the tree ("Product › Web"). */
+export function findTeam<T extends Groups>(layout: T, ref: string): T["groups"][number] | undefined {
+  const wanted = ref.trim();
+  const lower = wanted.toLowerCase();
+  return layout.groups.find((group) => group.id === wanted) ?? layout.groups.find((group) => group.name.toLowerCase() === lower)
+    ?? (wanted.includes(TEAM_PATH_SEPARATOR) ? layout.groups.find((group) => group.parent !== undefined && teamPath(layout, group.id).toLowerCase() === lower) : undefined);
 }
 
 /** A team's hand-off tier: its own when set, else its nearest ancestor's that is, else working. */
@@ -340,14 +357,15 @@ export function writeSidebarGroups(layout: SidebarGroups, path = sidebarGroupsPa
  * one sent without keeps the parent the daemon holds. Today's app never sends one, so its saves never flatten sub-teams.
  * The save is checked again as any is (depth, circles). Two things today's flat sidebar does are put right here: a
  * sub-team it sends as working keeps working as its own, not its parent's tier, when it had one of its own; and a
- * rename typed over the "Parent › Child" it shows keeps only the child's part.
+ * sub-team it sends back named exactly the "Parent › Child" it was shown (`displayName`) keeps its own name. A name
+ * holding " › " otherwise is refused by `appLayoutSave` when it is new or changed.
  */
 export function keepLeads(saved: SidebarGroups, held: SidebarGroups, parents: ReadonlyMap<string, string | null> = new Map()): SidebarGroups {
   const groups = saved.groups.map(({ lead: _named, previousLead: _previous, folder: _folder, goal: _goal, template: _template, startedBy: _by, paused: _paused, pausedMembers: _members, pausedClosed: _closed, pausedCount: _count, pausePending: _pending, pausedRunning: _running, parent: _parent, displayName: _shown, ...group }) => {
     const existing = held.groups.find((one) => one.id === group.id);
     const parent = parents.has(group.id) ? parents.get(group.id) ?? undefined : existing?.parent;
-    const prefix = parent !== undefined && held.groups.some((one) => one.id === parent) ? `${teamPath(held, parent)} › ` : undefined;
-    const name = prefix && group.name.startsWith(prefix) && group.name.slice(prefix.length).trim() ? group.name.slice(prefix.length).trim() : group.name;
+    const shown = existing?.parent !== undefined ? teamPath(held, existing.id) : undefined;
+    const name = existing && shown !== undefined && group.name === shown ? existing.name : group.name;
     const priority = group.priority ?? (parent !== undefined && existing?.priority !== undefined ? "working" as const : undefined);
     const { priority: _priority, ...rest } = group;
     return { ...rest, name, ...(priority ? { priority } : {}), ...(parent !== undefined ? { parent } : {}),
@@ -385,7 +403,11 @@ export function appLayoutSave(deps: {
     if (refused === "late") return { kind: "sidebar-groups-error", error: APP_CHECK_LATE };
     // Said to the Mac app as much as to an agent; an app updated under itself only needs reopening.
     if (refused) return { kind: "sidebar-groups-error", error: refused === APP_UPDATED ? refused : `${refused}. Agents change one project team at a time with conch agent teams.` };
-    const result = deps.save(keepLeads(saved, deps.held(), parents));
+    const held = deps.held();
+    const kept = keepLeads(saved, held, parents);
+    const named = kept.groups.find((group) => group.name.includes(TEAM_PATH_SEPARATOR) && held.groups.find((one) => one.id === group.id)?.name !== group.name);
+    if (named) return { kind: "sidebar-groups-error", error: `${TEAM_NAME_SEPARATOR_REFUSED}: name ${named.name} another way` };
+    const result = deps.save(kept);
     return result.ok ? { kind: "sidebar-groups", layout: result.value } : { kind: "sidebar-groups-error", error: result.error };
   };
 }
@@ -548,8 +570,7 @@ export function decodeFocusGroupsRequest(body: unknown): FocusGroupsRequest | { 
 
 /** A group named by its id, or by its name in any case (names are one each, whatever the case). */
 function findGroup(layout: SidebarGroups, ref: string): SidebarGroups["groups"][number] | undefined {
-  const wanted = ref.trim();
-  return layout.groups.find((group) => group.id === wanted) ?? layout.groups.find((group) => group.name.toLowerCase() === wanted.toLowerCase());
+  return findTeam(layout, ref);
 }
 
 function noSuchGroup(layout: SidebarGroups, ref: string): { ok: false; error: string } {
@@ -593,6 +614,7 @@ export function editSidebarGroups(
   const next: SidebarGroups = { ...layout, groups: layout.groups.map((group) => ({ ...group })), placements: { ...layout.placements }, sections: [...layout.sections] };
   const nameProblem = (name: string, renaming?: string): string | undefined => {
     const trimmed = name.trim();
+    if (trimmed.includes(TEAM_PATH_SEPARATOR)) return TEAM_NAME_SEPARATOR_REFUSED;
     const other = layout.groups.find((group) => group.id !== renaming && group.name.toLowerCase() === trimmed.toLowerCase());
     return other ? `there is already a project team called ${other.name}` : undefined;
   };
