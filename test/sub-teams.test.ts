@@ -164,6 +164,20 @@ test("the Mac's save keeps each sub-team under its parent unless it names one, a
   expect(keepLeads(moved.layout, held, moved.parents).groups.map((group) => group.parent ?? null)).toEqual([null, "group:product", "group:product", null, "group:docs"]);
 });
 
+test("the nested app's save: a sub-team sent with no tier (null) takes its parent's again, and its own Working stays its own", () => {
+  const held = { ...tree(), groups: tree().groups.map((group) => group.id === "group:docs" ? { ...group, priority: "shelf" as const } : group.id === "group:web" ? { ...group, priority: "working" as const } : group) };
+  // As the nested app sends every group: its parent, null at the top level, and a sub-team's tier, null for none.
+  const tiers: Record<string, string | null> = { "group:product": "top", "group:web": "working", "group:docs": null, "group:forms": null };
+  const sent = decodeSidebarGroupsRequest({ kind: "sidebar-groups", layout: { ...held, groups: held.groups.map(({ id, name, parent }) => ({
+    id, name, parent: parent ?? null, ...(id in tiers ? { priority: tiers[id] } : {}) })) } });
+  if (!sent || "error" in sent) throw new Error("not decoded");
+  const saved = keepLeads(sent.layout, held, sent.parents, sent.inherits);
+  expect(saved.groups.map((group) => [group.name, group.parent ?? null, group.priority ?? null])).toEqual([
+    ["Product", null, "top"], ["Web", "group:product", "working"], ["Docs", "group:product", null], ["Forms", "group:web", null], ["Other", null, null],
+  ]);
+  expect(focusPriority({ ...saved, placements: { worker: "group:docs" } }, "worker")).toBe("top");
+});
+
 test("teams list as a tree, each session once, and the apps get a sub-team's place in it as its name", () => {
   const running = ["p-lead", "w-lead", "worker", "f-lead"].map((id) => ({ id, label: id.toUpperCase() }));
   const listed = listFocusGroups(tree(), running).groups;
