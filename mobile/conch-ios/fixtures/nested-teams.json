@@ -1,0 +1,32 @@
+{
+  "v": 1,
+  "ownerDeviceId": "fixture-mac",
+  "ts": 1760000000000,
+  "mode": { "paused": false, "holding": 0 },
+  "live": { "state": "idle", "label": "" },
+  "chief": { "sessionId": "chief", "live": true, "pending": [], "waiting": [], "held": [] },
+  "rows": [
+    { "id": "chief", "label": "Chief of staff", "backend": "claude", "status": "working", "at": 1759999990000, "cwd": "/Users/you/Projects/conch" },
+    { "id": "p-lead", "label": "Product lead", "backend": "claude", "status": "waiting", "at": 1759999960000, "cwd": "/Users/you/Projects/atlas", "inboxItems": ["i-1"] },
+    { "id": "p-1", "label": "Roadmap notes", "backend": "claude", "status": "working", "at": 1759999950000, "cwd": "/Users/you/Projects/atlas" },
+    { "id": "w-lead", "label": "Web lead", "backend": "claude", "status": "working", "at": 1759999940000, "cwd": "/Users/you/Projects/atlas", "inboxItems": ["i-2"] },
+    { "id": "w-1", "label": "Landing page polish", "backend": "codex", "status": "working", "at": 1759999930000, "cwd": "/Users/you/Projects/atlas" },
+    { "id": "f-lead", "label": "Forms lead", "backend": "claude", "status": "working", "at": 1759999920000, "cwd": "/Users/you/Projects/atlas", "inboxItems": ["i-2", "i-3"] },
+    { "id": "f-1", "label": "Signup form validation", "backend": "claude", "status": "needs", "at": 1759999910000, "cwd": "/Users/you/Projects/atlas", "inboxItems": ["i-4"] },
+    { "id": "ops-1", "label": "Release notes draft", "backend": "claude", "status": "waiting", "at": 1759999900000, "cwd": "/Users/you/Projects/beacon" }
+  ],
+  "sidebarGroups": {
+    "v": 1,
+    "groups": [
+      { "id": "group:product", "name": "Product", "priority": "top", "lead": "p-lead" },
+      { "id": "group:web", "name": "Web", "parent": "group:product", "lead": "w-lead", "displayName": "Product › Web" },
+      { "id": "group:forms", "name": "Forms", "parent": "group:web", "priority": "shelf", "lead": "f-lead", "displayName": "Product › Web › Forms" },
+      { "id": "group:docs", "name": "Docs", "parent": "group:product", "paused": true, "pausedCount": 2, "displayName": "Product › Docs" },
+      { "id": "group:ops", "name": "Ops" }
+    ],
+    "placements": { "p-1": "group:product", "w-1": "group:web", "f-1": "group:forms", "ops-1": "group:ops" },
+    "rows": {},
+    "sections": ["group:product", "group:web", "group:forms", "group:docs", "group:ops"]
+  },
+  "teams": []
+}

@@ -354,19 +354,21 @@ export function writeSidebarGroups(layout: SidebarGroups, path = sidebarGroupsPa
  *
  * A team's `parent` is the one thing about nesting a layout save may change, and only the app's (no other is saved):
  * a group it sends with `parent` (`parents`, read off the body as sent: a group's id, or null for none) takes it, and
- * one sent without keeps the parent the daemon holds. Today's app never sends one, so its saves never flatten sub-teams.
- * The save is checked again as any is (depth, circles). Two things today's flat sidebar does are put right here: a
- * sub-team it sends as working keeps working as its own, not its parent's tier, when it had one of its own; and a
- * sub-team it sends back named exactly the "Parent › Child" it was shown (`displayName`) keeps its own name. A name
- * holding " › " otherwise is refused by `appLayoutSave` when it is new or changed.
+ * one sent without keeps the parent the daemon holds. The nested sidebar (ConchDesign/SidebarTree.swift) sends every
+ * group's; an app from before it sends none, so its saves never flatten sub-teams. The save is checked again as any is
+ * (depth, circles). Two things that older, flat sidebar did are put right here: a sub-team it sends as working keeps
+ * working as its own, not its parent's tier, when it had one of its own; and a sub-team it sends back named exactly the
+ * "Parent › Child" it was shown (`displayName`) keeps its own name. A name holding " › " otherwise is refused by
+ * `appLayoutSave` when it is new or changed. The nested sidebar sends a sub-team's tier whatever it is, and null for
+ * none (`inherits`): such a team takes its parent's tier, again if it had one of its own.
  */
-export function keepLeads(saved: SidebarGroups, held: SidebarGroups, parents: ReadonlyMap<string, string | null> = new Map()): SidebarGroups {
+export function keepLeads(saved: SidebarGroups, held: SidebarGroups, parents: ReadonlyMap<string, string | null> = new Map(), inherits: ReadonlySet<string> = new Set()): SidebarGroups {
   const groups = saved.groups.map(({ lead: _named, previousLead: _previous, folder: _folder, goal: _goal, template: _template, startedBy: _by, paused: _paused, pausedMembers: _members, pausedClosed: _closed, pausedCount: _count, pausePending: _pending, pausedRunning: _running, parent: _parent, displayName: _shown, ...group }) => {
     const existing = held.groups.find((one) => one.id === group.id);
     const parent = parents.has(group.id) ? parents.get(group.id) ?? undefined : existing?.parent;
     const shown = existing?.parent !== undefined ? teamPath(held, existing.id) : undefined;
     const name = existing && shown !== undefined && group.name === shown ? existing.name : group.name;
-    const priority = group.priority ?? (parent !== undefined && existing?.priority !== undefined ? "working" as const : undefined);
+    const priority = group.priority ?? (parent !== undefined && existing?.priority !== undefined && !inherits.has(group.id) ? "working" as const : undefined);
     const { priority: _priority, ...rest } = group;
     return { ...rest, name, ...(priority ? { priority } : {}), ...(parent !== undefined ? { parent } : {}),
       ...(existing?.lead ? { lead: existing.lead } : {}), ...(existing?.previousLead ? { previousLead: existing.previousLead } : {}), ...(existing?.folder ? { folder: existing.folder } : {}),
@@ -395,8 +397,8 @@ export function appLayoutSave(deps: {
   held(): SidebarGroups;
   save(layout: SidebarGroups): { ok: true; value: SidebarGroups } | { ok: false; error: string };
   checkMs?: number;
-}): (saved: SidebarGroups, peer: ConnectionPeer | null, parents?: ReadonlyMap<string, string | null>) => Promise<Record<string, unknown>> {
-  return async (saved, peer, parents) => {
+}): (saved: SidebarGroups, peer: ConnectionPeer | null, parents?: ReadonlyMap<string, string | null>, inherits?: ReadonlySet<string>) => Promise<Record<string, unknown>> {
+  return async (saved, peer, parents, inherits) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), deps.checkMs ?? APP_CHECK_MS); });
     const refused = await Promise.race([deps.peers.refusal(peer), late]).finally(() => clearTimeout(timer));
@@ -404,7 +406,7 @@ export function appLayoutSave(deps: {
     // Said to the Mac app as much as to an agent; an app updated under itself only needs reopening.
     if (refused) return { kind: "sidebar-groups-error", error: refused === APP_UPDATED ? refused : `${refused}. Agents change one project team at a time with conch agent teams.` };
     const held = deps.held();
-    const kept = keepLeads(saved, held, parents);
+    const kept = keepLeads(saved, held, parents, inherits);
     const named = kept.groups.find((group) => group.name.includes(TEAM_PATH_SEPARATOR) && held.groups.find((one) => one.id === group.id)?.name !== group.name);
     if (named) return { kind: "sidebar-groups-error", error: `${TEAM_NAME_SEPARATOR_REFUSED}: name ${named.name} another way` };
     const result = deps.save(kept);
@@ -422,6 +424,8 @@ export interface SidebarGroupsRequest {
   layout: SidebarGroups;
   /** The parents the save named, by group: a group's id, or null for none. A group sent without one isn't here (`keepLeads`). */
   parents: ReadonlyMap<string, string | null>;
+  /** The groups the save sent with a null priority: none of their own, so a sub-team takes its parent's (`keepLeads`). */
+  inherits: ReadonlySet<string>;
 }
 
 /** The Mac app's whole layout after a change. Null for any other body. */
@@ -430,13 +434,16 @@ export function decodeSidebarGroupsRequest(body: unknown): SidebarGroupsRequest 
   const checked = validateSidebarGroups(body.layout);
   if (!checked.ok) return { error: checked.error };
   const parents = new Map<string, string | null>();
+  const inherits = new Set<string>();
   for (const group of (body.layout as { groups: unknown[] }).groups) {
-    if (!object(group) || !("parent" in group) || typeof group.id !== "string") continue;
+    if (!object(group) || typeof group.id !== "string") continue;
+    if (group.priority === null) inherits.add(group.id);
+    if (!("parent" in group)) continue;
     // One it names that isn't there is none, as `validateSidebarGroups` reads it.
     const named = checked.value.groups.find((one) => one.id === group.id)?.parent;
     parents.set(group.id, named ?? null);
   }
-  return { kind: "sidebar-groups", layout: checked.value, parents };
+  return { kind: "sidebar-groups", layout: checked.value, parents, inherits };
 }
 
 // ---- Project teams' priority, for the hand-off ----

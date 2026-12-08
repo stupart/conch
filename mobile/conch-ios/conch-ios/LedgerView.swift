@@ -127,10 +127,13 @@ struct LedgerView: View {
                                 sessionLink(row, state: state, depth: child.depth)
                             }
                         }
-                        ForEach(sidebar.sections(in: plan)) { folder in
+                        // A team under another is drawn under it, indented, by its own name (2026-12-08), and folding
+                        // a team folds the teams under it (ConchDesign/SidebarTree.swift). Read-only: the Mac edits them.
+                        ForEach(sidebar.outline(in: plan, collapsedNames: collapsedNames)) { entry in
+                            let folder = entry.section
                             Section {
-                                ForEach(isCollapsed(folder) ? [] : rows(of: folder, in: state)) { row in
-                                    sessionLink(row, state: state, depth: plan.topLevel.contains(row.id) ? 0 : 1,
+                                ForEach(entry.isFolded ? [] : rows(of: folder, in: state)) { row in
+                                    sessionLink(row, state: state, depth: entry.depth + (plan.topLevel.contains(row.id) ? 0 : 1),
                                                 isLead: plan.leads[folder.id] == row.id, canDismiss: plan.canDismiss(row.id))
                                 }
                             } header: {
@@ -138,23 +141,24 @@ struct LedgerView: View {
                                     // Tap to fold a folder away, as the Mac's sidebar header does.
                                     Button { toggleCollapsed(folder) } label: {
                                         HStack(spacing: 6) {
-                                            Text(folder.name)
+                                            Text(entry.title)
                                                 .lineLimit(1)
                                                 .truncationMode(.middle)
                                             if let summary = state.sidebarGroups?.pausedSummary(of: folder.id) {
                                                 Text(summary).lineLimit(1)
                                             }
                                             // A project team's Top or Shelf, as the Mac's header says it (2026-11-23);
-                                            // set on the Mac, read here.
-                                            if let priority = state.sidebarGroups?.priority(of: folder.id) {
+                                            // set on the Mac, read here. A sub-team's parent's tier isn't its own to show.
+                                            if let priority = state.sidebarGroups?.ownPriority(of: folder.id) {
                                                 FocusPriorityLabel(priority, font: .caption2.weight(.medium))
                                             }
                                             Spacer(minLength: 8)
-                                            if isCollapsed(folder) {
-                                                SidebarInboxCount(sidebar.openItems(in: folder))
-                                                Text("\(rows(of: folder, in: state).count)").monospacedDigit()
+                                            // Folded, what is folded away under it too.
+                                            if entry.isFolded {
+                                                SidebarInboxCount(entry.openItems)
+                                                Text("\(entry.count)").monospacedDigit()
                                             }
-                                            Image(systemName: isCollapsed(folder) ? "chevron.right" : "chevron.down")
+                                            Image(systemName: entry.isFolded ? "chevron.right" : "chevron.down")
                                                 .font(.system(size: 10, weight: .semibold))
                                         }
                                         .font(Type.caption)
@@ -163,8 +167,9 @@ struct LedgerView: View {
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
-                                    .accessibilityLabel(isCollapsed(folder) ? "Show \(folder.name)" : "Hide \(folder.name)")
-                                    .accessibilityValue(state.sidebarGroups?.priority(of: folder.id)?.headerLabel.map { "\($0) priority" } ?? "")
+                                    .padding(.leading, CGFloat(entry.depth) * 16)
+                                    .accessibilityLabel(entry.isFolded ? "Show \(entry.accessibilityName)" : "Hide \(entry.accessibilityName)")
+                                    .accessibilityValue(state.sidebarGroups?.ownPriority(of: folder.id)?.headerLabel.map { "\($0) priority" } ?? "")
                                 }
                             }
                         }
@@ -503,8 +508,9 @@ struct LedgerView: View {
             : "Looking for your Mac — showing what it last sent\(age)."
     }
 
-    private func isCollapsed(_ folder: SessionFolder) -> Bool {
-        !folder.name.isEmpty && collapsedFolders.split(separator: "\n").contains(Substring(folder.name))
+    /// A team under another is remembered by its place in the tree, "Product › Web" (`SessionFolder.name`).
+    private var collapsedNames: Set<String> {
+        Set(collapsedFolders.split(separator: "\n").map(String.init))
     }
 
     private func toggleCollapsed(_ folder: SessionFolder) {

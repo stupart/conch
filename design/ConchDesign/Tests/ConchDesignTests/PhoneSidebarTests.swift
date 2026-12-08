@@ -47,7 +47,7 @@ final class PhoneSidebarTests: XCTestCase {
         XCTAssertEqual(plan.leads["group:work"], "lead")
         XCTAssertFalse(plan.canDismiss("chief"))
         XCTAssertTrue(plan.canDismiss("lead"))
-        XCTAssertEqual(phone.openItems(in: try XCTUnwrap(plan.sections.first { $0.id == "group:work" })), 2)
+        XCTAssertEqual(phone.outline(in: plan, collapsedNames: []).first { $0.id == "group:work" }?.openItems, 2)
         XCTAssertEqual(plan.sections.first { $0.id == "team:legacy-run" }?.sessionIDs, ["legacy"])
     }
 
@@ -83,8 +83,32 @@ final class PhoneSidebarTests: XCTestCase {
            {"key":"lead-1","roleId":"lead","roleName":"Lead","label":"Lead","sessionId":"member","state":"running","startedAt":1}]}]}
         """#
         let phone = try JSONDecoder().decode(PhoneSidebar.self, from: Data(json.utf8))
-        let counts = Dictionary(uniqueKeysWithValues: phone.sections(in: phone.arrangement).map { ($0.id, phone.openItems(in: $0)) })
+        let counts = Dictionary(uniqueKeysWithValues: phone.outline(in: phone.arrangement, collapsedNames: []).map { ($0.id, $0.openItems) })
         XCTAssertEqual(counts, ["group:g": 1, "team:run": 0, "/other": 0])
+    }
+
+    /// The phone draws teams nested as the Mac does, read-only: an empty team is left out unless a team under it is
+    /// shown, and a team is folded by the name the phone remembers it by, its place in the tree.
+    func testTeamsNestOnThePhoneAndAFoldedOneCountsWhatIsUnderIt() throws {
+        let json = #"""
+        {"rows":[{"id":"worker","cwd":"/work","inboxItems":["i-1"]},{"id":"lead","cwd":"/work"}],
+         "sidebarGroups":{"groups":[
+           {"id":"group:p","name":"Product"},
+           {"id":"group:w","name":"Web","parent":"group:p","lead":"lead"},
+           {"id":"group:f","name":"Forms","parent":"group:w"},
+           {"id":"group:d","name":"Docs","parent":"group:p","paused":true,"pausedCount":2},
+           {"id":"group:e","name":"Empty"}],
+          "placements":{"worker":"group:w"},
+          "sections":["group:p","group:w","group:f","group:d","group:e"]}}
+        """#
+        let phone = try JSONDecoder().decode(PhoneSidebar.self, from: Data(json.utf8))
+        let plan = phone.arrangement
+        let open = phone.outline(in: plan, collapsedNames: [])
+        XCTAssertEqual(open.map { "\($0.id) \($0.depth) \($0.title)" }, ["group:p 0 Product", "group:w 1 Web", "group:d 1 Docs"])
+        XCTAssertEqual(plan.leads, ["group:w": "lead"])
+        let folded = phone.outline(in: plan, collapsedNames: ["Product"])
+        XCTAssertEqual(folded.map { [$0.count, $0.openItems] }, [[2, 1]])
+        XCTAssertEqual(phone.outline(in: plan, collapsedNames: ["Product › Web"]).map(\.isFolded), [false, true, false])
     }
 
     func testStoppedChiefOffersStartOnlyWhereItCanBeStarted() {

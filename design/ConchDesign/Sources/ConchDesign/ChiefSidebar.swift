@@ -107,6 +107,8 @@ public enum ChiefSidebar {
         public let leads: [String: String]
         public let topLevel: Set<String>
         public let homes: [String: SessionFolder]
+        /// The project teams' tree, worked out once for the layout: what nests `sections` (`outline`).
+        public let tree: SidebarTree
         fileprivate let originalTopLevel: Set<String>
         fileprivate let layout: SidebarLayout
         fileprivate let order: [String]
@@ -140,6 +142,19 @@ public enum ChiefSidebar {
             } ?? false
             return SidebarMove.moves(for: id, layout: layout, shown: sections, topLevel: topLevel, folder: homes[id])
                 .filter { !behindLead || $0.kind != .up }
+        }
+
+        /// The headers to draw, each team under its parent and none under a folded one (`SidebarTree.outline`): once a
+        /// body, for every header in it.
+        public func outline(collapsed: Set<String>, itemsBySession: [String: [String]] = [:]) -> [SidebarTree.Entry] {
+            tree.outline(sections, collapsed: collapsed, itemsBySession: itemsBySession)
+        }
+
+        /// The section a session is drawn in, and the header that stands for it while that section, or a team above it,
+        /// is folded: the folded one nearest the top. Nil when the list doesn't hold it.
+        public func header(showing id: String, collapsed: Set<String>) -> (section: String, folded: String?)? {
+            guard let section = sections.first(where: { $0.sessionIDs.contains(id) })?.id else { return nil }
+            return (section, ([section] + tree.ancestors(of: section)).last(where: collapsed.contains))
         }
 
         public func moving(_ id: String, into section: String, before: String?) -> SidebarLayout? {
@@ -227,8 +242,8 @@ public enum ChiefSidebar {
         let leads = proposed.filter { group, row in sections.contains { $0.id == group && $0.sessionIDs.contains(row) } }
         return Arrangement(chiefRowID: chiefRow, chiefChildren: children, sessions: grouped, sections: sections,
                            underlyingSections: underlying, leads: leads, topLevel: roots,
-                           homes: SessionGrouping.homeFolders(grouped, home: home), originalTopLevel: SessionGrouping.topLevel(projected),
-                           layout: layout, order: order)
+                           homes: SessionGrouping.homeFolders(grouped, home: home), tree: SidebarTree(layout),
+                           originalTopLevel: SessionGrouping.topLevel(projected), layout: layout, order: order)
     }
 
     /// A folded group counts items, not windows: an item published on two windows is still one item.
