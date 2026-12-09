@@ -1,4 +1,4 @@
-import { claudeInputBoxText } from "./agent-adapter.ts";
+import { claudeInputBoxText } from "./claude-input-box.ts";
 
 /**
  * What an agent shows when its account runs out, word for word, in one place (2026-11-12: the user reported that the
@@ -161,7 +161,7 @@ export function limitMenuKey(menu: ClaudeLimitMenu, stopLooks: number): "Up" | "
  * that started it and goes on in a copy.
  *
  * conch never answers it: with "Exit Claude Code" first, a key that lands a look late ends the session. It reads it so
- * that nothing it sends reaches a session showing it.
+ * that nothing it sends reaches a session showing it (`sendRefusal`).
  */
 export const CLAUDE_ACCOUNT_HEADING = "This session belongs to another account";
 /** The row that carries on as the account logged in, for good for that pair of accounts, by how it starts. */
@@ -293,11 +293,34 @@ export function readClaudeAccountConfirm(screen: string): ClaudeAccountConfirm |
   };
 }
 
-/** The dialog's heading on screen with no prompt under it: the dialog, even when conch can't read the rest of it. */
-export function claudeAccountDialogShown(screen: string): boolean {
+/** The headings of the account question and of the two it asks after a row is chosen ("Copy to" asks the second). */
+const ACCOUNT_QUESTION_HEADINGS = [
+  new RegExp(`^${CLAUDE_ACCOUNT_HEADING}$`), new RegExp(`^${CLAUDE_ACCOUNT_CONFIRM} \\S+\\?$`), /^Copy this session to \S+\?$/,
+];
+
+/**
+ * One of the account question's screens is up: its heading, with no prompt under it (a reply quoting it sits above the
+ * prompt). True even when the rest of it can't be read.
+ */
+export function claudeAccountQuestionShown(screen: string): boolean {
   const lines = screen.split("\n");
-  const heading = lastLine(lines, (line) => line.trim() === CLAUDE_ACCOUNT_HEADING);
+  const heading = lastLine(lines, (line) => ACCOUNT_QUESTION_HEADINGS.some((one) => one.test(line.trim())));
   return heading >= 0 && claudeInputBoxText(lines.slice(heading).join("\n")) === null;
+}
+
+/** Why conch sends nothing into a session now (`sendRefusal`); also a delivery's failure reason. */
+export type SendRefusal = "session-account-question" | "session-screen-unreadable";
+
+/**
+ * The one check before conch sends a key or a word into a session, on its screen read just before (inject.ts, and the
+ * trust prompt's answerers, which read it themselves): nothing while the account question is up, whose first row,
+ * highlighted, is "Exit Claude Code" and whose Escape exits too; and no bare Return, Enter or Escape (`bareKey`) into a
+ * screen that couldn't be read at all. Claude Code's registry status is no help here: nothing says it reads "waiting"
+ * while the question is up.
+ */
+export function sendRefusal(screen: string | null, bareKey: boolean): SendRefusal | undefined {
+  if (screen === null) return bareKey ? "session-screen-unreadable" : undefined;
+  return claudeAccountQuestionShown(screen) ? "session-account-question" : undefined;
 }
 
 /** Claude's prompt, ready for a message: shown, and empty but for Claude Code's own "continue". */

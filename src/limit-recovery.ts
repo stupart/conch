@@ -504,7 +504,9 @@ export class LimitRecovery {
         if (done) done.at = now;
         episode.resumed.push(session.label);
         deps.log(`usage limit: told "${session.label}" to carry on on account ${active.number}`);
-      } else if (typed === "session-awaiting-answer" || typed === "session-awaiting-permission") {
+      } else if (typed === "session-awaiting-answer" || typed === "session-awaiting-permission" || typed === "session-account-question") {
+        // Nothing typed: tried again next look. Claude Code's account question is the user's to answer (the daemon tells
+        // them, once); conch types nothing into a session showing it.
         deferred += 1;
       } else {
         leave(`the message didn't go in: ${typed}`);

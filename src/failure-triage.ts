@@ -98,7 +98,7 @@ export function alertWorthy(ticket: {
 const SEND_NOT_A_FAILURE: ReadonlySet<string> = new Set([
   "transcript-advanced", "prompt-hook-confirmed", "provider-input-queued", "provider-input-steered", "provider-turn-started",
   "prompt-new-session", "transport-submitted",
-  "session-awaiting-answer", "session-awaiting-permission",
+  "session-awaiting-answer", "session-awaiting-permission", "session-account-question",
 ]);
 
 /**

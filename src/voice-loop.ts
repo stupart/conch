@@ -1,5 +1,5 @@
 import { sendCodexAppMessage } from "./codex-app-delivery.ts";
-import { claudeAccountDialogShown } from "./claude-limit-menu.ts";
+import { claudeAccountQuestionShown } from "./claude-limit-menu.ts";
 import { statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type { Config } from "./config.ts";
@@ -1451,10 +1451,15 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     return box === null ? null : inputBoxHoldsWords(box, words);
   }
 
-  /** Claude Code's "This session belongs to another account" is on the session's screen. */
+  /**
+   * Claude Code's account question is what a session's dialog is (claude-limit-menu.ts): said to the daemon, which tells
+   * the user once a session.
+   */
   async function accountQuestionShowing(event: TurnEvent): Promise<boolean> {
     const screen = readSessionScreen ? await readSessionScreen(event.pid).catch(() => null) : null;
-    return screen !== null && claudeAccountDialogShown(screen);
+    const asking = screen !== null && claudeAccountQuestionShown(screen);
+    if (asking && event.pid) inject.sawAccountQuestion(event.pid, true);
+    return asking;
   }
 
   /** How this session's agent draws its input box, or null when conch has no reading of it (Codex) or no screen to read. */
@@ -2811,7 +2816,7 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
       if (target?.status === "waiting" && await stillWaiting(event.sessionId)) {
         return failedDelivery(approvalShowing(event.sessionId, transcriptPath, "waiting")
           ? "session-awaiting-permission"
-          : "session-awaiting-answer");
+          : await accountQuestionShowing(event) ? "session-account-question" : "session-awaiting-answer");
       }
       if (target?.messageRoute === "codex-app" && target.backend === "codex" && target.codexHome && !target.pid) {
         if (!cfg.autoSubmit) {
@@ -3073,11 +3078,13 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
         // The box emptied, so the Return landed and the transcript is only slow to say so: a
         // session behind a parked window forwards keys, and one wrote the prompt 1.5 s after
         // the Return (2026-09-23 21:46). Pressing again was reported as a lost Return.
-        if (attempt < 2 && (await inputBoxHolds(event, text)) === false) continue;
+        const holds = attempt < 2 ? await inputBoxHolds(event, text) : null;
+        if (attempt < 2 && holds === false) continue;
+        // Return again only into a box seen holding the words, as for a first prompt. A screen that couldn't be read, or
+        // with no box on it, may have a question in the box's place: Claude Code's account question puts "Exit Claude
+        // Code" there, highlighted (claude-limit-menu.ts). Codex's box can't be read at all, so its rule is unchanged.
+        if (attempt < 2 && holds === null && inputBoxReader(event) !== null) continue;
         if (attempt < 2) {
-          // The words started a turn and Claude Code asked which account first (claude-limit-menu.ts), in the box's
-          // place with "Exit Claude Code" highlighted: a Return there ends the session. It holds the words.
-          if (await accountQuestionShowing(event)) break;
           // The job behind a window can stop while conch waits on it; a Return there answers nothing.
           const stopped = await deadTargetOf(event);
           if (stopped) return refused(stopped);

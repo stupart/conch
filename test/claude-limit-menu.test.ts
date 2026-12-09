@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, realpathSync } from "node:fs";
 import {
   CLAUDE_LIMIT_LINE, CLAUDE_LIMIT_STOP, CODEX_GOAL_LIMIT,
-  claudeAccountDialogShown, claudePromptReady, codexGoalLimited, limitMenuKey, readClaudeAccountConfirm, readClaudeAccountDialog,
+  claudeAccountQuestionShown, claudePromptReady, codexGoalLimited, limitMenuKey, readClaudeAccountConfirm, readClaudeAccountDialog,
   readClaudeLimitLine, readClaudeLimitMenu,
 } from "../src/claude-limit-menu.ts";
 
@@ -188,14 +188,16 @@ describe("Claude Code's account question, word for word", () => {
       account: "quay@example.test", startedAs: "harbor@example.test",
       rows: [row("Continue"), row("Go Back", true)], highlighted: 1, proceed: 0,
     });
-    // "Copy to … and continue" asks its own question, which isn't this one.
+    // "Copy to … and continue" asks its own question, which isn't this one; both are the account question's screens.
     expect(readClaudeAccountConfirm(confirm.replace("Continue this session as", "Copy this session to"))).toBeNull();
+    expect(claudeAccountQuestionShown(confirm)).toBe(true);
+    expect(claudeAccountQuestionShown(confirm.replace("Continue this session as", "Copy this session to"))).toBe(true);
   });
 
   test("a reply that quotes the question above the prompt is not it, and nor is anything else", () => {
     const quoted = [accountQuestion(), "", rule, "❯ ", rule, "  ? for shortcuts"].join("\n");
     expect(readClaudeAccountDialog(quoted)).toBeNull();
-    expect(claudeAccountDialogShown(quoted)).toBe(false);
+    expect(claudeAccountQuestionShown(quoted)).toBe(false);
     // Rows none of which are the question's, two highlighted, or no accounts above them.
     expect(readClaudeAccountDialog(accountQuestion(["Keep going", "Stop here"]))).toBeNull();
     expect(readClaudeAccountDialog(accountQuestion().replace("   Change login", " ❯ Change login"))).toBeNull();
@@ -204,7 +206,7 @@ describe("Claude Code's account question, word for word", () => {
     expect(readClaudeAccountDialog(menu(TYLERS))).toBeNull();
     expect(readClaudeAccountDialog([rule, " Bash command", "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel"].join("\n"))).toBeNull();
     // The heading alone, with no prompt under it, is the question even when the rest can't be read.
-    expect(claudeAccountDialogShown(accountQuestion(["Keep going", "Stop here"]))).toBe(true);
+    expect(claudeAccountQuestionShown(accountQuestion(["Keep going", "Stop here"]))).toBe(true);
   });
 });
 

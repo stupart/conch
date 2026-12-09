@@ -66,6 +66,18 @@ describe("answering Claude Code's trust screen in the tab conch opened", () => {
     expect(pressed).toBe(1);
   });
 
+  // 2026-12-08: a resumed conversation started on another account asks "This session belongs to another account", where
+  // Return and Escape exit Claude Code.
+  test("a session showing Claude Code's account question is left at once, nothing pressed", async () => {
+    const r = run([[
+      "──────────────────────────────", "", "  This session belongs to another account", "",
+      "  Started as    harbor@example.test", "  Logged in as  quay@example.test", "",
+      "  ❯ Exit Claude Code", "    Change login", "", "  Enter to confirm · Esc to exit",
+    ].join("\n")]);
+    expect(await r.outcome).toBe("not-asked");
+    expect(r.pressed()).toBe(0);
+  });
+
   test("a tab it can never read gives up rather than pressing blind", async () => {
     const r = run([null]);
     expect(await r.outcome).toBe("failed");

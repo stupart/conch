@@ -32,6 +32,7 @@ import type { SessionInfo } from "./sessions.ts";
 import { acceptBackgroundTrust, managedBackgroundSession, startBackgroundProcess, type BackgroundTrustOutcome } from "./background-sessions.ts";
 import { probeCommand } from "./probe.ts";
 import { sessionBrowserAssignments } from "./browser-open.ts";
+import { sendRefusal } from "./claude-limit-menu.ts";
 import { stillRunningReason, stopTasksKeptMessage, stopTasksMessage, stopTasksSignature, type StopTasksQuestion } from "./exit-screen.ts";
 
 export type { SessionBackend };
@@ -798,6 +799,8 @@ export async function acceptClaudeTrust(
     await sleep(400);
     const screen = await read(tty);
     if (screen === null) continue;
+    // Claude Code's account question (claude-limit-menu.ts), where Return and Escape exit: no key of conch's goes there.
+    if (sendRefusal(screen, true)) return "not-asked";
     if (!screen.includes(CLAUDE_TRUST_YES)) {
       // The agent's own input box: it started without asking.
       if (claudeInputBoxText(screen) !== null) return "not-asked";

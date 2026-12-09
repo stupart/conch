@@ -421,7 +421,7 @@ export function newPeerMessageId(): string {
  * message is held and tried again. Any other may have left the words typed, and is never tried again.
  */
 const NOTHING_TYPED: ReadonlySet<string> = new Set([
-  "would-take-focus", "session-awaiting-permission", "session-awaiting-answer", "hosted-app-unavailable",
+  "would-take-focus", "session-awaiting-permission", "session-awaiting-answer", "session-account-question", "hosted-app-unavailable",
   "session-not-routable", "window-not-focusable", "keystroke-fallback-off", "system-dialog-blocking", "front-window-changed",
   "clipboard-changed", "clipboard-unavailable", "clipboard-unpreservable", "automation-permission-denied",
   "session-ended", "session-stopped", "parked-unreachable", "not-live", "auto-submit-off",
@@ -434,6 +434,8 @@ export function peerDeliveryReason(reason: string, label: string): string {
       return `"${label}" has a permission prompt open, which keys typed now would answer`;
     case "session-awaiting-answer":
       return `"${label}" has a question or dialog open, which keys typed now would answer`;
+    case "session-account-question":
+      return `"${label}" is asking which account to use since the login changed, and its first choice, which keys typed now would take, exits it`;
     case "would-take-focus":
       return `"${label}" runs in a Terminal window, which conch brings forward only once nobody has used the Mac for a minute`;
     case "session-not-routable":
