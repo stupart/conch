@@ -1,4 +1,5 @@
 import { sendCodexAppMessage } from "./codex-app-delivery.ts";
+import { claudeAccountDialogShown } from "./claude-limit-menu.ts";
 import { statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type { Config } from "./config.ts";
@@ -1448,6 +1449,12 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
     const screen = await readSessionScreen(event.pid);
     const box = screen === null ? null : boxOf(screen);
     return box === null ? null : inputBoxHoldsWords(box, words);
+  }
+
+  /** Claude Code's "This session belongs to another account" is on the session's screen. */
+  async function accountQuestionShowing(event: TurnEvent): Promise<boolean> {
+    const screen = readSessionScreen ? await readSessionScreen(event.pid).catch(() => null) : null;
+    return screen !== null && claudeAccountDialogShown(screen);
   }
 
   /** How this session's agent draws its input box, or null when conch has no reading of it (Codex) or no screen to read. */
@@ -3068,6 +3075,9 @@ export function createVoiceLoop(deps: VoiceLoopDeps): VoiceLoop {
         // the Return (2026-09-23 21:46). Pressing again was reported as a lost Return.
         if (attempt < 2 && (await inputBoxHolds(event, text)) === false) continue;
         if (attempt < 2) {
+          // The words started a turn and Claude Code asked which account first (claude-limit-menu.ts), in the box's
+          // place with "Exit Claude Code" highlighted: a Return there ends the session. It holds the words.
+          if (await accountQuestionShowing(event)) break;
           // The job behind a window can stop while conch waits on it; a Return there answers nothing.
           const stopped = await deadTargetOf(event);
           if (stopped) return refused(stopped);

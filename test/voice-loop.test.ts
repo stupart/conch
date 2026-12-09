@@ -947,6 +947,27 @@ describe("words a process took into a new conversation are delivered, not lost",
     } finally { rmSync(join(path, ".."), { recursive: true, force: true }); }
   });
 
+  // 2026-12-08: a message that starts a turn after Default's login moved gets Claude Code 2.1.339's account question in
+  // the prompt's place, "Exit Claude Code" highlighted. Read as a box conch couldn't see, it was pressed Return on.
+  test("words that bring up Claude Code's account question get no Return after them", async () => {
+    const path = counted();
+    try {
+      const h = harness({
+        window: row,
+        promptSubmitted: () => false,
+        inject: () => ({ via: "tmux" }),
+        screen: () => [
+          "─".repeat(52), "", "  This session belongs to another account", "",
+          "  Started as    harbor@example.test", "  Logged in as  quay@example.test", "",
+          "  ❯ Exit Claude Code", "    Change login", "    Copy to quay@example.test and continue",
+          "    Continue, and don't ask again for harbor@example.test → quay@example.test", "", "", "  Enter to confirm · Esc to exit",
+        ].join("\n"),
+      });
+      await h.voice.handle(send(path));
+      expect(h.keys).toEqual([]);
+    } finally { rmSync(join(path, ".."), { recursive: true, force: true }); }
+  });
+
   test("the same words from another process are not this send's evidence", async () => {
     const path = counted();
     const seen = new PromptSubmissions();
