@@ -253,6 +253,18 @@ describe("sessions stopped at the limit, put back to work", () => {
     expect(world.notices[0]!.text).toBe("Account 1 ran out and no other account has room: account 2: 93% of its 7 day limit used.");
   });
 
+  // 2026-12-08: after its Enter, looks at a screen not yet redrawn read the stop row still highlighted, and Enter went in
+  // again: a second Enter sends Claude Code's own "continue", a turn that can now raise its account question.
+  test("one Enter a menu: a screen that hasn't changed since is not pressed again", async () => {
+    const still = ["❯ keep going", "", "  ⎿  You've hit your weekly limit · resets Nov 14 at 10pm", "", rule,
+      "  What do you want to do?", "", ...TYLERS.map((label, index) => `  ${index ? " " : "❯"} ${index + 1}. ${label}`), "",
+      "  Enter to confirm · Esc to cancel"].join("\n");
+    const sent: string[] = [];
+    const outcome = await answerLimitMenu({ look: async () => still, press: async (key) => { sent.push(key); return true; }, gone: () => false },
+      { intervalMs: 1, settleMs: 1, waitMs: 300 });
+    expect([outcome, sent]).toEqual(["still asking", ["Enter"]]);
+  });
+
   test("only ever \"Stop and wait\": from another row it is reached with Up, one key per look", async () => {
     const world = night({ active: 3 });
     world.recovery.noteSwitch(3, 1);
@@ -555,13 +567,6 @@ describe.skipIf(!tmux)("choosing \"Stop and wait\" in a stand-in for Claude Code
     const sent: string[] = [];
     expect(await answerLimitMenu(io(pane, sent))).toBe("answered");
     expect(sent).toEqual(["Up", "Enter"]);
-    expect(await told(out, 1)).toEqual([`chose: ${CLAUDE_LIMIT_STOP}`]);
-  }, 60_000);
-
-  test("keys the menu was too new to hear are pressed again", async () => {
-    const { pane, out } = await fakeClaude("stop,wait,funds", 0, 1_500);
-    await drawn(pane);
-    expect(await answerLimitMenu(io(pane))).toBe("answered");
     expect(await told(out, 1)).toEqual([`chose: ${CLAUDE_LIMIT_STOP}`]);
   }, 60_000);
 

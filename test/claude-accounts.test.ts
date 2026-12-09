@@ -5,7 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addClaudeAccount, accountStorePath, claudeAccountEnvironment, claudeProfileIdentity, decodeClaudeAuth, readClaudeAccountStatus, readClaudeAccounts, removeClaudeAccount } from "../src/claude-accounts.ts";
 import { accountRegistrySnapshot, accountResumableSessions, assertClaudeAccountIdle, findAccountTranscript, sessionTranscript } from "../src/claude-account-sessions.ts";
-import { attachTerminalCommand, closeSession, restartRequest, startClaudeAccountLogin, startRequestFromArgv, terminalSessionCommand } from "../src/session-lifecycle.ts";
+import {
+  attachTerminalCommand, backgroundSessionCommand, closeSession, launchOnRotatingLogin, restartRequest, startClaudeAccountLogin, startRequestFromArgv,
+  terminalSessionCommand,
+} from "../src/session-lifecycle.ts";
+import { forkRequest } from "../src/session-fork.ts";
 import { validateControlResponse, validateRuntimeControlMessage } from "../src/settings.ts";
 
 let root: string;
@@ -54,6 +58,31 @@ test("profiles persist only metadata, reject duplicates, and removal preserves C
   expect(readFileSync(credential, "utf8")).toBe("do not copy or remove");
   expect(readClaudeAccounts()).toHaveLength(1);
   expect(() => terminalSessionCommand({ backend: "claude", claudeAccountId: account.id })).toThrow("removed");
+});
+
+// 2026-12-08: Claude Code 2.1.339 stopped Default's running sessions on "This session belongs to another account" each
+// time claude-swap moved the login; claude-swap 1.5's docs give Claude Code's own switch for it.
+test("while rotation is on, the Claude sessions conch starts on Default's login start without the account question; no others do", () => {
+  delete process.env.CLAUDE_CONFIG_DIR;
+  const work = addClaudeAccount("Work", join(root, "work"));
+  const off = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1";
+  launchOnRotatingLogin(true);
+  try {
+    expect(terminalSessionCommand({ backend: "claude", cwd: "/work/demo" })).toBe(`cd -- '/work/demo' && exec env ${off} claude`);
+    expect(terminalSessionCommand({ backend: "claude", cwd: "/work/demo", claudeAccountId: "default", resumeSessionId: "abc" }))
+      .toBe(`cd -- '/work/demo' && exec env -u CLAUDE_CONFIG_DIR ${off} claude --resume 'abc'`);
+    expect(backgroundSessionCommand({ backend: "claude", cwd: "/work/demo" })).toEndWith(` -u CONCH_CLAUDE_SIGN_IN -u CLAUDE_CONFIG_DIR ${off} claude`);
+    expect(terminalSessionCommand(restartRequest({ backend: "claude", cwd: "/work/demo", sessionId: "abc" }, []).request))
+      .toBe(`cd -- '/work/demo' && exec env ${off} claude --resume 'abc'`);
+    expect(terminalSessionCommand(forkRequest({ backend: "claude", cwd: "/work/demo", sessionId: "abc" }, []).request))
+      .toBe(`cd -- '/work/demo' && exec env ${off} claude --resume 'abc' --fork-session`);
+    // A profile's login never moves; Codex has no such question.
+    expect(terminalSessionCommand({ backend: "claude", cwd: "/work/demo", claudeAccountId: work.id })).not.toContain(off);
+    expect(terminalSessionCommand({ backend: "codex", cwd: "/work/demo" })).toBe("cd -- '/work/demo' && exec codex --no-daemon");
+  } finally {
+    launchOnRotatingLogin(false);
+  }
+  expect(terminalSessionCommand({ backend: "claude", cwd: "/work/demo" })).toBe("cd -- '/work/demo' && exec claude");
 });
 
 test("new, resume, attach, stop and restart retain the chosen profile, with quoted terminal arguments", async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Config } from "../src/config.ts";
-import { FRONT_TTY_SCRIPT, injectKey, injectKeys, injectText, pasteIntoTmuxPane, revealSessionWindow, TMUX_PASTE_OVER_CHARS, TMUX_SUBMIT_GAP_MS, tmuxPastes, withUITransaction } from "../src/inject.ts";
+import { FRONT_TTY_SCRIPT, injectKey, injectKeys, injectText, onAccountQuestion, pasteIntoTmuxPane, revealSessionWindow, TMUX_PASTE_OVER_CHARS, TMUX_SUBMIT_GAP_MS, tmuxPastes, withUITransaction } from "../src/inject.ts";
 import { conchTmux } from "../src/tmux-binary.ts";
 import { runUICommand } from "../src/pasteboard.ts";
 
@@ -488,5 +488,55 @@ describe("a send that may not raise a window", () => {
     });
     expect(result).toEqual({ via: "tmux" });
     expect(typed).toEqual(["words", "Enter"]);
+  });
+});
+
+/**
+ * 2026-12-08: Claude Code 2.1.339 asks "This session belongs to another account" in the prompt's place once the login
+ * under a session moves, "Exit Claude Code" first and highlighted, and its Escape exits too. Every key and word conch
+ * sends goes through one check on the screen read just before it.
+ */
+describe("Claude Code's account question", () => {
+  const question = [
+    "─".repeat(60), "", "  This session belongs to another account", "",
+    "  Started as    harbor@example.test", "  Logged in as  quay@example.test", "",
+    "  ❯ Exit Claude Code", "    Change login", "    Copy to quay@example.test and continue",
+    "    Continue, and don't ask again for harbor@example.test → quay@example.test", "", "", "  Enter to confirm · Esc to exit",
+  ].join("\n");
+
+  test("nothing goes into a session showing it, and no bare Return or Escape into a screen that can't be read", async () => {
+    const sent: string[] = [];
+    const told: Array<[number, boolean]> = [];
+    const pane = (screen: string | null) => ({
+      findTmuxPane: async () => "%7", sleep: async () => {}, readScreen: async () => screen,
+      sendTmuxKeys: async (_pane: string, text: string) => { sent.push(text); return { exitCode: 0 }; },
+    });
+    const asking = { via: "none" as const, failed: true as const, reason: "session-account-question" as const };
+    onAccountQuestion((pid, shown) => told.push([pid, shown]));
+    try {
+      expect(await injectKey(cfg, 41, "Enter", undefined, pane(question))).toEqual(asking);
+      expect(await injectKeys(cfg, 41, ["Down", "Enter"], undefined, pane(question))).toEqual(asking);
+      expect(await injectText(cfg, 41, "carry on", undefined, pane(question))).toEqual(asking);
+      // In a Terminal window, read after the window comes forward: still nothing typed.
+      const ui = fakeUI();
+      expect(await injectKey(cfg, 3, "Escape", undefined, { ...ui.options(3), readScreen: async () => question })).toEqual(asking);
+      expect(ui.actions).toEqual(["focus:3"]);
+      // A screen that can't be read: no bare Return or Escape, and no words that would be submitted with a Return; a
+      // Down still goes.
+      const unreadable = { via: "none" as const, failed: true as const, reason: "session-screen-unreadable" as const };
+      expect(await injectKey(cfg, 41, "Escape", undefined, pane(null))).toEqual(unreadable);
+      expect(await injectKey(cfg, 41, "Down", undefined, pane(null))).toEqual({ via: "tmux" });
+      expect(await injectText(cfg, 41, "carry on", undefined, pane(null))).toEqual(unreadable);
+      // The question comes up while the words go in: they are typed, and their Return is withheld.
+      const looks = ["❯ \n", question];
+      const arriving = { ...pane(null), readScreen: async () => looks.shift() ?? question };
+      expect(await injectText(cfg, 41, "carry on", undefined, arriving)).toEqual(asking);
+      // Answered: the next goes in.
+      expect(await injectKey(cfg, 41, "Enter", undefined, pane("❯ \n"))).toEqual({ via: "tmux" });
+      expect(sent).toEqual(["Down", "carry on", "Enter"]);
+      expect(told).toEqual([[41, true], [41, true], [41, true], [3, true], [41, false], [41, true], [41, false]]);
+    } finally {
+      onAccountQuestion(undefined);
+    }
   });
 });

@@ -134,7 +134,10 @@ import {
   spawnNarrationRecorder,
   stopSoxProcess,
 } from "./listen.ts";
-import { findTmuxPane, injectKeys, INJECT_DEBUG_LOG, INJECT_DEBUG_LOG_MAX_BYTES, readSessionScreen, readTerminalTab, revealSessionWindow, withUIHold } from "./inject.ts";
+import {
+  findTmuxPane, injectKeys, INJECT_DEBUG_LOG, INJECT_DEBUG_LOG_MAX_BYTES, onAccountQuestion, readSessionScreen, readTerminalTab, revealSessionWindow,
+  withUIHold,
+} from "./inject.ts";
 import { createTerminalMirror } from "./terminal-mirror.ts";
 import { openSessionApp } from "./session-app-open.ts";
 import { adapterFor, transcriptFormatFor } from "./agent-adapter.ts";
@@ -237,6 +240,7 @@ import {
   placeHeldResume,
   startBackgroundSession,
   terminalSessionCommand,
+  launchOnRotatingLogin,
   type StartSessionRequest,
 } from "./session-lifecycle.ts";
 import { backgroundHookReviewError, codexHookReview, readCodexHooks } from "./codex-hook-trust.ts";
@@ -3905,7 +3909,31 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     rotationSignIns.soon();
   }, undefined, (to, from) => limitRecovery.noteSwitch(to, from));
   rotation.set(cfg.claudeRotation);
+  // The sessions conch starts on Default's login, without Claude Code's account question (session-lifecycle.ts).
+  launchOnRotatingLogin(cfg.claudeRotation);
   rotationSignIns.set(cfg.claudeRotation);
+  // Claude Code's "This session belongs to another account" in a session conch went to send into (inject.ts `guardSend`):
+  // nothing goes in, and the user is told once a session, until a later send finds it answered. Its first row, highlighted,
+  // exits Claude Code, so it is theirs to answer.
+  const accountQuestionTold = new Set<string>();
+  onAccountQuestion((pid, asking) => {
+    const session = [...panelSessions.values()].find((one) => one.pid === pid);
+    if (!session) return;
+    if (!asking) {
+      accountQuestionTold.delete(session.sessionId);
+      return;
+    }
+    if (accountQuestionTold.has(session.sessionId)) return;
+    accountQuestionTold.add(session.sessionId);
+    const label = labelForSessionId(session.sessionId);
+    log(`account question: "${label}" is asking which account to use; conch sends nothing into it until it's answered`);
+    void notifier.notify({
+      title: "Claude is asking which account to use",
+      body: `"${label}" is waiting on Claude Code's "This session belongs to another account" since the login changed. `
+        + "conch won't type into it until it's answered: choose Continue in its window.",
+      source: "conch",
+    }).catch((error: unknown) => log(`account question notice: ${error}`));
+  });
   // Default's sessions stopped on Claude Code's usage-limit menu, put back to work on an account with room
   // (limit-recovery.ts, 2026-11-12). Only while rotation and `limit-auto-resume` are on; a look costs nothing until a
   // session's transcript ends at a limit.
@@ -3993,6 +4021,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     onLiveChange: (key, value) => {
       if (key === "claude-rotation") {
         rotation.set(value === true);
+        launchOnRotatingLogin(value === true);
         rotationSignIns.set(value === true);
       }
       if (key === "browser-open-in-conch") setUpBrowsers(value === true);

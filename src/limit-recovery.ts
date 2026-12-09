@@ -177,6 +177,11 @@ export interface AnswerPace { waitMs?: number; intervalMs?: number; settleMs?: n
  * "Stop and wait for limit to reset", chosen one key per look (PR #598's way with the trust prompt): Up or Down while
  * another row is highlighted, Enter only with the stop row highlighted on two looks running, and answered only once
  * the menu has gone. A look that fails is looked at again; only the session being gone ends it early.
+ *
+ * After a key, nothing more until the screen has changed: the same screen is the key not shown yet, and a key into it
+ * lands somewhere other than conch saw. One Enter a menu, at most (2026-12-08: a second, into a screen not yet redrawn,
+ * sends Claude Code's own "continue", a turn that can raise its account question, where Enter exits). A menu that
+ * didn't take the Enter is still asking, and said so (limit recovery names the session).
  */
 export async function answerLimitMenu(
   io: { look(): Promise<string | null>; press(key: "Up" | "Down" | "Enter"): Promise<boolean>; gone(): boolean | Promise<boolean> },
@@ -184,7 +189,10 @@ export async function answerLimitMenu(
 ): Promise<LimitMenuOutcome> {
   const deadline = Date.now() + waitMs;
   let pressed = false;
+  let entered = false;
   let stopLooks = 0;
+  /** The screen the last key went into, until a different one is seen. */
+  let pressedInto: string | undefined;
   for (;;) {
     let pause = intervalMs;
     const screen = await io.look();
@@ -192,14 +200,19 @@ export async function answerLimitMenu(
     if (screen === null) {
       if (await io.gone()) return "the session ended";
     } else if (menu) {
-      stopLooks = menu.highlighted === menu.stop ? stopLooks + 1 : 0;
-      const key = limitMenuKey(menu, stopLooks);
       pause = Math.max(intervalMs, settleMs);
-      if (key) {
-        pressed = true;
-        stopLooks = 0;
-        // A send that reported failure may still have landed: given longer to show before the screen is believed.
-        if (!(await io.press(key))) pause = Math.max(intervalMs, 2_000);
+      if (screen !== pressedInto) {
+        pressedInto = undefined;
+        stopLooks = menu.highlighted === menu.stop ? stopLooks + 1 : 0;
+        const key: ReturnType<typeof limitMenuKey> = entered ? undefined : limitMenuKey(menu, stopLooks);
+        if (key) {
+          pressed = true;
+          entered = key === "Enter";
+          stopLooks = 0;
+          pressedInto = screen;
+          // A send that reported failure may still have landed: given longer to show before the screen is believed.
+          if (!(await io.press(key))) pause = Math.max(intervalMs, 2_000);
+        }
       }
     } else if (pressed) {
       return await io.gone() ? "the session ended" : "answered";
@@ -504,7 +517,9 @@ export class LimitRecovery {
         if (done) done.at = now;
         episode.resumed.push(session.label);
         deps.log(`usage limit: told "${session.label}" to carry on on account ${active.number}`);
-      } else if (typed === "session-awaiting-answer" || typed === "session-awaiting-permission") {
+      } else if (typed === "session-awaiting-answer" || typed === "session-awaiting-permission" || typed === "session-account-question") {
+        // Nothing typed: tried again next look. Claude Code's account question is the user's to answer (the daemon tells
+        // them, once); conch types nothing into a session showing it.
         deferred += 1;
       } else {
         leave(`the message didn't go in: ${typed}`);

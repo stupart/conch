@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import type { Config } from "./config.ts";
 import type { AnswerKey, NamedKey } from "./agent-adapter.ts";
 import { createPasteboard, hasUnreapedUIChild, pasteboardRefusal, runUICommand, type Pasteboard, type PasteboardLease } from "./pasteboard.ts";
+import { sendRefusal, type SendRefusal } from "./claude-limit-menu.ts";
 
 export type InjectRoute = "tmux" | "osascript-focused" | "clipboard" | "none";
 export interface InjectTextResult {
@@ -31,7 +32,9 @@ export interface InjectTextResult {
     | "clipboard-unpreservable"
     | "submit-failed"
     /** Typing would have brought the session's Terminal window to the front, and this send may not (`raiseWindow`). */
-    | "would-take-focus";
+    | "would-take-focus"
+    /** Claude Code's account question is up, or a bare key would go into a screen conch couldn't read (`sendRefusal`). */
+    | SendRefusal;
 }
 
 /**
@@ -63,7 +66,20 @@ export function dialogFailureSentence(reason: string | undefined, label: string)
   if (reason === "session-awaiting-permission") {
     return `${session} is waiting on a permission prompt. Allow or deny it first, then send again. Your words are saved in the draft.`;
   }
+  if (reason === "session-account-question") {
+    return `${session} is asking which account to use since the login changed. Choose Continue in its window, then send again. Your words are saved in the draft.`;
+  }
   return undefined;
+}
+
+/** Told what each guarded send found (`guardSend`): the daemon tells the user once a session (daemon.ts). */
+let accountQuestionListener: ((sessionPid: number, asking: boolean) => void) | undefined;
+export function onAccountQuestion(listener: ((sessionPid: number, asking: boolean) => void) | undefined): void {
+  accountQuestionListener = listener;
+}
+/** What a send found on the screen, from a caller that read it itself (the voice loop's refusal at a dialog). */
+export function sawAccountQuestion(sessionPid: number, asking: boolean): void {
+  accountQuestionListener?.(sessionPid, asking);
 }
 
 /** Run an AppleScript (`-e` lines, then `--` argv) and read its stdout, bounded. */
@@ -96,6 +112,8 @@ export interface InjectTextOptions {
    * refused (`would-take-focus`) rather than raised. For words no person at the Mac sent (`conch message`).
    */
   raiseWindow?: boolean;
+  /** Test seam: the session's screen just before the keys go in (`guardSend`). */
+  readScreen?(): Promise<string | null>;
 }
 
 // Keyboard focus and the pasteboard are global resources. This FIFO is separate
@@ -191,9 +209,12 @@ async function injectKeysInTransaction(
   const mayInject = async (): Promise<boolean> => beforeInject ? await beforeInject() : true;
   const interrupted = (): InjectTextResult => ({ via: "none", interrupted: true });
   if (!sessionPid || !keys.length) return { via: "none" }; // never press keys in an unknown window
+  const bare = keys.some((key) => key === "Enter" || key === "Escape");
   const pane = await (options.findTmuxPane ?? findTmuxPane)(sessionPid);
   if (pane) {
     if (!(await mayInject())) return interrupted();
+    const guarded = await guardSend(sessionPid, { pane }, osa, options, bare);
+    if (guarded) return guarded;
     for (const [index, key] of keys.entries()) {
       if (index) await sleep(ANSWER_KEY_GAP_MS);
       const [text, literal] = typeof key === "string" ? [TMUX_KEY_NAMES[key], false] : "press" in key ? [key.press, true] : [key.type, true];
@@ -215,6 +236,8 @@ async function injectKeysInTransaction(
   const ready = await waitForSessionFront(tty, osa, sleep, mayInject, options);
   if (ready === "interrupted") return interrupted();
   if (ready !== "ready") return failed(ready);
+  const guarded = await guardSend(sessionPid, { tty }, osa, options, bare);
+  if (guarded) return guarded;
   // Words longer than PASTE_OVER_CHARS are pasted, in a step of their own: typing them takes
   // long enough for a window to come to the front partway (see PASTE_OVER_CHARS). The user's
   // own answers run to ~400 characters.
@@ -446,6 +469,10 @@ async function injectTextInTransaction(
   step(`findTmuxPane -> ${pane ?? "none"}`);
   if (pane) {
     if (!(await mayInject())) return interrupted();
+    // Words that will be submitted end in a Return, so they are held to a bare key's rule: nothing goes in when the
+    // screen can't be read, since a Return into Claude Code's account question would exit the session.
+    const guarded = await guardSend(sessionPid, { pane }, osa, options, submit);
+    if (guarded) { step(`refused: ${guarded.reason}`); return guarded; }
     // Long or multi-line words go as one bracketed paste (`TMUX_PASTE_OVER_CHARS`): typed, Claude Code
     // kept only the last 514 of 3,580 characters (2026-10-05).
     // Short words: `-l --`: -l sends the text as literal keys, -- stops flag parsing so a
@@ -465,6 +492,9 @@ async function injectTextInTransaction(
         // composer as a second line; 60ms later it submitted.
         await sleep(TMUX_SUBMIT_GAP_MS);
         if (!(await mayInject())) return interrupted();
+        // Looked at again right before the Return: the question can come up while the words go in.
+        const atReturn = await guardSend(sessionPid, { pane }, osa, options, true);
+        if (atReturn) { step(`Return withheld: ${atReturn.reason}`); return atReturn; }
         const submitted = await (options.sendTmuxKeys ?? sendTmuxKeys)(pane, "Enter", false);
         step(`tmux Enter exit=${submitted.exitCode}`);
         if (submitted.exitCode !== 0) return failed("submit-failed");
@@ -491,6 +521,8 @@ async function injectTextInTransaction(
   const ready = await waitForSessionFront(tty, osa, sleep, mayInject, options);
   if (ready === "interrupted") return interrupted();
   if (ready !== "ready") return clipboard(ready);
+  const guarded = await guardSend(sessionPid, { tty }, osa, options, submit);
+  if (guarded) { step(`refused: ${guarded.reason}`); return guarded; }
   let typed: OsaResult;
   if (text.length > PASTE_OVER_CHARS || text.includes("\n")) {
     // A broken helper must not cost the message. Preserving the clipboard is a courtesy;
@@ -552,6 +584,9 @@ async function injectTextInTransaction(
     step(`refocus before Return -> ${refocused.text.trim() || "none"}`);
     if (!osaSucceeded(refocused) || refocused.text.trim() !== "ok") return failed(osaFailure(refocused));
     if (!(await mayInject())) return interrupted();
+    // Looked at again right before the Return, as in a pane: this path's gap is seconds long.
+    const atReturn = await guardSend(sessionPid, { tty }, osa, options, true);
+    if (atReturn) { step(`Return withheld: ${atReturn.reason}`); return atReturn; }
     const submitted = await focusedAction(tty, osa, ['tell application "System Events" to key code 36']);
     // The Return was the one step the log never showed, and it is the step that goes missing.
     step(`Return -> ${osaSucceeded(submitted) ? "pressed" : osaFailure(submitted)}`);
@@ -567,15 +602,41 @@ async function injectTextInTransaction(
 export async function readSessionScreen(sessionPid: number | undefined): Promise<string | null> {
   if (!sessionPid) return null;
   try {
-    const target = paneTarget(await findTmuxPane(sessionPid) ?? "");
-    if (target) {
-      const shown = await runUICommand([...target.tmux, "capture-pane", "-p", "-t", target.pane]);
-      return shown.timedOut || shown.exitCode !== 0 ? null : shown.text;
-    }
+    const pane = await findTmuxPane(sessionPid);
+    if (pane) return await capturePane(pane);
     return await readTerminalTab(await ttyOf(sessionPid));
   } catch {
     return null;
   }
+}
+
+/** What a tmux pane (`conch:%3`) shows now; null when it can't be read. */
+async function capturePane(pane: string): Promise<string | null> {
+  const target = paneTarget(pane);
+  if (!target) return null;
+  try {
+    const shown = await runUICommand([...target.tmux, "capture-pane", "-p", "-t", target.pane]);
+    return shown.timedOut || shown.exitCode !== 0 ? null : shown.text;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The guard every key and word conch sends goes through (`sendRefusal`): the session's screen, read from the route
+ * about to be used right before the send, refused while Claude Code's account question is up, and for a bare Return,
+ * Enter or Escape, when it can't be read. In conch's own tests, the screen a test names, or an empty one: never a real
+ * session's.
+ */
+async function guardSend(
+  sessionPid: number, route: { pane: string } | { tty: string }, osa: OsaRunner, options: InjectTextOptions, bareKey: boolean,
+): Promise<InjectTextResult | undefined> {
+  const screen = options.readScreen ? await options.readScreen()
+    : process.env.CONCH_TEST_ROOT ? ""
+    : "pane" in route ? await capturePane(route.pane) : await readTerminalTab(route.tty, osa);
+  const refused = sendRefusal(screen, bareKey);
+  if (screen !== null) accountQuestionListener?.(sessionPid, refused === "session-account-question");
+  return refused ? failed(refused) : undefined;
 }
 
 /** What the Terminal tab on this tty (`ttys012`) shows now, read without touching focus. `osa` is a caller's own leash on
@@ -626,9 +687,12 @@ async function injectKeyInTransaction(
   const mayInject = async (): Promise<boolean> => beforeInject ? await beforeInject() : true;
   const interrupted = (): InjectTextResult => ({ via: "none", interrupted: true });
   if (!sessionPid) return { via: "none" }; // never press keys in an unknown window
+  const bare = key !== "Down";
   const pane = await (options.findTmuxPane ?? findTmuxPane)(sessionPid);
   if (pane) {
     if (!(await mayInject())) return interrupted();
+    const guarded = await guardSend(sessionPid, { pane }, osa, options, bare);
+    if (guarded) return guarded;
     const r = await (options.sendTmuxKeys ?? sendTmuxKeys)(pane, key, false);
     if (r.exitCode === 0) return { via: "tmux" };
   }
@@ -645,6 +709,8 @@ async function injectKeyInTransaction(
   const ready = await waitForSessionFront(tty, osa, options.sleep ?? Bun.sleep, mayInject, options);
   if (ready === "interrupted") return interrupted();
   if (ready !== "ready") return failed(ready);
+  const guarded = await guardSend(sessionPid, { tty }, osa, options, bare);
+  if (guarded) return guarded;
   const keyCode = key === "Enter" ? 36 : key === "Down" ? 125 : 53;
   const pressed = await focusedAction(tty, osa, [`tell application "System Events" to key code ${keyCode}`]);
   return osaSucceeded(pressed)

@@ -2,6 +2,7 @@ import { conchPane, conchTmux, paneTarget, qualifyPane, resolveTmux, tmuxServers
 import { randomUUID } from "node:crypto";
 import { probeCommand } from "./probe.ts";
 import { claudeInputBoxText } from "./agent-adapter.ts";
+import { sendRefusal } from "./claude-limit-menu.ts";
 
 /** A detached terminal owned by Conch. The tmux server outlives the app/daemon;
  * existing transcript, input, permission and stop paths still address the CLI. */
@@ -90,6 +91,9 @@ export async function acceptBackgroundTrust(
     const screen = await probe([...target.tmux, "capture-pane", "-p", "-t", target.pane], [0]);
     if (screen === null) {
       if (await paneGone(target, probe)) return "the session ended";
+    } else if (sendRefusal(screen, true)) {
+      // Claude Code's account question (claude-limit-menu.ts), where Enter and Escape exit: no key of conch's goes there.
+      return pressed ? "answered" : "not asked";
     } else if (screen.includes("Yes, I trust this folder") && screen.includes("No, exit")) {
       // Claude's default is No, and Down wraps to Yes, without a terminal window or any global keyboard focus.
       const yesHighlighted = screen.split("\n").some((line) => line.includes("Yes, I trust this folder") && line.includes("❯"));

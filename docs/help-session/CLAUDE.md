@@ -136,6 +136,15 @@ that one rule is what keeps the loop from hearing itself.
   Terminal window waiting for the Mac to be left alone). Choosing an account
   in Settings › Providers › Claude is enough: the stopped sessions are resumed
   onto it.
+- **A session sits on "This session belongs to another account"** — Default's
+  login moved to another account since it started. Its first row, highlighted,
+  is "Exit Claude Code", so conch never presses or types anything into a
+  session showing it (messages to it wait, and a notification says so once);
+  choose "Continue" (or "Continue, and don't ask again for …") in its window.
+  Sessions conch starts on Default's login while `claude-rotation` is on aren't
+  asked (`CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`); for ones started by hand, add
+  `"CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1"` to the `env` block of
+  `~/.claude/settings.json`.
 
 {{CONCH_SECTION}}
 

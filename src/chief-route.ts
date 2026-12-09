@@ -106,7 +106,7 @@ export type RouteDelivery = { delivered: true } | { delivered: false; why: strin
  */
 /** The reasons a try gives that are reached before any key: every other failure may have left the words typed. */
 const NOTHING_TYPED: ReadonlySet<string> = new Set([
-  "would-take-focus", "session-awaiting-permission", "session-awaiting-answer", "hosted-app-unavailable",
+  "would-take-focus", "session-awaiting-permission", "session-awaiting-answer", "session-account-question", "hosted-app-unavailable",
   "session-not-routable", "window-not-focusable", "auto-submit-off", "target-gone",
 ]);
 
@@ -114,6 +114,7 @@ export const TRANSIENT_ROUTE_REASONS: Readonly<Record<string, (label: string) =>
   "would-take-focus": (label) => `"${label}" runs in a Terminal window, which conch doesn't bring forward while the user is at the Mac`,
   "session-awaiting-permission": (label) => `"${label}" has a permission prompt open`,
   "session-awaiting-answer": (label) => `"${label}" has a question or dialog open`,
+  "session-account-question": (label) => `"${label}" is asking which account to use since the login changed`,
   "hosted-app-unavailable": (label) => `the Codex app isn't answering for "${label}"`,
 };
 

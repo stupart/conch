@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, realpathSync } from "node:fs";
 import {
   CLAUDE_LIMIT_LINE, CLAUDE_LIMIT_STOP, CODEX_GOAL_LIMIT,
-  claudePromptReady, codexGoalLimited, limitMenuKey, readClaudeLimitLine, readClaudeLimitMenu,
+  claudeAccountQuestionShown, claudePromptReady, codexGoalLimited, limitMenuKey, readClaudeAccountConfirm, readClaudeAccountDialog,
+  readClaudeLimitLine, readClaudeLimitMenu,
 } from "../src/claude-limit-menu.ts";
 
 /**
@@ -113,6 +114,102 @@ describe("Claude Code's usage-limit menu, word for word", () => {
   });
 });
 
+/**
+ * Claude Code 2.1.339's account question, as a screen recording on 2026-12-08 showed it after Default's login moved:
+ * a rule, the heading, the two accounts in a column, rows with no numbers and ❯ on the first, the footer, and no
+ * prompt. The rows are its words (and the bundle's); the accounts are made up.
+ */
+const ACCOUNT_ROWS = [
+  "Exit Claude Code",
+  "Change login",
+  "Copy to quay@example.test and continue",
+  "Continue, and don't ask again for harbor@example.test → quay@example.test",
+];
+function accountQuestion(rows = ACCOUNT_ROWS, highlighted = 0): string {
+  return [
+    "› Message from @reviewer: the build is green. (ctrl+o to expand)",
+    rule,
+    "",
+    "  This session belongs to another account",
+    "",
+    "  Started as    harbor@example.test",
+    "  Logged in as  quay@example.test",
+    "",
+    ...rows.map((label, index) => `  ${index === highlighted ? "❯" : " "} ${label}`),
+    "",
+    "",
+    "  Enter to confirm · Esc to exit",
+  ].join("\n");
+}
+const row = (label: string, highlighted = false) => ({ label, highlighted });
+
+describe("Claude Code's account question, word for word", () => {
+  test("the question is read: both accounts, its four rows, the first highlighted, and which one is \"don't ask again\"", () => {
+    expect(readClaudeAccountDialog(accountQuestion())).toEqual({
+      startedAs: "harbor@example.test",
+      loggedInAs: "quay@example.test",
+      rows: [
+        row("Exit Claude Code", true),
+        row("Change login"),
+        row("Copy to quay@example.test and continue"),
+        row("Continue, and don't ask again for harbor@example.test → quay@example.test"),
+      ],
+      highlighted: 0,
+      keep: 3,
+    });
+  });
+
+  test("asked again without \"don't ask again\" (as the recording shows), it is still the question, with nothing to choose", () => {
+    expect(readClaudeAccountDialog(accountQuestion(ACCOUNT_ROWS.slice(0, 3), 2))).toEqual({
+      startedAs: "harbor@example.test",
+      loggedInAs: "quay@example.test",
+      rows: [row("Exit Claude Code"), row("Change login"), row("Copy to quay@example.test and continue", true)],
+      highlighted: 2,
+    });
+  });
+
+  test("the \"Continue\" it asks next is read, with the accounts its sentence names", () => {
+    const confirm = [
+      rule,
+      "",
+      "  Continue this session as quay@example.test?",
+      "",
+      "  Continuing this conversation in a new account shares its history, including the files that Claude read, with that",
+      "  account. You won't be asked again about sessions started as harbor@example.test while you're logged in as",
+      "  quay@example.test.",
+      "",
+      "    Continue",
+      "  ❯ Go Back",
+      "",
+      "",
+      "  Enter to confirm · Esc to cancel",
+    ].join("\n");
+    expect(readClaudeAccountConfirm(confirm)).toEqual({
+      account: "quay@example.test", startedAs: "harbor@example.test",
+      rows: [row("Continue"), row("Go Back", true)], highlighted: 1, proceed: 0,
+    });
+    // "Copy to … and continue" asks its own question, which isn't this one; both are the account question's screens.
+    expect(readClaudeAccountConfirm(confirm.replace("Continue this session as", "Copy this session to"))).toBeNull();
+    expect(claudeAccountQuestionShown(confirm)).toBe(true);
+    expect(claudeAccountQuestionShown(confirm.replace("Continue this session as", "Copy this session to"))).toBe(true);
+  });
+
+  test("a reply that quotes the question above the prompt is not it, and nor is anything else", () => {
+    const quoted = [accountQuestion(), "", rule, "❯ ", rule, "  ? for shortcuts"].join("\n");
+    expect(readClaudeAccountDialog(quoted)).toBeNull();
+    expect(claudeAccountQuestionShown(quoted)).toBe(false);
+    // Rows none of which are the question's, two highlighted, or no accounts above them.
+    expect(readClaudeAccountDialog(accountQuestion(["Keep going", "Stop here"]))).toBeNull();
+    expect(readClaudeAccountDialog(accountQuestion().replace("   Change login", " ❯ Change login"))).toBeNull();
+    expect(readClaudeAccountDialog(accountQuestion().replace("  Logged in as  quay@example.test\n", ""))).toBeNull();
+    // The limit menu, and a permission prompt.
+    expect(readClaudeAccountDialog(menu(TYLERS))).toBeNull();
+    expect(readClaudeAccountDialog([rule, " Bash command", "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel"].join("\n"))).toBeNull();
+    // The heading alone, with no prompt under it, is the question even when the rest can't be read.
+    expect(claudeAccountQuestionShown(accountQuestion(["Keep going", "Stop here"]))).toBe(true);
+  });
+});
+
 // Opt-in (`CONCH_AGENT_WORDING=1`): the installed Claude Code and Codex still carry these words. Not in the gate, where a
 // Claude Code update would stop every push at once; run it after one, or when a stopped session wasn't resumed.
 const claude = Bun.which("claude");
@@ -123,7 +220,11 @@ describe.skipIf(!process.env.CONCH_AGENT_WORDING)("the installed agents still sa
     return Buffer.from(bytes.buffer).indexOf(words) >= 0;
   };
   test.skipIf(!claude || !existsSync(claude))("Claude Code", async () => {
-    for (const words of [CLAUDE_LIMIT_STOP, "Wait here, then continue automatically", "Add funds to continue with", 'wje="continue"']) {
+    for (const words of [
+      CLAUDE_LIMIT_STOP, "Wait here, then continue automatically", "Add funds to continue with", 'wje="continue"',
+      "This session belongs to another account", "Started as    ", "Logged in as  ", "Continue, and don't ask again for ",
+      "Exit Claude Code", "Change login", "Continue this session as ", "Go Back",
+    ]) {
       expect(await holds(claude!, words)).toBe(true);
     }
   }, 60_000);

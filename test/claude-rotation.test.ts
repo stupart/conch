@@ -52,6 +52,21 @@ describe("what conch says about the switcher", () => {
     expect(describeSwapEvent(SWITCH.replace('"dryRun":false', '"dryRun":true'))).toBeUndefined();
   });
 
+  // claude-swap 1.3 to 1.5 (evaluated 2026-12-08): it also leaves an account that is rate-limited but whose usage it can't
+  // read, and otherwise stays on it when no other account has a recent reading with room, every tick.
+  test("claude-swap 1.5's own: a switch away from an account it can't read, and staying on one with nowhere verified to go", () => {
+    expect(describeSwapEvent(JSON.stringify({
+      schemaVersion: 1, event: "switch", ts: "2026-12-08T23:00:00Z", trigger: "active-stale",
+      from: { number: 1, email: "harbor@example.test" }, to: { number: 3, email: "quay@example.test" }, warnings: [], dryRun: false,
+    }))).toBe("switched Claude from harbor@example.test (its usage couldn't be read) to quay@example.test");
+    const staying = { schemaVersion: 1, event: "no-switch", ts: "2026-12-08T23:00:00Z", reason: "no-verified-target", detail: "7d unread; staying" };
+    expect(describeSwapEvent(JSON.stringify(staying))).toBe(
+      "claude-swap can't read the usage of the account in use and stays on it: no other account has a recent reading with room");
+    for (const reason of ["active-usage-stale", "active-usage-refreshed", "already-consuming-priority"]) {
+      expect(describeSwapEvent(JSON.stringify({ ...staying, reason }))).toBeUndefined();
+    }
+  });
+
   test("everything exhausted and a dead sign-in are said; polls, sleeps and passing errors aren't", () => {
     expect(describeSwapEvent(JSON.stringify({ event: "all-exhausted" }))).toContain("every Claude account in the rotation is at its limit");
     expect(describeSwapEvent(JSON.stringify({ event: "account-quarantined", number: 2, email: "sam@acme.dev" }))).toContain("sam@acme.dev left the rotation");
