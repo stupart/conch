@@ -6,7 +6,7 @@ import { CLAUDE_LIMIT_STOP } from "../src/claude-limit-menu.ts";
 import { liveRunSessionSlots, type SwapUsageAccount } from "../src/claude-swap.ts";
 import { PASTE_OVER_CHARS, TMUX_PASTE_OVER_CHARS } from "../src/inject.ts";
 import {
-  accountRoom, answerLimitMenu, LimitRecovery, pickRoomyAccount, resumeMessage, SWITCH_SETTLE_MS,
+  accountRoom, answerAccountDialog, answerLimitMenu, LimitRecovery, pickRoomyAccount, resumeMessage, SWITCH_SETTLE_MS,
   type LimitNotice, type LimitRecoveryDeps, type LimitSession, type LimitStop, type TypeBlocker,
 } from "../src/limit-recovery.ts";
 import { shellQuote } from "../src/agent-adapter.ts";
@@ -34,10 +34,48 @@ function account(number: number, pct: number, extra: Partial<SwapUsageAccount> =
   };
 }
 
-interface Screen { menu?: { rows: string[]; at: number }; prompt: string; chose: string[] }
+/**
+ * Claude Code's account question (claude-limit-menu.ts `readClaudeAccountDialog`) as a session shows it: started as
+ * `started`, logged in as `logged`, its rows with ❯ on `at`, and once "don't ask again" is chosen, the "Continue" it asks
+ * next with ❯ on `confirm` ("Go Back" first, as Claude Code does). `rows` false: asked again without that row.
+ */
+interface Question { started: number; logged: number; at: number; confirm?: number; keepRow?: boolean }
+const email = (number: number) => `account${number}@example.test`;
+const questionRows = (q: Question) => [
+  "Exit Claude Code", "Change login", `Copy to ${email(q.logged)} and continue`,
+  ...(q.keepRow === false ? [] : [`Continue, and don't ask again for ${email(q.started)} → ${email(q.logged)}`]),
+];
+function drawQuestion(q: Question): string {
+  if (q.confirm !== undefined) {
+    return [rule, "", `  Continue this session as ${email(q.logged)}?`, "",
+      "  Continuing this conversation in a new account shares its history, including the files that Claude read, with that",
+      `  account. You won't be asked again about sessions started as ${email(q.started)} while you're logged in as ${email(q.logged)}.`, "",
+      ...["Continue", "Go Back"].map((label, index) => `  ${index === q.confirm ? "❯" : " "} ${label}`), "", "", "  Enter to confirm · Esc to cancel"].join("\n");
+  }
+  return [rule, "", "  This session belongs to another account", "", `  Started as    ${email(q.started)}`, `  Logged in as  ${email(q.logged)}`, "",
+    ...questionRows(q).map((label, index) => `  ${index === q.at ? "❯" : " "} ${label}`), "", "", "  Enter to confirm · Esc to exit"].join("\n");
+}
+/** Up, Down and Enter as the question takes them; what Enter chose goes in `chose`. True once it has gone. */
+function pressQuestion(q: Question, key: string, chose: string[]): boolean {
+  const rows = q.confirm !== undefined ? ["Continue", "Go Back"] : questionRows(q);
+  const at = q.confirm ?? q.at;
+  const moved = key === "Up" ? Math.max(0, at - 1) : key === "Down" ? Math.min(rows.length - 1, at + 1) : at;
+  if (q.confirm !== undefined) q.confirm = moved; else q.at = moved;
+  if (key !== "Enter") return false;
+  chose.push(rows[at]!);
+  if (q.confirm === undefined) {
+    if (rows[at]!.startsWith("Continue, and don't ask again")) q.confirm = 1;
+    return false;
+  }
+  if (rows[at] === "Go Back") { q.confirm = undefined; return false; }
+  return true;
+}
+
+interface Screen { menu?: { rows: string[]; at: number }; question?: Question; prompt: string; chose: string[] }
 
 function draw(screen: Screen): string {
   const top = ["❯ keep going", "", "  ⎿  You've hit your weekly limit · resets Nov 14 at 10pm", ""];
+  if (screen.question) return [...top, drawQuestion(screen.question)].join("\n");
   if (screen.menu) {
     return [...top, rule, "  What do you want to do?", "",
       ...screen.menu.rows.map((label, index) => `  ${index === screen.menu!.at ? "❯" : " "} ${index + 1}. ${label}`), "",
@@ -46,8 +84,14 @@ function draw(screen: Screen): string {
   return [...top, rule, `❯ ${screen.prompt}`, rule].join("\n");
 }
 
-/** Sessions on the menu, claude-swap's list, the app's switch and conch's delivery, all stood in for. */
-function night(options: { active?: number; accounts?: SwapUsageAccount[]; liveRun?: number[]; prefill?: string; kept?: { stops: LimitStop[] }; at?: number } = {}) {
+/**
+ * Sessions on the menu, claude-swap's list, the app's switch and conch's delivery, all stood in for. `asksOnMessage`:
+ * conch's message makes Claude Code ask which account first, holding the message until it is answered.
+ */
+function night(options: {
+  active?: number; accounts?: SwapUsageAccount[]; liveRun?: number[]; prefill?: string; kept?: { stops: LimitStop[] }; at?: number;
+  asksOnMessage?: { started: number };
+} = {}) {
   let clock = options.at ?? NIGHT;
   let accounts = (options.accounts ?? [account(1, 100), account(2, 100), account(3, 14)])
     .map((one) => ({ ...one, defaultLogin: one.number === (options.active ?? 1) }));
@@ -61,18 +105,34 @@ function night(options: { active?: number; accounts?: SwapUsageAccount[]; liveRu
   const switches: number[] = [];
   const notices: LimitNotice[] = [];
   const lines: string[] = [];
+  const reads: string[] = [];
   let idle = 0;
   let enabled = true;
   let typeAnswer: true | string = true;
+  /** The turn a session starts with what it was told: busy, and no longer at its limit. */
+  const turnStarts = (sessionId: string): void => {
+    screens.get(sessionId)!.prompt = "";
+    const row = sessions.find((one) => one.sessionId === sessionId)!;
+    row.status = "busy";
+    delete row.usageLimit;
+  };
   const deps: LimitRecoveryDeps = {
     enabled: () => enabled,
     sessions: () => sessions,
-    readScreen: async (session) => draw(screens.get(session.sessionId)!),
+    readScreen: async (session) => { reads.push(session.label); return draw(screens.get(session.sessionId)!); },
     inPane: async (session) => !windows.has(session.sessionId),
     idleSeconds: async () => idle,
     pressKey: async (session, key) => {
       presses.push(`${session.label}:${key}`);
       const screen = screens.get(session.sessionId)!;
+      if (screen.question) {
+        if (pressQuestion(screen.question, key, screen.chose)) {
+          screen.question = undefined;
+          // A turn it held starts now; with none, what was under the question shows again.
+          if (heldBy.delete(session.sessionId)) turnStarts(session.sessionId);
+        }
+        return true;
+      }
       const menu = screen.menu;
       if (!menu) return true;
       if (key === "Up") menu.at = Math.max(0, menu.at - 1);
@@ -95,10 +155,15 @@ function night(options: { active?: number; accounts?: SwapUsageAccount[]; liveRu
     type: async (session, text) => {
       typed.push([session.label, text]);
       if (typeAnswer !== true) return typeAnswer;
-      screens.get(session.sessionId)!.prompt = "";
-      const row = sessions.find((one) => one.sessionId === session.sessionId)!;
-      row.status = "busy";
-      delete row.usageLimit;
+      if (options.asksOnMessage) {
+        // Claude Code asks before the turn starts: conch's delivery sees a dialog open and the prompt never taken.
+        const active = accounts.find((one) => one.defaultLogin)!.number;
+        screens.get(session.sessionId)!.question = { started: options.asksOnMessage.started, logged: active, at: 0 };
+        sessions.find((one) => one.sessionId === session.sessionId)!.status = "waiting";
+        heldBy.add(session.sessionId);
+        return "not delivered";
+      }
+      turnStarts(session.sessionId);
       return true;
     },
     notify: (notice) => notices.push(notice),
@@ -107,9 +172,17 @@ function night(options: { active?: number; accounts?: SwapUsageAccount[]; liveRu
     now: () => clock,
     menu: { intervalMs: 1, settleMs: 1, waitMs: 2_000 },
   };
+  const heldBy = new Set<string>();
   const recovery = new LimitRecovery(deps);
   const world = {
-    recovery, presses, typed, switches, notices, lines, screens, sessions, windows, blockers,
+    recovery, presses, typed, switches, notices, lines, screens, sessions, windows, blockers, reads,
+    /** A Default session waiting on Claude Code's account question, with nothing else on: no limit, and no turn held. */
+    asking(label: string, question: Omit<Question, "at"> & { at?: number }, extra: Partial<LimitSession> = {}): LimitSession {
+      const session: LimitSession = { sessionId: `id-${label}`, label, backend: "claude", pid: 100 + sessions.length, status: "waiting", rotation: true, ...extra };
+      sessions.push(session);
+      screens.set(session.sessionId, { question: { at: 0, ...question }, prompt: "", chose: [] });
+      return session;
+    },
     /** A session stopped on the menu. */
     stopped(label: string, extra: Partial<LimitSession> = {}, rows = TYLERS, at = 0): LimitSession {
       const session: LimitSession = {
@@ -513,6 +586,131 @@ describe("a session stopped at a limit with no menu", () => {
   });
 });
 
+/**
+ * 2026-12-08: after Default's login moved to another account, Claude Code 2.1.339 stopped sessions on "This session
+ * belongs to another account" as each went to start a turn, and the user went round them.
+ */
+describe("Claude Code's account question, answered on Default's rotating login", () => {
+  const KEEP = "Continue, and don't ask again for account1@example.test → account3@example.test";
+
+  test("from any row, only \"Continue, and don't ask again\" and then its \"Continue\" are ever chosen", async () => {
+    const expected: Record<number, string[]> = {
+      0: ["Down", "Down", "Down", "Enter", "Up", "Enter"],
+      1: ["Down", "Down", "Enter", "Up", "Enter"],
+      2: ["Down", "Enter", "Up", "Enter"],
+      3: ["Enter", "Up", "Enter"],
+    };
+    for (const [at, keys] of Object.entries(expected)) {
+      const question: Question = { started: 1, logged: 3, at: Number(at) };
+      const sent: string[] = [];
+      const chose: string[] = [];
+      let gone = false;
+      const outcome = await answerAccountDialog({
+        look: async () => gone ? "❯ \n" : drawQuestion(question),
+        press: async (key) => { sent.push(key); gone ||= pressQuestion(question, key, chose); return true; },
+        gone: () => false,
+      }, { startedAs: "account1@example.test", loggedInAs: "account3@example.test" }, { intervalMs: 1, settleMs: 1 });
+      expect([at, outcome, sent, chose]).toEqual([at, "answered", keys, [KEEP, "Continue"]]);
+    }
+  });
+
+  test("a switch conch knows of: the question is answered in a session that is at no limit, and said once", async () => {
+    const world = night({ active: 3 });
+    world.recovery.noteSwitch(3, 1);
+    world.asking("dashboard", { started: 1, logged: 3 });
+    await world.look();
+    expect(world.presses).toEqual(["dashboard:Down", "dashboard:Down", "dashboard:Down", "dashboard:Enter", "dashboard:Up", "dashboard:Enter"]);
+    expect(world.screens.get("id-dashboard")!.chose).toEqual([KEEP, "Continue"]);
+    // Nothing is typed for it: the turn it held starts by itself.
+    expect(world.typed).toEqual([]);
+    expect(world.notices).toEqual([{ text: "Answered \"This session belongs to another account\" in 1 session: it carries on as account 3.", needsYou: false, failures: [] }]);
+  });
+
+  test("left, with no key pressed, unless every condition holds", async () => {
+    const cases: Array<[string, (world: ReturnType<typeof night>) => void]> = [
+      ["logged in as an account Default isn't on now", (world) => { world.recovery.noteSwitch(3, 1); world.asking("s", { started: 1, logged: 2 }); }],
+      ["no switch to the account in use that conch knows of", (world) => { world.recovery.noteSwitch(2, 1); world.asking("s", { started: 1, logged: 3 }); }],
+      ["started as an account outside the rotation", (world) => { world.recovery.noteSwitch(3, 1); world.asking("s", { started: 9, logged: 3 }); }],
+      ["a session on a sign-in of its own, at a limit", (world) => {
+        world.recovery.noteSwitch(3, 1);
+        world.asking("s", { started: 1, logged: 3 }, { rotation: false, usageLimit: "You've hit your weekly limit" });
+      }],
+      ["rotation or limit-auto-resume off", (world) => { world.recovery.noteSwitch(3, 1); world.asking("s", { started: 1, logged: 3 }); world.enabled = false; }],
+    ];
+    for (const [name, arrange] of cases) {
+      const world = night({ active: 3 });
+      arrange(world);
+      await world.look(SWITCH_SETTLE_MS);
+      await world.look();
+      expect([name, world.presses, world.notices]).toEqual([name, [], []]);
+    }
+  });
+
+  test("asked again straight after it was answered, as the recording shows, it is named once, with what to do", async () => {
+    const world = night({ active: 3 });
+    world.recovery.noteSwitch(3, 1);
+    const session = world.asking("dashboard", { started: 1, logged: 3 });
+    await world.look();
+    world.screens.get(session.sessionId)!.question = { started: 1, logged: 3, at: 0, keepRow: false };
+    for (let i = 0; i < 3; i++) await world.look();
+    expect(world.presses).toHaveLength(6);
+    expect(world.notices.map((notice) => notice.needsYou)).toEqual([false, true]);
+    expect(world.notices[1]!.text).toStartWith("Still asking \"This session belongs to another account\": dashboard (Claude Code asked again after conch answered it).");
+  });
+
+  test("on top of the limit menu: the question first, then \"Stop and wait\" and the message, in one notice", async () => {
+    const world = night({ active: 3 });
+    world.recovery.noteSwitch(3, 1);
+    const session = world.stopped("dashboard");
+    world.screens.get(session.sessionId)!.question = { started: 1, logged: 3, at: 0 };
+    await world.look(SWITCH_SETTLE_MS);
+    expect(world.screens.get(session.sessionId)!.chose).toEqual([KEEP, "Continue"]);
+    expect(world.typed).toEqual([]);
+    await world.look();
+    expect(world.screens.get(session.sessionId)!.chose).toEqual([KEEP, "Continue", CLAUDE_LIMIT_STOP]);
+    expect(world.typed).toEqual([["dashboard", resumeMessage(3, false)]]);
+    expect(world.notices.map((notice) => notice.text)).toEqual([
+      "Account 1 ran out; Claude is on account 3 now and resumed 1 session. Answered \"This session belongs to another account\" in 1 session: it carries on as account 3.",
+    ]);
+  });
+
+  test("asked when conch's message starts the turn: answered, and the message it held is the one that goes in", async () => {
+    const world = night({ active: 3, asksOnMessage: { started: 1 } });
+    world.recovery.noteSwitch(3, 1);
+    const session = world.stopped("dashboard");
+    await world.look(SWITCH_SETTLE_MS);
+    expect(world.typed.map(([label]) => label)).toEqual(["dashboard"]);
+    await world.look();
+    expect(world.screens.get(session.sessionId)!.chose).toEqual([CLAUDE_LIMIT_STOP, KEEP, "Continue"]);
+    expect(session.status).toBe("busy");
+    for (let i = 0; i < 2; i++) await world.look();
+    expect(world.typed).toHaveLength(1);
+    expect(world.notices).toEqual([{
+      text: "Account 1 ran out; Claude is on account 3 now and resumed 1 session. Answered \"This session belongs to another account\" in 1 session: it carries on as account 3.",
+      needsYou: false, failures: [],
+    }]);
+  });
+
+  test("Default's sessions are read on every look for ten minutes after a switch, then each every two minutes; others never", async () => {
+    const world = night({ active: 3 });
+    world.asking("idle default", { started: 1, logged: 3 });
+    world.screens.get("id-idle default")!.question = undefined;
+    const other = world.asking("own sign-in", { started: 1, logged: 3 }, { rotation: false });
+    world.screens.get(other.sessionId)!.question = undefined;
+    // No switch known: nothing is read.
+    for (let i = 0; i < 4; i++) await world.look();
+    expect(world.reads).toEqual([]);
+    world.recovery.noteSwitch(3, 1);
+    // 15 s, 30 s, … 10 min after it: 40 looks, 40 reads.
+    for (let i = 0; i < 40; i++) await world.look();
+    expect(world.reads).toHaveLength(40);
+    // 10:15 to 14:00: read at 12:00 and 14:00 only.
+    for (let i = 0; i < 16; i++) await world.look();
+    expect(world.reads).toHaveLength(42);
+    expect(new Set(world.reads)).toEqual(new Set(["idle default"]));
+  });
+});
+
 // For real, on the suite's own tmux server (test/preload.ts), against a stand-in for Claude Code's usage-limit menu
 // (fixtures/fake-claude-limit.ts) that takes Up, Down and Enter as its picker does and writes what it was told.
 const tmux = resolveTmux().found;
@@ -571,6 +769,20 @@ describe.skipIf(!tmux)("choosing \"Stop and wait\" in a stand-in for Claude Code
     expect(await answerLimitMenu(io(pane), { waitMs: 1_500 })).toBe("still asking");
     // Watched for five seconds: nothing comes.
     expect(await told(out, 0, 5_000)).toEqual([]);
+  }, 60_000);
+
+  test("Claude Code's account question, from its first row: \"Continue, and don't ask again\", then \"Continue\", and nothing else", async () => {
+    const out = join(mkdtempSync(join(tmpdir(), "account-")), "told");
+    const { pane } = await startBackgroundProcess(
+      `exec ${[process.execPath, join(import.meta.dir, "fixtures", "fake-claude-account.ts"), out, "0"].map(shellQuote).join(" ")}`, tmpdir());
+    await waitFor(async () => (await screenOf(pane))?.includes("This session belongs to another account"));
+    const sent: string[] = [];
+    expect(await answerAccountDialog(io(pane, sent), { startedAs: "account1@example.test", loggedInAs: "account3@example.test" })).toBe("answered");
+    expect(sent).toEqual(["Down", "Down", "Down", "Enter", "Up", "Enter"]);
+    expect(await told(out, 2)).toEqual([
+      "chose: Continue, and don't ask again for account1@example.test → account3@example.test",
+      "chose: Continue",
+    ]);
   }, 60_000);
 
   test("two stopped sessions resumed end to end: the menu answered, Claude's \"continue\" typed over, one message each", async () => {

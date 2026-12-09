@@ -965,7 +965,7 @@ export const SETTING_DESCRIPTORS = [
     parse: parseBoolean,
     bounds: null,
     apply: "live",
-    help: "while claude-rotation is on: when Default's sessions stop at a usage limit, switch to an account with room, choose \"Stop and wait\" on the limit menu and tell each session to carry on",
+    help: "while claude-rotation is on: when Default's sessions stop at a usage limit, switch to an account with room, choose \"Stop and wait\" on the limit menu and tell each session to carry on; after a switch, answer Claude Code's \"This session belongs to another account\" with \"Continue, and don't ask again\"",
   },
   {
     // The chief of staff's model (chief-session.ts). It reads and routes, all day, so it starts on the cheaper one.

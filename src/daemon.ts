@@ -3907,8 +3907,9 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   rotation.set(cfg.claudeRotation);
   rotationSignIns.set(cfg.claudeRotation);
   // Default's sessions stopped on Claude Code's usage-limit menu, put back to work on an account with room
-  // (limit-recovery.ts, 2026-11-12). Only while rotation and `limit-auto-resume` are on; a look costs nothing until a
-  // session's transcript ends at a limit.
+  // (limit-recovery.ts, 2026-11-12), and its "This session belongs to another account" answered after a switch conch
+  // knows of. Only while rotation and `limit-auto-resume` are on; a look costs nothing until a session's transcript ends
+  // at a limit or such a switch is made, and then reads the screens of Default's sessions waiting on a dialog.
   const limitRecovery = new LimitRecovery({
     enabled: () => cfg.claudeRotation && cfg.limitAutoResume,
     sessions: () => [...panelSessions.values()].flatMap((session): LimitSession[] => {

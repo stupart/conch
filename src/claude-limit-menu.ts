@@ -43,10 +43,8 @@ export const CLAUDE_LIMIT_PREFILL = "continue";
 /** Codex's status line when a /goal stops on the account's usage (codex-cli 0.167.1). Codex's limits are its own. */
 export const CODEX_GOAL_LIMIT = "Goal hit usage limits (/goal resume)";
 
-export interface LimitMenuRow {
+export interface LimitMenuRow extends PickerRow {
   number: number;
-  label: string;
-  highlighted: boolean;
 }
 
 export interface ClaudeLimitMenu {
@@ -128,14 +126,181 @@ export function readClaudeLimitLine(screen: string): string | undefined {
 }
 
 /**
- * The one key that moves the menu toward "Stop and wait": Up or Down to reach it, then Enter, and Enter only once the
- * stop row has been highlighted on `stopLooks` looks running (two), so a Down that lands late can't turn it into
+ * The one key that moves a Claude Code picker toward the row wanted: Up or Down to reach it, then Enter, and Enter only
+ * once that row has been highlighted on `wantedLooks` looks running (two), so a Down that lands late can't turn it into
  * another row's Enter. Undefined: look again first. Never a number key, which would choose a row outright.
  */
+export function pickerKey(picker: { highlighted: number; wanted: number }, wantedLooks: number): "Up" | "Down" | "Enter" | undefined {
+  if (picker.highlighted > picker.wanted) return "Up";
+  if (picker.highlighted < picker.wanted) return "Down";
+  return wantedLooks >= 2 ? "Enter" : undefined;
+}
+
+/** `pickerKey` toward "Stop and wait for limit to reset". */
 export function limitMenuKey(menu: ClaudeLimitMenu, stopLooks: number): "Up" | "Down" | "Enter" | undefined {
-  if (menu.highlighted > menu.stop) return "Up";
-  if (menu.highlighted < menu.stop) return "Down";
-  return stopLooks >= 2 ? "Enter" : undefined;
+  return pickerKey({ highlighted: menu.highlighted, wanted: menu.stop }, stopLooks);
+}
+
+/**
+ * Claude Code's question when the login a session runs on has moved to another account (2.1.339; 2026-12-08 the user
+ * reported sessions stopped on it after Default's login moved). Read from the 2.1.339 bundle and a screen recording of
+ * it that day: no numbers on its rows, the first highlighted, the start and logged-in accounts in a column 14 wide.
+ *
+ *     This session belongs to another account
+ *
+ *     Started as    harbor@example.test
+ *     Logged in as  quay@example.test
+ *
+ *     ❯ Exit Claude Code
+ *       Change login
+ *       Copy to quay@example.test and continue
+ *       Continue, and don't ask again for harbor@example.test → quay@example.test
+ *
+ *     Enter to confirm · Esc to exit
+ *
+ * "Continue, and don't ask again" opens a second question before it takes (`CLAUDE_ACCOUNT_CONFIRM`). The recording
+ * also shows the question asked again straight after it was answered that way, without that row: Claude Code doesn't
+ * always offer it, so it is found by its words, never its place. "Copy to" leaves the conversation with the account
+ * that started it and goes on in a copy; conch chooses only "Continue, and don't ask again" (limit-recovery.ts), which
+ * Claude Code keeps per pair of accounts, one way (`approvedAccountMoves` in ~/.claude.json). claude-swap 1.5's docs say
+ * `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` (2.1.337 on; the shell or ~/.claude/settings.json `env`) turns it off; conch
+ * doesn't set it.
+ */
+export const CLAUDE_ACCOUNT_HEADING = "This session belongs to another account";
+/** The row conch chooses, by how it starts. */
+export const CLAUDE_ACCOUNT_KEEP = "Continue, and don't ask again for";
+/** The dialog's other rows, by how each starts: one of them beside the heading is what tells the dialog from a reply
+ * that mentions it. conch never chooses any of these. */
+export const CLAUDE_ACCOUNT_OTHER_ROWS = ["Exit Claude Code", "Change login", "Copy to "] as const;
+/**
+ * The question "Continue, and don't ask again" asks next, "Go Back" highlighted:
+ *
+ *     Continue this session as quay@example.test?
+ *
+ *     Continuing this conversation in a new account shares its history, including the files that Claude read, with that
+ *     account. You won't be asked again about sessions started as harbor@example.test while you're logged in as
+ *     quay@example.test.
+ *
+ *       Continue
+ *     ❯ Go Back
+ *
+ *     Enter to confirm · Esc to cancel
+ */
+export const CLAUDE_ACCOUNT_CONFIRM = "Continue this session as";
+export const CLAUDE_ACCOUNT_CONFIRM_ROWS = { proceed: "Continue", back: "Go Back" } as const;
+
+export interface PickerRow {
+  label: string;
+  highlighted: boolean;
+}
+
+export interface ClaudeAccountDialog {
+  /** The account the session was started on, and the one Default's login is on now, as the dialog names them. */
+  startedAs: string;
+  loggedInAs: string;
+  rows: PickerRow[];
+  highlighted: number;
+  /** Index into `rows` of "Continue, and don't ask again for …"; absent when Claude Code doesn't offer it. */
+  keep?: number;
+}
+
+export interface ClaudeAccountConfirm {
+  /** "Continue this session as <account>?" */
+  account: string;
+  /** From its last sentence, when the screen holds it whole. */
+  startedAs?: string;
+  rows: PickerRow[];
+  highlighted: number;
+  /** Index into `rows` of "Continue". */
+  proceed: number;
+}
+
+const ACCOUNT_LINE = (label: string) => new RegExp(`^\\s*${label}\\s+(\\S+@\\S+)\\s*$`);
+const STARTED_AS = ACCOUNT_LINE("Started as");
+const LOGGED_IN_AS = ACCOUNT_LINE("Logged in as");
+const PICKER_ROW = /^\s*(❯)?\s*(?:(\d{1,2})\.\s+)?(\S.*?)\s*$/;
+
+/**
+ * The picker rows from `start`: the lines up to the next blank one, each `❯ Label` or `  Label` (numbered or not, as
+ * long as all or none are, 1…n), exactly one highlighted, and no prompt under them: a picker takes the prompt's place.
+ */
+function pickerRows(lines: readonly string[], start: number): { rows: PickerRow[]; highlighted: number } | null {
+  let first = start;
+  while (first < lines.length && lines[first]!.trim() === "") first += 1;
+  let end = first;
+  while (end < lines.length && lines[end]!.trim() !== "") end += 1;
+  const parsed = lines.slice(first, end).map((line) => PICKER_ROW.exec(line)!);
+  if (!parsed.length) return null;
+  const numbered = parsed.filter((match) => match[2] !== undefined);
+  if (numbered.length && (numbered.length !== parsed.length || parsed.some((match, index) => Number(match[2]) !== index + 1))) return null;
+  const rows = parsed.map((match) => ({ label: match[3]!, highlighted: match[1] !== undefined }));
+  const highlighted = rows.flatMap((one, index) => one.highlighted ? [index] : []);
+  if (highlighted.length !== 1) return null;
+  if (claudeInputBoxText(lines.slice(end).join("\n")) !== null) return null;
+  return { rows, highlighted: highlighted[0]! };
+}
+
+function lastLine(lines: readonly string[], test: (line: string) => boolean): number {
+  for (let index = lines.length - 1; index >= 0; index -= 1) if (test(lines[index]!)) return index;
+  return -1;
+}
+
+const nextFilled = (lines: readonly string[], from: number): number => {
+  let index = from;
+  while (index < lines.length && lines[index]!.trim() === "") index += 1;
+  return index;
+};
+
+/**
+ * Claude Code's "This session belongs to another account", when it is what the screen is asking: the heading, then the
+ * start and logged-in accounts, then its rows in one block with exactly one highlighted, one of them one of the dialog's
+ * own, and no prompt under them (a reply quoting the dialog sits above the prompt). `keep` is the "Continue, and don't
+ * ask again" row, found by its words. Null for anything else, which is left alone.
+ */
+export function readClaudeAccountDialog(screen: string): ClaudeAccountDialog | null {
+  const lines = screen.split("\n");
+  const heading = lastLine(lines, (line) => line.trim() === CLAUDE_ACCOUNT_HEADING);
+  if (heading < 0) return null;
+  const startedLine = nextFilled(lines, heading + 1);
+  const startedAs = STARTED_AS.exec(lines[startedLine] ?? "")?.[1];
+  const loggedInAs = LOGGED_IN_AS.exec(lines[startedLine + 1] ?? "")?.[1];
+  if (!startedAs || !loggedInAs) return null;
+  const picker = pickerRows(lines, startedLine + 2);
+  if (!picker) return null;
+  if (!picker.rows.some((one) => CLAUDE_ACCOUNT_OTHER_ROWS.some((start) => one.label.startsWith(start)))) return null;
+  const keep = picker.rows.findIndex((one) => one.label.replaceAll("’", "'").startsWith(CLAUDE_ACCOUNT_KEEP));
+  return { startedAs, loggedInAs, ...picker, ...(keep >= 0 ? { keep } : {}) };
+}
+
+/** The question "Continue, and don't ask again" opens: its heading, its two rows, one highlighted, and no prompt under. */
+export function readClaudeAccountConfirm(screen: string): ClaudeAccountConfirm | null {
+  const lines = screen.split("\n");
+  const heading = lastLine(lines, (line) => line.trim().startsWith(`${CLAUDE_ACCOUNT_CONFIRM} `));
+  const account = heading < 0 ? undefined : new RegExp(`^${CLAUDE_ACCOUNT_CONFIRM} (\\S+@\\S+)\\?$`).exec(lines[heading]!.trim())?.[1];
+  if (!account) return null;
+  // The question's sentences, then its rows: the rows are the block whose every line is one of the two.
+  const labels: readonly string[] = Object.values(CLAUDE_ACCOUNT_CONFIRM_ROWS);
+  let start = nextFilled(lines, heading + 1);
+  const body: string[] = [];
+  while (start < lines.length && !labels.includes(PICKER_ROW.exec(lines[start]!)?.[3] ?? "")) {
+    body.push(lines[start]!.trim());
+    start += 1;
+  }
+  const picker = pickerRows(lines, start);
+  if (!picker || picker.rows.length !== 2 || !labels.every((label) => picker.rows.some((one) => one.label === label))) return null;
+  const said = body.join(" ").replace(/\s+/g, " ");
+  const startedAs = /sessions started as (\S+@\S+) while you['’]re logged in as/.exec(said)?.[1];
+  return {
+    account, ...(startedAs ? { startedAs } : {}), ...picker,
+    proceed: picker.rows.findIndex((one) => one.label === CLAUDE_ACCOUNT_CONFIRM_ROWS.proceed),
+  };
+}
+
+/** The dialog's heading on screen with no prompt under it: the dialog, even when conch can't read the rest of it. */
+export function claudeAccountDialogShown(screen: string): boolean {
+  const lines = screen.split("\n");
+  const heading = lastLine(lines, (line) => line.trim() === CLAUDE_ACCOUNT_HEADING);
+  return heading >= 0 && claudeInputBoxText(lines.slice(heading).join("\n")) === null;
 }
 
 /** Claude's prompt, ready for a message: shown, and empty but for Claude Code's own "continue". */

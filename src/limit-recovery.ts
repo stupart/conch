@@ -1,7 +1,8 @@
 import type { CommandOutcome } from "./claude-rotation.ts";
 import type { SwapDashboard, SwapUsageAccount } from "./claude-swap.ts";
 import {
-  claudePromptReady, CLAUDE_LIMIT_STOP, codexGoalLimited, CODEX_GOAL_LIMIT, limitMenuKey, readClaudeLimitLine, readClaudeLimitMenu,
+  claudeAccountDialogShown, claudePromptReady, CLAUDE_ACCOUNT_HEADING, CLAUDE_ACCOUNT_KEEP, CLAUDE_LIMIT_STOP, codexGoalLimited,
+  CODEX_GOAL_LIMIT, pickerKey, readClaudeAccountConfirm, readClaudeAccountDialog, readClaudeLimitLine, readClaudeLimitMenu,
 } from "./claude-limit-menu.ts";
 
 /**
@@ -39,6 +40,17 @@ import {
  * already sitting there when conch first looked (an install, a long time down) is not typed into: it is said once,
  * in a notice with the rest, and left for you.
  *
+ * 2026-12-08: since Claude Code 2.1.339 a running session whose login has moved to another account stops on "This
+ * session belongs to another account" (claude-limit-menu.ts `readClaudeAccountDialog`), and the user went round them.
+ * It comes when a turn is about to start (a message, a loop's wake-up, conch's own "carry on"), in any Default session,
+ * at a limit or not. So, on the same looks and before anything about limits, for a while after a switch conch knows of
+ * (`ACCOUNT_DIALOG_LOOK_MS`, then every `ACCOUNT_DIALOG_SLOW_MS`), conch reads the screens of Default's sessions waiting
+ * on a dialog, and where one asks, chooses "Continue, and don't ask again" and its "Continue", one key per look as the
+ * limit menu is answered. Only when the account it is logged in as is the one Default is on now, by claude-swap, which
+ * conch knows was switched to, and it was started as another account of the rotation's; otherwise it is left, and the
+ * log says why. The turn it held then starts by itself: nothing is typed for it. A message of conch's that the question
+ * took the place of is the one that goes in.
+ *
  * Every step is a line in the daemon's log as it happens.
  */
 
@@ -71,6 +83,10 @@ export interface LimitStop { session: string; at: number; seen: number; kind: "o
 export const CONCH_SWITCH_GAP_MS = 10 * 60_000;
 /** A notice waits this long at most for sessions still being resumed; the rest go in the next. */
 export const NOTICE_HOLD_MS = 5 * 60_000;
+/** For this long after a switch conch knows of, Default's sessions waiting on a dialog are looked at on every look for
+ * Claude Code's account question; after that, each at most every `ACCOUNT_DIALOG_SLOW_MS`. */
+export const ACCOUNT_DIALOG_LOOK_MS = 10 * 60_000;
+export const ACCOUNT_DIALOG_SLOW_MS = 2 * 60_000;
 /** claude-swap's list (a Python process each time) is read at most this often while sessions are stopped, and less
  * often once it has said no account has room: a week's limit can last days. A switch anyone makes is read at once. */
 const DASHBOARD_REUSE_MS = 30_000;
@@ -171,33 +187,44 @@ export function resumeMessage(account: number, conchSwitched: boolean): string {
 }
 
 export type LimitMenuOutcome = "answered" | "not shown" | "still asking" | "the session ended";
+/** `can't answer`: the picker is there, but not one conch will answer (Claude Code's account question without its
+ * "Continue, and don't ask again" row, or naming other accounts). */
+export type PickerOutcome = LimitMenuOutcome | "can't answer";
 export interface AnswerPace { waitMs?: number; intervalMs?: number; settleMs?: number }
+export interface PickerIo { look(): Promise<string | null>; press(key: "Up" | "Down" | "Enter"): Promise<boolean>; gone(): boolean | Promise<boolean> }
+/** A look at a picker: which of its screens (`kind`), the rows to move between, "can't answer", or null for none. */
+export type PickerLook = { kind: string; highlighted: number; wanted: number } | "can't answer" | null;
 
 /**
- * "Stop and wait for limit to reset", chosen one key per look (PR #598's way with the trust prompt): Up or Down while
- * another row is highlighted, Enter only with the stop row highlighted on two looks running, and answered only once
- * the menu has gone. A look that fails is looked at again; only the session being gone ends it early.
+ * The row wanted, chosen one key per look (PR #598's way with the trust prompt): Up or Down while another row is
+ * highlighted, Enter only with the wanted row highlighted on two looks running at the same screen, and answered only
+ * once the picker has gone. A look that fails is looked at again; only the session being gone ends it early.
  */
-export async function answerLimitMenu(
-  io: { look(): Promise<string | null>; press(key: "Up" | "Down" | "Enter"): Promise<boolean>; gone(): boolean | Promise<boolean> },
+export async function answerPicker(
+  io: PickerIo,
+  read: (screen: string) => PickerLook,
   { waitMs = 20_000, intervalMs = 250, settleMs = 500 }: AnswerPace = {},
-): Promise<LimitMenuOutcome> {
+): Promise<PickerOutcome> {
   const deadline = Date.now() + waitMs;
   let pressed = false;
-  let stopLooks = 0;
+  let wantedLooks = 0;
+  let kind: string | undefined;
   for (;;) {
     let pause = intervalMs;
     const screen = await io.look();
-    const menu = screen === null ? null : readClaudeLimitMenu(screen);
+    const picker = screen === null ? null : read(screen);
     if (screen === null) {
       if (await io.gone()) return "the session ended";
-    } else if (menu) {
-      stopLooks = menu.highlighted === menu.stop ? stopLooks + 1 : 0;
-      const key = limitMenuKey(menu, stopLooks);
+    } else if (picker === "can't answer") {
+      return "can't answer";
+    } else if (picker) {
+      wantedLooks = picker.highlighted === picker.wanted && picker.kind === kind ? wantedLooks + 1 : picker.highlighted === picker.wanted ? 1 : 0;
+      kind = picker.kind;
+      const key = pickerKey(picker, wantedLooks);
       pause = Math.max(intervalMs, settleMs);
       if (key) {
         pressed = true;
-        stopLooks = 0;
+        wantedLooks = 0;
         // A send that reported failure may still have landed: given longer to show before the screen is believed.
         if (!(await io.press(key))) pause = Math.max(intervalMs, 2_000);
       }
@@ -212,6 +239,54 @@ export async function answerLimitMenu(
     }
     await Bun.sleep(pause);
   }
+}
+
+/** "Stop and wait for limit to reset" (`answerPicker`). */
+export async function answerLimitMenu(io: PickerIo, pace: AnswerPace = {}): Promise<LimitMenuOutcome> {
+  return await answerPicker(io, (screen) => {
+    const menu = readClaudeLimitMenu(screen);
+    return menu && { kind: "menu", highlighted: menu.highlighted, wanted: menu.stop };
+  }, pace) as LimitMenuOutcome;
+}
+
+const sameEmail = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
+/** The accounts Claude Code's account question names, on its first screen or on the "Continue" after it; "unread" for
+ * the question on screen with the rest of it unreadable. */
+function accountQuestion(screen: string): { startedAs: string; loggedInAs: string; offersKeep: boolean } | "unread" | null {
+  const dialog = readClaudeAccountDialog(screen);
+  if (dialog) return { startedAs: dialog.startedAs, loggedInAs: dialog.loggedInAs, offersKeep: dialog.keep !== undefined };
+  const confirm = readClaudeAccountConfirm(screen);
+  if (confirm?.startedAs) return { startedAs: confirm.startedAs, loggedInAs: confirm.account, offersKeep: true };
+  return claudeAccountDialogShown(screen) ? "unread" : null;
+}
+
+/**
+ * Claude Code's account question, for these two accounts: "Continue, and don't ask again", then the "Continue" it asks
+ * next (`answerPicker`). Its only Enters are on those two rows; the question naming other accounts, or without that
+ * row, is "can't answer".
+ */
+export async function answerAccountDialog(
+  io: PickerIo,
+  accounts: { startedAs: string; loggedInAs: string },
+  pace: AnswerPace = {},
+): Promise<PickerOutcome> {
+  const ours = (startedAs: string, loggedInAs: string): boolean => sameEmail(startedAs, accounts.startedAs) && sameEmail(loggedInAs, accounts.loggedInAs);
+  return await answerPicker(io, (screen) => {
+    const dialog = readClaudeAccountDialog(screen);
+    if (dialog) {
+      return dialog.keep !== undefined && ours(dialog.startedAs, dialog.loggedInAs)
+        ? { kind: "dialog", highlighted: dialog.highlighted, wanted: dialog.keep } : "can't answer";
+    }
+    const confirm = readClaudeAccountConfirm(screen);
+    if (confirm) {
+      // Its sentence naming the start account may be worded otherwise (another organization's, say): the account it
+      // continues as is the one that matters.
+      return ours(confirm.startedAs ?? accounts.startedAs, confirm.account)
+        ? { kind: "confirm", highlighted: confirm.highlighted, wanted: confirm.proceed } : "can't answer";
+    }
+    return claudeAccountDialogShown(screen) ? "can't answer" : null;
+  }, pace);
 }
 
 interface Episode {
@@ -229,6 +304,11 @@ interface Episode {
   old: string[];
   noRoom?: string;
   switchFailed?: string;
+  /** Claude Code's account question, answered by conch, and the account they carry on as. */
+  continued: string[];
+  continuedOn?: number;
+  /** Still on the account question, and why conch left it. */
+  asking: Map<string, string>;
   failures: string[];
 }
 
@@ -236,7 +316,9 @@ const plural = (count: number, word: string): string => `${count} ${word}${count
 const listed = (reasons: ReadonlyMap<string, string>): string => [...reasons].map(([label, why]) => `${label} (${why})`).join(", ");
 
 /** The one notice for what happened: "Account 1 ran out; switched to account 3 and resumed 4 sessions." */
-export function limitNoticeText(episode: Omit<Episode, "startedAt" | "failures" | "old"> & { old?: string[] }): string {
+export function limitNoticeText(
+  episode: Omit<Episode, "startedAt" | "failures" | "old" | "continued" | "asking"> & { old?: string[]; continued?: string[]; asking?: Map<string, string> },
+): string {
   const ran = episode.ranOut !== undefined ? `Account ${episode.ranOut} ran out` : "Claude's account ran out";
   let lead: string | undefined;
   if (episode.switchedTo !== undefined) lead = `${ran}; switched to account ${episode.switchedTo}`;
@@ -247,8 +329,16 @@ export function limitNoticeText(episode: Omit<Episode, "startedAt" | "failures" 
   }
   if (episode.resumed.length) lead = lead ? `${lead} and resumed ${plural(episode.resumed.length, "session")}` : `Resumed ${plural(episode.resumed.length, "session")}`;
   const parts = lead ? [`${lead}.`] : [];
+  if (episode.continued?.length) {
+    parts.push(`Answered "${CLAUDE_ACCOUNT_HEADING}" in ${plural(episode.continued.length, "session")}: `
+      + `${episode.continued.length === 1 ? "it carries" : "they carry"} on as account ${episode.continuedOn ?? "in use"}.`);
+  }
   if (episode.left.size) parts.push(`Past the limit but not told to carry on: ${listed(episode.left)}.`);
   if (episode.stuck.size) parts.push(`Still stopped at the limit: ${listed(episode.stuck)}.`);
+  if (episode.asking?.size) {
+    parts.push(`Still asking "${CLAUDE_ACCOUNT_HEADING}": ${listed(episode.asking)}. Answer it in ${episode.asking.size === 1 ? "its" : "each"} terminal; `
+      + `"${CLAUDE_ACCOUNT_KEEP} …" carries on as the account in use.`);
+  }
   if (episode.old?.length) {
     parts.push(`Already stopped at a usage limit when conch first looked, so left alone: ${episode.old.join(", ")}. Tell ${episode.old.length === 1 ? "it" : "each"} to carry on if you want ${episode.old.length === 1 ? "it" : "them"} to.`);
   }
@@ -283,6 +373,18 @@ export class LimitRecovery {
   #dashboardTold: string | undefined;
   #episode: Episode | undefined;
   #dashboard: { at: number; value: SwapDashboard } | undefined;
+  /** The accounts conch knows Default was switched to, and when last; the account question is answered only for these. */
+  #switchedTo = new Map<number, number>();
+  #lastSwitchAt = Number.NEGATIVE_INFINITY;
+  /** When each session's screen was last read for the account question, past `ACCOUNT_DIALOG_LOOK_MS`. */
+  #dialogLookedAt = new Map<string, number>();
+  /** The account question conch answered in each session (started as > logged in as, by account number), and how it went:
+   * one go each. */
+  #dialogDone = new Map<string, { pair: string; why: string }>();
+  /** Why a session's account question was last left, so it is said once. */
+  #dialogTold = new Map<string, string>();
+  /** conch's "carry on" that the account question took the place of: Claude Code sends it once the question is answered. */
+  #held = new Map<string, { account: number; since: number }>();
 
   constructor(private readonly deps: LimitRecoveryDeps) {}
 
@@ -291,6 +393,8 @@ export class LimitRecovery {
     this.#dashboard = undefined;
     this.#noRoomTold = undefined;
     if (to === undefined) return;
+    this.#switchedTo.set(to, this.#now());
+    this.#lastSwitchAt = this.#now();
     if (this.#active?.number === to) return;
     this.#conchSwitchedTo = undefined;
     this.#previous = from ?? this.#active?.number ?? this.#previous;
@@ -310,7 +414,9 @@ export class LimitRecovery {
   }
 
   #open(now: number): Episode {
-    return this.#episode ??= { startedAt: now, resumed: [], left: new Map(), stuck: new Map(), codex: [], old: [], failures: [] };
+    return this.#episode ??= {
+      startedAt: now, resumed: [], left: new Map(), stuck: new Map(), codex: [], old: [], continued: [], asking: new Map(), failures: [],
+    };
   }
 
   /**
@@ -364,12 +470,28 @@ export class LimitRecovery {
     const now = this.#now();
     if (!deps.enabled()) {
       this.#done.clear(); this.#owed.clear(); this.#told.clear(); this.#codexTold.clear(); this.#episode = undefined;
+      this.#dialogDone.clear(); this.#dialogTold.clear(); this.#held.clear();
       return;
     }
     const sessions = deps.sessions();
     const live = new Set(sessions.map((session) => session.sessionId));
-    for (const ids of [this.#done, this.#owed, this.#told, this.#codexLookedAt]) for (const id of ids.keys()) if (!live.has(id)) ids.delete(id);
+    for (const ids of [this.#done, this.#owed, this.#told, this.#codexLookedAt, this.#dialogLookedAt, this.#dialogDone, this.#dialogTold, this.#held]) {
+      for (const id of ids.keys()) if (!live.has(id)) ids.delete(id);
+    }
     for (const id of this.#codexTold) if (!live.has(id)) this.#codexTold.delete(id);
+    // Each screen is read once a look, whichever step asks first.
+    const screens = new Map<string, string | null>();
+    const screenOf = async (session: LimitSession): Promise<string | null> => {
+      if (!screens.has(session.sessionId)) screens.set(session.sessionId, await deps.readScreen(session));
+      return screens.get(session.sessionId)!;
+    };
+    let idle: number | null | undefined;
+    const leftAlone = async (session: LimitSession): Promise<boolean> =>
+      await deps.inPane(session) || ((idle ??= await deps.idleSeconds()) ?? 0) >= WINDOW_IDLE_SECS;
+
+    // 0. Claude Code's account question, first: a session on it shows no limit menu and takes no message until it's
+    // answered. One answered here is left for the next look.
+    const { asked, answered } = await this.#lookAtAccountQuestions(sessions, screenOf, leftAlone, now);
 
     // 1. Claude sessions stopped at a limit: the transcript and the registry say where to look; only the screen says
     // it's there, as the menu or, with no menu, as the line the turn ended on above an idle prompt.
@@ -377,8 +499,8 @@ export class LimitRecovery {
     const plain = new Set<string>();
     for (const session of sessions) {
       if (session.backend !== "claude" || !session.pid || session.status !== "waiting" || !session.usageLimit) continue;
-      if (this.#owed.has(session.sessionId)) continue;
-      const screen = await deps.readScreen(session);
+      if (this.#owed.has(session.sessionId) || asked.has(session.sessionId)) continue;
+      const screen = await screenOf(session);
       if (screen === null) continue;
       if (readClaudeLimitMenu(screen)) { stuck.push(session); continue; }
       // With no menu the screen looks the same after conch's message as before it, until the agent answers: the stop
@@ -396,7 +518,10 @@ export class LimitRecovery {
     }
     const ours = stuck.filter((session) => session.rotation);
     await this.#lookAtCodex(sessions, stuck.length > 0, now);
-    if (!ours.length && !this.#owed.size) return this.#flush(now, false);
+    // A session at a limit just past the account question, or holding conch's message, goes in the same notice.
+    const following = this.#held.size > 0
+      || sessions.some((session) => answered.has(session.sessionId) && session.usageLimit !== undefined);
+    if (!ours.length && !this.#owed.size) return this.#flush(now, following);
 
     // 2. An account with room.
     const dashboard = await this.#readDashboard(now);
@@ -437,9 +562,6 @@ export class LimitRecovery {
     if (now - this.#active.since < SWITCH_SETTLE_MS) return this.#flush(now, true);
     episode.on = active.number;
     if (this.#previous !== undefined && this.#previous !== active.number) episode.ranOut ??= this.#previous;
-    let idle: number | null | undefined;
-    const leftAlone = async (session: LimitSession): Promise<boolean> =>
-      await deps.inPane(session) || ((idle ??= await deps.idleSeconds()) ?? 0) >= WINDOW_IDLE_SECS;
     let deferred = 0;
     for (const session of ours) {
       const done = this.#done.get(session.sessionId);
@@ -506,12 +628,132 @@ export class LimitRecovery {
         deps.log(`usage limit: told "${session.label}" to carry on on account ${active.number}`);
       } else if (typed === "session-awaiting-answer" || typed === "session-awaiting-permission") {
         deferred += 1;
+      } else if (accountQuestion(await deps.readScreen(session) ?? "")) {
+        // The message started a turn, and Claude Code asked which account first: it holds the message, and sends it once
+        // the question is answered (step 0, from the next look). Never typed again.
+        this.#owed.delete(id);
+        this.#held.set(id, { account: active.number, since: now });
+        const done = this.#done.get(id);
+        if (done) done.at = now;
+        deps.log(`usage limit: "${session.label}" asked "${CLAUDE_ACCOUNT_HEADING}" before taking conch's message`);
       } else {
         leave(`the message didn't go in: ${typed}`);
         episode.failures.push(`conch couldn't tell "${session.label}" to carry on after the usage limit (${typed}): it is at an empty prompt.`);
       }
     }
-    this.#flush(now, deferred > 0 || this.#owed.size > 0);
+    this.#flush(now, deferred > 0 || this.#owed.size > 0 || this.#held.size > 0 || following);
+  }
+
+  /**
+   * Step 0: Claude Code's account question in Default's sessions waiting on a dialog. Read in a session at a limit
+   * (its screen is read this look anyway) or holding conch's message, and in the rest of Default's for a while after a
+   * switch conch knows of, then now and then. The sessions on it, and those conch answered.
+   */
+  async #lookAtAccountQuestions(
+    sessions: readonly LimitSession[],
+    screenOf: (session: LimitSession) => Promise<string | null>,
+    leftAlone: (session: LimitSession) => Promise<boolean>,
+    now: number,
+  ): Promise<{ asked: Set<string>; answered: Set<string> }> {
+    const asked = new Set<string>();
+    const answered = new Set<string>();
+    const soon = now - this.#lastSwitchAt <= ACCOUNT_DIALOG_LOOK_MS;
+    for (const session of sessions) {
+      const id = session.sessionId;
+      if (session.backend !== "claude" || !session.pid || session.status !== "waiting") continue;
+      const read = (session.usageLimit !== undefined && !this.#owed.has(id)) || this.#held.has(id);
+      if (!read) {
+        if (!session.rotation || !this.#switchedTo.size) continue;
+        if (!soon && now - (this.#dialogLookedAt.get(id) ?? Number.NEGATIVE_INFINITY) < ACCOUNT_DIALOG_SLOW_MS) continue;
+      }
+      this.#dialogLookedAt.set(id, now);
+      const screen = await screenOf(session);
+      const question = screen === null ? null : accountQuestion(screen);
+      const held = this.#held.get(id);
+      if (!question) {
+        this.#dialogTold.delete(id);
+        // Answered by someone else: whatever they chose, the message isn't conch's to count.
+        if (held && screen !== null) {
+          this.#held.delete(id);
+          this.deps.log(`account question: "${session.label}" isn't asking any more, and conch didn't answer it`);
+        }
+        continue;
+      }
+      asked.add(id);
+      if (held && now - held.since > OWED_MESSAGE_MS) {
+        this.#held.delete(id);
+        this.#open(now).left.set(session.label, `its message waited half an hour on "${CLAUDE_ACCOUNT_HEADING}"`);
+        continue;
+      }
+      if (await this.#answerAccountQuestion(session, question, leftAlone, now)) answered.add(id);
+    }
+    return { asked, answered };
+  }
+
+  async #answerAccountQuestion(
+    session: LimitSession,
+    question: Exclude<ReturnType<typeof accountQuestion>, null>,
+    leftAlone: (session: LimitSession) => Promise<boolean>,
+    now: number,
+  ): Promise<boolean> {
+    const deps = this.deps;
+    const id = session.sessionId;
+    /**
+     * Left, and why, said once in the log: `wait`, for now (conch tries again next look); `log`, for good; `tell`, for
+     * good and in the notice, with what to do. A message of conch's it holds is said in the notice either way.
+     */
+    const leave = (why: string, how: "wait" | "log" | "tell" = "log"): false => {
+      if (this.#dialogTold.get(id) === why) return false;
+      this.#dialogTold.set(id, why);
+      deps.log(`account question: "${session.label}" asks "${CLAUDE_ACCOUNT_HEADING}"; ${how === "wait" ? "waiting" : "left"}: ${why}`);
+      if (how === "wait") return false;
+      if (how === "tell") this.#open(now).asking.set(session.label, why);
+      else if (this.#held.has(id)) this.#open(now).left.set(session.label, `its message waits on "${CLAUDE_ACCOUNT_HEADING}" (${why})`);
+      this.#held.delete(id);
+      return false;
+    };
+    if (!session.rotation) return leave("it's on a sign-in of its own, which rotation doesn't switch");
+    if (question === "unread") return leave("conch couldn't read the rest of it", "tell");
+    const dashboard = await this.#readDashboard(now);
+    const active = dashboard.state === "ready" ? dashboard.accounts.find((account) => account.defaultLogin) : undefined;
+    if (!active) return leave(dashboard.state !== "ready" ? dashboard.message ?? "claude-swap's list couldn't be read" : "claude-swap doesn't know which account Default is on", "wait");
+    if (!sameEmail(question.loggedInAs, active.email)) {
+      return leave(`it's logged in as ${question.loggedInAs}, but Default is on account ${active.number} (${active.email})`);
+    }
+    if (!this.#switchedTo.has(active.number)) return leave(`conch knows of no switch to account ${active.number}`);
+    const started = dashboard.accounts.find((account) => sameEmail(account.email, question.startedAs));
+    if (!started || started.number === active.number) return leave(`it was started as ${question.startedAs}, which isn't another account in the rotation`);
+    const pair = `${started.number}>${active.number}`;
+    const done = this.#dialogDone.get(id);
+    if (done?.pair === pair) return leave(done.why, "tell");
+    if (!question.offersKeep) return leave(`it doesn't offer "${CLAUDE_ACCOUNT_KEEP} …"`, "tell");
+    if (!(await leftAlone(session))) return leave("it's in a Terminal window, which conch raises only once the Mac has been left alone for a minute", "wait");
+    const outcome = await answerAccountDialog({
+      look: () => deps.readScreen(session),
+      press: (key) => deps.pressKey(session, key),
+      gone: () => !deps.alive(session),
+    }, { startedAs: question.startedAs, loggedInAs: question.loggedInAs }, deps.menu);
+    deps.log(`account question: "${session.label}" (started as account ${started.number}, logged in as account ${active.number}): `
+      + (outcome === "answered" ? `chose "${CLAUDE_ACCOUNT_KEEP} …"` : outcome));
+    // One go for each question: asked again after it, the session is named, with what to do.
+    const again = { answered: "Claude Code asked again after conch answered it", "still asking": "it didn't take conch's keys",
+      "can't answer": "Claude Code asked again while conch answered it" } as const;
+    if (outcome in again) this.#dialogDone.set(id, { pair, why: again[outcome as keyof typeof again] });
+    const episode = this.#open(now);
+    if (outcome === "answered") {
+      this.#dialogTold.delete(id);
+      episode.continued.push(session.label);
+      episode.continuedOn = active.number;
+      if (this.#held.delete(id)) episode.resumed.push(session.label);
+      return true;
+    }
+    if (outcome === "still asking" || outcome === "can't answer") {
+      if (outcome === "still asking") {
+        episode.failures.push(`"${CLAUDE_ACCOUNT_HEADING}" in "${session.label}" didn't take conch's keys, so it is still asking: answer it in its terminal.`);
+      }
+      leave(again[outcome], "tell");
+    }
+    return false;
   }
 
   async #switchFrom(from: number, why: string, stopped: number, dashboard: SwapDashboard, now: number, episode: Episode): Promise<void> {
@@ -571,7 +813,8 @@ export class LimitRecovery {
     const episode = this.#episode;
     if (!episode) return;
     const said = episode.switchedTo !== undefined || episode.switchFailed !== undefined || episode.noRoom !== undefined
-      || episode.resumed.length > 0 || episode.left.size > 0 || episode.stuck.size > 0 || episode.codex.length > 0 || episode.old.length > 0;
+      || episode.resumed.length > 0 || episode.left.size > 0 || episode.stuck.size > 0 || episode.codex.length > 0 || episode.old.length > 0
+      || episode.continued.length > 0 || episode.asking.size > 0;
     if (!said) {
       if (!inFlight) this.#episode = undefined;
       return;
@@ -580,7 +823,7 @@ export class LimitRecovery {
     this.#episode = undefined;
     const text = limitNoticeText(episode);
     const needsYou = episode.noRoom !== undefined || episode.switchFailed !== undefined || episode.left.size > 0
-      || episode.stuck.size > 0 || episode.codex.length > 0 || episode.old.length > 0;
+      || episode.stuck.size > 0 || episode.codex.length > 0 || episode.old.length > 0 || episode.asking.size > 0;
     this.deps.notify({ text, needsYou, failures: episode.failures });
   }
 }
