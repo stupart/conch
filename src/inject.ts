@@ -469,7 +469,9 @@ async function injectTextInTransaction(
   step(`findTmuxPane -> ${pane ?? "none"}`);
   if (pane) {
     if (!(await mayInject())) return interrupted();
-    const guarded = await guardSend(sessionPid, { pane }, osa, options, false);
+    // Words that will be submitted end in a Return, so they are held to a bare key's rule: nothing goes in when the
+    // screen can't be read, since a Return into Claude Code's account question would exit the session.
+    const guarded = await guardSend(sessionPid, { pane }, osa, options, submit);
     if (guarded) { step(`refused: ${guarded.reason}`); return guarded; }
     // Long or multi-line words go as one bracketed paste (`TMUX_PASTE_OVER_CHARS`): typed, Claude Code
     // kept only the last 514 of 3,580 characters (2026-10-05).
@@ -490,6 +492,9 @@ async function injectTextInTransaction(
         // composer as a second line; 60ms later it submitted.
         await sleep(TMUX_SUBMIT_GAP_MS);
         if (!(await mayInject())) return interrupted();
+        // Looked at again right before the Return: the question can come up while the words go in.
+        const atReturn = await guardSend(sessionPid, { pane }, osa, options, true);
+        if (atReturn) { step(`Return withheld: ${atReturn.reason}`); return atReturn; }
         const submitted = await (options.sendTmuxKeys ?? sendTmuxKeys)(pane, "Enter", false);
         step(`tmux Enter exit=${submitted.exitCode}`);
         if (submitted.exitCode !== 0) return failed("submit-failed");
@@ -516,7 +521,7 @@ async function injectTextInTransaction(
   const ready = await waitForSessionFront(tty, osa, sleep, mayInject, options);
   if (ready === "interrupted") return interrupted();
   if (ready !== "ready") return clipboard(ready);
-  const guarded = await guardSend(sessionPid, { tty }, osa, options, false);
+  const guarded = await guardSend(sessionPid, { tty }, osa, options, submit);
   if (guarded) { step(`refused: ${guarded.reason}`); return guarded; }
   let typed: OsaResult;
   if (text.length > PASTE_OVER_CHARS || text.includes("\n")) {
@@ -579,6 +584,9 @@ async function injectTextInTransaction(
     step(`refocus before Return -> ${refocused.text.trim() || "none"}`);
     if (!osaSucceeded(refocused) || refocused.text.trim() !== "ok") return failed(osaFailure(refocused));
     if (!(await mayInject())) return interrupted();
+    // Looked at again right before the Return, as in a pane: this path's gap is seconds long.
+    const atReturn = await guardSend(sessionPid, { tty }, osa, options, true);
+    if (atReturn) { step(`Return withheld: ${atReturn.reason}`); return atReturn; }
     const submitted = await focusedAction(tty, osa, ['tell application "System Events" to key code 36']);
     // The Return was the one step the log never showed, and it is the step that goes missing.
     step(`Return -> ${osaSucceeded(submitted) ? "pressed" : osaFailure(submitted)}`);

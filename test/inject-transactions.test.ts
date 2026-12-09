@@ -521,14 +521,20 @@ describe("Claude Code's account question", () => {
       const ui = fakeUI();
       expect(await injectKey(cfg, 3, "Escape", undefined, { ...ui.options(3), readScreen: async () => question })).toEqual(asking);
       expect(ui.actions).toEqual(["focus:3"]);
-      // A screen that can't be read: no bare Return or Escape; a Down, or words, still go.
-      expect(await injectKey(cfg, 41, "Escape", undefined, pane(null))).toEqual({ via: "none", failed: true, reason: "session-screen-unreadable" });
+      // A screen that can't be read: no bare Return or Escape, and no words that would be submitted with a Return; a
+      // Down still goes.
+      const unreadable = { via: "none" as const, failed: true as const, reason: "session-screen-unreadable" as const };
+      expect(await injectKey(cfg, 41, "Escape", undefined, pane(null))).toEqual(unreadable);
       expect(await injectKey(cfg, 41, "Down", undefined, pane(null))).toEqual({ via: "tmux" });
-      expect(await injectText(cfg, 41, "carry on", undefined, pane(null))).toEqual({ via: "tmux" });
+      expect(await injectText(cfg, 41, "carry on", undefined, pane(null))).toEqual(unreadable);
+      // The question comes up while the words go in: they are typed, and their Return is withheld.
+      const looks = ["❯ \n", question];
+      const arriving = { ...pane(null), readScreen: async () => looks.shift() ?? question };
+      expect(await injectText(cfg, 41, "carry on", undefined, arriving)).toEqual(asking);
       // Answered: the next goes in.
       expect(await injectKey(cfg, 41, "Enter", undefined, pane("❯ \n"))).toEqual({ via: "tmux" });
-      expect(sent).toEqual(["Down", "carry on", "Enter", "Enter"]);
-      expect(told).toEqual([[41, true], [41, true], [41, true], [3, true], [41, false]]);
+      expect(sent).toEqual(["Down", "carry on", "Enter"]);
+      expect(told).toEqual([[41, true], [41, true], [41, true], [3, true], [41, false], [41, true], [41, false]]);
     } finally {
       onAccountQuestion(undefined);
     }
