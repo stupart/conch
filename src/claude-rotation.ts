@@ -230,7 +230,9 @@ export function describeSwapEvent(line: string): string | undefined {
   switch (event.event) {
     case "switch": {
       if (event.dry_run === true || event.dryRun === true) return undefined;
-      const why = event.trigger === "at-limit" ? "at its limit" : event.trigger === "failover" ? "unusable" : "near its limit";
+      // claude-swap 1.3 added "active-stale": the account in use was rate-limited and its usage couldn't be read.
+      const why = event.trigger === "at-limit" ? "at its limit" : event.trigger === "failover" ? "unusable"
+        : event.trigger === "active-stale" ? "its usage couldn't be read" : "near its limit";
       return `switched Claude from ${who(event.from)} (${why}) to ${who(event.to)}`;
     }
     case "all-exhausted":
@@ -240,9 +242,13 @@ export function describeSwapEvent(line: string): string | undefined {
     case "no-switch":
       // 2026-11-12: the switcher sat on an account that had run out for eight minutes, saying this every tick to no
       // one, because the one account with room had a `cswap run` session on it (claude-swap.ts `liveRunSessionSlots`).
-      // The rest of no-switch's reasons are the switcher deciding not to, which is its job.
-      return event.reason === "no-viable-target"
-        ? "claude-swap wants to move off the account in use but has nowhere to go: each other account is at its limit, can't be signed in, or has a `cswap run` session on it"
+      // claude-swap 1.3's "no-verified-target" is the same stop for an account in use whose usage it can't read. The rest
+      // of no-switch's reasons are the switcher deciding not to, which is its job.
+      if (event.reason === "no-viable-target") {
+        return "claude-swap wants to move off the account in use but has nowhere to go: each other account is at its limit, can't be signed in, or has a `cswap run` session on it";
+      }
+      return event.reason === "no-verified-target"
+        ? "claude-swap can't read the usage of the account in use and stays on it: no other account has a recent reading with room"
         : undefined;
     case "error":
       return event.transient === true ? undefined : `claude-swap: ${typeof event.message === "string" ? event.message.slice(0, 200) : "an error"}`;
