@@ -136,16 +136,6 @@ that one rule is what keeps the loop from hearing itself.
   Terminal window waiting for the Mac to be left alone). Choosing an account
   in Settings › Providers › Claude is enough: the stopped sessions are resumed
   onto it.
-- **Sessions sit on "This session belongs to another account"** — Default's
-  login moved to another account since the session started (Claude Code
-  2.1.339 asks before the next turn). With `claude-rotation` and
-  `limit-auto-resume` on, after a switch the daemon knows of (its own,
-  claude-swap's switcher, or one chosen in the app) it chooses "Continue, and
-  don't ask again" and its "Continue", only when the account the question is
-  logged in as is the one Default is on and it started as another account in
-  the rotation; the log's `account question:` lines say why it left one.
-  Asked again without that row, the session is named in the "Usage limit"
-  notification: answer it in its terminal.
 
 {{CONCH_SECTION}}
 

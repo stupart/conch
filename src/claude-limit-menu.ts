@@ -43,8 +43,10 @@ export const CLAUDE_LIMIT_PREFILL = "continue";
 /** Codex's status line when a /goal stops on the account's usage (codex-cli 0.167.1). Codex's limits are its own. */
 export const CODEX_GOAL_LIMIT = "Goal hit usage limits (/goal resume)";
 
-export interface LimitMenuRow extends PickerRow {
+export interface LimitMenuRow {
   number: number;
+  label: string;
+  highlighted: boolean;
 }
 
 export interface ClaudeLimitMenu {
@@ -126,19 +128,14 @@ export function readClaudeLimitLine(screen: string): string | undefined {
 }
 
 /**
- * The one key that moves a Claude Code picker toward the row wanted: Up or Down to reach it, then Enter, and Enter only
- * once that row has been highlighted on `wantedLooks` looks running (two), so a Down that lands late can't turn it into
+ * The one key that moves the menu toward "Stop and wait": Up or Down to reach it, then Enter, and Enter only once the
+ * stop row has been highlighted on `stopLooks` looks running (two), so a Down that lands late can't turn it into
  * another row's Enter. Undefined: look again first. Never a number key, which would choose a row outright.
  */
-export function pickerKey(picker: { highlighted: number; wanted: number }, wantedLooks: number): "Up" | "Down" | "Enter" | undefined {
-  if (picker.highlighted > picker.wanted) return "Up";
-  if (picker.highlighted < picker.wanted) return "Down";
-  return wantedLooks >= 2 ? "Enter" : undefined;
-}
-
-/** `pickerKey` toward "Stop and wait for limit to reset". */
 export function limitMenuKey(menu: ClaudeLimitMenu, stopLooks: number): "Up" | "Down" | "Enter" | undefined {
-  return pickerKey({ highlighted: menu.highlighted, wanted: menu.stop }, stopLooks);
+  if (menu.highlighted > menu.stop) return "Up";
+  if (menu.highlighted < menu.stop) return "Down";
+  return stopLooks >= 2 ? "Enter" : undefined;
 }
 
 /**
@@ -161,16 +158,16 @@ export function limitMenuKey(menu: ClaudeLimitMenu, stopLooks: number): "Up" | "
  * "Continue, and don't ask again" opens a second question before it takes (`CLAUDE_ACCOUNT_CONFIRM`). The recording
  * also shows the question asked again straight after it was answered that way, without that row: Claude Code doesn't
  * always offer it, so it is found by its words, never its place. "Copy to" leaves the conversation with the account
- * that started it and goes on in a copy; conch chooses only "Continue, and don't ask again" (limit-recovery.ts), which
- * Claude Code keeps per pair of accounts, one way (`approvedAccountMoves` in ~/.claude.json). claude-swap 1.5's docs say
- * `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` (2.1.337 on; the shell or ~/.claude/settings.json `env`) turns it off; conch
- * doesn't set it.
+ * that started it and goes on in a copy.
+ *
+ * conch never answers it: with "Exit Claude Code" first, a key that lands a look late ends the session. It reads it so
+ * that nothing it sends reaches a session showing it.
  */
 export const CLAUDE_ACCOUNT_HEADING = "This session belongs to another account";
-/** The row conch chooses, by how it starts. */
+/** The row that carries on as the account logged in, for good for that pair of accounts, by how it starts. */
 export const CLAUDE_ACCOUNT_KEEP = "Continue, and don't ask again for";
 /** The dialog's other rows, by how each starts: one of them beside the heading is what tells the dialog from a reply
- * that mentions it. conch never chooses any of these. */
+ * that mentions it. */
 export const CLAUDE_ACCOUNT_OTHER_ROWS = ["Exit Claude Code", "Change login", "Copy to "] as const;
 /**
  * The question "Continue, and don't ask again" asks next, "Go Back" highlighted:
