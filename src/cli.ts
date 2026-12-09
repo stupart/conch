@@ -203,6 +203,9 @@ async function routeDirectStartBrowsers(): Promise<void> {
   const { browserShimDir, browserShimsReady, routeSessionBrowsers } = await import("./browser-open.ts");
   const dir = browserShimDir();
   routeSessionBrowsers(cfg.browserOpenInConch && browserShimsReady(dir) ? dir : undefined);
+  // And as the daemon starts them: on Default's rotating login, without Claude Code's account question.
+  const { launchOnRotatingLogin } = await import("./session-lifecycle.ts");
+  launchOnRotatingLogin(cfg.claudeRotation);
 }
 
 switch (command) {

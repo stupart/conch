@@ -237,6 +237,7 @@ import {
   placeHeldResume,
   startBackgroundSession,
   terminalSessionCommand,
+  launchOnRotatingLogin,
   type StartSessionRequest,
 } from "./session-lifecycle.ts";
 import { backgroundHookReviewError, codexHookReview, readCodexHooks } from "./codex-hook-trust.ts";
@@ -3905,6 +3906,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     rotationSignIns.soon();
   }, undefined, (to, from) => limitRecovery.noteSwitch(to, from));
   rotation.set(cfg.claudeRotation);
+  // The sessions conch starts on Default's login, without Claude Code's account question (session-lifecycle.ts).
+  launchOnRotatingLogin(cfg.claudeRotation);
   rotationSignIns.set(cfg.claudeRotation);
   // Default's sessions stopped on Claude Code's usage-limit menu, put back to work on an account with room
   // (limit-recovery.ts, 2026-11-12). Only while rotation and `limit-auto-resume` are on; a look costs nothing until a
@@ -3993,6 +3996,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     onLiveChange: (key, value) => {
       if (key === "claude-rotation") {
         rotation.set(value === true);
+        launchOnRotatingLogin(value === true);
         rotationSignIns.set(value === true);
       }
       if (key === "browser-open-in-conch") setUpBrowsers(value === true);

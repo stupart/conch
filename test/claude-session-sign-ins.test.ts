@@ -31,6 +31,7 @@ import { followSignIn, RestartGuard, type RestartLedger } from "../src/restart-r
 import { forkRequest } from "../src/session-fork.ts";
 import {
   backgroundSessionCommand,
+  launchOnRotatingLogin,
   restartRequest,
   startClaudeSetupToken,
   startRequestFromArgv,
@@ -244,6 +245,20 @@ describe("launching on a sign-in", () => {
     // Nothing changes for a launch with no sign-in.
     expect(terminalSessionCommand({ backend: "claude", cwd: "/work/demo" })).toBe("cd -- '/work/demo' && exec claude");
     expect(backgroundSessionCommand({ backend: "claude", cwd: "/work/demo" })).toContain("-u CONCH_CLAUDE_SIGN_IN");
+  });
+
+  test("a sign-in's login never moves, so its session keeps Claude Code's account question while rotation is on", async () => {
+    const signIn = await saved();
+    delete process.env.CLAUDE_CONFIG_DIR;
+    launchOnRotatingLogin(true);
+    try {
+      for (const command of [
+        terminalSessionCommand({ backend: "claude", cwd: "/work/demo", claudeSignInId: signIn.id }),
+        backgroundSessionCommand({ backend: "claude", cwd: "/work/demo", claudeSignInId: signIn.id }),
+      ]) expect(command).not.toContain("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG");
+    } finally {
+      launchOnRotatingLogin(false);
+    }
   });
 
   test("tmux is handed the command, holding the id and never a token", async () => {

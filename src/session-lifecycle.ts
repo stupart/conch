@@ -365,6 +365,19 @@ export function sessionFolder(request: Pick<StartSessionRequest, "cwd">): string
   return request.cwd?.trim() || conchHome();
 }
 
+/**
+ * Claude Code's own switch for "This session belongs to another account" (claude-limit-menu.ts), which stops a running
+ * session when the login under it moves to another account. claude-swap 1.5's docs give it from Claude Code 2.1.337, in
+ * the shell's environment or ~/.claude/settings.json's `env`.
+ */
+export const CLAUDE_ACCOUNT_DIALOG_OFF = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1";
+/** `claude-rotation`, as the daemon (or `conch start`) last set it. */
+let rotatingLogin = false;
+/** While on, the Claude sessions conch starts on Default's rotating login start with `CLAUDE_ACCOUNT_DIALOG_OFF`. */
+export function launchOnRotatingLogin(on: boolean): void {
+  rotatingLogin = on;
+}
+
 /** A Terminal-started agent replaces its shell, so leaving the agent also completes the tab cleanly. */
 export function terminalSessionCommand(request: StartSessionRequest): string {
   if (request.claudeSourceAccountId !== undefined && !request.claudeHandoff) throw new Error("Account handoff must be prepared by the daemon");
@@ -384,7 +397,13 @@ export function terminalSessionCommand(request: StartSessionRequest): string {
   // `open` and $BROWSER into conch's Workbench while `browser-open-in-conch` is on (browser-open.ts): after the
   // profile's own `env` options, or an `env` of their own.
   const browser = sessionBrowserAssignments(request.backend);
-  const environment = browser ? (profile || "env ") + browser : profile;
+  // claude-swap moves Default's login under its running sessions while rotation is on (claude-rotation.ts), and each
+  // would stop on Claude Code's account question until someone answered it. Never a sign-in's or a profile's session:
+  // their login doesn't move.
+  const rotating = rotatingLogin && request.backend === "claude" && !signIn && request.claudeConfigDir === undefined
+    && (request.claudeAccountId ?? "default") === "default";
+  const assignments = browser + (rotating ? `${CLAUDE_ACCOUNT_DIALOG_OFF} ` : "");
+  const environment = assignments ? (profile || "env ") + assignments : profile;
   const resume = request.claudeHandoff?.transcriptPath ?? request.resumeSessionId?.trim();
   const teleport = request.teleportSessionId?.trim();
   const args = teleport && adapter.teleportArgs
