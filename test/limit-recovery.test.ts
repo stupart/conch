@@ -333,6 +333,22 @@ describe("sessions stopped at the limit, put back to work", () => {
     expect(world.typed.map(([, text]) => text)).toEqual([resumeMessage(3, false), resumeMessage(2, true)]);
   });
 
+  test("a session resumed on an account, then stopped on another, is resumed when the login comes back to the first", async () => {
+    const world = night({ active: 1, accounts: [account(1, 14), account(2, 100)] });
+    world.recovery.noteSwitch(1, 2);
+    const session = world.stopped("dashboard");
+    await world.look(SWITCH_SETTLE_MS);
+    expect(world.typed.map(([, text]) => text)).toEqual([resumeMessage(1, false)]);
+    // The rotation moves the login to account 2, where the session runs out.
+    world.accounts = [account(1, 14), { ...account(2, 100), defaultLogin: true }];
+    world.recovery.noteSwitch(2, 1);
+    world.stopsAgain(session);
+    await world.look();
+    expect(world.switches).toEqual([1]);
+    await world.look(SWITCH_SETTLE_MS);
+    expect(world.typed.map(([, text]) => text)).toEqual([resumeMessage(1, false), resumeMessage(1, true)]);
+  });
+
   test("with nowhere else to go, a stop on the account it was resumed onto is said once, and a fresh reading is believed again", async () => {
     const world = night({ active: 3, accounts: [account(1, 100), account(3, 14)] });
     world.recovery.noteSwitch(3, 1);
