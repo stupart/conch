@@ -307,7 +307,17 @@ export class LimitRecovery {
     if (this.#active?.number === to) return;
     this.#conchSwitchedTo = undefined;
     this.#previous = from ?? this.#active?.number ?? this.#previous;
-    this.#active = { number: to, since: this.#now() };
+    this.#arrive(to, this.#now());
+  }
+
+  /**
+   * The login is on another account from now. What conch did for a session on an account holds for that stay only: on
+   * 2026-12-10 three sessions resumed on an account at 1 am, stopped on the next account at 9, and were left stopped
+   * when the login came back to the first, as having "stopped again" there, which also counted that account as out.
+   */
+  #arrive(number: number, now: number): void {
+    this.#active = { number, since: now };
+    this.#done.clear();
   }
 
   /** One look at a time: a look that is still answering menus when the next is due is let finish. */
@@ -423,7 +433,7 @@ export class LimitRecovery {
     this.#dashboardTold = undefined;
     if (this.#active?.number !== active.number) {
       this.#previous = this.#active?.number ?? this.#previous;
-      this.#active = { number: active.number, since: now };
+      this.#arrive(active.number, now);
     }
     const episode = this.#open(now);
     for (const session of ours) {
