@@ -6,7 +6,7 @@ import { CLAUDE_LIMIT_STOP } from "../src/claude-limit-menu.ts";
 import { liveRunSessionSlots, type SwapUsageAccount } from "../src/claude-swap.ts";
 import { PASTE_OVER_CHARS, TMUX_PASTE_OVER_CHARS } from "../src/inject.ts";
 import {
-  accountRoom, answerLimitMenu, LimitRecovery, pickRoomyAccount, resumeMessage, SWITCH_SETTLE_MS,
+  accountRoom, answerLimitMenu, LimitRecovery, pickRoomyAccount, resumeMessage, SWITCH_SETTLE_MS, CONCH_SWITCH_GAP_MS,
   type LimitNotice, type LimitRecoveryDeps, type LimitSession, type LimitStop, type TypeBlocker,
 } from "../src/limit-recovery.ts";
 import { shellQuote } from "../src/agent-adapter.ts";
@@ -145,7 +145,10 @@ function night(options: { active?: number; accounts?: SwapUsageAccount[]; liveRu
 describe("which account has room", () => {
   test("at or near its limit, held out, signed out, unread or long unread: no room", () => {
     expect(accountRoom(account(3, 14), NIGHT)).toEqual({ room: true, used: 14 });
-    expect(accountRoom(account(1, 90), NIGHT)).toEqual({ room: false, why: "90% of its 7 day limit used" });
+    expect(accountRoom(account(1, 94), NIGHT)).toEqual({ room: true, used: 94 });
+    expect(accountRoom(account(1, 95), NIGHT)).toEqual({ room: false, why: "95% of its 7 day limit used" });
+    // The line is the setting's: at 90, as it was, 94 is past it.
+    expect(accountRoom(account(1, 94), NIGHT, undefined, 90)).toEqual({ room: false, why: "94% of its 7 day limit used" });
     expect(accountRoom(account(1, 100), NIGHT)).toMatchObject({ room: false });
     expect(accountRoom(account(3, 14, { windows: [{ name: "7 day", pct: 14 }, { name: "Fable", pct: 96 }] }), NIGHT))
       .toEqual({ room: false, why: "96% of its Fable limit used" });
@@ -166,9 +169,23 @@ describe("which account has room", () => {
   });
 
   test("the most room wins, never the account in use, never one near its limit", () => {
-    const accounts = [account(1, 100), account(2, 40), account(3, 14), account(4, 92), account(5, 3)];
-    expect(pickRoomyAccount(accounts, 5, new Set(), NIGHT).target?.number).toBe(3);
-    expect(pickRoomyAccount([account(1, 100), account(2, 92)], 1, new Set(), NIGHT).target).toBeUndefined();
+    const accounts = [account(1, 100), account(2, 40), account(3, 14), account(4, 96), account(5, 3)];
+    expect(pickRoomyAccount(accounts, 5, new Set(), NIGHT)).toMatchObject({ target: { number: 3 }, used: 14 });
+    expect(pickRoomyAccount(accounts, 5, new Set(), NIGHT).last).toBeUndefined();
+  });
+
+  test("with every other account past the line, the one with the most left, short of 100%, on what the stopped sessions need", () => {
+    const fable = (number: number, week: number, model: number) => account(number, week, { windows: [{ name: "7 day", pct: week }, { name: "Fable", pct: model }] });
+    expect(pickRoomyAccount([account(1, 100), account(2, 98), account(3, 96)], 1, new Set(), NIGHT)).toMatchObject({ target: { number: 3 }, used: 96, last: true });
+    expect(pickRoomyAccount([account(1, 100), account(2, 100)], 1, new Set(), NIGHT).target).toBeUndefined();
+    // Sessions stopped at their Fable limit: an account out of Fable is no use to them, whatever its week says.
+    const stops = ["You've hit your Fable limit · resets Nov 14 at 10pm"];
+    expect(pickRoomyAccount([fable(1, 60, 100), fable(2, 96, 100), fable(3, 99, 97)], 1, new Set(), NIGHT, { stops })).toMatchObject({ target: { number: 3 }, used: 99, last: true });
+    // Stopped at the week's limit: another model's limit doesn't rule an account out; with no limit named, every one counts.
+    const week = ["You've hit your weekly limit · resets Nov 14 at 10pm"];
+    expect(pickRoomyAccount([account(1, 100), fable(2, 100, 20), fable(3, 97, 100)], 1, new Set(), NIGHT, { stops: week }).target).toBeUndefined();
+    // A `cswap run` session's account is never the last resort either.
+    expect(pickRoomyAccount([account(1, 100), account(2, 96)], 1, new Set([2]), NIGHT).target).toBeUndefined();
   });
 
   test("a `cswap run` session is found as claude-swap finds it: a live process in that account's profile", () => {
@@ -244,13 +261,29 @@ describe("sessions stopped at the limit, put back to work", () => {
     expect(world.notices).toEqual([{ text: "Account 1 ran out; switched to account 3 and resumed 2 sessions.", needsYou: false, failures: [] }]);
   });
 
-  test("never into an account at or near its limit", async () => {
-    const world = night({ accounts: [account(1, 100), account(2, 93)] });
+  test("never into an account that is out", async () => {
+    const world = night({ accounts: [account(1, 100), account(2, 100)] });
     world.stopped("dashboard");
     await world.look();
     expect(world.switches).toEqual([]);
     expect(world.presses).toEqual([]);
-    expect(world.notices[0]!.text).toBe("Account 1 ran out and no other account has room: account 2: 93% of its 7 day limit used.");
+    expect(world.notices[0]!.text).toBe("Account 1 ran out and no other account has room: account 2: 100% of its 7 day limit used.");
+  });
+
+  test("with every account past the line, the sessions go on the last of the one with the most left, and stay there", async () => {
+    const world = night({ accounts: [account(1, 100), account(2, 98), account(3, 96)] });
+    world.stopped("dashboard");
+    await world.look();
+    expect(world.switches).toEqual([3]);
+    await world.look(SWITCH_SETTLE_MS);
+    expect(world.typed.map(([, text]) => text)).toEqual([resumeMessage(3, true)]);
+    expect(world.notices.at(-1)!.text).toBe("Account 1 ran out; switched to account 3 and resumed 1 session. Every account is near its limit, so this is the last of account 3.");
+    // Another session stops while account 3, past the line, still has some left: resumed where it is, with no move.
+    world.stopped("mobile");
+    await world.look(CONCH_SWITCH_GAP_MS);
+    await world.look();
+    expect(world.switches).toEqual([3]);
+    expect(world.typed.map(([label]) => label)).toEqual(["dashboard", "mobile"]);
   });
 
   // 2026-12-08: after its Enter, looks at a screen not yet redrawn read the stop row still highlighted, and Enter went in

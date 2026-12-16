@@ -181,6 +181,7 @@ export const SETTING_KEYS = [
   "bell",
   "mic-cues",
   "claude-rotation",
+  "claude-rotation-threshold",
   "read-full",
   "interrupt-on-manual-reply",
   "handoff-order",
@@ -234,6 +235,7 @@ export type SettingField =
   | "bell"
   | "micCues"
   | "claudeRotation"
+  | "claudeRotationThreshold"
   | "readFull"
   | "interruptOnManualReply"
   | "handoffOrder"
@@ -682,6 +684,19 @@ export const SETTING_DESCRIPTORS = [
     bounds: null,
     apply: "live",
     help: "rotate Default's Claude login to the next Max account as one nears its limit (claude-swap)",
+  },
+  {
+    // The one line for "near its limit" (2026-12-10: the user asked for 95 in place of claude-swap's 90): where
+    // claude-swap's switcher moves on, and under which limit recovery counts an account as having room.
+    key: "claude-rotation-threshold",
+    field: "claudeRotationThreshold",
+    env: "CONCH_CLAUDE_ROTATION_THRESHOLD",
+    kind: "integer",
+    default: 95,
+    parse: numberParser({ min: 50, max: 99, integer: true }, "a whole number from 50 to 99"),
+    bounds: { min: 50, max: 99, integer: true },
+    apply: "live",
+    help: "how full (percent of a usage limit) an account is before rotation moves off it and stops counting it as having room",
   },
   {
     key: "read-full",

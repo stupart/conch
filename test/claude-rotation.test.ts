@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   addingDirectory, cancelAddingAccount, describeSwapEvent, finishAddingAccount, profileKeychainService, removeFromRotation,
-  RotationSupervisor, rotationEnvironment, startAddingAccount, swapExecutable, switchRotation,
+  RotationSupervisor, rotationEnvironment, startAddingAccount, swapExecutable, switchRotation, switcherCommand,
 } from "../src/claude-rotation.ts";
 import type { ClaudeWebLogin } from "../src/claude-web-login.ts";
 import { accountRequestError } from "../src/claude-accounts.ts";
@@ -46,6 +46,10 @@ describe("finding and running claude-swap", () => {
 });
 
 describe("what conch says about the switcher", () => {
+  test("the switcher is run with the threshold the setting holds", () => {
+    expect(switcherCommand("/opt/bin/cswap", 95)).toEqual(["/opt/bin/cswap", "auto", "--json", "--threshold", "95"]);
+  });
+
   test("a switch, by who it left and who it went to", () => {
     expect(describeSwapEvent(SWITCH)).toBe("switched Claude from alex@acme.dev (near its limit) to sam@acme.dev");
     expect(describeSwapEvent(SWITCH.replace('"proactive"', '"at-limit"'))).toContain("(at its limit)");

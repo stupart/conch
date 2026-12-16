@@ -257,6 +257,11 @@ export function describeSwapEvent(line: string): string | undefined {
   }
 }
 
+/** claude-swap's switcher as conch runs it. */
+export function switcherCommand(cswap: string, threshold: number): string[] {
+  return [cswap, "auto", "--json", "--threshold", String(threshold)];
+}
+
 /**
  * `cswap auto --json` while rotation is on: started, restarted with a growing pause if it stops on its own, stopped when
  * rotation goes off or the daemon does.
@@ -274,7 +279,18 @@ export class RotationSupervisor {
     private readonly executable: () => string | undefined = () => swapExecutable(),
     /** A switch the switcher made, by account number (limit-recovery.ts waits for sessions to follow it). */
     private readonly onSwitch: (to: number | undefined, from: number | undefined) => void = () => {},
+    /** The percent of a limit at which the switcher moves on (`claude-rotation-threshold`). */
+    private readonly threshold: () => number = () => 95,
   ) {}
+
+  /** The threshold changed: the switcher is started again with it, if it is running. */
+  rethreshold(): void {
+    if (!this.#child) return;
+    const child = this.#child;
+    this.#child = undefined;
+    child.kill();
+    this.#start();
+  }
 
   /** One line of `cswap auto --json`: said when it is worth saying, a switch passed on. */
   heard(line: string, now = Date.now()): void {
@@ -322,7 +338,7 @@ export class RotationSupervisor {
       this.report("account rotation is on, but claude-swap isn't installed");
       return;
     }
-    const child = Bun.spawn([cswap, "auto", "--json"], { env: rotationEnvironment(), stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+    const child = Bun.spawn(switcherCommand(cswap, this.threshold()), { env: rotationEnvironment(), stdin: "ignore", stdout: "pipe", stderr: "ignore" });
     this.#child = child;
     void (async () => {
       const decoder = new TextDecoder();
