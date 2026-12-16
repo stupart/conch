@@ -3907,7 +3907,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     log(line);
     // Whatever the switcher says (a switch, a failover, a quarantine): read the list again soon.
     rotationSignIns.soon();
-  }, undefined, (to, from) => limitRecovery.noteSwitch(to, from));
+  }, undefined, (to, from) => limitRecovery.noteSwitch(to, from), () => cfg.claudeRotationThreshold);
   rotation.set(cfg.claudeRotation);
   // The sessions conch starts on Default's login, without Claude Code's account question (session-lifecycle.ts).
   launchOnRotatingLogin(cfg.claudeRotation);
@@ -3939,6 +3939,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   // session's transcript ends at a limit.
   const limitRecovery = new LimitRecovery({
     enabled: () => cfg.claudeRotation && cfg.limitAutoResume,
+    nearLimitPct: () => cfg.claudeRotationThreshold,
     sessions: () => [...panelSessions.values()].flatMap((session): LimitSession[] => {
       if (dismissedSessionIds.has(session.sessionId) || session.parentSessionId) return [];
       const backend = session.backend ?? "claude";
@@ -4019,6 +4020,7 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
   const configController = createConfigController(cfg, {
     settingsPath: daemonSettingsPath,
     onLiveChange: (key, value) => {
+      if (key === "claude-rotation-threshold") rotation.rethreshold();
       if (key === "claude-rotation") {
         rotation.set(value === true);
         launchOnRotatingLogin(value === true);
