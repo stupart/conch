@@ -893,8 +893,16 @@ final class BridgeClient: ObservableObject {
         /// of Atlas pages on the Mac, and iOS has nothing to open the address with.
         case atlas(String)
 
-        static func decide(_ url: URL) -> LinkRoute {
-            guard let scheme = url.scheme else { return .invalid }
+        /// A path with no scheme is a Mac file too: a Markdown link's destination is usually written bare
+        /// (`/Users/…/My%20Page.html`, `output/guide.md`), which the Mac resolves the same way (`LinkTarget`). One
+        /// that isn't absolute is read against `cwd`, the folder its session runs in, and is no link without one.
+        static func decide(_ url: URL, cwd: String? = nil) -> LinkRoute {
+            guard let scheme = url.scheme else {
+                let path = url.path
+                if path.hasPrefix("/") { return .file(URL(fileURLWithPath: path).standardizedFileURL.path) }
+                guard !path.isEmpty, !path.hasPrefix("~"), let cwd, cwd.hasPrefix("/") else { return .invalid }
+                return .file(URL(fileURLWithPath: cwd + "/" + path).standardizedFileURL.path)
+            }
             if scheme.lowercased() == "atlas" {
                 let address = String(url.absoluteString.dropFirst(scheme.count + 1))
                 let page = (address.removingPercentEncoding ?? address).split(separator: "#", maxSplits: 1).first.map(String.init) ?? ""
@@ -920,7 +928,8 @@ final class BridgeClient: ObservableObject {
             onFailure(message)
             Task { await reportAppError(operation: "open-link", message: message, sessionId: sessionId) }
         }
-        switch LinkRoute.decide(url) {
+        let cwd = sessionId.flatMap { id in state?.rows.first { $0.id == id }?.cwd }
+        switch LinkRoute.decide(url, cwd: cwd) {
         case .invalid:
             fail("iPhone couldn't open \(url.absoluteString).")
         case let .file(path):
