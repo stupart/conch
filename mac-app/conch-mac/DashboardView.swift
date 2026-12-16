@@ -703,9 +703,9 @@ private struct SessionLedger: View {
     var chiefStartFailure: String?
     var onStartChief: () -> Void = {}
 
-    /// Which row the ledger keeps in view. The same question the pane answers, so it asks the
-    /// same rule (ConchDesign/Workspace.swift) rather than keeping a chain — and a label
-    /// match — of its own.
+    /// The session the window shows: the pick, else the work, which the list marks and scrolls to when it appears. The
+    /// same question the pane answers, so it asks the same rule (ConchDesign/Workspace.swift) rather than keeping a
+    /// chain — and a label match — of its own.
     private var focusID: SessionRow.ID? {
         WorkspaceFocus.viewed(in: Workspace(state), pinned: selectedSessionID)
     }
@@ -1397,23 +1397,24 @@ private struct SessionLedger: View {
                         .scrollIndicators(.visible)
                         // Every scroll goes through `keepInView`: only to an id the list draws right now,
                         // once per turn, never the same target twice while one may still be moving, and
-                        // animated only for a change of focus while no row is changing shape.
+                        // animated only for a new pick while no row is changing shape. What asks for one is
+                        // `SidebarScroll`'s rule: a pick, an Undo, a reveal, conch's word on a row, each once;
+                        // a state the daemon publishes, which moves rows every few seconds, never does.
                         .onAppear {
-                            keepInView(keptInView(plan), proxy, plan: plan, animated: false)
+                            keepInView(scroller.asks.appeared(scrollMoment) { place($0, plan: plan) }, proxy, plan: plan, animated: false)
                         }
-                        .onChange(of: focusID) { _, _ in
-                            keepInView(keptInView(plan), proxy, plan: plan, animated: true)
+                        .onChange(of: scrollMoment) { before, moment in
+                            keepInView(scroller.asks.update(to: moment) { place($0, plan: plan) }, proxy, plan: plan,
+                                       animated: moment.picked != before.picked)
                         }
                         .onChange(of: rowOrder) { _, _ in
                             scroller.rowsChanged()
-                            keepInView(keptInView(plan), proxy, plan: plan, animated: false)
                         }
                         .onChange(of: rowShape) { _, _ in
                             scroller.rowsChanged()
                         }
                         .onChange(of: undoDismissal?.id) { _, _ in
                             scroller.rowsChanged()
-                            keepInView(keptInView(plan), proxy, plan: plan, animated: false)
                         }
                         // The lagoon's panel is on a session (`focusSession`, 2026-10-13): its row unfolded and in
                         // view, though it may have been the selected one already. The user asked that looking at one
@@ -1425,7 +1426,7 @@ private struct SessionLedger: View {
                         // Scrolled in the update that draws the unfolded folder, so its row is there to scroll to.
                         .onChange(of: revealing) { _, request in
                             guard let request else { return }
-                            keepInView(scrollTarget(for: request.id, plan: plan), proxy, plan: plan, animated: true)
+                            keepInView(scroller.asks.show(request.id) { place($0, plan: plan) }, proxy, plan: plan, animated: true)
                         }
                         .onChange(of: rowMessages) { previous, current in
                             // A new word on a row ("Closing cleanly…") brings that row into view, once: the
@@ -1434,7 +1435,7 @@ private struct SessionLedger: View {
                                 current[id] != previous[id] && current[id] != nil
                             }
                             guard undoDismissal == nil, let changedID else { return }
-                            keepInView(scrollTarget(for: changedID, plan: plan), proxy, plan: plan, animated: false)
+                            keepInView(scroller.asks.show(changedID) { place($0, plan: plan) }, proxy, plan: plan, animated: false)
                         }
                     }
                 }
@@ -1748,15 +1749,21 @@ private struct SessionLedger: View {
         return target.flatMap { scrollTargets(plan).contains($0) ? $0 : nil }
     }
 
-    /// What the list keeps in view: the dismissed row an Undo is offered on, else the session being
-    /// looked at. An undo for a row the daemon has not yet moved into the group points at the group's
-    /// header rather than at a row that is not there.
-    private func keptInView(_ plan: ChiefSidebar.Arrangement) -> String? {
-        if let undoDismissal {
-            return scrollTarget(for: undoDismissal.id, plan: plan).flatMap { $0.hasPrefix("dismissed") ? $0 : nil }
-                ?? (scrollTargets(plan).contains("dismissed-header") ? "dismissed-header" : nil)
+    /// What the list's scrolling is decided from (ConchDesign/SidebarScroll.swift).
+    private var scrollMoment: SidebarScroll.Moment {
+        SidebarScroll.Moment(picked: selectedSessionID, viewed: focusID, undoing: undoDismissal?.id, rows: rowOrder)
+    }
+
+    /// Where the list draws a place it was asked to bring into view, or nil while it draws it nowhere: a session where
+    /// `scrollTarget` finds it, and a just-dismissed one's row once the daemon has moved it into the Dismissed group.
+    private func place(_ place: SidebarScroll.Place, plan: ChiefSidebar.Arrangement) -> String? {
+        switch place {
+        case let .session(id):
+            return scrollTarget(for: id, plan: plan)
+        case let .dismissed(id):
+            let row = "dismissed:\(id)"
+            return scrollTargets(plan).contains(row) ? row : nil
         }
-        return focusID.flatMap { scrollTarget(for: $0, plan: plan) }
     }
 
     /// What decides a row's height: whether it has a second line and why. Rows change it as agents
@@ -1858,6 +1865,8 @@ final class LedgerScroller {
     /// stays plain. Longer than the 0.18 s ease, shorter than a person re-reading the list.
     static let settle: TimeInterval = 0.6
 
+    /// What asks for a scroll (2026-12-16): a pick, an Undo, a reveal, never a published state.
+    var asks = SidebarScroll()
     private var pending: (target: String, animated: Bool)?
     private var lastTarget: String?
     private var lastScroll = Date.distantPast
