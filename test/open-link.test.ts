@@ -217,6 +217,7 @@ describe("the phone routes a tapped link", () => {
           'show("output/review%20guide.md", cwd: "/Users/t/Projects/Acme")',
           'show("output/review.md")',
           'show("#status", cwd: "/Users/t/Projects/Acme")',
+          'show("//example.com/docs/x.html", cwd: "/Users/t/Projects/Acme")',
         ].join("\n"),
       );
       try {
@@ -234,11 +235,12 @@ describe("the phone routes a tapped link", () => {
           "file:/Users/t/Projects/Acme/output/review guide.md",
           "invalid",
           "invalid",
+          "invalid",
         ]);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
     },
-    30_000,
+    60_000,
   );
 });

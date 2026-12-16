@@ -894,13 +894,16 @@ final class BridgeClient: ObservableObject {
         case atlas(String)
 
         /// A path with no scheme is a Mac file too: a Markdown link's destination is usually written bare
-        /// (`/Users/…/My%20Page.html`, `output/guide.md`), which the Mac resolves the same way (`LinkTarget`). One
-        /// that isn't absolute is read against `cwd`, the folder its session runs in, and is no link without one.
+        /// (`/Users/…/My%20Page.html`, `output/guide.md`), as the Mac reads them (`LinkTarget`). An absolute one is
+        /// taken as written, since the Mac serves a file only under the exact path it was published at. One that
+        /// isn't absolute is read against `cwd`, the folder its session runs in, and is no link without one. A `~`
+        /// path names a home this phone doesn't know, and `//host/…` is a web address with its scheme left off.
         static func decide(_ url: URL, cwd: String? = nil) -> LinkRoute {
             guard let scheme = url.scheme else {
                 let path = url.path
-                if path.hasPrefix("/") { return .file(URL(fileURLWithPath: path).standardizedFileURL.path) }
-                guard !path.isEmpty, !path.hasPrefix("~"), let cwd, cwd.hasPrefix("/") else { return .invalid }
+                guard url.host == nil, !path.isEmpty, !path.hasPrefix("~") else { return .invalid }
+                if path.hasPrefix("/") { return .file(path) }
+                guard let cwd, cwd.hasPrefix("/") else { return .invalid }
                 return .file(URL(fileURLWithPath: cwd + "/" + path).standardizedFileURL.path)
             }
             if scheme.lowercased() == "atlas" {
