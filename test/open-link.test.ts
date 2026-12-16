@@ -181,7 +181,7 @@ describe("the phone routes a tapped link", () => {
   const swift = Bun.which("swift");
 
   test.skipIf(!swift)(
-    "LinkRoute.decide — no scheme is invalid, file:// is a path to try, anything else opens — run under swift",
+    "LinkRoute.decide — a Mac path with or without file:// is a path to try, anything else with a scheme opens — run under swift",
     () => {
       // Foundation-only by design, so the real branching runs here rather
       // than being pinned by its spelling (LinkTarget, MacLocalPage's own rule).
@@ -193,8 +193,8 @@ describe("the phone routes a tapped link", () => {
         [
           "import Foundation",
           route,
-          "func show(_ s: String) {",
-          "  switch LinkRoute.decide(URL(string: s)!) {",
+          "func show(_ s: String, cwd: String? = nil) {",
+          "  switch LinkRoute.decide(URL(string: s)!, cwd: cwd) {",
           '  case .invalid: print("invalid")',
           '  case let .file(path): print("file:\\(path)")',
           '  case .open: print("open")',
@@ -211,6 +211,13 @@ describe("the phone routes a tapped link", () => {
           // A wiki link in an Atlas page, as the shared renderer writes it (`AtlasLink`).
           'show("atlas:projects/index")',
           'show("atlas:projects/acme/plan.md%23next-steps")',
+          // A Markdown link to a Mac path with no file:// on it, the way agents write them: a published page in a
+          // folder with a space (2026-12-15), and a path beside the session's folder.
+          'show("/Users/t/Library/Application%20Support/acme/show/review.html")',
+          'show("output/review%20guide.md", cwd: "/Users/t/Projects/Acme")',
+          'show("output/review.md")',
+          'show("#status", cwd: "/Users/t/Projects/Acme")',
+          'show("//example.com/docs/x.html", cwd: "/Users/t/Projects/Acme")',
         ].join("\n"),
       );
       try {
@@ -224,11 +231,16 @@ describe("the phone routes a tapped link", () => {
           "invalid",
           "atlas:projects/index",
           "atlas:projects/acme/plan",
+          "file:/Users/t/Library/Application Support/acme/show/review.html",
+          "file:/Users/t/Projects/Acme/output/review guide.md",
+          "invalid",
+          "invalid",
+          "invalid",
         ]);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
     },
-    30_000,
+    60_000,
   );
 });

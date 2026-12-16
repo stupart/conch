@@ -893,8 +893,19 @@ final class BridgeClient: ObservableObject {
         /// of Atlas pages on the Mac, and iOS has nothing to open the address with.
         case atlas(String)
 
-        static func decide(_ url: URL) -> LinkRoute {
-            guard let scheme = url.scheme else { return .invalid }
+        /// A path with no scheme is a Mac file too: a Markdown link's destination is usually written bare
+        /// (`/Users/…/My%20Page.html`, `output/guide.md`), as the Mac reads them (`LinkTarget`). An absolute one is
+        /// taken as written, since the Mac serves a file only under the exact path it was published at. One that
+        /// isn't absolute is read against `cwd`, the folder its session runs in, and is no link without one. A `~`
+        /// path names a home this phone doesn't know, and `//host/…` is a web address with its scheme left off.
+        static func decide(_ url: URL, cwd: String? = nil) -> LinkRoute {
+            guard let scheme = url.scheme else {
+                let path = url.path
+                guard url.host == nil, !path.isEmpty, !path.hasPrefix("~") else { return .invalid }
+                if path.hasPrefix("/") { return .file(path) }
+                guard let cwd, cwd.hasPrefix("/") else { return .invalid }
+                return .file(URL(fileURLWithPath: cwd + "/" + path).standardizedFileURL.path)
+            }
             if scheme.lowercased() == "atlas" {
                 let address = String(url.absoluteString.dropFirst(scheme.count + 1))
                 let page = (address.removingPercentEncoding ?? address).split(separator: "#", maxSplits: 1).first.map(String.init) ?? ""
@@ -920,7 +931,8 @@ final class BridgeClient: ObservableObject {
             onFailure(message)
             Task { await reportAppError(operation: "open-link", message: message, sessionId: sessionId) }
         }
-        switch LinkRoute.decide(url) {
+        let cwd = sessionId.flatMap { id in state?.rows.first { $0.id == id }?.cwd }
+        switch LinkRoute.decide(url, cwd: cwd) {
         case .invalid:
             fail("iPhone couldn't open \(url.absoluteString).")
         case let .file(path):

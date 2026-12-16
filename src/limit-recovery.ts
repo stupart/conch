@@ -42,9 +42,9 @@ import {
  * Every step is a line in the daemon's log as it happens.
  */
 
-/** At or over this on any of its windows an account is near its limit: never switched to, never counted as having room.
- * claude-swap's own default switching threshold. */
-export const NEAR_LIMIT_PCT = 90;
+/** At or over this on any of its windows an account is near its limit and doesn't count as having room; the
+ * `claude-rotation-threshold` setting's default, which claude-swap's switcher is run with too. */
+export const NEAR_LIMIT_PCT = 95;
 /** How old an account's reading may be and still be believed. An account no session is on doesn't move while unread,
  * and claude-swap reads an idle one every ten minutes. */
 export const READING_MAX_AGE_MS = 30 * 60_000;
@@ -113,6 +113,8 @@ export interface LimitRecoveryDeps {
   pressKey(session: LimitSession, key: "Up" | "Down" | "Enter"): Promise<boolean>;
   alive(session: LimitSession): boolean;
   dashboard(): Promise<SwapDashboard>;
+  /** `claude-rotation-threshold`; `NEAR_LIMIT_PCT` without it. */
+  nearLimitPct?(): number;
   liveRunSlots(): ReadonlySet<number>;
   switchTo(slot: number): Promise<CommandOutcome>;
   typeBlocker(session: LimitSession): TypeBlocker | null;
@@ -130,7 +132,7 @@ export interface LimitRecoveryDeps {
 type Room = { room: true; used: number } | { room: false; why: string };
 
 /** Whether an account has room, by claude-swap's reading of it. */
-export function accountRoom(account: SwapUsageAccount, now: number, maxAgeMs = READING_MAX_AGE_MS): Room {
+export function accountRoom(account: SwapUsageAccount, now: number, maxAgeMs = READING_MAX_AGE_MS, nearPct = NEAR_LIMIT_PCT): Room {
   if (account.disabled) return { room: false, why: "held out of the rotation" };
   // "unavailable" is a reading too old for claude-swap to act on, served as its last good one; the rest need a sign-in.
   if (account.status !== "ok" && account.status !== "unavailable") return { room: false, why: "needs signing in again" };
@@ -138,30 +140,59 @@ export function accountRoom(account: SwapUsageAccount, now: number, maxAgeMs = R
   if (!account.windows.length || !Number.isFinite(read)) return { room: false, why: "no usage reading" };
   if (now - read > maxAgeMs) return { room: false, why: `usage last read ${Math.round((now - read) / 60_000)} min ago` };
   const top = account.windows.reduce((most, window) => window.pct > most.pct ? window : most);
-  if (top.pct >= NEAR_LIMIT_PCT) return { room: false, why: `${Math.round(top.pct)}% of its ${top.name} limit used` };
+  if (top.pct >= nearPct) return { room: false, why: `${Math.round(top.pct)}% of its ${top.name} limit used` };
   return { room: true, used: top.pct };
 }
 
 const LIVE_RUN = "a `cswap run` session is on it";
+const ACCOUNT_WIDE = new Set(["5 hour", "7 day"]);
 
-/** The account to switch to: the most room among the rest, or none, with why each was passed over. */
+/**
+ * How much of an account past the line is used on the limits the stopped sessions need: the account-wide windows, and
+ * each per-model one their stops name ("You've hit your Fable limit"). When no stop names one, every window counts.
+ * Undefined when the account can't be used or read, or is at 100% on one of them.
+ */
+export function accountLastOf(account: SwapUsageAccount, now: number, stops: readonly string[], maxAgeMs = READING_MAX_AGE_MS): number | undefined {
+  if (!accountRoom(account, now, maxAgeMs, Number.POSITIVE_INFINITY).room) return undefined;
+  const said = stops.join("\n").toLowerCase();
+  const named = account.windows.filter((window) => !ACCOUNT_WIDE.has(window.name) && said.includes(`${window.name.toLowerCase()} limit`));
+  const needed = named.length ? account.windows.filter((window) => ACCOUNT_WIDE.has(window.name) || named.includes(window)) : account.windows;
+  const used = Math.max(...needed.map((window) => window.pct));
+  return used < 100 ? used : undefined;
+}
+
+/**
+ * The account to switch to: the most room among the rest. With none under the line (2026-12-10: sessions stayed stopped
+ * while an account sat just past it), the one with the most left on what the stopped sessions need (`last`), short of
+ * 100%. None only when each is out, with why each was passed over.
+ */
 export function pickRoomyAccount(
   accounts: readonly SwapUsageAccount[],
   active: number,
   liveRun: ReadonlySet<number>,
   now: number,
-): { target?: SwapUsageAccount; used?: number; passedOver: string[] } {
+  options: { nearPct?: number; stops?: readonly string[] } = {},
+): { target?: SwapUsageAccount; used?: number; last?: true; passedOver: string[] } {
   const roomy: Array<{ account: SwapUsageAccount; used: number }> = [];
+  const last: Array<{ account: SwapUsageAccount; used: number }> = [];
   const passedOver: string[] = [];
   for (const account of accounts) {
     if (account.number === active) continue;
-    const room = accountRoom(account, now);
-    if (!room.room) passedOver.push(`account ${account.number}: ${room.why}`);
-    else if (liveRun.has(account.number)) passedOver.push(`account ${account.number}: ${LIVE_RUN}`);
-    else roomy.push({ account, used: room.used });
+    const room = accountRoom(account, now, undefined, options.nearPct);
+    if (liveRun.has(account.number)) {
+      passedOver.push(`account ${account.number}: ${room.room ? LIVE_RUN : room.why}`);
+      continue;
+    }
+    if (room.room) { roomy.push({ account, used: room.used }); continue; }
+    passedOver.push(`account ${account.number}: ${room.why}`);
+    const used = accountLastOf(account, now, options.stops ?? []);
+    if (used !== undefined) last.push({ account, used });
   }
-  roomy.sort((a, b) => a.used - b.used || a.account.number - b.account.number);
-  return roomy[0] ? { target: roomy[0].account, used: roomy[0].used, passedOver } : { passedOver };
+  const least = (a: { account: SwapUsageAccount; used: number }, b: { account: SwapUsageAccount; used: number }) => a.used - b.used || a.account.number - b.account.number;
+  roomy.sort(least);
+  last.sort(least);
+  if (roomy[0]) return { target: roomy[0].account, used: roomy[0].used, passedOver };
+  return last[0] ? { target: last[0].account, used: last[0].used, last: true, passedOver } : { passedOver };
 }
 
 /** What a session is told once it is out of the menu. Short enough to go in as typed keys, not a paste. */
@@ -241,6 +272,8 @@ interface Episode {
   /** Already stopped at a limit when conch first looked, and left. */
   old: string[];
   noRoom?: string;
+  /** The account in use is past the line, and the best there is: its last percent are being used. */
+  lastOf?: number;
   switchFailed?: string;
   failures: string[];
 }
@@ -260,6 +293,7 @@ export function limitNoticeText(episode: Omit<Episode, "startedAt" | "failures" 
   }
   if (episode.resumed.length) lead = lead ? `${lead} and resumed ${plural(episode.resumed.length, "session")}` : `Resumed ${plural(episode.resumed.length, "session")}`;
   const parts = lead ? [`${lead}.`] : [];
+  if (episode.lastOf !== undefined && lead) parts.push(`Every account is near its limit, so this is the last of account ${episode.lastOf}.`);
   if (episode.left.size) parts.push(`Past the limit but not told to carry on: ${listed(episode.left)}.`);
   if (episode.stuck.size) parts.push(`Still stopped at the limit: ${listed(episode.stuck)}.`);
   if (episode.old?.length) {
@@ -277,6 +311,8 @@ export class LimitRecovery {
   #active: { number: number; since: number } | undefined;
   #previous: number | undefined;
   #conchSwitchedAt = Number.NEGATIVE_INFINITY;
+  /** The account whose last percent conch has said it is using, so the log says it once. */
+  #lastOfTold: number | undefined;
   /** The account conch itself last switched to, so the message can say who switched. */
   #conchSwitchedTo: number | undefined;
   /** An account a session conch resumed onto stopped on again, and when: out, until claude-swap reads it afresh. */
@@ -444,14 +480,28 @@ export class LimitRecovery {
       done.againAt = now;
       this.#outOn.set(active.number, Math.max(this.#outOn.get(active.number) ?? 0, now));
     }
-    const room = accountRoom(active, now);
+    const nearPct = deps.nearLimitPct?.() ?? NEAR_LIMIT_PCT;
+    const stops = ours.map((session) => session.usageLimit ?? "");
+    const room = accountRoom(active, now, undefined, nearPct);
     const outAt = this.#outOn.get(active.number);
     const readAt = active.fetchedAt ? Date.parse(active.fetchedAt) : 0;
-    const usable = room.room && !(outAt !== undefined && outAt > readAt);
+    const believedOut = outAt !== undefined && outAt > readAt;
+    let usable = room.room && !believedOut;
+    if (!usable && !believedOut) {
+      // Past the line, with nowhere under it to go: what it has left is used, and a move saved for when it is gone.
+      const elsewhere = pickRoomyAccount(dashboard.accounts, active.number, deps.liveRunSlots(), now, { nearPct, stops });
+      const used = !elsewhere.target || elsewhere.last ? accountLastOf(active, now, stops) : undefined;
+      if (used !== undefined) {
+        usable = true;
+        if (this.#lastOfTold !== active.number) deps.log(`usage limit: no account is under ${nearPct}%, so conch is using the last of account ${active.number} (${Math.round(used)}% used)`);
+        this.#lastOfTold = active.number;
+        episode.lastOf = active.number;
+      }
+    }
     if (!usable) {
       if (ours.length) {
         episode.ranOut ??= active.number;
-        await this.#switchFrom(active.number, room.room ? `a session stopped on it again` : room.why, ours.length, dashboard, now, episode);
+        await this.#switchFrom(active.number, room.room ? `a session stopped on it again` : room.why, ours.length, dashboard, now, episode, { nearPct, stops });
       }
       // Switched: the resume is on its way, and in the same notice.
       return this.#flush(now, this.#active.number !== active.number);
@@ -540,10 +590,13 @@ export class LimitRecovery {
     this.#flush(now, deferred > 0 || this.#owed.size > 0);
   }
 
-  async #switchFrom(from: number, why: string, stopped: number, dashboard: SwapDashboard, now: number, episode: Episode): Promise<void> {
+  async #switchFrom(
+    from: number, why: string, stopped: number, dashboard: SwapDashboard, now: number, episode: Episode,
+    options: { nearPct: number; stops: readonly string[] },
+  ): Promise<void> {
     const deps = this.deps;
     if (now - this.#conchSwitchedAt < CONCH_SWITCH_GAP_MS) return;
-    const pick = pickRoomyAccount(dashboard.accounts, from, deps.liveRunSlots(), now);
+    const pick = pickRoomyAccount(dashboard.accounts, from, deps.liveRunSlots(), now, options);
     if (!pick.target) {
       const passed = pick.passedOver.length ? pick.passedOver.join("; ") : "there's no other account in the rotation";
       if (this.#noRoomTold === passed) return;
@@ -555,7 +608,8 @@ export class LimitRecovery {
       return;
     }
     const to = pick.target.number;
-    deps.log(`usage limit: account ${from} is out (${why}) with ${plural(stopped, "session")} stopped on it; switching Claude to account ${to} (${Math.round(pick.used ?? 0)}% used)`);
+    deps.log(`usage limit: account ${from} is out (${why}) with ${plural(stopped, "session")} stopped on it; switching Claude to account ${to} (${Math.round(pick.used ?? 0)}% used${pick.last ? `: no account is under ${options.nearPct}%, so this is the last of it` : ""})`);
+    if (pick.last) this.#lastOfTold = to;
     this.#conchSwitchedAt = now;
     const outcome = await deps.switchTo(to);
     if (!outcome.ok) {
