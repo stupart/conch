@@ -13,6 +13,8 @@ struct SessionView: View {
     let sessionId: String
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    /// This screen's own name for what it shows (`ShownSessions`).
+    @State private var showingKey = UUID()
     #if DEBUG
     /// `-conchFixtureReview YES` opens the deliverable on arrival, for the snapshot script.
     @State private var showReview = UserDefaults.standard.bool(forKey: "conchFixtureReview")
@@ -622,11 +624,12 @@ struct SessionView: View {
         }
         .onDisappear {
             speech.onFinishedReading = nil
-            if bridge.shownSessionId == sessionId { bridge.reportShowing(nil) }
+            bridge.reportShowing(nil, key: showingKey)
         }
-        // The Mac is told which conversation is being read, so it keeps that one live (`reportShowing`).
-        .task(id: "showing|\(sessionId)|\(scenePhase == .active)") {
-            bridge.reportShowing(scenePhase == .active ? sessionId : nil)
+        // The Mac is told which conversation is being read, so it keeps that one live (`reportShowing`). Still being
+        // read under Control Centre or a system alert: only the background ends it.
+        .task(id: "showing|\(sessionId)|\(scenePhase == .background)") {
+            bridge.reportShowing(scenePhase == .background ? nil : sessionId, key: showingKey)
         }
         .onChange(of: talk.failure) { _, failure in
             guard let failure else { return }
