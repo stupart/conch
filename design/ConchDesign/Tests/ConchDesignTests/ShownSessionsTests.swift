@@ -7,7 +7,7 @@ final class ShownSessionsTests: XCTestCase {
         let under = UUID(), over = UUID()
         shown.show("first", key: under)
         shown.show("second", key: over)
-        // A swipe back that is let go: the screen underneath appears and disappears again.
+        // The screen underneath says again what it shows, and then that it is covered: neither moves the one on top.
         shown.show("first", key: under)
         XCTAssertEqual(shown.current, "second")
         shown.hide(key: under)

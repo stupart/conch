@@ -15,6 +15,7 @@ struct SessionView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// This screen's own name for what it shows (`ShownSessions`).
     @State private var showingKey = UUID()
+    @State private var onScreen = false
     #if DEBUG
     /// `-conchFixtureReview YES` opens the deliverable on arrival, for the snapshot script.
     @State private var showReview = UserDefaults.standard.bool(forKey: "conchFixtureReview")
@@ -599,6 +600,7 @@ struct SessionView: View {
             Button("OK", role: .cancel) {}
         }
         .onAppear {
+            onScreen = true
             talk.reconcile(session: sessionId, items: conversationItems)
             #if DEBUG
             // `-conchFixtureSend <words>`: send them through the real composer
@@ -624,12 +626,13 @@ struct SessionView: View {
         }
         .onDisappear {
             speech.onFinishedReading = nil
-            bridge.reportShowing(nil, key: showingKey)
+            onScreen = false
         }
         // The Mac is told which conversation is being read, so it keeps that one live (`reportShowing`). Still being
-        // read under Control Centre or a system alert: only the background ends it.
-        .task(id: "showing|\(sessionId)|\(scenePhase == .background)") {
-            bridge.reportShowing(scenePhase == .background ? nil : sessionId, key: showingKey)
+        // read under Control Centre or a system alert: only the background ends it. And only while this screen is the
+        // one in view: one covered by another says nothing, whenever SwiftUI runs its task again.
+        .task(id: "showing|\(sessionId)|\(onScreen)|\(scenePhase == .background)") {
+            bridge.reportShowing(onScreen && scenePhase != .background ? sessionId : nil, key: showingKey)
         }
         .onChange(of: talk.failure) { _, failure in
             guard let failure else { return }

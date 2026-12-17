@@ -513,12 +513,14 @@ final class BridgeClient: ObservableObject {
         reportingShowing = true
         defer { reportingShowing = false }
         while resendShowing || reportedShowing != .some(shownSessions.current) {
-            resendShowing = false
+            let resending = resendShowing
             let session = shownSessions.current
             var message: [String: Any] = ["kind": "phone-showing"]
             if let session { message["sessionId"] = session }
             guard await postControlRaw(message) != nil else { return }
             reportedShowing = .some(session)
+            // Only once it got there: a resend that failed is still owed, at the next report or link.
+            if resending { resendShowing = false }
         }
     }
 
