@@ -581,6 +581,7 @@ describe("control server over a real Unix socket", () => {
       { kind: "phone-device", footprintMB: "12.7", battery: 0.515, batteryState: false, uptime: "121", freeGB: 2, lowPower: true, thermal: "nominal" },
       { kind: "phone-device", footprintMB: "nonsense", freeGB: "2", lowPower: "true" },
       { kind: "open-pairing" },
+      { kind: "phone-showing", sessionId: "s-1" }, { kind: "phone-showing" }, { kind: "phone-showing", sessionId: 7 },
     ]) expect(await f.request(body)).toBe('{"kind":"ack"}\n');
     expect(f.calls.device).toEqual([
       { kind: "audio-sink", sink: "mac" }, { kind: "audio-sink", sink: "phone" },
@@ -590,6 +591,7 @@ describe("control server over a real Unix socket", () => {
       expect.objectContaining({ kind: "phone-device" }),
       expect.objectContaining({ kind: "phone-device" }),
       { kind: "open-pairing" },
+      { kind: "phone-showing", sessionId: "s-1" }, { kind: "phone-showing" }, { kind: "phone-showing" },
     ]);
     expect(f.reads.current).toEqual([]);
   });

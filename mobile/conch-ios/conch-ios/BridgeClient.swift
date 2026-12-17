@@ -191,7 +191,11 @@ final class BridgeClient: ObservableObject {
         pairingRejected = false
         // Every new link, not every change on screen: the Mac hands the audio
         // back whenever a link drops, and a blip the grace hid is still a drop.
-        if relinked { onConnected?() }
+        if relinked {
+            onConnected?()
+            // The Mac forgets what a phone that dropped off was showing, and a restarted one never knew.
+            Task { await sendShowing(again: true) }
+        }
     }
 
     private func beginOutageGrace() {
@@ -484,6 +488,40 @@ final class BridgeClient: ObservableObject {
     @discardableResult
     func interrupt(sessionId: String, label: String) async -> Bool {
         await post(control: ["type": "interrupt", "sessionId": sessionId, "label": label])
+    }
+
+    /// The session whose conversation is on this screen, or nil at the list or in the background. The Mac keeps a live
+    /// conversation for a handful of sessions, by activity, and for the one it knows is being read: untold, it let the
+    /// end of a quiet session's conversation here fall back to an older page until something was sent to it.
+    private var shownSessions = ShownSessions()
+    /// What the Mac was last told, and whether a report is on its way: one at a time, so two can't arrive out of order.
+    private var reportedShowing: String??
+    private var reportingShowing = false
+    private var resendShowing = false
+
+    /// The conversation screen `key` shows `sessionId`, or with nil shows nothing any more.
+    func reportShowing(_ sessionId: String?, key: UUID) {
+        if let sessionId { shownSessions.show(sessionId, key: key) } else { shownSessions.hide(key: key) }
+        Task { await sendShowing() }
+    }
+
+    /// Best effort, and silent: a Mac from before this report refuses it, which is nothing to tell anyone. `again` for a
+    /// new link, since the Mac forgets what a phone that dropped off was showing and a restarted one never knew.
+    private func sendShowing(again: Bool = false) async {
+        if again { resendShowing = true }
+        guard !reportingShowing else { return }
+        reportingShowing = true
+        defer { reportingShowing = false }
+        while resendShowing || reportedShowing != .some(shownSessions.current) {
+            let resending = resendShowing
+            let session = shownSessions.current
+            var message: [String: Any] = ["kind": "phone-showing"]
+            if let session { message["sessionId"] = session }
+            guard await postControlRaw(message) != nil else { return }
+            reportedShowing = .some(session)
+            // Only once it got there: a resend that failed is still owed, at the next report or link.
+            if resending { resendShowing = false }
+        }
     }
 
     /// Report what conch is costing this phone. Fire-and-forget: a dropped
