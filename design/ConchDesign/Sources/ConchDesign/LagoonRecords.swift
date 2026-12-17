@@ -114,7 +114,8 @@ public struct LagoonRecords: Equatable, Sendable {
             switch item.kind {
             case "message":
                 guard let role = item.role, role == "user" || role == "assistant" else { return nil }
-                let text = unwrapPasted(item.preview).trimmingCharacters(in: .whitespacesAndNewlines)
+                let text = CodexCitation.hidden(in: unwrapPasted(item.preview), cut: item.hasFullBody)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty, role == "assistant" || !isMachineWritten(text) else { return nil }
                 // The provider's own id, which is what the live window keys a message by: the same message is one id
                 // whichever place it came from.

@@ -204,7 +204,12 @@ struct ConversationStack: View {
     private func conversationItem(recorded: HistoryItem) -> ConversationItem? {
         let body = history.body(for: recorded.id)
         let whole = body?.isComplete == true ? body?.text : nil
-        return ConversationItem(recorded: recorded, text: whole ?? (recorded.hasFullBody ? recorded.preview + "…" : recorded.preview))
+        // The record keeps a Codex reply's memory citation; it is not for reading (`CodexCitation`).
+        let text = whole.map { CodexCitation.hidden(in: $0) } ?? {
+            let preview = CodexCitation.hidden(in: recorded.preview, cut: recorded.hasFullBody)
+            return recorded.hasFullBody && preview == recorded.preview ? preview + "…" : preview
+        }()
+        return ConversationItem(recorded: recorded, text: text)
     }
 
     /// A live message the daemon cut to its tail, and the text it was cut to.
