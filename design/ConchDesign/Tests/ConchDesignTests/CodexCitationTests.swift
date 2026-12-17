@@ -13,5 +13,6 @@ final class CodexCitationTests: XCTestCase {
         XCTAssertEqual(CodexCitation.hidden(in: unclosed), unclosed)
         // A preview stops partway through the block: what has begun is not shown either.
         XCTAssertEqual(CodexCitation.hidden(in: "Tests pass.\n\n<oai-mem-citation>\n<citation_entries>\nMEMORY.md:1-2|no", cut: true), "Tests pass.")
+        XCTAssertEqual(CodexCitation.hidden(in: "Tests pass.\n\n<oai-mem-cit", cut: true), "Tests pass.")
     }
 }

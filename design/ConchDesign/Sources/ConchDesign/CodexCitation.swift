@@ -11,14 +11,25 @@ public enum CodexCitation {
 
     /// `text` without a whole citation block that ends it. Only one whose tag starts a line goes, so a reply that writes
     /// about the tag keeps its words. `cut` is for a preview stopped partway: there a block that has begun and not
-    /// ended goes too, since its end is in the part not shown.
+    /// ended goes too, down to a tag stopped mid-word, since its end is in the part not shown.
     public static func hidden(in text: String, cut: Bool = false) -> String {
-        guard let start = text.range(of: open, options: .backwards) else { return text }
-        let before = text[..<start.lowerBound]
-        guard before.isEmpty || before.last == "\n" || before.last == "\r\n" else { return text }
-        let rest = text[start.upperBound...]
+        let shown = text.trimmingTrailingWhitespace
+        if cut {
+            // The preview stops inside the opening tag itself.
+            let line = shown[(shown.lastIndex(where: \.isNewline).map(shown.index(after:)) ?? shown.startIndex)...]
+            if !line.isEmpty, line.count < open.count, open.hasPrefix(line) {
+                return String(shown[..<line.startIndex]).trimmingTrailingWhitespace
+            }
+        } else if !shown.hasSuffix(close) {
+            // Read for every row a body draws: nothing more to look at in a text that doesn't end as a block does.
+            return text
+        }
+        guard let start = shown.range(of: open, options: .backwards) else { return text }
+        let before = shown[..<start.lowerBound]
+        guard before.isEmpty || before.last?.isNewline == true else { return text }
+        let rest = shown[start.upperBound...]
         if let end = rest.range(of: close) {
-            guard rest[end.upperBound...].allSatisfy(\.isWhitespace) else { return text }
+            guard end.upperBound == rest.endIndex else { return text }
         } else if !cut {
             return text
         }

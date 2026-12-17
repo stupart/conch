@@ -205,8 +205,9 @@ struct ConversationStack: View {
         let body = history.body(for: recorded.id)
         let whole = body?.isComplete == true ? body?.text : nil
         // The record keeps a Codex reply's memory citation; it is not for reading (`CodexCitation`).
-        let text = whole.map { CodexCitation.hidden(in: $0) } ?? {
-            let preview = CodexCitation.hidden(in: recorded.preview, cut: recorded.hasFullBody)
+        let reply = recorded.kind == "message" && recorded.role == "assistant"
+        let text = whole.map { reply ? CodexCitation.hidden(in: $0) : $0 } ?? {
+            let preview = reply ? CodexCitation.hidden(in: recorded.preview, cut: recorded.hasFullBody) : recorded.preview
             return recorded.hasFullBody && preview == recorded.preview ? preview + "…" : preview
         }()
         return ConversationItem(recorded: recorded, text: text)
@@ -232,7 +233,10 @@ struct ConversationStack: View {
     /// tail where the record is still behind; the snapshot's text until then.
     private func text(of item: ConversationItem) -> String {
         guard let full = history.fullText(forSnapshotItem: item.id) else { return item.text }
-        return HistorySnapshot.whole(record: full, cut: item.text) ?? item.text
+        // The daemon's copy of a reply comes without its memory citation; the record's is made to match, or the two
+        // don't join and the record's is drawn, block and all (`CodexCitation`).
+        let record = item.kind == "assistant" ? CodexCitation.hidden(in: full) : full
+        return HistorySnapshot.whole(record: record, cut: item.text) ?? item.text
     }
 
     /// Whether the snapshot cut this row, and so whether the store has more of it.
