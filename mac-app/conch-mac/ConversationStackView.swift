@@ -665,7 +665,7 @@ struct ConversationStackView: View {
         guard let full = history.fullText(forSnapshotItem: item.id) else { return item.text }
         // The daemon's copy of a reply comes without its memory citation; the record's is made to match, or the two
         // don't join and the record's is drawn, block and all (`CodexCitation`).
-        let record = item.kind == "assistant" ? CodexCitation.hidden(in: full) : full
+        let record = item.kind == .assistant ? CodexCitation.hidden(in: full) : full
         return HistorySnapshot.whole(record: record, cut: item.text) ?? item.text
     }
 
