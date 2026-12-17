@@ -15,9 +15,10 @@ public enum CodexCitation {
     public static func hidden(in text: String, cut: Bool = false) -> String {
         let shown = text.trimmingTrailingWhitespace
         if cut {
-            // The preview stops inside the opening tag itself.
+            // The preview stops inside the opening tag itself. From `<oai` on: a line that is only `<` or `<o` is as
+            // likely the start of a list or a tag in a reply about a page.
             let line = shown[(shown.lastIndex(where: \.isNewline).map(shown.index(after:)) ?? shown.startIndex)...]
-            if !line.isEmpty, line.count < open.count, open.hasPrefix(line) {
+            if line.count >= 4, line.count < open.count, open.hasPrefix(line) {
                 return String(shown[..<line.startIndex]).trimmingTrailingWhitespace
             }
         } else if !shown.hasSuffix(close) {
