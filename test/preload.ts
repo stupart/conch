@@ -73,6 +73,9 @@ process.env.CONCH_SOCKET ??= join(testConfigRoot, "conch.sock");
 // started points that tmux at a folder of its own, explicitly.
 delete process.env.TMUX;
 delete process.env.TMUX_PANE;
+// A suite run from a session conch started on a fixed sign-in inherits that session's marker, which a hook reads as
+// its own: two tests of a session with no sign-in failed there, and nowhere else (2026-12-16).
+delete process.env.CONCH_CLAUDE_SIGN_IN;
 process.env.CONCH_TMUX_SOCKET = `conch-test-${process.pid}`;
 afterAll(() => {
   for (const tmux of ["tmux", "/Applications/conch.app/Contents/Helpers/tmux"]) {
