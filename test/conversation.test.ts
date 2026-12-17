@@ -305,6 +305,25 @@ describe("the window always contains what was said", () => {
       .toEqual([["assistant", "The cleanup is in."]]);
   });
 
+  test("a Codex reply is shown without the memory citation it ends with, and keeps a tag it only writes about", () => {
+    const reply = (id: string, text: string) => ({
+      type: "response_item",
+      payload: { type: "message", id, role: "assistant", content: [{ type: "output_text", text }] },
+    });
+    const citation = "<oai-mem-citation>\n<citation_entries>\nMEMORY.md:10-12|note=[build steps]\n</citation_entries>\n"
+      + "<rollout_ids>\n019a0000-aaaa-7bbb-8ccc-000000000001\n</rollout_ids>\n</oai-mem-citation>";
+    const conversation = buildConversation("s", lines(
+      reply("m1", `The build is fixed.\n\n${citation}`),
+      reply("m2", `Tests pass.\r\n\r\n${citation.replaceAll("\n", "\r\n")}\r\n`),
+      reply("m3", "Codex ends a reply with an `<oai-mem-citation>` block when it used its memory."),
+    ), "codex");
+    expect(conversationWindow(conversation, 5).map((i) => i.text)).toEqual([
+      "The build is fixed.",
+      "Tests pass.",
+      "Codex ends a reply with an `<oai-mem-citation>` block when it used its memory.",
+    ]);
+  });
+
   test("an encrypted reasoning item is skipped, not rendered blank", () => {
     // Codex reasoning usually has an empty `summary` and an `encrypted_content`
     // blob; a blank thinking row per item is pure noise.

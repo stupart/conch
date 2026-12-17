@@ -1,5 +1,6 @@
 /** Turn a markdown reply into something worth hearing. */
 
+import { withoutCodexCitations } from "./codex-citations.ts";
 import { open as openFile, realpath, stat, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
@@ -445,7 +446,7 @@ function materializeAssistant(
   const assistant = materializedAccumulator(state, format).assistant;
   if (assistant.error !== null) throw assistant.error;
   if (format === "codex") {
-    return assistant.codexTaskComplete ?? assistant.codexAgentMessage ?? "";
+    return withoutCodexCitations(assistant.codexTaskComplete ?? assistant.codexAgentMessage ?? "");
   }
   // Newline joins keep an entry-boundary code fence line-anchored.
   return assistant.texts.join("\n");

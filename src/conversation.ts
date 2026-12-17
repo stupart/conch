@@ -25,6 +25,7 @@
  * over a metered relay on every render.
  */
 
+import { withoutCodexCitations } from "./codex-citations.ts";
 import { createHash } from "node:crypto";
 import {
   closeSync,
@@ -1644,9 +1645,13 @@ function codexItemText(content: unknown): string {
 function upsertCodexMessage(
   conversation: Conversation,
   role: "user" | "assistant",
-  text: string,
+  said: string,
   at: number | undefined,
 ): void {
+  // A reply's memory citation is for Codex's own app, not for reading (codex-citations.ts).
+  const text = role === "assistant" ? withoutCodexCitations(said) : said;
+  // A reply that was nothing but its citation is no reply to show.
+  if (!text && said) return;
   // Keyed on the whole message, so both of Codex's copies still collapse into one.
   const id = codexMessageId(role, text, codexTurn.get(conversation));
   // Codex can't receive Claude Code's SendMessage, so a peer message reaches it only as text `conch message` typed.
