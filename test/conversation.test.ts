@@ -314,8 +314,7 @@ describe("the window always contains what was said", () => {
       + "<rollout_ids>\n019a0000-aaaa-7bbb-8ccc-000000000001\n</rollout_ids>\n</oai-mem-citation>";
     const conversation = buildConversation("s", lines(
       reply("m1", `The build is fixed.\n\n${citation}`),
-      // Still arriving: the block has no end yet.
-      reply("m2", "Tests pass.\n\n<oai-mem-citation>\n<citation_entries>\nMEMORY.md:1-2|note=["),
+      reply("m2", `Tests pass.\r\n\r\n${citation.replaceAll("\n", "\r\n")}\r\n`),
       reply("m3", "Codex ends a reply with an `<oai-mem-citation>` block when it used its memory."),
     ), "codex");
     expect(conversationWindow(conversation, 5).map((i) => i.text)).toEqual([

@@ -1650,7 +1650,8 @@ function upsertCodexMessage(
 ): void {
   // A reply's memory citation is for Codex's own app, not for reading (codex-citations.ts).
   const text = role === "assistant" ? withoutCodexCitations(said) : said;
-  if (!text) return;
+  // A reply that was nothing but its citation is no reply to show.
+  if (!text && said) return;
   // Keyed on the whole message, so both of Codex's copies still collapse into one.
   const id = codexMessageId(role, text, codexTurn.get(conversation));
   // Codex can't receive Claude Code's SendMessage, so a peer message reaches it only as text `conch message` typed.
