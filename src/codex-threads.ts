@@ -1,3 +1,4 @@
+import { withoutCodexCitations } from "./codex-citations.ts";
 import { readCodexAppThreads } from "./codex-app-delivery.ts";
 import { readCodexTerminalSessions } from "./codex-terminal-sessions.ts";
 /**
@@ -1011,7 +1012,7 @@ export function readCodexRolloutTail(
     }
     if (payload?.type !== "task_complete") continue;
     const text = typeof payload.last_agent_message === "string"
-      ? payload.last_agent_message
+      ? withoutCodexCitations(payload.last_agent_message)
       : "";
     const error = codexTurnError(payload);
     return {
