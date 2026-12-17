@@ -386,8 +386,8 @@ private enum TranscriptTailReader {
             return false
         }
 
-        let reply = (authoritative ?? fallback)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let reply = (authoritative ?? fallback)
+            .map { CodexCitation.hidden(in: $0).trimmingCharacters(in: .whitespacesAndNewlines) }
         guard let reply, !reply.isEmpty else {
             return reachedPrompt || saidAnything ? .awaitingReply : .empty
         }
