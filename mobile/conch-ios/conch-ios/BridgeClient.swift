@@ -191,7 +191,11 @@ final class BridgeClient: ObservableObject {
         pairingRejected = false
         // Every new link, not every change on screen: the Mac hands the audio
         // back whenever a link drops, and a blip the grace hid is still a drop.
-        if relinked { onConnected?() }
+        if relinked {
+            onConnected?()
+            // The Mac forgets what a phone that dropped off was showing, and a restarted one never knew.
+            Task { await sendShowing() }
+        }
     }
 
     private func beginOutageGrace() {
@@ -484,6 +488,24 @@ final class BridgeClient: ObservableObject {
     @discardableResult
     func interrupt(sessionId: String, label: String) async -> Bool {
         await post(control: ["type": "interrupt", "sessionId": sessionId, "label": label])
+    }
+
+    /// The session whose conversation is on this screen, or nil at the list or in the background. The Mac keeps a live
+    /// conversation for a handful of sessions, by activity, and for the one it knows is being read: untold, it let the
+    /// end of a quiet session's conversation here fall back to an older page until something was sent to it.
+    private(set) var shownSessionId: String?
+
+    func reportShowing(_ sessionId: String?) {
+        guard sessionId != shownSessionId else { return }
+        shownSessionId = sessionId
+        Task { await sendShowing() }
+    }
+
+    /// Best effort, and silent: a Mac from before this report refuses it, which is nothing to tell anyone.
+    private func sendShowing() async {
+        var message: [String: Any] = ["kind": "phone-showing"]
+        if let shownSessionId { message["sessionId"] = shownSessionId }
+        _ = await postControlRaw(message)
     }
 
     /// Report what conch is costing this phone. Fire-and-forget: a dropped

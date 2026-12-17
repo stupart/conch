@@ -701,6 +701,20 @@ export function sessionsToPublish<T extends Pick<SessionInfo, "sessionId" | "sta
 }
 
 /**
+ * The sessions someone is reading right now, which `sessionsToPublish` keeps a live conversation for whatever their
+ * activity: the one conch's Mac window shows while the app runs, and the one the phone has open while it is connected.
+ * The phone's was missing: on 2026-12-16 the user saw the end of a conversation there disappear and come back, the Mac's
+ * fault of 2026-12-08 over again, because the daemon was never told what the phone shows.
+ */
+export function sessionsOnScreen(
+  mac: { session?: string; running: boolean },
+  phone: { session?: string; connected: boolean },
+): Set<string> {
+  return new Set([mac.running ? mac.session : undefined, phone.connected ? phone.session : undefined]
+    .filter((session): session is string => !!session));
+}
+
+/**
  * Whether a listed session's process has ended while its row still shows (agent-close.ts `LiveSession.ended`): a Codex
  * thread no process has open, or a Claude window whose own process is gone. A background job or a parked one is not.
  */
@@ -1133,6 +1147,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
    * Its conversation is published whatever its activity while the app is running (`sessionsToPublish`).
    */
   let conchWindowSession: string | undefined;
+  /** The session the phone last said it has open (`phone-showing`), which counts while a phone is connected. */
+  let phoneShownSession: string | undefined;
   // The ledger owns the per-session/window runtime facts, but exposes the raw
   // collections so render and controller paths keep their existing shape.
   const {
@@ -3447,14 +3463,17 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
         || shownSession?.transcriptPath
         || findTranscript(cfg.claudeDir, shownSessionId)
       : undefined;
-    // One per published row, beside the one showing. Each budget is chosen by activity, and the session conch's own
-    // window shows is published whatever its activity, while the app is there to show it (`sessionsToPublish`).
+    // One per published row, beside the one showing. Each budget is chosen by activity, and the sessions conch's own
+    // window and the phone show are published whatever their activity, while each is there to show it (`sessionsOnScreen`).
     const appRunning = macApp.surface(Date.now(), undefined) !== "not-running";
-    const inConchWindow = new Set(conchWindowSession && appRunning ? [conchWindowSession] : []);
+    const onScreen = sessionsOnScreen(
+      { session: conchWindowSession, running: appRunning },
+      { session: phoneShownSession, connected: (phoneApplication?.clientCount() ?? 0) > 0 },
+    );
     const publishedReads = [
-      ...sessionsToPublish(live, MAX_PUBLISHED_CONVERSATIONS, (id) => sessionStates.get(id)?.at, inConchWindow),
+      ...sessionsToPublish(live, MAX_PUBLISHED_CONVERSATIONS, (id) => sessionStates.get(id)?.at, onScreen),
       // Its own budget, or seven sessions left an agent's row nothing to open (C4).
-      ...sessionsToPublish(nested, MAX_PUBLISHED_AGENT_CONVERSATIONS, (id) => sessionStates.get(id)?.at, inConchWindow),
+      ...sessionsToPublish(nested, MAX_PUBLISHED_AGENT_CONVERSATIONS, (id) => sessionStates.get(id)?.at, onScreen),
     ].map((session) => ({ session, path: session.transcriptPath ?? findTranscript(cfg.claudeDir, session.sessionId) }));
     // Exactly these transcripts stay parsed until the next render, so one that has not moved is not read again
     // and one that grew is read from where it ended (conversation.ts); a session no longer shown is let go.
@@ -5880,6 +5899,14 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     if (message.kind === "phone-spoke") {
       const { reason, text } = message;
       log(`phone spoke (${reason}): ${JSON.stringify(text)}`);
+      return { kind: "ack" };
+    }
+    if (message.kind === "phone-showing") {
+      const changed = message.sessionId !== phoneShownSession;
+      phoneShownSession = message.sessionId;
+      // A session outside the published budget gets its live window now, as the Mac window's does. Said again by a
+      // phone that came back, it is rendered again: nothing else renders for a phone reconnecting.
+      if (changed || message.sessionId) void renderSessionPanel();
       return { kind: "ack" };
     }
     if (message.kind === "phone-device") {

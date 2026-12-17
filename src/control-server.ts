@@ -1358,6 +1358,8 @@ export type DeviceCommand =
   | { kind: "audio-sink"; sink: "phone" | "mac" }
   | { kind: "phone-spoke"; reason: string; text: string }
   | { kind: "phone-device"; summary: string }
+  /** The session whose conversation the phone has open, or none: it is at its list, or in the background. */
+  | { kind: "phone-showing"; sessionId?: string }
   | { kind: "system-woke" }
   /** The Mac is logging out, restarting or shutting down (the app's `willPowerOffNotification`). */
   | { kind: "system-power-off" }
@@ -1468,6 +1470,12 @@ function decodeDeviceCommand(value: unknown): DeviceCommand | null {
       kind: value.kind,
       summary: `phone: ${mb}MB · battery ${battery}${disk} · up ${minutes}m${flags ? ` · ${flags}` : ""}`,
     };
+  }
+  if (value.kind === "phone-showing") {
+    const { sessionId } = value;
+    return typeof sessionId === "string" && sessionId && sessionId.length <= 200
+      ? { kind: value.kind, sessionId }
+      : { kind: value.kind };
   }
   if (value.kind === "phone-speaking") {
     const speaking = value.speaking === true;

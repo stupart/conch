@@ -620,7 +620,14 @@ struct SessionView: View {
                 toggleTalk()
             }
         }
-        .onDisappear { speech.onFinishedReading = nil }
+        .onDisappear {
+            speech.onFinishedReading = nil
+            if bridge.shownSessionId == sessionId { bridge.reportShowing(nil) }
+        }
+        // The Mac is told which conversation is being read, so it keeps that one live (`reportShowing`).
+        .task(id: "showing|\(sessionId)|\(scenePhase == .active)") {
+            bridge.reportShowing(scenePhase == .active ? sessionId : nil)
+        }
         .onChange(of: talk.failure) { _, failure in
             guard let failure else { return }
             Task {

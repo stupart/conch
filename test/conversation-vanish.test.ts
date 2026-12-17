@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sessionsToPublish } from "../src/daemon.ts";
+import { sessionsOnScreen, sessionsToPublish } from "../src/daemon.ts";
 import { historySessionFor } from "../src/records-routing.ts";
 import { RecordStore } from "../src/records-store.ts";
 import { recordKey, type RecordSession } from "../src/records-types.ts";
@@ -49,6 +49,18 @@ test("the session conch's window shows keeps its conversation though others were
   const sessions = [row("working", 5_000, "busy"), row("recent", 9_000), row("looked-at", 1_000)];
   expect(sessionsToPublish(sessions, 2, undefined, new Set(["looked-at"])).map((s) => s.sessionId))
     .toEqual(["working", "recent", "looked-at"]);
+});
+
+test("the session the phone shows keeps its conversation while the phone is connected, as the Mac window's does", () => {
+  const sessions = [row("working", 5_000, "busy"), row("recent", 9_000), row("on-the-mac", 1_000), row("on-the-phone", 500)];
+  const published = (phoneConnected: boolean) =>
+    sessionsToPublish(sessions, 2, undefined, sessionsOnScreen(
+      { session: "on-the-mac", running: true },
+      { session: "on-the-phone", connected: phoneConnected },
+    )).map((s) => s.sessionId);
+  expect(published(true)).toEqual(["working", "recent", "on-the-mac", "on-the-phone"]);
+  // A phone that dropped off shows nothing, whatever it last said.
+  expect(published(false)).toEqual(["working", "recent", "on-the-mac"]);
 });
 
 test("equally quiet sessions keep the registry's order, so a still dashboard does not reshuffle", () => {
