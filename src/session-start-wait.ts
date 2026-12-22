@@ -70,3 +70,120 @@ export async function startedSessionFor(
     }
   }
 }
+
+/**
+ * How long a start that outlasts the agent's wait is still looked for after it, to be labelled and kept as its
+ * starter's. 2026-12-21: on a heavily loaded Mac about ten background starts came up after the wait, and none was
+ * labelled, given its starter or put in its starter's project team, so they sat outside it under their agent's own
+ * names, and their starter couldn't close them.
+ */
+export const LATE_START_WITHIN_MS = 10 * 60_000;
+
+/** A start's session, once conch has it, and its label then. */
+export interface SeenStart {
+  sessionId: string;
+  label: string;
+}
+
+/** What a start an agent waits on is followed with (daemon.ts `startLiveSession`). */
+export interface StartFollow {
+  /** Its session, once conch has it (`startedSessionFor`); undefined until then. */
+  find(): Promise<SeenStart | undefined>;
+  /** The agent's wait on it (`awaitForkStart`), given the promise of it. */
+  wait(seen: Promise<{ forkId: string; label: string }>): Promise<{ forkId: string; label: string } | { running: string }>;
+  /** Whether what the start opened has gone since: its tab's agent, or its background host's session. */
+  gone(): Promise<boolean>;
+  /** The label asked for, given (`renameSessionLabel`): the label it has then. */
+  rename(sessionId: string, from: string, to: string): string;
+  /** Kept as the session's starter when the claim holds (daemon.ts `keepStarter`), which puts it in that starter's team. */
+  keepStarter(sessionId: string, by: string): void;
+  /** Started again by the user, or by an agent conch couldn't verify: no longer its first starter's. */
+  dropStarter(sessionId: string): void;
+  log(line: string): void;
+  /** The daemon is closing: nothing more is looked for, or given. */
+  stopped(): boolean;
+  sleep(ms: number): Promise<void>;
+  now(): number;
+}
+
+export interface StartAsked {
+  backend: SessionBackend;
+  /** Where it runs, in words: "conch's background host (conch-<uuid>)". */
+  where: string;
+  label?: string;
+  /**
+   * An agent's start, and the starter conch verified, if it could. Absent for the chief of staff's, which is the chief
+   * only when seen within the wait (daemon.ts `startChief`), so it isn't looked for after it.
+   */
+  agent?: { by?: string };
+}
+
+/**
+ * Follow a start until its session is seen, and give it what was asked once it is (its label, its starter), once:
+ * within the agent's wait, answered with it; else answered with where it runs, and looked for every `lateEveryMs`
+ * for `lateWithinMs` after, until what it runs in has gone or the daemon closes.
+ */
+export async function followStart(
+  follow: StartFollow,
+  asked: StartAsked,
+  options: { everyMs?: number; lateEveryMs?: number; lateWithinMs?: number } = {},
+): Promise<SeenStart | { running: string }> {
+  const { everyMs = 1_000, lateEveryMs = 5_000, lateWithinMs = LATE_START_WITHIN_MS } = options;
+  let phase: "waiting" | "after" | "done" = "waiting";
+  let after = 0;
+  const look = async (): Promise<SeenStart | "gone" | "out of time" | undefined> => {
+    while (phase !== "done" && !follow.stopped()) {
+      const seen = await follow.find();
+      if (seen) return seen;
+      if (phase === "after") {
+        if (await follow.gone()) return "gone";
+        if (follow.now() - after >= lateWithinMs) return "out of time";
+      }
+      await follow.sleep(phase === "after" ? lateEveryMs : everyMs);
+    }
+    return undefined;
+  };
+  const looked = look();
+  const give = (seen: SeenStart, late: boolean): SeenStart => {
+    let label = seen.label;
+    if (asked.label && asked.label !== label) label = follow.rename(seen.sessionId, label, asked.label);
+    follow.log(`the ${asked.backend} session an agent started is "${label}"${late ? " (seen after the wait)" : ""}`);
+    if (asked.agent?.by) follow.keepStarter(seen.sessionId, asked.agent.by);
+    else if (asked.agent) follow.dropStarter(seen.sessionId);
+    return { sessionId: seen.sessionId, label };
+  };
+  const adopted = looked.then((seen) => {
+    if (typeof seen === "object") return { forkId: seen.sessionId, label: seen.label };
+    throw new Error("stopped looking");
+  });
+  adopted.catch(() => {});
+  let answer: Awaited<ReturnType<StartFollow["wait"]>>;
+  try {
+    answer = await follow.wait(adopted);
+  } catch (error) {
+    phase = "done";
+    throw error;
+  }
+  if ("forkId" in answer) {
+    phase = "done";
+    return give({ sessionId: answer.forkId, label: answer.label }, false);
+  }
+  if (!asked.agent) {
+    phase = "done";
+    return answer;
+  }
+  after = follow.now();
+  phase = "after";
+  const unseen = `the ${asked.backend} session an agent started in ${asked.where}`;
+  void looked.then((seen) => {
+    if (seen === undefined || follow.stopped()) return;
+    if (seen === "gone") return follow.log(`${unseen} ended before conch saw it`);
+    if (seen === "out of time") return follow.log(`${unseen} wasn't seen within ${Math.round(lateWithinMs / 60_000)} minutes of the wait, so conch stopped looking for it`);
+    try {
+      give(seen, true);
+    } catch (error) {
+      follow.log(`${unseen} was seen after the wait, but couldn't be given its label and starter: ${(error as Error).message}`);
+    }
+  });
+  return answer;
+}

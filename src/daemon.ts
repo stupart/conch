@@ -177,7 +177,7 @@ import { createPeerMessenger, fileJournal, placePeerCaller, replyTailOf } from "
 import { SUBAGENT_ROW_PREFIX } from "./agent-activity.ts";
 import type { PendingApproval } from "./approval.ts";
 import { awaitForkStart, FORK_ADOPT_WITHIN_MS, forkRequest, inheritedState, pendingForkFor, type PendingFork } from "./session-fork.ts";
-import { startedSessionFor } from "./session-start-wait.ts";
+import { followStart, startedSessionFor, type StartAsked } from "./session-start-wait.ts";
 import { TeamDesk, teamDeskPaths, teamFolderExists } from "./team-desk.ts";
 import { agentMayFill, planProjectTeam, placeProjectMember, projectTeam, UNPLACED_STARTER } from "./project-teams.ts";
 import { PausedTeams, type PausedMember } from "./paused-teams.ts";
@@ -4564,7 +4564,11 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       ...(message.action === "cloud" ? { cloudOpened: true as const } : {}) };
   };
 
-  const startLiveSession = async (request: StartSessionRequest, label?: string): Promise<{ sessionId?: string; label?: string; running?: string; backgroundId?: string }> => {
+  const startLiveSession = async (
+    request: StartSessionRequest,
+    label?: string,
+    agent?: StartAsked["agent"],
+  ): Promise<{ sessionId?: string; label?: string; running?: string; backgroundId?: string }> => {
     const asked = { backend: request.backend, at: Date.now(), before: new Set(panelSessions.keys()),
       ...(request.resumeSessionId ? { resuming: request.resumeSessionId } : {}) };
     const launched = await launchSession(request);
@@ -4575,54 +4579,53 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
     void renderSessionPanel();
     // Terminal took the command but couldn't say which tab: nothing to know the session by.
     if (!tty && !backgroundId) return { running: where };
-    let looking = true;
-    const adopted = (async () => {
-      while (looking) {
-        const found = await startedSessionFor([...panelSessions.values()], { ...asked, ...(tty ? { tty } : { backgroundId }) }, {
-          ttyOf: defaultTtyForPid,
-          backgroundPid: (name) => backgroundStartupPid(name),
-        });
-        if (found) return { forkId: found.sessionId, label: labelForSessionId(found.sessionId) };
-        await Bun.sleep(1_000);
-      }
-      throw new Error("stopped looking");
-    })();
-    adopted.catch(() => {});
     const executable = adapterFor(request.backend).executable;
+    // A background host's session ends with its agent: gone is gone, and anything else is not known from here.
+    const state = async () => tty
+      ? tabAgentState(await terminalTabCommands(tty), executable)
+      : await tmuxSessionAlive(conchTmux(), backgroundId!) === false ? "gone" : "unknown";
     let lastLook = Date.now();
     try {
-      const seen = await awaitForkStart({
-        adopted,
-        noun: "the new session",
-        // A background host's session ends with its agent: gone is gone, and anything else is not known from here.
-        state: async () => tty
-          ? tabAgentState(await terminalTabCommands(tty), executable)
-          : await tmuxSessionAlive(conchTmux(), backgroundId!) === false ? "gone" : "unknown",
-        lastWords: async () => tty ? lastTabLines(await readTerminalTab(tty)) : undefined,
-        look: () => {
-          if (Date.now() - lastLook < 3_000) return;
-          lastLook = Date.now();
-          void renderSessionPanel();
+      const seen = await followStart({
+        find: async () => {
+          const found = await startedSessionFor([...panelSessions.values()], { ...asked, ...(tty ? { tty } : { backgroundId }) }, {
+            ttyOf: defaultTtyForPid,
+            backgroundPid: (name) => backgroundStartupPid(name),
+          });
+          return found && { sessionId: found.sessionId, label: labelForSessionId(found.sessionId) };
         },
-        where,
+        wait: (adopted) => awaitForkStart({
+          adopted,
+          noun: "the new session",
+          state,
+          lastWords: async () => tty ? lastTabLines(await readTerminalTab(tty)) : undefined,
+          look: () => {
+            if (Date.now() - lastLook < 3_000) return;
+            lastLook = Date.now();
+            void renderSessionPanel();
+          },
+          where,
+          sleep: (ms) => Bun.sleep(ms),
+          now: Date.now,
+        }),
+        gone: async () => await state() === "gone",
+        rename: (sessionId, from, to) => {
+          const renamed = renameSessionLabel(sessionId, from, to);
+          relabelRuntimeSession(sessionId, from, renamed.label);
+          void renderSessionPanel();
+          return renamed.label;
+        },
+        keepStarter,
+        dropStarter: (sessionId) => saveStartedSessions(dropStarted(startedSessions, sessionId), "the new start"),
+        log,
+        stopped: () => shuttingDown,
         sleep: (ms) => Bun.sleep(ms),
         now: Date.now,
-      });
-      if (!("forkId" in seen)) return { running: seen.running, ...(backgroundId ? { backgroundId } : {}) };
-      let named = seen.label;
-      if (label && label !== named) {
-        const renamed = renameSessionLabel(seen.forkId, named, label);
-        relabelRuntimeSession(seen.forkId, named, renamed.label);
-        named = renamed.label;
-        void renderSessionPanel();
-      }
-      log(`the ${request.backend} session an agent started is "${named}"`);
-      return { sessionId: seen.forkId, label: named, ...(backgroundId ? { backgroundId } : {}) };
+      }, { backend: request.backend, where, ...(label ? { label } : {}), ...(agent ? { agent } : {}) });
+      return { ...seen, ...(backgroundId ? { backgroundId } : {}) };
     } catch (error) {
       log(`the ${request.backend} session an agent started didn't start: ${(error as Error).message.split("\n")[0]}`);
       throw error;
-    } finally {
-      looking = false;
     }
   };
 
@@ -5289,14 +5292,8 @@ async function runOwnedDaemon(cfg: Config, ownership: import("./socket-ownership
       }
       if (message.claudeSourceAccountId === undefined) {
         if (!wait) return launchSession(request);
-        const started = await startLiveSession(request, label);
-        // Whose it is, for `conch agent close` (agent-close.ts): only a session conch saw running has an id to keep.
-        if (startedBy && started.sessionId) keepStarter(started.sessionId, startedBy);
-        else if (started.sessionId) {
-          // Started again by the user, or by an agent conch couldn't verify: no longer its first starter's.
-          saveStartedSessions(dropStarted(startedSessions, started.sessionId), "the new start");
-        }
-        return started;
+        // Whose it is, for `conch agent close` (agent-close.ts): kept once conch sees it running, within the wait or after.
+        return startLiveSession(request, label, startedBy ? { by: startedBy } : {});
       }
       await requireClaudeHandoffSupport();
       const target = requireClaudeAccount(message.claudeAccountId!);

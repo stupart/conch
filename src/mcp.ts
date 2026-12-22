@@ -2440,11 +2440,21 @@ export function createMcpToolHandlers(
           } : {}),
         };
       }
+      // The daemon keeps looking for it after this answer, to label it and keep its starter (session-start-wait.ts
+      // `followStart`); a team named here is placed by this call alone, so that is left to the caller.
+      const then = [
+        ...(label ? [`gives it the label "${label}"`] : []),
+        ...(starter.status === "verified" ? ["keeps it as yours, in your project team if you are in one"] : []),
+      ];
       return {
         outcome: "running",
         running: response.running ?? "a new window",
         ...started,
-        note: "its agent is running, but conch can't see it as a session yet; it appears in conch_sessions once it does. Don't start another",
+        ...(team ? {
+          teamProblem: `it isn't in ${team} yet: once it appears in conch_sessions, conch agent teams add ${team} <its id>`
+            + (argumentsObject.lead === true ? `, then conch agent teams lead ${team} <its id>` : ""),
+        } : {}),
+        note: `its agent is running, but conch can't see it as a session yet; it appears in conch_sessions once it does${then.length ? `, and conch then ${then.join(" and ")}` : ""}. Don't start another`,
       };
     },
 
