@@ -11,12 +11,13 @@ import {
   type McpToolHandlers,
 } from "../src/mcp.ts";
 import { applyRuntimeControlMessage, createControlServer, type ControlServer } from "../src/control-server.ts";
-import { FORK_WAIT_MS } from "../src/session-fork.ts";
-import { startedSessionFor, type PendingStart } from "../src/session-start-wait.ts";
+import { acceptStarter, dropStarted, EMPTY_STARTED_SESSIONS, recordStarted, type LiveSession } from "../src/agent-close.ts";
+import { awaitForkStart, FORK_WAIT_MS } from "../src/session-fork.ts";
+import { followStart, LATE_START_WITHIN_MS, startedSessionFor, type PendingStart, type StartFollow } from "../src/session-start-wait.ts";
 import { validateControlMessage, validateControlResponse, type ControlResult, type RuntimeControlMessage } from "../src/settings.ts";
 import type { ClaudeSessionSignIn } from "../src/claude-session-sign-ins.ts";
 import type { SessionInfo } from "../src/sessions.ts";
-import { editSidebarGroups, type FocusGroupsRequest, type SidebarGroups } from "../src/sidebar-groups.ts";
+import { editSidebarGroups, EMPTY_SIDEBAR_GROUPS, joinStartersTeam, type FocusGroupsRequest, type SidebarGroups } from "../src/sidebar-groups.ts";
 
 // 2026-11-10: the user wanted a session that was out of credits to have conch start a Fable agent for him on another
 // account. `conch_start` starts a session through the daemon, on a
@@ -325,5 +326,122 @@ describe("conch_start --lead asks first", () => {
     expect(reply.json()).toMatchObject({ outcome: "started", sessionId: "new-1", team: "Product › Web", lead: "yes" });
     expect(sent.map(({ message }) => (message as StartMessage).prompt?.includes('"Web"'))).toEqual([true]);
     expect(asked.map((one) => [one.action, "session" in one ? one.session : null])).toEqual([["lead", null], ["add", null], ["lead", "new-1"]]);
+  });
+});
+
+// 2026-12-21: on a heavily loaded Mac, agents' background starts came up after the wait, and the daemon stopped looking
+// for them as it answered: none was labelled, kept as its starter's, or put in its starter's project team.
+describe("a start that outlasts the agent's wait", () => {
+  const WHERE = "conch's background host (conch-1)";
+  const LAYOUT: SidebarGroups = { ...EMPTY_SIDEBAR_GROUPS, groups: [{ id: "group:a", name: "Harbor", lead: "lead-1" }] };
+
+  /**
+   * A start on a fake clock, its session up from `appearsAt` in the background host's pane, followed as the daemon
+   * follows one: the real wait, the real match, and the starter kept and placed by agent-close.ts and sidebar-groups.ts.
+   */
+  function following(appearsAt: number, extra: { gone?: (at: number) => boolean; stopped?: (at: number) => boolean } = {}) {
+    let clock = 0;
+    const labels = new Map<string, string>([["new-1", "quiet-otter-3c"]]);
+    const live = (): LiveSession[] => [{ sessionId: "lead-1", label: "Lead" }, ...(clock >= appearsAt ? [{ sessionId: "new-1", label: labels.get("new-1")! }] : [])];
+    const state = { started: EMPTY_STARTED_SESSIONS, layout: LAYOUT, logs: [] as string[], finds: 0, renames: 0, kept: 0 };
+    const pending: PendingStart = { backend: "claude", at: 0, before: new Set(["lead-1"]), backgroundId: "conch-1" };
+    const follow: StartFollow = {
+      find: async () => {
+        state.finds += 1;
+        const sessions: SessionInfo[] = clock >= appearsAt ? [{ sessionId: "new-1", backend: "claude", pid: 4242, startedAt: appearsAt }] : [];
+        const found = await startedSessionFor(sessions, pending, { ttyOf: async () => "??", backgroundPid: async () => (clock >= appearsAt ? 4242 : undefined) });
+        return found && { sessionId: found.sessionId, label: labels.get(found.sessionId)! };
+      },
+      wait: (adopted) => awaitForkStart({
+        adopted, noun: "the new session", where: WHERE,
+        state: async () => (extra.gone?.(clock) ? "gone" : "unknown"),
+        lastWords: async () => undefined,
+        look: () => {},
+        sleep: async (ms) => { clock += ms; },
+        now: () => clock,
+      }),
+      gone: async () => extra.gone?.(clock) ?? false,
+      rename: (sessionId, _from, to) => {
+        state.renames += 1;
+        labels.set(sessionId, to);
+        return to;
+      },
+      keepStarter: (sessionId, by) => {
+        state.kept += 1;
+        if (!acceptStarter(sessionId, by, live()).ok) return;
+        state.started = recordStarted(state.started, { sessionId, by, at: clock });
+        const team = state.layout.groups.find((group) => group.lead === by)?.id ?? state.layout.placements[by];
+        state.layout = joinStartersTeam(state.layout, sessionId, team, { chief: false, paused: false }) ?? state.layout;
+      },
+      dropStarter: (sessionId) => { state.started = dropStarted(state.started, sessionId); },
+      log: (line) => state.logs.push(line),
+      stopped: () => extra.stopped?.(clock) ?? false,
+      sleep: async (ms) => { clock += ms; },
+      now: () => clock,
+    };
+    return { follow, state, labels, at: () => clock };
+  }
+  const asked = { backend: "claude" as const, where: WHERE, label: "Fable · research", agent: { by: "lead-1" } };
+  /** What the follow does after its answer runs on the fake clock, so it has all happened once the real one moves on. */
+  const afterwards = () => Bun.sleep(5);
+
+  test("its session, seen minutes later, is labelled, kept as its starter's and put in its starter's team", async () => {
+    const { follow, state, labels } = following(3 * 60_000);
+    expect(await followStart(follow, asked)).toEqual({ running: WHERE });
+    expect(labels.get("new-1")).toBe("quiet-otter-3c");
+    await afterwards();
+    expect(labels.get("new-1")).toBe("Fable · research");
+    expect(state.started.started).toEqual([{ sessionId: "new-1", by: "lead-1", at: expect.any(Number) }]);
+    expect(state.layout.placements).toEqual({ "new-1": "group:a" });
+    expect(state.logs).toEqual([`the claude session an agent started is "Fable · research" (seen after the wait)`]);
+  });
+
+  test("seen within the wait, it is answered and given all that once, and never again", async () => {
+    const { follow, state } = following(3_000);
+    expect(await followStart(follow, asked)).toEqual({ sessionId: "new-1", label: "Fable · research" });
+    const finds = state.finds;
+    await afterwards();
+    expect({ finds: state.finds, renames: state.renames, kept: state.kept }).toEqual({ finds, renames: 1, kept: 1 });
+    expect(state.layout.placements).toEqual({ "new-1": "group:a" });
+    expect(state.logs).toEqual([`the claude session an agent started is "Fable · research"`]);
+  });
+
+  test("it stops looking once what it ran in has gone, after ten minutes, or as the daemon closes", async () => {
+    const gone = following(Infinity, { gone: (at) => at >= 2 * 60_000 });
+    expect(await followStart(gone.follow, asked)).toEqual({ running: WHERE });
+    await afterwards();
+    expect(gone.state.logs).toEqual([`the claude session an agent started in ${WHERE} ended before conch saw it`]);
+    expect(gone.at()).toBeLessThan(3 * 60_000);
+
+    const late = following(Infinity);
+    expect(await followStart(late.follow, asked)).toEqual({ running: WHERE });
+    await afterwards();
+    expect(late.state.logs).toEqual([`the claude session an agent started in ${WHERE} wasn't seen within 10 minutes of the wait, so conch stopped looking for it`]);
+    expect(late.at()).toBeLessThan(LATE_START_WITHIN_MS + 60_000);
+
+    const closing = following(5 * 60_000, { stopped: (at) => at >= 60_000 });
+    expect(await followStart(closing.follow, asked)).toEqual({ running: WHERE });
+    await afterwards();
+    expect(closing.at()).toBeLessThan(2 * 60_000);
+    expect({ logs: closing.state.logs, renames: closing.state.renames, kept: closing.state.kept }).toEqual({ logs: [], renames: 0, kept: 0 });
+  });
+
+  test("the agent is told conch will still label it and keep it as theirs, and that a team it named is its own to fill", async () => {
+    const verified: Partial<McpDependencies> = { shellCaller: async () => ({ binding: { status: "verified", session: { sessionId: "lead-1" } as SessionInfo } }) };
+    const running = () => started({ sessionId: undefined, label: undefined, running: WHERE });
+    const reply = (await call(createMcpToolHandlers(CONFIG, fakes(running, [], verified)), { label: "Fable · research", team: "Harbor", host: "background" })).json();
+    expect(reply).toMatchObject({ outcome: "running", running: WHERE, teamProblem: "it isn't in Harbor yet: once it appears in conch_sessions, conch agent teams add Harbor <its id>" });
+    expect(reply.note).toContain(`gives it the label "Fable · research" and keeps it as yours, in your project team if you are in one`);
+    const plain = (await call(createMcpToolHandlers(CONFIG, fakes(running)), {})).json();
+    expect(plain.note).toBe("its agent is running, but conch can't see it as a session yet; it appears in conch_sessions once it does. Don't start another");
+    expect(plain.teamProblem).toBeUndefined();
+  });
+
+  test("a start that is no agent's, the chief of staff's, is answered and not looked for after the wait", async () => {
+    const { follow, state, at } = following(3 * 60_000);
+    expect(await followStart(follow, { backend: "claude", where: WHERE, label: "Chief of staff" })).toEqual({ running: WHERE });
+    const [finds, clock] = [state.finds, at()];
+    await afterwards();
+    expect({ finds: state.finds, clock: at(), renames: state.renames, logs: state.logs }).toEqual({ finds, clock, renames: 0, logs: [] });
   });
 });
